@@ -48,3 +48,9 @@ Se compiló el árbol de `da8eca5` más la corrección en [`shell.rs`](../../src
 La bandeja mostró el 50 % marcado antes de seleccionarlo y después del reinicio. El mínimo de Windows siguió en 166 px; ya no se refleja en el ancho visible del avatar. Se verificaron la transformación del SVG en WebView2 y el estado nativo de click-through en los tres puntos, sin repetir una prueba de clic entregado a otra ventana.
 
 Evidencia local: `%LOCALAPPDATA%\Temp\opencode\boetos-avatar-arranque-125.json`. Pasaron `cargo fmt --all --check`, `cargo test -p boetos --lib --locked` (42 pruebas) y `cargo clippy -p boetos --all-targets --locked -- -D warnings`.
+
+## Clic en los presets 25/75/100 % y movimiento reducido (G13)
+
+Misma corrida de bandeja a 120 DPI, con puntos de muestreo relativos × tamaño (cara: 50 % × 40 %; margen derecho: ancho − 2; esquina: 3, 3). En los tres presets —80 × 80, 240 × 240 y 320 × 320 px físicos— la cara capturó el puntero (`WS_EX_TRANSPARENT` desactivado) y la esquina y el margen lo dejaron pasar. La corrida anterior había muestreado la cara con coordenadas fijas del 50 % y a 25 % caía fuera del avatar; corregido el muestreo, el resultado es el de esta tabla. Evidencia local: `%LOCALAPPDATA%\Temp\opencode\boetos-presets-click.json`.
+
+**G13 (movimiento reducido):** verificado a nivel app el 2026-12-18. La casilla «Movimiento reducido» del panel conmuta la preferencia que el robot consume (`data-motion` y las variantes reducidas de pose en `Robot.svelte`). En reposo (`ready`) no hay animación continua por diseño, así que no existe diferencia observable entre capturas en ese estado; forzar una pose animada para compararlas queda pendiente. El interruptor de efectos de animación de Windows se dejó en On (estado original) tras comprobarlo en Configuración.
