@@ -60,6 +60,16 @@
     <Markdown source={parsed.summary}/>
   {/if}
 
+  {#if parsed.subtasks.length && !parsed.overBudget}
+    <details class="quiet" data-testid="review-subtasks">
+      <summary>{t('out.subtasks', { n: parsed.subtasks.length })}</summary>
+      <ol>
+        {#each parsed.subtasks as task, index (index)}
+          <li>{task.summary} {@render refs(task.refs)}</li>
+        {/each}
+      </ol>
+    </details>
+  {/if}
   {#if detail}
     <p class="ref-detail" role="status"><code>{detail.id}</code> {where(detail)}{detail.truncated ? ` · ${t('out.refTruncated')}` : ''}</p>
   {/if}
@@ -104,5 +114,7 @@
   .ref-detail { margin: 4px 0 0; font-size: .82rem; border-left: 2px solid var(--aqua); padding-left: 8px; overflow-wrap: anywhere; }
   .quiet { font-size: .8rem; color: var(--muted); }
   .quiet summary { cursor: pointer; }
+  ol { margin: 6px 0; padding-left: 22px; display: grid; gap: 6px; }
+  ol li::marker { color: var(--aqua); }
   code { font-family: ui-monospace, Consolas, monospace; }
 </style>

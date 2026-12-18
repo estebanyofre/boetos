@@ -10,6 +10,8 @@
 | Evento | Registro persistido de un cambio de estado o de etapa, con secuencia global y versión de contrato. La UI y el avatar solo proyectan eventos. |
 | Gesto | Interacción directa con el avatar (clic, arrastre, «colgado», suelta) controlada por el host. Afecta solo la presentación, nunca el estado de las tareas. |
 | Subtarea | Tarea con un objetivo acotado que contribuye a una tarea principal. |
+| Grupo | Fragmentos de un diff que viajan juntos en una petición al modelo, con su manifiesto y las únicas referencias que esa respuesta puede citar. |
+| Adaptador interno | Ejecución de una subtarea de revisión limitada a un grupo del plan confirmado. No accede a archivos ni comandos: recibe texto delimitado y su respuesta se valida antes de consolidar. |
 | Agente | Ejecutor que puede interpretar un objetivo y decidir pasos dentro de sus capacidades autorizadas. |
 | Coordinador | Agente principal y único punto de entrada de las solicitudes del usuario. Resuelve o delega en subagentes y consolida resultados. No confundir con el servicio de tareas. |
 | Servicio de tareas | Conjunto de casos de uso Rust que inicia, cancela, recupera y proyecta tareas. Es código determinista, no un agente. |

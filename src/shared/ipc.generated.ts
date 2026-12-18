@@ -5,7 +5,7 @@ export const TASK_ACTIVITY_EVENT = "task_activity";
 export const TASK_ACTIVITY_RESYNC = "task_activity_resync";
 export const CONVERSATION_MESSAGE_EVENT = "conversation_message";
 export type DemoState = "idle" | "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";
-export type DemoStage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing";
+export type DemoStage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing" | "planning" | "delegating" | "consolidating";
 export type DemoActivity = { state: DemoState, stage: DemoStage | null, warnings?: boolean, };
 export type ShellSnapshot = { schema_version: number, visible: boolean, activity: DemoActivity, };
 export type WindowVisibility = { visible: boolean, };
@@ -24,7 +24,7 @@ size: number, };
 export type GestureVelocity = { x: number, y: number, };
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 export type AttemptState = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";
-export type Stage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing";
+export type Stage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing" | "planning" | "delegating" | "consolidating";
 export type ErrorCode = "auth_required" | "usage_limited" | "provider_timeout" | "provider_unavailable" | "context_exceeded" | "content_rejected" | "invalid_output" | "attempt_timeout";
 export type EventType = "state_changed" | "stage_changed" | "task_deleted";
 export type StartTaskInput = { objective: string,
@@ -130,7 +130,7 @@ estimated_tokens: number,
  * Entrada lista para `start_task` o `retry_task`; el panel la pasa sin tocarla.
  */
 task_input: StartTaskInput, };
-export type ReviewIpcError = "invalid_patch" | "invalid_objective" | "invalid_settings" | "settings_incomplete" | "auth_required" | "context_exceeded" | "plans_full" | "internal";
+export type ReviewIpcError = "invalid_patch" | "invalid_objective" | "invalid_settings" | "settings_incomplete" | "auth_required" | "context_exceeded" | "plans_full" | "too_many_groups" | "internal";
 export type Conversation = { id: string, title: string, created_at: string, };
 export type MessageRole = "user" | "assistant" | "system";
 export type Message = { id: string, conversation_id: string,
@@ -229,6 +229,11 @@ export type ReviewValidationReport = { repair_used: boolean, initial_issues: Arr
 export type ReviewCallKind = { "kind": "group", index: number, repair: boolean, } | { "kind": "consolidation", repair: boolean, };
 export type ReviewTokenUsage = { input_tokens: number, output_tokens: number, };
 export type ReviewCallMetrics = { call: ReviewCallKind, usage: ReviewTokenUsage | null, first_token_ms: number | null, duration_ms: number | null, };
-export type ReviewValidation = { repair_used: boolean, groups: Array<ReviewValidationReport>, consolidation: ReviewValidationReport | null, consolidation_over_budget: boolean, calls: Array<ReviewCallMetrics>, };
+export type ReviewSubtask = { task_id: string, attempt_id: string, index: number, allowed_refs: Array<string>, cited_refs: Array<string>, summary: string, };
+export type ReviewValidation = {
+/**
+ * Ausente en resultados históricos o revisiones directas.
+ */
+subtasks?: Array<ReviewSubtask>, repair_used: boolean, groups: Array<ReviewValidationReport>, consolidation: ReviewValidationReport | null, consolidation_over_budget: boolean, calls: Array<ReviewCallMetrics>, };
 export type ReviewOmissionReason = "binary" | "lockfile" | "generated" | "minified" | "vendored" | "hunk_truncated" | "over_budget";
 export type ReviewOmission = { path: string, reason: ReviewOmissionReason, reference: string | null, };

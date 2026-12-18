@@ -30,6 +30,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_metadata_preferences_messages.sql"),
     include_str!("../migrations/0003_feedback.sql"),
     include_str!("../migrations/0004_profiles_catalog.sql"),
+    include_str!("../migrations/0005_delegation_stages.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -160,7 +161,37 @@ fn connect(path: &Path, read_only: bool) -> Result<Connection, RepositoryError> 
     Ok(connection)
 }
 
+/// Prepara el escritor antes de admitir tareas. Solo suspende las claves
+/// foráneas en esta conexión si hay que reconstruir `attempt` en la versión 5.
+/// Un error al migrar o restaurar la protección impide iniciar el escritor.
 fn migrate(connection: &mut Connection) -> Result<(), RepositoryError> {
+    let current: usize = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(storage)?;
+    if current == MIGRATIONS.len() {
+        return Ok(());
+    }
+    if current >= 5 {
+        return apply_migrations(connection);
+    }
+    // Rebuilding a parent table (0005) requires foreign keys off: with them on,
+    // the implicit DELETE of DROP TABLE would cascade into child rows. The
+    // pragma is a no-op inside a transaction, so it is toggled around the whole
+    // batch; referential integrity is verified with foreign_key_check before
+    // committing, and enforcement is restored even if a migration fails.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .map_err(storage)?;
+    let outcome = apply_migrations(connection);
+    let restored = connection
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(storage);
+    outcome.and(restored)
+}
+
+/// Vuelve a comprobar la versión bajo bloqueo y aplica cambios en una
+/// transacción. Una referencia huérfana revierte el lote completo.
+fn apply_migrations(connection: &mut Connection) -> Result<(), RepositoryError> {
     let tx = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage)?;
@@ -176,6 +207,14 @@ fn migrate(connection: &mut Connection) -> Result<(), RepositoryError> {
         tx.execute_batch(migration).map_err(storage)?;
         tx.pragma_update(None, "user_version", index + 1)
             .map_err(storage)?;
+    }
+    let violated = tx
+        .prepare("PRAGMA foreign_key_check")
+        .map_err(storage)?
+        .exists([])
+        .map_err(storage)?;
+    if violated {
+        return Err(storage("a migration left dangling foreign keys"));
     }
     tx.commit().map_err(storage)
 }

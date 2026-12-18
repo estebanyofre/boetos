@@ -42,6 +42,16 @@ Instalar, habilitar y asignar son acciones distintas. Incluso con una asignació
 - `ToolCatalog` y `SkillCatalog`: consultar elementos habilitados y sus versiones. La ejecución de herramientas pasa por el núcleo y el adaptador correspondiente; MCP es una fuente de herramientas, no un mecanismo de autorización.
 - La tarea principal registra las subtareas y resultados. Cancelarla solicita cancelar sus subtareas activas; no publica un resultado tardío como final. Acotar la cantidad de subagentes simultáneos, el tiempo y el consumo por tarea.
 
+## Adaptador interno de revisión
+
+En una revisión dividida, el usuario confirma el destino y los grupos del manifiesto antes de iniciar la tarea. El host consume el plan una sola vez. `SupervisedReviews` identifica cada subtarea por tarea, intento e índice de grupo (desde cero). La configuración del proveedor y la versión del prompt quedan fijadas en el plan y registradas en el intento.
+
+Cada llamada lleva un único grupo inmutable y el adaptador comprueba su identidad contra el plan confirmado. Incluso otro plan preparado con el mismo texto carece de esa autorización. La reparación conserva el grupo. El modelo recibe texto delimitado y no tiene acceso al sistema de archivos, comandos ni herramientas. Las rutas del diff son datos. La política de rutas para agentes con herramientas requiere además aislamiento físico antes de habilitar ese tipo de acceso.
+
+Se ejecuta una subtarea por vez. El host rechaza planes de más de 32 grupos antes de enviar datos. Para N grupos hay como máximo N llamadas iniciales, una reparación compartida y una consolidación. Rigen los límites de contexto y salida del proveedor, 120 segundos por despacho delegado y el límite total del intento (300 segundos por defecto). Cancelar el intento descarta la llamada activa e impide publicar resultados tardíos. El proveedor remoto puede haber procesado datos ya enviados.
+
+El coordinador valida cada respuesta y solo usa referencias citadas y verificadas al consolidar. Si la consolidación no entra en contexto, conserva las revisiones por grupo. El resultado exitoso incluye `validation.subtasks` con los índices, resúmenes y referencias autorizadas y citadas. Las revisiones de un solo grupo siguen el recorrido directo. Los adaptadores de cuentas externas y la elección de perfiles distintos por subtarea siguen pendientes.
+
 ## Calidad de las respuestas delegadas
 
 Se aplican los principios de [Calidad y evaluaciones](QUALITY_AND_EVALS.md):

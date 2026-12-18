@@ -143,3 +143,57 @@ async fn sqlite_reopens_existing_schema_and_recovers_an_active_attempt() {
     assert_eq!(event.state, AttemptState::Interrupted);
     assert_eq!(repo.snapshot().await.unwrap().cursor, event.seq);
 }
+
+/// Sweeps the supervised delegation stages through one store: each one commits
+/// a `stage_changed` event with its localization key, the attempt keeps the
+/// latest stage while running, and a terminal transition clears it.
+async fn delegation_stages_persist_and_clear(store: &dyn TaskStore) {
+    let created = store
+        .register("request-delegation", &StartTaskInput::new("Delegate"))
+        .await
+        .unwrap();
+    let attempt_id = created.ids.attempt_id.as_str();
+    store
+        .transition(attempt_id, Transition::Run)
+        .await
+        .unwrap()
+        .unwrap();
+    for (stage, message_key) in [
+        (Stage::Planning, "task.planning"),
+        (Stage::Delegating, "task.delegating"),
+        (Stage::Consolidating, "task.consolidating"),
+    ] {
+        let event = store
+            .transition(attempt_id, Transition::Stage(stage))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.event_type, EventType::StageChanged);
+        assert_eq!(event.stage, Some(stage));
+        assert_eq!(event.message_key, message_key);
+    }
+    let task = store.get_task(created.ids.task_id.as_str()).await.unwrap();
+    let task = task.as_ref().unwrap();
+    assert_eq!(task.attempts[0].stage, Some(Stage::Consolidating));
+    let completed = store
+        .transition(
+            attempt_id,
+            Transition::Complete(TaskResult::summary("Merged")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(completed.stage, None);
+    let task = store.get_task(created.ids.task_id.as_str()).await.unwrap();
+    assert_eq!(task.unwrap().attempts[0].stage, None);
+}
+
+#[tokio::test]
+async fn memory_and_sqlite_persist_delegation_stages() {
+    delegation_stages_persist_and_clear(&MemoryRepository::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let repository = SqliteRepository::open(dir.path().join("tasks.sqlite"))
+        .await
+        .unwrap();
+    delegation_stages_persist_and_clear(&repository).await;
+}

@@ -7,8 +7,9 @@ use std::{env, fs, io, path::PathBuf};
 use boetos::review_executor::{
     ReviewCallKind, ReviewCallMetrics, ReviewChange, ReviewChangeKind, ReviewEmptyBody,
     ReviewGroupsBody, ReviewLanguage, ReviewLineRange, ReviewOmission, ReviewOmissionReason,
-    ReviewOutputBody, ReviewReference, ReviewResultBody, ReviewRisk, ReviewTokenUsage,
-    ReviewValidation, ReviewValidationIssue, ReviewValidationReport, ReviewValidationWarning,
+    ReviewOutputBody, ReviewReference, ReviewResultBody, ReviewRisk, ReviewSubtask,
+    ReviewTokenUsage, ReviewValidation, ReviewValidationIssue, ReviewValidationReport,
+    ReviewValidationWarning,
 };
 use boetos_tasks::{
     ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ErrorCode, EventType, Stage,
@@ -121,6 +122,7 @@ fn main() -> io::Result<()> {
         ReviewCallKind::decl(&config),
         ReviewTokenUsage::decl(&config),
         ReviewCallMetrics::decl(&config),
+        ReviewSubtask::decl(&config),
         ReviewValidation::decl(&config),
         ReviewOmissionReason::decl(&config),
         ReviewOmission::decl(&config),

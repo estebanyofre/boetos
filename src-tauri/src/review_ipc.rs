@@ -398,9 +398,10 @@ fn prepare_plan(
     let objective = objective.unwrap_or_else(|| default_objective(patch));
     let retry_key = Some(retry_key(patch));
 
-    let plan_id = executor
-        .register(plan)
-        .map_err(|_| ReviewIpcError::PlansFull)?;
+    let plan_id = executor.register(plan).map_err(|error| match error {
+        crate::review_executor::RegisterError::Full => ReviewIpcError::PlansFull,
+        crate::review_executor::RegisterError::TooManyGroups => ReviewIpcError::TooManyGroups,
+    })?;
     Ok(ReviewPlanView {
         task_input: StartTaskInput {
             objective,

@@ -111,6 +111,12 @@ pub enum DemoStage {
     Streaming,
     Verifying,
     Repairing,
+    /// El Coordinador prepara el plan de delegación localmente, sin llamar al proveedor.
+    Planning,
+    /// Las subtareas se envían a los agentes delegados a través del proveedor.
+    Delegating,
+    /// El Coordinador consolida los resultados de los subagentes con una llamada al proveedor.
+    Consolidating,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, TS)]
@@ -422,6 +428,8 @@ pub enum ReviewIpcError {
     ContextExceeded,
     /// Hay demasiados planes pendientes de confirmar.
     PlansFull,
+    /// La selección requeriría más de 32 subtareas.
+    TooManyGroups,
     Internal,
 }
 

@@ -4,6 +4,8 @@ Modelo físico inicial para SQLite. El DER describe el MVP; voz, conectores, per
 
 La migración 0004 guarda perfiles personalizados (`profile`), servidores MCP y skills (`catalog_item`) y sus asignaciones (`catalog_assignment`, clave compuesta por perfil e ítem). Los predefinidos se derivan en ejecución, por eso solo el ítem tiene clave foránea. Al eliminar, podar o crear un perfil se limpian las asignaciones de ese id en la misma transacción. Antes de autorizar una acción hay que validar la vigencia del perfil además de consultar la asignación.
 
+La migración 0005 permite `planning`, `delegating` y `consolidating` en `attempt.stage`. Reconstruye la tabla conservando las referencias de eventos, resultados y valoraciones. El escritor suspende las claves foráneas en su conexión durante esa migración, comprueba la integridad antes de confirmar y vuelve a activarlas antes de aceptar tareas. Las revisiones divididas guardan el resumen y las referencias por subtarea en `task_result.validation_json`.
+
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context

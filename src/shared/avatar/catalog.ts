@@ -13,9 +13,9 @@ type Animation = {
 
 export const catalog = {
   ready: { label: 'Listo', trigger: 'Sin tarea activa', segments: 'Saludo → reposo', description: 'Saludo breve y parpadeo ocasional.', reduced: 'Sonrisa quieta.' },
-  thinking: { label: 'Pensando', trigger: 'En cola o enviando', segments: 'Entrada → bucle → salida', description: 'Mano en el mentón, bombilla y engranaje.', reduced: 'Mano en el mentón con bombilla.', fallback: 'ready', loop: 2500 },
-  analyzing: { label: 'Analizando', trigger: 'Preparando, verificando o reparando', segments: 'Entrada → bucle → salida', description: 'Consulta datos en el visor holográfico.', reduced: 'Pose frente al visor.', fallback: 'thinking', loop: 3000 },
-  executing: { label: 'Ejecutando', trigger: 'Llegan fragmentos del borrador', segments: 'Entrada → pulsos → salida', description: 'El teclado responde a los fragmentos, y se detiene cuando dejan de llegar.', reduced: 'Pose sobre el teclado.', fallback: 'thinking' },
+  thinking: { label: 'Pensando', trigger: 'En cola, enviando o planificando', segments: 'Entrada → bucle → salida', description: 'Mano en el mentón, bombilla y engranaje.', reduced: 'Mano en el mentón con bombilla.', fallback: 'ready', loop: 2500 },
+  analyzing: { label: 'Analizando', trigger: 'Preparando, verificando, reparando o consolidando', segments: 'Entrada → bucle → salida', description: 'Consulta datos en el visor holográfico.', reduced: 'Pose frente al visor.', fallback: 'thinking', loop: 3000 },
+  executing: { label: 'Ejecutando', trigger: 'Llegan fragmentos del borrador; también respalda la delegación', segments: 'Entrada → pulsos → salida', description: 'El teclado responde a los fragmentos, y se detiene cuando dejan de llegar. Sin fragmentos, mantiene la pose sobre el teclado.', reduced: 'Pose sobre el teclado.', fallback: 'thinking' },
   success: { label: 'Completado', trigger: 'Resultado confirmado sin avisos', segments: 'Una vez → listo', description: 'Pulgar arriba y dos estrellas.', reduced: 'Pose de pulgar arriba.', time: 1500 },
   success_soft: { label: 'Completado con avisos', trigger: 'Resultado confirmado con avisos', segments: 'Una vez → listo con distintivo', description: 'Pulgar arriba, con un aviso discreto.', reduced: 'Pose con aviso.', fallback: 'success', time: 1500 },
   standby: { label: 'En espera', trigger: 'Cinco minutos sin actividad ni interacción', segments: 'Entrada → tres bucles → reposo', description: 'Cierra los ojos; las Z dejan de moverse tras tres ciclos.', reduced: 'Pose dormida sin bucles.', fallback: 'ready', loop: 3000 },
@@ -42,8 +42,13 @@ export function animationFor(activity: DemoActivity): AnimationId {
       switch (activity.stage) {
         case 'preparing_input':
         case 'verifying':
-        case 'repairing': return 'analyzing';
-        case 'streaming': return 'executing';
+        case 'repairing':
+        case 'consolidating': return 'analyzing';
+        case 'streaming':
+        // El catálogo (ANIMATION_CATALOG.md) fija `executing` como respaldo
+        // de la animación `delegating`, que aún no trae el personaje.
+        case 'delegating': return 'executing';
+        case 'planning':
         default: return 'thinking';
       }
     case 'cancelling': return 'stopping';

@@ -178,6 +178,9 @@ fn project(state: AttemptState, stage: Option<Stage>) -> DemoActivity {
         Stage::Streaming => DemoStage::Streaming,
         Stage::Verifying => DemoStage::Verifying,
         Stage::Repairing => DemoStage::Repairing,
+        Stage::Planning => DemoStage::Planning,
+        Stage::Delegating => DemoStage::Delegating,
+        Stage::Consolidating => DemoStage::Consolidating,
     });
     DemoActivity {
         state,

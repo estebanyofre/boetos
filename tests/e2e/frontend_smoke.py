@@ -220,6 +220,8 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'list_conversations':
         return clone(window.backend.conversations);
+      case 'get_feedback':
+        return [];
       case 'get_messages':
         return clone(window.backend.messages[args.conversationId] ?? []);
       case 'create_conversation': {
@@ -774,6 +776,16 @@ with sync_playwright() as playwright:
     assert count(page, "retry_task") == 0
     page.close()
 
+    # La planificación, el despacho y la consolidación son observables y cancelables.
+    page = native_panel(browser, snapshot_of(1, task("td", "Revisar", attempt("ad", 1, "running", "planning"))))
+    expect(page.locator(".draft-label")).to_contain_text("Planificando la tarea")
+    for seq, stage, label in [(2, "delegating", "Delegando subtareas"), (3, "consolidating", "Consolidando resultados")]:
+        page.evaluate("([seq, stage]) => mockEvent('task_activity', ev(seq, 'td', 'ad', 'running', stage, 'stage_changed'))",
+                      [seq, stage])
+        expect(page.locator(".draft-label")).to_contain_text(label)
+        expect(page.get_by_test_id("panel:cancel-task")).to_be_enabled()
+    page.close()
+
     # 4. Resultado de revisión con referencias internas y texto hostil; omisiones y verificación discretas.
     review = {
         "output_schema_version": 1, "summary": "Resumen",
@@ -782,7 +794,11 @@ with sync_playwright() as playwright:
                        {"detail": "Riesgo", "refs": ["F1:H1", "F9:H9"]}]},
         "references": [{"id": "F1:H1", "path": "src/a.rs", "old_path": "src/a.rs", "new_path": "src/a.rs",
                         "old_lines": {"start": 3, "end": 5}, "new_lines": {"start": 3, "end": 9}, "truncated": False}],
-        "validation": {"repair_used": True, "groups": [{"warnings": [{"kind": "discarded_reference", "field": "risks[0]", "id": "F9:H9"}]}]},
+        "validation": {"repair_used": True, "groups": [{"warnings": [{"kind": "discarded_reference", "field": "risks[0]", "id": "F9:H9"}]}],
+                       "subtasks": [{"summary": "Actualiza la validación de entrada.", "allowed_refs": ["F1:H1"],
+                                     "cited_refs": ["F1:H1", "F1:H1"]},
+                                    {"summary": "Revisa la salida <script>.", "allowed_refs": ["F2:H1"],
+                                     "cited_refs": ["F1:H1", "F2:H1"]}]},
         "omissions": [LOCK],
     }
     page = native_panel(browser, snapshot_of(3, task("t1", "Revisar", attempt("a1", 1, "completed", None, result=review))))
@@ -793,7 +809,17 @@ with sync_playwright() as playwright:
     page.get_by_role("link", name="Ver F1:H1").first.click()
     expect(page.locator(".ref-detail")).to_contain_text("src/a.rs · líneas 3–9")
     assert page.url == url
-    expect(page.locator("a.ref")).to_have_count(2)
+    expect(page.locator(".part a.ref")).to_have_count(2)
+    subtasks = page.get_by_test_id("review-subtasks")
+    subtasks.locator("summary").click()
+    expect(subtasks.locator("li")).to_have_count(2)
+    expect(subtasks.locator("li").first.locator("a.ref")).to_have_count(1)
+    expect(subtasks.locator("li").last.locator(".ref")).to_have_count(0)
+    expect(subtasks.locator("li").last).to_contain_text("<script>")
+    assert page.locator(".review-result .summary").first.evaluate(
+        "p => p.clientHeight < 3 * parseFloat(getComputedStyle(p).lineHeight)")
+    subtasks.evaluate("el => el.scrollIntoView({block: 'center'})")
+    page.screenshot(path=shots / "delegation.png")
     expect(page.locator(".ref.unknown")).to_have_text("F9:H9")
     page.get_by_text("Omitido (1)").click()
     expect(page.locator(".review-result")).to_contain_text("Cargo.lock · archivo de dependencias")

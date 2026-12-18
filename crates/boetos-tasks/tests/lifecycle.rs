@@ -203,6 +203,78 @@ async fn shutdown_stops_the_active_attempt_and_rejects_new_work() {
     ));
 }
 
+#[tokio::test(start_paused = true)]
+async fn planning_prepares_locally_while_delegating_arms_the_watchdog() {
+    let (executor, mut runs) = ControlledExecutor::new();
+    let service = TaskService::new(
+        Arc::new(MemoryRepository::default()),
+        Arc::new(executor),
+        TimeLimits {
+            provider_inactivity: Duration::from_secs(5),
+            ..TimeLimits::default()
+        },
+    );
+    let mut activity = service.subscribe_activity();
+    let started = service
+        .start_task("request".into(), StartTaskInput::new("Delegate"))
+        .await
+        .unwrap();
+    let run = runs.recv().await.unwrap();
+    // Sending arms the watchdog; Planning is local preparation and clears it.
+    run.observer.stage(Stage::Sending).await;
+    while activity.recv().await.unwrap().stage != Some(Stage::Sending) {}
+    run.observer.stage(Stage::Planning).await;
+    while activity.recv().await.unwrap().stage != Some(Stage::Planning) {}
+    // A long local plan must not fail the attempt: 30 s pass with a 5 s limit
+    // and the attempt is still running.
+    tokio::time::advance(Duration::from_secs(30)).await;
+    let task = service.get_task(&started.task_id).await.unwrap().unwrap();
+    assert_eq!(task.attempts[0].state, AttemptState::Running);
+    // Delegating dispatches subtasks through the provider: it arms the
+    // watchdog at stage entry, before the first fragment.
+    run.observer.stage(Stage::Delegating).await;
+    while activity.recv().await.unwrap().stage != Some(Stage::Delegating) {}
+    let terminal = terminal_event(&mut activity, 6).await;
+    assert_eq!(terminal.state, AttemptState::Failed);
+    let task = service.get_task(&started.task_id).await.unwrap().unwrap();
+    assert_eq!(
+        task.attempts[0].error_code,
+        Some(ErrorCode::ProviderTimeout)
+    );
+    run.cancelled().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn consolidating_arms_the_watchdog_before_the_first_fragment() {
+    let (executor, mut runs) = ControlledExecutor::new();
+    let service = TaskService::new(
+        Arc::new(MemoryRepository::default()),
+        Arc::new(executor),
+        TimeLimits {
+            provider_inactivity: Duration::from_secs(5),
+            ..TimeLimits::default()
+        },
+    );
+    let mut activity = service.subscribe_activity();
+    let started = service
+        .start_task("request".into(), StartTaskInput::new("Delegate"))
+        .await
+        .unwrap();
+    let run = runs.recv().await.unwrap();
+    // Consolidating merges subagent results through the provider: a silent
+    // call fails by inactivity even if no fragment ever arrives.
+    run.observer.stage(Stage::Consolidating).await;
+    while activity.recv().await.unwrap().stage != Some(Stage::Consolidating) {}
+    let terminal = terminal_event(&mut activity, 6).await;
+    assert_eq!(terminal.state, AttemptState::Failed);
+    let task = service.get_task(&started.task_id).await.unwrap().unwrap();
+    assert_eq!(
+        task.attempts[0].error_code,
+        Some(ErrorCode::ProviderTimeout)
+    );
+    run.cancelled().await;
+}
+
 async fn terminal_event(
     activity: &mut broadcast::Receiver<ActivityEvent>,
     seconds: u64,

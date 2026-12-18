@@ -38,9 +38,10 @@ La lista completa de animaciones, con descripción, props, respaldos y prioridad
 |---|---|---|
 | Sin tarea activa | `ready` (saludo una vez) | Ninguno; micro-animaciones ocasionales |
 | Sin interacción durante un tiempo configurable | `standby` | Tres ciclos de Zzz y luego estático |
-| `queued`, `sending` | `thinking` | Ligero |
-| `preparing_input`, `verifying`, `repairing` | `analyzing` | Ligero; texto de la etapa en el panel |
+| `queued`, `sending`, `planning` | `thinking` | Ligero |
+| `preparing_input`, `verifying`, `repairing`, `consolidating` | `analyzing` | Ligero; texto de la etapa en el panel |
 | `streaming` | `executing` | Ligero, sincronizado con la llegada de fragmentos |
+| `delegating` | `delegating`; hasta que el personaje la incluya, su respaldo `executing` | Ligero; una subtarea por vez (ver [Adaptador interno de revisión](AGENT_PROTOCOL.md#adaptador-interno-de-revisión)) |
 | `cancelling` | `stopping` | Ligero; indica detención pendiente |
 | `completed` | `success` | Una vez; luego `ready` sin saludo |
 | `completed` con advertencias | `success_soft` | Una vez; badge visible |

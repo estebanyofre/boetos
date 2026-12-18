@@ -52,7 +52,10 @@ Comandos solo del panel (contrato en `src/contract.rs`, tipos en
    omisiones) se escribe con tipos tipados cuyo contrato está en
    `src/shared/ipc.generated.ts` (`ReviewOutputBody`, `ReviewGroupsBody`,
    `ReviewEmptyBody`, `ReviewReference`, `ReviewValidation`, `ReviewOmission`,
-   entre otros).
+   entre otros). En revisiones divididas, `ReviewValidation.subtasks` registra
+   el grupo autorizado y el resumen de cada subtarea ejecutada por el adaptador
+   interno. El campo es opcional para leer el historial anterior. Véanse
+   [alcance, cancelación y límites](../Docs/AGENT_PROTOCOL.md#adaptador-interno-de-revisión).
 6. Cuando una tarea adherida con `attach_task` llega a un estado terminal, el host
    agrega un mensaje de rol `assistant` (resumen del resultado o el código de
    error) y emite `conversation_message` al panel. Si el host se pierde el evento
