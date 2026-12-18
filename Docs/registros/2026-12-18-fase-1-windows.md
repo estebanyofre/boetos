@@ -24,6 +24,10 @@ Criterio de salida implicado: «Iniciar, ocultar, cancelar y reiniciar sin desin
 
 El resumen JSON completo de cada corrida queda en `%TEMP%\opencode\boetos-native\resumen.json` (no se versiona).
 
+## Repetición con la interfaz de valoraciones (commit `aeb2b9b`)
+
+Binario debug con `custom-protocol` sobre el árbol que incluye los botones 👍/👎 del resultado completado. Una corrida verde completa: **18 PASS, `missing_testids: []`**, con `feedback_saved: ratings=['up']` (la valoración quedó en la base). El resto de casos repitió los resultados de arriba, incluido el historial idéntico tras reiniciar. Nota: los dos primeros relanzamientos tras el cierre forzado dejaron el panel en `about:blank` (ver observación 1); el tercero salió limpio y la prueba lo absorbió reintentando.
+
 ## Evidencia local (fuera de Git, según la política de evidencia)
 
 - `Docs/assets/evidencia/fase-1/2026-12-18-windows-fase1-panel-reabierto-e03cf7f.png` — panel reabierto tras la tarea completada con la ventana oculta: el historial lista «Revisión con el panel oculto / Completado» y el resultado con referencias.
