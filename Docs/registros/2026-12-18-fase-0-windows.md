@@ -11,7 +11,7 @@
 | Precreado | Sí | Sí | Sí | Sí |
 | Bajo demanda (`BOETOS_LAZY_PANEL=1`) | Sí | Sí | Sí | Sí |
 
-La [captura del panel al escribir](../assets/evidencia/fase-0/2026-12-18-windows-g2-panel-12ffa70.png) muestra `hola` en el campo Diff con el foco visible. También reproduce la barra de desplazamiento junto al cierre ([TK #11](https://github.com/estebanyofre/boetos/issues/11)).
+La captura local `Docs/assets/evidencia/fase-0/2026-12-18-windows-g2-panel-12ffa70.png` muestra `hola` en el campo Diff con el foco visible. También reproduce la barra de desplazamiento junto al cierre ([TK #11](https://github.com/estebanyofre/boetos/issues/11)).
 
 La captura de la ventana transparente con `PrintWindow` salió negra y con marco: no sirve para evaluar si el avatar se compone con transparencia y sin marco sobre el escritorio. Queda pendiente verificarlo sobre el escritorio, junto con gesto, clics a través de áreas transparentes, persistencia de tamaño, teclado, movimiento reducido y otros DPI.
 

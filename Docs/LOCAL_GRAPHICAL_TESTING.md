@@ -12,7 +12,7 @@ Base: [Plan de desarrollo](DEVELOPMENT_PLAN.md) primer incremento (puntos 1 y 2)
 ## Política de evidencia
 
 - Toda evidencia indica: fecha, plataforma y versión de SO, equipo (tabla de abajo), escala de pantalla, commit SHA compilado y quién ejecutó.
-- Capturas: versionar en `Docs/assets/evidencia/fase-0/` con nombre `<fecha>-<windows|macos>-<caso>.png` (por ejemplo `2026-12-20-windows-g7-colgado.png`).
+- Capturas: guardar localmente en `Docs/assets/evidencia/fase-0/` (ignorada por Git) con nombre `<fecha>-<windows|macos>-<caso>-<sha>.png`. Anotar la ubicación en el registro de la prueba.
 - Grabaciones de pantalla: **no se versionan**; registrar en el archivo de medición la ubicación externa y, si aplica, su hash.
 - Si algo no se probó, se registra como pendiente: no se completa el checklist sin verificación real.
 
