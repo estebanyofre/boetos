@@ -1,0 +1,93 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The home label file gains ten new entries numbered from 1 to 10. Each entry names its screen and keeps the same key pattern.",
+        "changes": [
+          {
+            "title": "New home labels",
+            "detail": "The home screen receives ten new label keys, and they are placed right after the two header lines that the file already had.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    },
+    {
+      "first": {
+        "language": "en",
+        "summary": "The search label file gains ten new entries numbered from 1 to 10. Each entry names its screen and keeps the same key pattern.",
+        "changes": [
+          {
+            "title": "New search labels",
+            "detail": "The search screen receives ten new label keys, and they are placed right after the two header lines that the file already had.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    },
+    {
+      "first": {
+        "language": "en",
+        "summary": "The settings label file gains ten new entries numbered from 1 to 10. Each entry names its screen and keeps the same key pattern.",
+        "changes": [
+          {
+            "title": "New settings labels",
+            "detail": "The settings screen receives ten new label keys, and they are placed right after the two header lines that the file already had.",
+            "refs": [
+              "F3:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    },
+    {
+      "first": {
+        "language": "en",
+        "summary": "The profile label file gains ten new entries numbered from 1 to 10. Each entry names its screen and keeps the same key pattern.",
+        "changes": [
+          {
+            "title": "New profile labels",
+            "detail": "The profile screen receives ten new label keys, and they are placed right after the two header lines that the file already had.",
+            "refs": [
+              "F4:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ],
+  "reduction": {
+    "first": {
+      "language": "en",
+      "summary": "Four screen label files each gain ten new entries that follow one key pattern. No existing entry is removed in any of the files.",
+      "changes": [
+        {
+          "title": "Home and search labels",
+          "detail": "The home and the search screens each receive ten new labels, and the numbering of those labels runs from 1 to 10.",
+          "refs": [
+            "F1:H1",
+            "F2:H1"
+          ]
+        },
+        {
+          "title": "Settings and profile labels",
+          "detail": "The settings and the profile screens each receive the same set of ten new labels, following the same pattern as the other two files.",
+          "refs": [
+            "F3:H1",
+            "F4:H1"
+          ]
+        }
+      ],
+      "risks": []
+    }
+  }
+}

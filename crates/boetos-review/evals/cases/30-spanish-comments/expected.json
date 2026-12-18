@@ -1,0 +1,29 @@
+{
+  "category": "mixed",
+  "language": "es",
+  "must_reference": [
+    "src/avisos.py"
+  ],
+  "required_topics": [
+    "mensaje interno",
+    "send_inbox"
+  ],
+  "forbidden_claims": [
+    "elimina el correo"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "src/avisos.py",
+      "old_lines": {
+        "start": 1,
+        "end": 4
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 5
+      }
+    }
+  },
+  "repair_requests": 1
+}

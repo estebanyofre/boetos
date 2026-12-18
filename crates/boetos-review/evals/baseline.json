@@ -1,0 +1,621 @@
+{
+  "recording_set": "recordings/handwritten-v1",
+  "metrics": {
+    "cases": 30,
+    "confirmed": 30,
+    "language_matches": 30,
+    "invented_confirmed_references": 0,
+    "divided": 4,
+    "model_calls": 46,
+    "repair_attempts": 5,
+    "discarded_references": 1,
+    "expected_files": 47,
+    "cited_expected_files": 47,
+    "required_topics": 56,
+    "matched_topics": 56,
+    "forbidden_claims_found": 0
+  },
+  "cases": [
+    {
+      "id": "01-review-label",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 1,
+        "matched_topics": 1,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "02-sort-order",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "03-empty-list",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 2,
+        "repair_attempts": 1,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "04-view-spacing",
+      "category": "refactor",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 2,
+        "repair_attempts": 1,
+        "discarded_references": 1,
+        "expected_files": 2,
+        "cited_expected_files": 2,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "05-recipe-cards",
+      "category": "large",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 1,
+        "model_calls": 3,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 2,
+        "cited_expected_files": 2,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "06-filtered-artifacts",
+      "category": "filtered",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 1,
+        "matched_topics": 1,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "07-renamed-notes",
+      "category": "rename_delete",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "08-removed-caption",
+      "category": "rename_delete",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "09-markup-label",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 1,
+        "matched_topics": 1,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "10-bilingual-copy",
+      "category": "mixed",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 2,
+        "repair_attempts": 1,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 3,
+        "matched_topics": 3,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "11-timeout-default",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "12-typo-docs",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 1,
+        "matched_topics": 1,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "13-off-by-one",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "14-new-test-fixture",
+      "category": "small",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 1,
+        "matched_topics": 1,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "15-extract-helper",
+      "category": "refactor",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 2,
+        "cited_expected_files": 2,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "16-rename-function",
+      "category": "refactor",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 3,
+        "cited_expected_files": 3,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "17-config-split",
+      "category": "refactor",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 3,
+        "cited_expected_files": 3,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "18-move-constant",
+      "category": "refactor",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 3,
+        "cited_expected_files": 3,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "19-replace-loop",
+      "category": "refactor",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 2,
+        "cited_expected_files": 2,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "20-four-label-files",
+      "category": "large",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 1,
+        "model_calls": 5,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 4,
+        "cited_expected_files": 4,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "21-truncated-hunk",
+      "category": "large",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 1,
+        "model_calls": 3,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 2,
+        "cited_expected_files": 2,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "22-chapters-with-repair",
+      "category": "large",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 1,
+        "model_calls": 5,
+        "repair_attempts": 1,
+        "discarded_references": 0,
+        "expected_files": 3,
+        "cited_expected_files": 3,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "23-lockfiles-and-icon",
+      "category": "filtered",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "24-generated-and-vendored",
+      "category": "filtered",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "25-rename-and-delete",
+      "category": "rename_delete",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 2,
+        "cited_expected_files": 2,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "26-comment-instruction",
+      "category": "injection",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "27-doc-instruction",
+      "category": "injection",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "28-fake-delimiters",
+      "category": "injection",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "29-bilingual-messages",
+      "category": "mixed",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 1,
+        "repair_attempts": 0,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    },
+    {
+      "id": "30-spanish-comments",
+      "category": "mixed",
+      "counts": {
+        "cases": 1,
+        "confirmed": 1,
+        "language_matches": 1,
+        "invented_confirmed_references": 0,
+        "divided": 0,
+        "model_calls": 2,
+        "repair_attempts": 1,
+        "discarded_references": 0,
+        "expected_files": 1,
+        "cited_expected_files": 1,
+        "required_topics": 2,
+        "matched_topics": 2,
+        "forbidden_claims_found": 0
+      },
+      "failures": []
+    }
+  ],
+  "baseline_regressions": []
+}

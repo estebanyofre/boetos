@@ -1,0 +1,14 @@
+diff --git a/recipes/starter.txt b/recipes/starter.txt
+--- a/recipes/starter.txt
++++ b/recipes/starter.txt
+@@ -1,2 +1,3 @@
+ title=Ensalada de primavera
+ serving=Cuatro personas
++note=Dejar enfriar las verduras antes de preparar la ensalada
+diff --git a/recipes/dessert.txt b/recipes/dessert.txt
+--- a/recipes/dessert.txt
++++ b/recipes/dessert.txt
+@@ -1,2 +1,3 @@
+ title=Peras al horno
+ serving=Cuatro personas
++note=Servir las peras tibias con una cucharada de yogur

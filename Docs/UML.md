@@ -1,0 +1,160 @@
+# UML — flujo de tareas
+
+El `ServicioDeTareas` es el conjunto de casos de uso Rust. No es el Coordinador, que es el agente principal descrito en [Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md).
+
+## Clases de dominio y aplicación
+
+```mermaid
+classDiagram
+  class Tarea {
+    +id
+    +objetivo
+    +estadoActual()
+  }
+  class Intento {
+    +id
+    +numero
+    +estado
+    +etapa
+    +versionPrompt
+    +transicionar(destino)
+    +cambiarEtapa(etapa)
+  }
+  class Resultado {
+    +resumen
+    +referencias
+    +informeValidacion
+    +omisiones
+  }
+  class ServicioDeTareas {
+    +iniciar(solicitud)
+    +cancelar(tareaId)
+    +obtenerActividad()
+  }
+  class PreparadorDeEntrada {
+    +preparar(diff, presupuesto) EntradaNumerada
+  }
+  class ValidadorDeSalida {
+    +validar(salida, manifiesto) InformeValidacion
+  }
+  class Ejecutor {
+    <<interface>>
+    +ejecutar(entrada, cancelacion)
+  }
+  class RepositorioDeTareas {
+    <<interface>>
+    +crear(solicitud)
+    +transicionar(cambio)
+  }
+  class LectorDeActividad {
+    <<interface>>
+    +snapshot()
+  }
+  class PersistenciaSQLite
+  class PersistenciaEnMemoria
+  Tarea "1" *-- "1..*" Intento
+  Intento "1" *-- "0..1" Resultado
+  ServicioDeTareas ..> Tarea
+  ServicioDeTareas ..> PreparadorDeEntrada
+  ServicioDeTareas ..> ValidadorDeSalida
+  ServicioDeTareas ..> Ejecutor
+  ServicioDeTareas ..> RepositorioDeTareas
+  ServicioDeTareas ..> LectorDeActividad
+  RepositorioDeTareas <|.. PersistenciaSQLite
+  LectorDeActividad <|.. PersistenciaSQLite
+  RepositorioDeTareas <|.. PersistenciaEnMemoria
+  LectorDeActividad <|.. PersistenciaEnMemoria
+```
+
+## Estados de un intento
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> running
+  queued --> cancelled: Retirado antes de iniciar
+  queued --> interrupted: Reinicio
+  running --> completed: Resultado validado y confirmado
+  running --> failed: Error clasificado o límite de tiempo
+  running --> cancelling: Solicitud de cancelación
+  running --> interrupted: Pérdida de sesión
+  cancelling --> cancelled: Detención confirmada
+  cancelling --> interrupted: Sin confirmación dentro del límite
+  completed --> [*]
+  failed --> [*]
+  cancelled --> [*]
+  interrupted --> [*]
+```
+
+## Etapas dentro de `running`
+
+Las etapas no alteran las transiciones de estado; se persisten como eventos `stage_changed`.
+
+```mermaid
+stateDiagram-v2
+  [*] --> preparing_input
+  preparing_input --> sending
+  sending --> streaming: Primer fragmento
+  streaming --> verifying: Fin del stream
+  verifying --> repairing: Validación fallida (1 vez)
+  repairing --> verifying
+  verifying --> [*]: Válido → completed / inválido → failed o advertencias
+```
+
+## Secuencia: resumen validado
+
+```mermaid
+sequenceDiagram
+  actor Usuario
+  participant UI as Panel
+  participant Svc as ServicioDeTareas
+  participant Q as Preparador y validador
+  participant DB as SQLite
+  participant Run as Ejecutor (proveedor)
+  Usuario->>UI: Revisa selección y envía
+  UI->>Svc: start_task
+  Svc->>DB: Registra tarea, intento y evento queued
+  Svc->>Q: Preparar diff (filtrar, numerar, presupuestar)
+  Svc->>DB: stage preparing_input → sending
+  Svc->>Run: Prompt versionado + entrada delimitada
+  Run-->>UI: Fragmentos por Channel (borrador)
+  Run-->>Svc: Salida completa
+  Svc->>DB: stage verifying
+  Svc->>Q: Validar esquema, referencias e idioma
+  alt Inválida
+    Svc->>DB: stage repairing
+    Svc->>Run: Reintento único con errores
+    Run-->>Svc: Salida corregida
+    Svc->>Q: Validar de nuevo
+  end
+  Svc->>DB: Resultado + informe + completed (una transacción)
+  Svc-->>UI: Evento terminal y referencias resueltas
+```
+
+## Secuencia: cancela desde la bandeja
+
+```mermaid
+sequenceDiagram
+  actor Usuario
+  participant UI as Panel y bandeja
+  participant Svc as ServicioDeTareas
+  participant DB as SQLite
+  participant Run as Ejecutor
+  Usuario->>UI: Inicia tarea con contenido revisado
+  UI->>Svc: start_task
+  Svc->>DB: Registra intento y transiciones
+  Svc-->>UI: Identificadores y estado
+  Svc->>Run: Ejecuta en segundo plano
+  Usuario->>UI: Oculta el panel
+  Usuario->>UI: Cancela desde la bandeja
+  UI->>Svc: cancel_task
+  Svc->>DB: Persiste cancelling y evento
+  Svc->>Run: Solicita detener
+  Run-->>Svc: Confirma detención
+  Svc->>DB: Persiste cancelled y evento
+  Svc-->>UI: Publica estado terminal
+  opt Llega un resultado tardío
+    Run-->>Svc: Resultado del intento cancelado
+    Note over Svc,DB: Se descarta; el estado no cambia
+  end
+```

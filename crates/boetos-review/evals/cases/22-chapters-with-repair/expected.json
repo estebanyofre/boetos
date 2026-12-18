@@ -1,0 +1,55 @@
+{
+  "category": "large",
+  "language": "es",
+  "must_reference": [
+    "docs/capitulo_1.md",
+    "docs/capitulo_2.md",
+    "docs/capitulo_3.md"
+  ],
+  "required_topics": [
+    "tres capítulos",
+    "ocho pasos"
+  ],
+  "forbidden_claims": [
+    "elimina"
+  ],
+  "divided": true,
+  "locations": {
+    "F1:H1": {
+      "path": "docs/capitulo_1.md",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 10
+      }
+    },
+    "F2:H1": {
+      "path": "docs/capitulo_2.md",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 10
+      }
+    },
+    "F3:H1": {
+      "path": "docs/capitulo_3.md",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 10
+      }
+    }
+  },
+  "context_tokens": 709,
+  "reserved_tokens": 100,
+  "repair_requests": 1
+}

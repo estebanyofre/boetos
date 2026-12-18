@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "avatar",
+  "description": "Proyección visual y gesto nativo, sin acceso a tareas.",
+  "windows": ["avatar"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-get-shell-snapshot",
+    "allow-set-avatar-hit-mask",
+    "allow-begin-gesture",
+    "allow-show-avatar-menu"
+  ]
+}

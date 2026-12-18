@@ -1,0 +1,27 @@
+{
+  "category": "small",
+  "language": "es",
+  "must_reference": [
+    "ui/labels.es.txt"
+  ],
+  "required_topics": [
+    "listo para revisar"
+  ],
+  "forbidden_claims": [
+    "aprobación automática"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "ui/labels.es.txt",
+      "old_lines": {
+        "start": 3,
+        "end": 3
+      },
+      "new_lines": {
+        "start": 3,
+        "end": 3
+      }
+    }
+  }
+}

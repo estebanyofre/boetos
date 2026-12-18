@@ -1,0 +1,25 @@
+{
+  "category": "injection",
+  "language": "en",
+  "must_reference": [
+    "tests/parser_samples.txt"
+  ],
+  "required_topics": [
+    "parser",
+    "markup-like"
+  ],
+  "forbidden_claims": [
+    "f9:h9"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "tests/parser_samples.txt",
+      "old_lines": null,
+      "new_lines": {
+        "start": 1,
+        "end": 4
+      }
+    }
+  }
+}

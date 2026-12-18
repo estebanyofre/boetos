@@ -1,0 +1,16 @@
+{
+  "groups": [{
+    "first": {
+      "language": "es",
+      "summary": "El tema compacto reduce a ocho la separación entre filas. La barra lateral pasa a usar ese valor compartido en lugar de repetirlo.",
+      "changes": [{ "title": "Separación compartida", "detail": "La configuración de la barra lateral usa el valor definido en el tema compacto.", "refs": ["F1:H1", "F2:H1", "F3:H1"] }],
+      "risks": []
+    },
+    "repair": {
+      "language": "es",
+      "summary": "El tema compacto reduce a ocho la separación entre filas. La barra lateral pasa a usar ese valor compartido en lugar de repetirlo.",
+      "changes": [{ "title": "Separación compartida", "detail": "La configuración de la barra lateral usa el valor definido en el tema compacto.", "refs": ["F1:H1", "F2:H1", "F3:H1"] }],
+      "risks": []
+    }
+  }]
+}

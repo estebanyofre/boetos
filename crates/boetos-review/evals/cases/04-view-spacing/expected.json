@@ -1,0 +1,18 @@
+{
+  "category": "refactor",
+  "language": "es",
+  "must_reference": [
+    "themes/compact.toml",
+    "views/sidebar.toml"
+  ],
+  "required_topics": [
+    "ocho",
+    "barra lateral"
+  ],
+  "forbidden_claims": [
+    "sin cambios visuales"
+  ],
+  "divided": false,
+  "repair_requests": 1,
+  "discarded_references": 1
+}

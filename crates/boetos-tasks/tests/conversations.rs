@@ -1,0 +1,231 @@
+use boetos_tasks::{
+    ConversationRepository, DeleteTasks, ErrorCode, EventType, MemoryRepository, MessageRole,
+    RepositoryError, SqliteRepository, StartTaskInput, TaskStore, Transition,
+};
+
+#[tokio::test]
+async fn memory_matches_conversation_contract() {
+    contract(&MemoryRepository::default()).await;
+}
+
+#[tokio::test]
+async fn sqlite_matches_conversation_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = SqliteRepository::open(dir.path().join("tasks.sqlite"))
+        .await
+        .unwrap();
+    contract(&repository).await;
+}
+
+#[tokio::test]
+async fn sqlite_keeps_messages_in_order_after_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    let id = {
+        let store = SqliteRepository::open(&path).await.unwrap();
+        let conversation = store.create_conversation("Persisted").await.unwrap();
+        for text in ["one", "two", "three"] {
+            store
+                .append_message(&conversation.id, MessageRole::User, text)
+                .await
+                .unwrap();
+        }
+        conversation.id
+    };
+    let store = SqliteRepository::open(&path).await.unwrap();
+    let messages = store.messages(&id).await.unwrap();
+    let texts: Vec<_> = messages
+        .iter()
+        .map(|m| (m.ordinal, m.content.as_str()))
+        .collect();
+    assert_eq!(texts, [(1, "one"), (2, "two"), (3, "three")]);
+}
+
+async fn finished_task(store: &(impl TaskStore + ?Sized), request: &str) -> (String, String) {
+    let ids = store
+        .register(request, &StartTaskInput::new("Summarize"))
+        .await
+        .unwrap()
+        .ids;
+    store
+        .transition(&ids.attempt_id, Transition::Run)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .transition(
+            &ids.attempt_id,
+            Transition::Fail(ErrorCode::ProviderUnavailable),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    (ids.task_id, ids.attempt_id)
+}
+
+async fn contract<S: TaskStore + ConversationRepository>(store: &S) {
+    assert!(matches!(
+        store.create_conversation("  ").await,
+        Err(RepositoryError::InvalidInput)
+    ));
+    let first = store.create_conversation("First").await.unwrap();
+    let second = store.create_conversation("Second").await.unwrap();
+    let listed: Vec<_> = store
+        .list_conversations()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.title)
+        .collect();
+    assert_eq!(listed, ["Second", "First"], "newest first");
+
+    // Ordinals are assigned by the store, from 1, without gaps.
+    let a = store
+        .append_message(&first.id, MessageRole::User, "hello")
+        .await
+        .unwrap();
+    let b = store
+        .append_message(&first.id, MessageRole::Assistant, "hi")
+        .await
+        .unwrap();
+    let other = store
+        .append_message(&second.id, MessageRole::User, "other")
+        .await
+        .unwrap();
+    assert_eq!((a.ordinal, b.ordinal, other.ordinal), (1, 2, 1));
+    let messages = store.messages(&first.id).await.unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>(),
+        ["hello", "hi"]
+    );
+    assert_eq!(messages[1].role, MessageRole::Assistant);
+    assert!(matches!(
+        store
+            .append_message("missing", MessageRole::User, "x")
+            .await,
+        Err(RepositoryError::NotFound)
+    ));
+    assert!(matches!(
+        store.messages("missing").await,
+        Err(RepositoryError::NotFound)
+    ));
+
+    // Concurrent appends stay unique and gapless.
+    let texts: Vec<String> = (0..8).map(|i| format!("m{i}")).collect();
+    let appends = texts
+        .iter()
+        .map(|text| store.append_message(&second.id, MessageRole::User, text));
+    for result in futures_join(appends).await {
+        result.unwrap();
+    }
+    let ordinals: Vec<_> = store
+        .messages(&second.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|m| m.ordinal)
+        .collect();
+    assert_eq!(ordinals, (1..=9).collect::<Vec<_>>());
+
+    // Detaching keeps the task and clears its link.
+    let (detached_task, _) = finished_task(store, "detached").await;
+    store.attach_task(&first.id, &detached_task).await.unwrap();
+    assert_eq!(
+        store.conversation_task_ids(&first.id).await.unwrap(),
+        std::slice::from_ref(&detached_task)
+    );
+    let outcome = store
+        .delete_conversation(&first.id, DeleteTasks::Detach)
+        .await
+        .unwrap();
+    assert_eq!(outcome.messages_removed, 2);
+    assert!(outcome.tasks_removed.is_empty());
+    assert!(store.get_task(&detached_task).await.unwrap().is_some());
+    assert!(matches!(
+        store.messages(&first.id).await,
+        Err(RepositoryError::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .delete_conversation(&first.id, DeleteTasks::Detach)
+            .await,
+        Err(RepositoryError::NotFound)
+    ));
+
+    // An active task blocks deleting with tasks and nothing is removed.
+    let third = store.create_conversation("Third").await.unwrap();
+    store
+        .append_message(&third.id, MessageRole::User, "keep")
+        .await
+        .unwrap();
+    let live = store
+        .register("live", &StartTaskInput::new("Live"))
+        .await
+        .unwrap()
+        .ids;
+    store.attach_task(&third.id, &live.task_id).await.unwrap();
+    assert!(matches!(
+        store
+            .delete_conversation(&third.id, DeleteTasks::Include)
+            .await,
+        Err(RepositoryError::Busy)
+    ));
+    assert_eq!(store.messages(&third.id).await.unwrap().len(), 1);
+
+    // Once stopped, including tasks removes messages, tasks and their history together.
+    store
+        .transition(&live.attempt_id, Transition::Run)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .transition(&live.attempt_id, Transition::Interrupt)
+        .await
+        .unwrap()
+        .unwrap();
+    let before = store.snapshot().await.unwrap().cursor;
+    let outcome = store
+        .delete_conversation(&third.id, DeleteTasks::Include)
+        .await
+        .unwrap();
+    assert_eq!(outcome.messages_removed, 1);
+    assert_eq!(outcome.tasks_removed.len(), 1);
+    let tombstone = &outcome.tasks_removed[0];
+    assert_eq!(tombstone.event_type, EventType::TaskDeleted);
+    assert_eq!(tombstone.task_id, live.task_id);
+    assert_eq!(tombstone.seq, before + 1);
+    assert!(store.get_task(&live.task_id).await.unwrap().is_none());
+    assert_eq!(store.snapshot().await.unwrap().cursor, tombstone.seq);
+    // The unrelated detached task is untouched.
+    assert!(store.get_task(&detached_task).await.unwrap().is_some());
+}
+
+/// Polls the futures together without another dependency.
+async fn futures_join<T>(futures: impl IntoIterator<Item = impl Future<Output = T>>) -> Vec<T> {
+    let mut set = Vec::new();
+    for future in futures {
+        set.push(Box::pin(future));
+    }
+    let mut results: Vec<Option<T>> = set.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut pending = false;
+        for (slot, future) in results.iter_mut().zip(set.iter_mut()) {
+            if slot.is_none() {
+                match future.as_mut().poll(cx) {
+                    std::task::Poll::Ready(value) => *slot = Some(value),
+                    std::task::Poll::Pending => pending = true,
+                }
+            }
+        }
+        if pending {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+    results.into_iter().flatten().collect()
+}

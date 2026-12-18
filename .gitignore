@@ -1,0 +1,38 @@
+# Node / Vite / Svelte
+/node_modules/
+/dist/
+*.local
+npm-debug.log*
+
+# Rust (workspace + members, por seguridad aunque cargo centraliza en /target)
+/target/
+/crates/*/target/
+/src-tauri/target/
+**/*.rs.bk
+
+# Tauri: esquemas regenerados en cada build
+/src-tauri/gen/schemas/
+
+# Pruebas e2e en Python (bytecode)
+__pycache__/
+*.pyc
+
+# Entornos (nunca commitear claves; el ejemplo sí)
+.env
+.env.*
+!.env.example
+
+# Config local de OpenCode: contiene token (además excluido vía .git/info/exclude)
+opencode.json
+
+# Backup manual de Docs/: no es fuente (ver AGENTS.md)
+/Docs.zip
+
+# Editores
+.vscode/
+.idea/
+
+# Sistema operativo (dev en Windows, target también macOS)
+.DS_Store
+Thumbs.db
+Desktop.ini

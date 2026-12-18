@@ -1,0 +1,63 @@
+{
+  "category": "refactor",
+  "language": "es",
+  "must_reference": [
+    "src/factura.js",
+    "src/informe.js",
+    "tests/factura.test.js"
+  ],
+  "required_topics": [
+    "calcularimporte",
+    "mismo cuerpo"
+  ],
+  "forbidden_claims": [
+    "cambia el cálculo"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "src/factura.js",
+      "old_lines": {
+        "start": 2,
+        "end": 4
+      },
+      "new_lines": {
+        "start": 2,
+        "end": 4
+      }
+    },
+    "F2:H1": {
+      "path": "src/informe.js",
+      "old_lines": {
+        "start": 1,
+        "end": 4
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 4
+      }
+    },
+    "F3:H1": {
+      "path": "tests/factura.test.js",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 2
+      }
+    },
+    "F3:H2": {
+      "path": "tests/factura.test.js",
+      "old_lines": {
+        "start": 3,
+        "end": 5
+      },
+      "new_lines": {
+        "start": 3,
+        "end": 5
+      }
+    }
+  }
+}

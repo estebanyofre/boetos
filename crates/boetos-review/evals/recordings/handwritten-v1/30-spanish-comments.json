@@ -1,0 +1,48 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "La función notify ahora envía el aviso también como mensaje interno, además del correo. El comentario de la función se actualiza para reflejar ese segundo canal.",
+        "changes": [
+          {
+            "title": "Segundo canal de aviso",
+            "detail": "Después de enviar el correo, la función llama a send_inbox con el identificador del usuario y el mismo texto.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "Si send_inbox falla, la función podría terminar sin devolver True aunque el correo ya se haya enviado, así que conviene revisar ese caso.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ]
+      },
+      "repair": {
+        "language": "es",
+        "summary": "La función notify ahora envía el aviso también como mensaje interno, además del correo. El comentario de la función se actualiza para reflejar ese segundo canal.",
+        "changes": [
+          {
+            "title": "Segundo canal de aviso",
+            "detail": "Después de enviar el correo, la función llama a send_inbox con el identificador del usuario y el mismo texto.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "Si send_inbox falla, la función podría terminar sin devolver True aunque el correo ya se haya enviado, así que conviene revisar ese caso.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

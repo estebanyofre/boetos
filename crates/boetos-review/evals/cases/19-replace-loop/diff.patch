@@ -1,0 +1,21 @@
+diff --git a/tools/names.py b/tools/names.py
+--- a/tools/names.py
++++ b/tools/names.py
+@@ -1,6 +1,2 @@
+ def active_names(users):
+-    names = []
+-    for user in users:
+-        if user.active:
+-            names.append(user.name)
+-    return names
++    return [user.name for user in users if user.active]
+diff --git a/tools/report.py b/tools/report.py
+--- a/tools/report.py
++++ b/tools/report.py
+@@ -3,5 +3,2 @@
+ def emails(users):
+-    result = []
+-    for user in users:
+-        result.append(user.email)
+-    return result
++    return [user.email for user in users]

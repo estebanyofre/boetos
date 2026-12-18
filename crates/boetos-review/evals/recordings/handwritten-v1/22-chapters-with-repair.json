@@ -1,0 +1,99 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "El capítulo 1 incorpora ocho pasos numerados con una explicación breve cada uno. El título del capítulo no se modifica.",
+        "changes": [
+          {
+            "title": "Pasos del capítulo 1",
+            "detail": "Se agregan los pasos del 1 al 8 después del título del capítulo 1.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    },
+    {
+      "first": {
+        "language": "es",
+        "summary": "El capítulo 2 incorpora ocho pasos numerados con una explicación breve cada uno. El título del capítulo no se modifica.",
+        "changes": [
+          {
+            "title": "Pasos del capítulo 2",
+            "detail": "Se agregan los pasos del 1 al 8 después del título del capítulo 2.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    },
+    {
+      "first": {
+        "language": "es",
+        "summary": "El capítulo 3 incorpora ocho pasos numerados con una explicación breve cada uno. El título del capítulo no se modifica.",
+        "changes": [
+          {
+            "title": "Pasos del capítulo 3",
+            "detail": "Se agregan los pasos del 1 al 8 después del título del capítulo 3.",
+            "refs": [
+              "F3:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ],
+  "reduction": {
+    "first": {
+      "language": "es",
+      "summary": "Tres capítulos de la documentación reciben ocho pasos numerados cada uno. Los títulos de los capítulos se conservan.",
+      "changes": [
+        {
+          "title": "Pasos en los capítulos 1 y 2",
+          "detail": "Los dos primeros capítulos suman los pasos del 1 al 8 con su explicación.",
+          "refs": [
+            "F1:H1",
+            "F2:H1"
+          ]
+        },
+        {
+          "title": "Pasos en el capítulo 3",
+          "detail": "El tercer capítulo suma los mismos ocho pasos numerados.",
+          "refs": [
+            "F3:H1",
+            "F7:H1"
+          ]
+        }
+      ],
+      "risks": []
+    },
+    "repair": {
+      "language": "es",
+      "summary": "Tres capítulos de la documentación reciben ocho pasos numerados cada uno. Los títulos de los capítulos se conservan.",
+      "changes": [
+        {
+          "title": "Pasos en los capítulos 1 y 2",
+          "detail": "Los dos primeros capítulos suman los pasos del 1 al 8 con su explicación.",
+          "refs": [
+            "F1:H1",
+            "F2:H1"
+          ]
+        },
+        {
+          "title": "Pasos en el capítulo 3",
+          "detail": "El tercer capítulo suma los mismos ocho pasos numerados.",
+          "refs": [
+            "F3:H1"
+          ]
+        }
+      ],
+      "risks": []
+    }
+  }
+}

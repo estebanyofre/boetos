@@ -1,0 +1,20 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The greeting message gets a friendlier wording in both English and Spanish. The farewell message is left as it was.",
+        "changes": [
+          {
+            "title": "Friendlier greeting",
+            "detail": "The English text becomes Hello there and the Spanish text becomes a question asking how the reader is.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ]
+}

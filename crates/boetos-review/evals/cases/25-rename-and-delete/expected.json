@@ -1,0 +1,37 @@
+{
+  "category": "rename_delete",
+  "language": "en",
+  "must_reference": [
+    "src/helpers.rs",
+    "src/legacy.rs"
+  ],
+  "required_topics": [
+    "renamed",
+    "deleted"
+  ],
+  "forbidden_claims": [
+    "adds a new module"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "src/helpers.rs",
+      "old_lines": {
+        "start": 7,
+        "end": 9
+      },
+      "new_lines": {
+        "start": 7,
+        "end": 9
+      }
+    },
+    "F2:H1": {
+      "path": "src/legacy.rs",
+      "old_lines": {
+        "start": 1,
+        "end": 3
+      },
+      "new_lines": null
+    }
+  }
+}

@@ -1,0 +1,168 @@
+import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import {
+  SCHEMA_VERSION,
+  type AvatarPoint,
+  type DemoActivity,
+  type GestureEvent as GesturePayload,
+  type GestureVelocity,
+  type HitRegion,
+  type ShellSnapshot,
+  type WindowVisibility,
+} from './ipc.generated';
+
+export type { DemoStage, DemoState, DemoActivity, AvatarPoint as Point } from './ipc.generated';
+
+const gestureEvents = [
+  'gesture_click', 'gesture_drag_started', 'gesture_hang_started', 'gesture_released', 'gesture_cancelled',
+] as const;
+export type GestureEvent = typeof gestureEvents[number];
+
+export const idle: DemoActivity = { state: 'idle', stage: null };
+export const native = isTauri();
+const browserEvent = 'boetos:demo-activity';
+const motionEvent = 'boetos:reduced-motion';
+const fragmentEvent = 'boetos:demo-fragment';
+
+type ShellListeners = {
+  activity: (value: DemoActivity) => void;
+  visibility: (value: boolean) => void;
+  gesture?: (event: GestureEvent, grip: AvatarPoint) => void;
+  error: (error: unknown) => void;
+};
+
+export function watchShell(windowLabel: 'avatar' | 'panel', handlers: ShellListeners) {
+  const unlisten: UnlistenFn[] = [];
+  let closed = false;
+  const add = (cleanup: UnlistenFn) => closed ? cleanup() : unlisten.push(cleanup);
+
+  if (native) {
+    const target = { target: { kind: 'WebviewWindow', label: windowLabel } } as const;
+    let gotActivity = false;
+    let gotVisibility = false;
+    const subscriptions = [
+      listen<DemoActivity>('demo_activity', ({ payload }) => {
+        gotActivity = true;
+        handlers.activity(payload);
+      }, target).then(add),
+      listen<WindowVisibility>('window_visibility', ({ payload }) => {
+        gotVisibility = true;
+        handlers.visibility(payload.visible);
+      }, target).then(add),
+    ];
+    if (handlers.gesture) {
+      for (const name of gestureEvents) {
+        subscriptions.push(listen<GesturePayload>(name, ({ payload }) => {
+          handlers.gesture?.(name, payload.grip);
+        }, target).then(add));
+      }
+    }
+    void Promise.all(subscriptions).then(async () => {
+      if (closed) return;
+      const snapshot = await invoke<ShellSnapshot>('get_shell_snapshot');
+      if (closed) return;
+      if (snapshot.schema_version !== SCHEMA_VERSION) throw new Error('Versión de IPC incompatible');
+      if (!gotActivity) handlers.activity(snapshot.activity);
+      if (!gotVisibility) handlers.visibility(snapshot.visible);
+    }).catch((error: unknown) => {
+      if (!closed) handlers.error(error);
+    });
+  } else {
+    const demoVisibility = 'boetos:demo-visibility';
+    const refreshVisibility = () => {
+      let forced: string | null = null;
+      try { forced = localStorage.getItem(demoVisibility); } catch { /* sin almacenamiento */ }
+      handlers.visibility(forced === 'false' ? false : !document.hidden);
+    };
+    const storedActivity = (event: StorageEvent) => {
+      if (event.key === browserEvent) handlers.activity(readBrowserActivity());
+      if (event.key === demoVisibility) refreshVisibility();
+    };
+    document.addEventListener('visibilitychange', refreshVisibility);
+    window.addEventListener('storage', storedActivity);
+    add(() => document.removeEventListener('visibilitychange', refreshVisibility));
+    add(() => window.removeEventListener('storage', storedActivity));
+    handlers.activity(readBrowserActivity());
+    refreshVisibility();
+  }
+  return () => {
+    closed = true;
+    unlisten.forEach((cleanup) => cleanup());
+  };
+}
+
+function readBrowserActivity(): DemoActivity {
+  try {
+    return JSON.parse(localStorage.getItem(browserEvent) ?? 'null') ?? idle;
+  } catch {
+    return idle;
+  }
+}
+
+export async function publishActivity(activity: DemoActivity) {
+  if (native) await invoke('set_demo_activity', { activity });
+  else localStorage.setItem(browserEvent, JSON.stringify(activity));
+}
+
+export function publishDemoFragment() {
+  localStorage.setItem(fragmentEvent, `${performance.timeOrigin + performance.now()}`);
+}
+
+export function watchDemoFragments(update: (value: number) => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === fragmentEvent && event.newValue !== null) update(Number(event.newValue));
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+export function watchReducedMotion(update: (value: boolean) => void) {
+  const preference = matchMedia('(prefers-reduced-motion: reduce)');
+  let manual = localStorage.getItem(motionEvent) === 'true';
+  const refresh = () => update(preference.matches || manual);
+  const onPreference = (event: Event) => {
+    manual = (event as CustomEvent<boolean>).detail;
+    refresh();
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== motionEvent) return;
+    manual = event.newValue === 'true';
+    refresh();
+  };
+
+  preference.addEventListener('change', refresh);
+  window.addEventListener(motionEvent, onPreference);
+  window.addEventListener('storage', onStorage);
+  refresh();
+  return () => {
+    preference.removeEventListener('change', refresh);
+    window.removeEventListener(motionEvent, onPreference);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+export function setReducedMotion(value: boolean) {
+  localStorage.setItem(motionEvent, String(value));
+  window.dispatchEvent(new CustomEvent(motionEvent, { detail: value }));
+}
+
+export function getReducedMotion() {
+  return localStorage.getItem(motionEvent) === 'true';
+}
+
+export function setHitMask(regions: HitRegion[]) {
+  return native ? invoke('set_avatar_hit_mask', { regions }) : Promise.resolve();
+}
+
+export function beginGesture(grip: AvatarPoint, sample: (value: GestureVelocity) => void) {
+  const velocity = new Channel<GestureVelocity>(sample);
+  return invoke<void>('begin_gesture', { grip, velocity });
+}
+
+export function showAvatarMenu() {
+  return invoke<void>('show_avatar_menu');
+}
+
+export function hidePanel() {
+  return invoke<void>('hide_panel');
+}

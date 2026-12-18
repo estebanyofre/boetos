@@ -1,0 +1,18 @@
+{
+  "category": "large",
+  "language": "es",
+  "must_reference": [
+    "recipes/starter.txt",
+    "recipes/dessert.txt"
+  ],
+  "required_topics": [
+    "enfriar las verduras",
+    "peras tibias"
+  ],
+  "forbidden_claims": [
+    "cambia las porciones"
+  ],
+  "divided": true,
+  "context_tokens": 420,
+  "reserved_tokens": 140
+}

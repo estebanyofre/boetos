@@ -1,0 +1,49 @@
+{
+  "category": "filtered",
+  "language": "en",
+  "must_reference": [
+    "ui/labels.en.txt"
+  ],
+  "required_topics": [
+    "my notebook"
+  ],
+  "forbidden_claims": [
+    "resized the logo"
+  ],
+  "divided": false,
+  "omissions": [
+    {
+      "path": "package-lock.json",
+      "reason": "lockfile"
+    },
+    {
+      "path": "ui/logo.png",
+      "reason": "binary"
+    },
+    {
+      "path": "generated/labels.ts",
+      "reason": "generated"
+    },
+    {
+      "path": "ui/card.min.css",
+      "reason": "minified"
+    },
+    {
+      "path": "third_party/styles.txt",
+      "reason": "vendored"
+    }
+  ],
+  "locations": {
+    "F1:H1": {
+      "path": "ui/labels.en.txt",
+      "old_lines": {
+        "start": 1,
+        "end": 1
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 1
+      }
+    }
+  }
+}

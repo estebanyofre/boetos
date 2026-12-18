@@ -1,0 +1,48 @@
+# Rendimiento
+
+Brújula debe poder quedar abierto todo el día sin notarse, responder al instante al atajo y animar con fluidez. Este documento fija **hipótesis iniciales** que la fase 0 debe medir; no son compromisos hasta que se acuerden con datos (PERF-01). PERF-02 convierte los presupuestos acordados en controles de CI.
+
+## Hipótesis iniciales
+
+| Escenario / métrica | Hipótesis | Cómo se mide |
+|---|---|---|
+| CPU en reposo (solo bandeja o avatar en `ready` o `standby`) | ≈ 0 % sostenido; sin despertares periódicos innecesarios | Media tras 5 min estabilizado, árbol de procesos completo |
+| RAM del árbol de procesos: solo bandeja, avatar visible, panel abierto con tarea | Registrar; fijar presupuesto tras la primera medición | Working set privado (Windows) y memory footprint (macOS), indicando métrica |
+| Latencia atajo → panel acepta texto | p95 < 150 ms en caliente; registrar arranque en frío | Marca de tiempo del atajo en Rust hasta foco del input confirmado por la UI |
+| Fluidez del avatar animando | Sin frames largos (> 50 ms) en reposo y animación normal; objetivo 60 fps en transiciones | Long Animation Frames en WebView2; Instruments/Web Inspector en macOS |
+| Seguimiento del cursor durante el gesto | La ventana sigue al cursor sin retraso perceptible: ≤ 1 frame de desfase en p95 a la frecuencia del monitor; CPU del seguimiento solo mientras dura el gesto | Marca de tiempo de la posición del cursor frente a la posición aplicada a la ventana; grabación de pantalla a alta frecuencia |
+| Texto en streaming | Sin frames largos al recibir fragmentos; ≤ 1 actualización de DOM por frame | Misma instrumentación con un stream simulado rápido |
+| Primer token visible | < 1 s desde que el proveedor entrega el primer fragmento | Diferencia entre recepción en Rust y pintura en la UI |
+| Arranque en frío hasta bandeja disponible | Registrar; fijar presupuesto | Build release, equipo identificado |
+| Bundle de la ventana del avatar | Mínimo posible; sin dependencias de chat/markdown | Informe de build por entrada |
+
+## Técnicas obligatorias
+
+| Área | Técnica |
+|---|---|
+| Build Rust | Perfil release con `lto = true`, `codegen-units = 1`, `strip = true`; evaluar `opt-level = "s"` frente a `3` midiendo. |
+| Frontend | Svelte 5 compilado; una entrada Vite por ventana; secciones secundarias con import dinámico; fuentes en subconjunto; sin frameworks de UI pesados. |
+| IPC | `tauri::ipc::Channel` para streaming, fragmentos agrupados cada 16–50 ms; eventos solo para cambios persistidos; tipos generados para evitar validaciones redundantes en JS. |
+| Ventanas | Avatar no activable y con click-through en zonas transparentes; arrastre mediante el controlador de gesto nativo, sin IPC desde el WebView por cada movimiento del puntero y sin hooks globales fuera del gesto. Durante el gesto, el host envía al avatar como máximo 60 muestras de velocidad por segundo. Panel: medir precreado oculto frente a creado bajo demanda y elegir según latencia y memoria. |
+| Animación | Ver [Movimiento](MOTION.md): pausa por señal del host, temporizadores en reposo, solo `transform`/`opacity`, lienzo acotado. |
+| SQLite | WAL, `synchronous=NORMAL`, statements cacheados, un único escritor y lecturas en conexiones separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)). |
+| Runtime | Sin polling; inicialización diferida de proveedores, credenciales, voz y agentes; liberar recursos al desactivar funciones. |
+| Red | Cliente HTTP reutilizado con keep-alive; streaming desde el primer byte. |
+
+## Protocolo de medición
+
+- Builds release en equipos identificados (SO, versión, CPU, RAM, escala de pantalla).
+- Escenarios: solo bandeja; avatar visible sin interacción; panel abierto durante una tarea simulada; avatar oculto frente a ventana destruida; panel precreado frente a bajo demanda.
+- Cinco o más repeticiones; mediana y p95 para latencias. Arranque en frío tras reinicio del equipo o vaciado de caché cuando sea posible.
+- Herramientas: Windows Performance Recorder/Analyzer y Administrador de tareas (indicando columna); macOS Instruments y `footprint`; DevTools de WebView2 y Web Inspector de Safari para frames.
+- Si un escenario no cumple, perfilar, corregir y repetir en idénticas condiciones antes de proponer cambiar de renderer ([ADR-0001](adr/0001-shell-de-escritorio.md)).
+
+## Controles en CI (PERF-02)
+
+| Control | Umbral |
+|---|---|
+| Tamaño de bundle por ventana | Presupuesto acordado + 5 % |
+| Benchmarks `criterion` del núcleo (transiciones, snapshot, validador, preparación de diffs grandes) | Regresión > 10 % requiere justificación |
+| Tiempo de arranque headless del núcleo | Presupuesto acordado |
+
+Las mediciones de UI y memoria por SO se registran manualmente en cada entrega hasta disponer de equipos de CI con sesión gráfica.

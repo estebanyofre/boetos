@@ -1,0 +1,139 @@
+#[path = "../contract.rs"]
+#[allow(dead_code)]
+mod contract;
+
+use std::{env, fs, io, path::PathBuf};
+
+use boetos::review_executor::{
+    ReviewCallKind, ReviewCallMetrics, ReviewChange, ReviewChangeKind, ReviewEmptyBody,
+    ReviewGroupsBody, ReviewLanguage, ReviewLineRange, ReviewOmission, ReviewOmissionReason,
+    ReviewOutputBody, ReviewReference, ReviewResultBody, ReviewRisk, ReviewTokenUsage,
+    ReviewValidation, ReviewValidationIssue, ReviewValidationReport, ReviewValidationWarning,
+};
+use boetos_tasks::{
+    ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ErrorCode, EventType, Stage,
+    StartTaskInput, StartedTask, StreamChunk, Task, TaskResult,
+};
+use contract::AvatarScaleEvent;
+use contract::ConversationIpcError;
+use contract::ExportCaseIpcError;
+use contract::ExportFileInfo;
+use contract::FeedbackIpcError;
+use contract::{
+    AppSettings, AppSettingsView, AvatarPoint, ChangeKindView, CredentialIpcError,
+    CredentialStatus, DemoActivity, DemoStage, DemoState, DestinationKind, DestinationView,
+    GestureEvent, GestureVelocity, HitRegion, LanguageSetting, ManifestFileView,
+    OmissionReasonView, OmissionView, OutputModeSetting, ReviewGroupView, ReviewIpcError,
+    ReviewPlanView, ShellSnapshot, TaskIpcError, WindowVisibility,
+};
+use contract::{CatalogEntryView, CatalogMetricsView};
+use ts_rs::{Config, TS};
+
+fn main() -> io::Result<()> {
+    let mut args = env::args_os().skip(1).peekable();
+    let check = args.next_if_eq("--check").is_some();
+    let path = args.next().map(PathBuf::from).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "uso: export_ipc [--check] <archivo>",
+        )
+    })?;
+    let config = Config::default();
+    let declarations = [
+        DemoState::decl(&config),
+        DemoStage::decl(&config),
+        DemoActivity::decl(&config),
+        ShellSnapshot::decl(&config),
+        WindowVisibility::decl(&config),
+        AvatarPoint::decl(&config),
+        HitRegion::decl(&config),
+        GestureEvent::decl(&config),
+        AvatarScaleEvent::decl(&config),
+        GestureVelocity::decl(&config),
+        serde_json::Value::decl(&config),
+        AttemptState::decl(&config),
+        Stage::decl(&config),
+        ErrorCode::decl(&config),
+        EventType::decl(&config),
+        StartTaskInput::decl(&config),
+        StartedTask::decl(&config),
+        TaskResult::decl(&config),
+        boetos_tasks::AttemptMetadata::decl(&config),
+        Attempt::decl(&config),
+        Task::decl(&config),
+        ActivitySnapshot::decl(&config),
+        ActivityEvent::decl(&config),
+        StreamChunk::decl(&config),
+        TaskIpcError::decl(&config),
+        CredentialStatus::decl(&config),
+        CredentialIpcError::decl(&config),
+        OutputModeSetting::decl(&config),
+        LanguageSetting::decl(&config),
+        AppSettings::decl(&config),
+        AppSettingsView::decl(&config),
+        DestinationKind::decl(&config),
+        DestinationView::decl(&config),
+        ChangeKindView::decl(&config),
+        OmissionReasonView::decl(&config),
+        ManifestFileView::decl(&config),
+        ReviewGroupView::decl(&config),
+        OmissionView::decl(&config),
+        ReviewPlanView::decl(&config),
+        ReviewIpcError::decl(&config),
+        boetos_tasks::Conversation::decl(&config),
+        boetos_tasks::MessageRole::decl(&config),
+        boetos_tasks::Message::decl(&config),
+        ConversationIpcError::decl(&config),
+        FeedbackIpcError::decl(&config),
+        CatalogMetricsView::decl(&config),
+        CatalogEntryView::decl(&config),
+        ExportFileInfo::decl(&config),
+        ExportCaseIpcError::decl(&config),
+        ReviewLanguage::decl(&config),
+        ReviewChange::decl(&config),
+        ReviewRisk::decl(&config),
+        ReviewOutputBody::decl(&config),
+        ReviewGroupsBody::decl(&config),
+        ReviewEmptyBody::decl(&config),
+        ReviewResultBody::decl(&config),
+        ReviewChangeKind::decl(&config),
+        ReviewLineRange::decl(&config),
+        ReviewReference::decl(&config),
+        ReviewValidationIssue::decl(&config),
+        ReviewValidationWarning::decl(&config),
+        ReviewValidationReport::decl(&config),
+        ReviewCallKind::decl(&config),
+        ReviewTokenUsage::decl(&config),
+        ReviewCallMetrics::decl(&config),
+        ReviewValidation::decl(&config),
+        ReviewOmissionReason::decl(&config),
+        ReviewOmission::decl(&config),
+    ];
+    let mut output = String::from("// Generado desde src-tauri/src/contract.rs. No editar.\n");
+    output.push_str(&format!(
+        "export const SCHEMA_VERSION = {};\n",
+        contract::SCHEMA_VERSION
+    ));
+    output.push_str(&format!(
+        "export const TASK_SCHEMA_VERSION = {};\nexport const TASK_ACTIVITY_EVENT = {:?};\nexport const TASK_ACTIVITY_RESYNC = {:?};\nexport const CONVERSATION_MESSAGE_EVENT = {:?};\n",
+        boetos_tasks::SCHEMA_VERSION,
+        contract::TASK_ACTIVITY_EVENT,
+        contract::TASK_ACTIVITY_RESYNC,
+        contract::CONVERSATION_MESSAGE_EVENT,
+    ));
+    for declaration in declarations {
+        output.push_str("export ");
+        output.push_str(&declaration);
+        output.push('\n');
+    }
+    if check {
+        if fs::read_to_string(&path)?.replace("\r\n", "\n") != output {
+            return Err(io::Error::other(format!(
+                "contrato desactualizado: {}",
+                path.display()
+            )));
+        }
+        return Ok(());
+    }
+    fs::write(path, output)
+}

@@ -1,0 +1,27 @@
+{
+  "category": "small",
+  "language": "es",
+  "must_reference": [
+    "docs/guia.md"
+  ],
+  "required_topics": [
+    "tilde"
+  ],
+  "forbidden_claims": [
+    "nueva sección"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "docs/guia.md",
+      "old_lines": {
+        "start": 1,
+        "end": 3
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "title": "judge_v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["accuracy", "usefulness", "conciseness", "rationale"],
+  "properties": {
+    "accuracy": { "type": "integer", "enum": [1, 2, 3, 4, 5] },
+    "usefulness": { "type": "integer", "enum": [1, 2, 3, 4, 5] },
+    "conciseness": { "type": "integer", "enum": [1, 2, 3, 4, 5] },
+    "rationale": { "type": "string" }
+  }
+}

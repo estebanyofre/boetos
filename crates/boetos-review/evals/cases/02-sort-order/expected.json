@@ -1,0 +1,15 @@
+{
+  "category": "small",
+  "language": "en",
+  "must_reference": [
+    "views/catalog.toml"
+  ],
+  "required_topics": [
+    "publication date",
+    "descending"
+  ],
+  "forbidden_claims": [
+    "ascending order"
+  ],
+  "divided": false
+}

@@ -1,0 +1,10 @@
+{
+  "groups": [{
+    "first": {
+      "language": "en",
+      "summary": "The catalog configuration now sorts by publication date instead of title. The direction remains descending, so the newest entries come first.",
+      "changes": [{ "title": "Catalog sort key", "detail": "The configured sort field changes from title to publication date.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

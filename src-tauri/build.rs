@@ -1,0 +1,40 @@
+fn main() {
+    let manifest = tauri_build::AppManifest::new().commands(&[
+        "get_shell_snapshot",
+        "set_demo_activity",
+        "hide_panel",
+        "set_avatar_hit_mask",
+        "begin_gesture",
+        "show_avatar_menu",
+        "start_task",
+        "retry_task",
+        "cancel_task",
+        "get_task",
+        "get_activity",
+        "subscribe_stream",
+        "unsubscribe_stream",
+        "credential_status",
+        "save_credential",
+        "delete_credential",
+        "save_feedback",
+        "get_feedback",
+        "preview_export_case",
+        "export_case",
+        "get_settings",
+        "set_settings",
+        "prepare_review",
+        "discard_review_plan",
+        "list_conversations",
+        "get_messages",
+        "create_conversation",
+        "append_message",
+        "delete_conversation",
+        "attach_task",
+    ]);
+    if let Err(error) =
+        tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+    {
+        eprintln!("{error:#}");
+        std::process::exit(1);
+    }
+}

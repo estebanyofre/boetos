@@ -1,0 +1,20 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The API base URL in the source file now points to version 2 of the service. Generated, minified and vendored files in the same patch were left out of this summary.",
+        "changes": [
+          {
+            "title": "API version bump",
+            "detail": "The BASE constant in src/api.ts changes its path from v1 to v2.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ]
+}

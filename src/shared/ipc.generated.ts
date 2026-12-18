@@ -1,0 +1,181 @@
+// Generado desde src-tauri/src/contract.rs. No editar.
+export const SCHEMA_VERSION = 1;
+export const TASK_SCHEMA_VERSION = 1;
+export const TASK_ACTIVITY_EVENT = "task_activity";
+export const TASK_ACTIVITY_RESYNC = "task_activity_resync";
+export const CONVERSATION_MESSAGE_EVENT = "conversation_message";
+export type DemoState = "idle" | "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";
+export type DemoStage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing";
+export type DemoActivity = { state: DemoState, stage: DemoStage | null, warnings?: boolean, };
+export type ShellSnapshot = { schema_version: number, visible: boolean, activity: DemoActivity, };
+export type WindowVisibility = { visible: boolean, };
+export type AvatarPoint = { x: number, y: number, };
+export type HitRegion = { x: number, y: number, width: number, height: number, };
+export type GestureEvent = { grip: AvatarPoint, };
+export type AvatarScaleEvent = { 
+/**
+ * Porcentaje vigente: 25, 50, 75 o 100.
+ */
+percent: number, 
+/**
+ * Lado de la ventana en px lógicos.
+ */
+size: number, };
+export type GestureVelocity = { x: number, y: number, };
+export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+export type AttemptState = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";
+export type Stage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing";
+export type ErrorCode = "auth_required" | "usage_limited" | "provider_timeout" | "provider_unavailable" | "context_exceeded" | "content_rejected" | "invalid_output" | "attempt_timeout";
+export type EventType = "state_changed" | "stage_changed" | "task_deleted";
+export type StartTaskInput = { objective: string, 
+/**
+ * Execution-only data. Only its fingerprint goes into the task history.
+ */
+payload: JsonValue, 
+/**
+ * Stable discriminant for retries. When present, `retry_task` accepts any payload as long
+ * as the objective and this key match the original task; when absent, the whole input must
+ * match. It is not serialized when absent, so existing request fingerprints stay valid.
+ */
+retry_key?: string, };
+export type StartedTask = { task_id: string, attempt_id: string, };
+export type TaskResult = { output_schema_version: number, summary: string, result: JsonValue, references: JsonValue, validation: JsonValue, omissions: JsonValue, };
+export type AttemptMetadata = { provider_id: string | null, model: string | null, prompt_version: string | null, params: JsonValue | null, input_tokens: number | null, output_tokens: number | null, 
+/**
+ * Milliseconds from the start of execution to the first provider text.
+ */
+first_token_ms: number | null, 
+/**
+ * Milliseconds from the start of execution to the end of the attempt.
+ */
+duration_ms: number | null, };
+export type Attempt = { id: string, number: number, state: AttemptState, stage: Stage | null, error_code: ErrorCode | null, result: TaskResult | null, metadata: AttemptMetadata, created_at: string, ended_at: string | null, };
+export type Task = { id: string, objective: string, created_at: string, 
+/**
+ * Ascending attempt number. The last attempt determines the task state.
+ */
+attempts: Array<Attempt>, };
+export type ActivitySnapshot = { schema_version: number, cursor: number, tasks: Array<Task>, };
+export type ActivityEvent = { seq: number, schema_version: number, task_id: string, attempt_id: string, event_type: EventType, state: AttemptState, stage: Stage | null, message_key: string, message_args: JsonValue, created_at: string, };
+export type StreamChunk = { task_id: string, attempt_id: string, text: string, };
+export type TaskIpcError = "request_conflict" | "busy" | "shutting_down" | "not_found" | "invalid_input" | "retry_input_mismatch" | "storage";
+export type CredentialStatus = { saved: boolean, };
+export type CredentialIpcError = "invalid_reference" | "invalid_secret" | "secret_too_long" | "unavailable";
+export type OutputModeSetting = "json_schema" | "json_text";
+export type LanguageSetting = "es" | "en";
+export type AppSettings = { 
+/**
+ * Identificador estable `[a-z0-9_-]`; también es la referencia de credencial.
+ */
+provider_id: string, 
+/**
+ * URL completa (HTTPS, o HTTP solo en una dirección loopback literal).
+ */
+endpoint: string, model: string, context_window: number, output_mode: OutputModeSetting, max_completion_tokens: number, language: LanguageSetting, };
+export type AppSettingsView = { 
+/**
+ * `None` hasta que el usuario guarda una configuración.
+ */
+settings: AppSettings | null, 
+/**
+ * Referencia con la que se guarda la clave (`provider_id`), si hay ajustes.
+ */
+credential_reference: string | null, 
+/**
+ * Si el almacén del SO tiene una clave para esa referencia.
+ */
+credential_saved: boolean, 
+/**
+ * Modelos certificados por `real-evals` en el catálogo local (`modelos.json`).
+ * Solo estos pueden proponerse como predeterminados en la UI.
+ */
+evaluated_models: Array<CatalogEntryView>, 
+/**
+ * Si el modelo configurado ahora está en el catálogo.
+ */
+model_evaluated: boolean, };
+export type DestinationKind = "offline" | "local" | "remote";
+export type DestinationView = { kind: DestinationKind, endpoint: string | null, };
+export type ChangeKindView = "added" | "modified" | "deleted" | "renamed" | "copied";
+export type OmissionReasonView = "binary" | "lockfile" | "generated" | "minified" | "vendored" | "hunk_truncated" | "over_budget";
+export type ManifestFileView = { 
+/**
+ * Id estable en el diff (`F1`, `F2`…); se repite si el archivo cruza grupos.
+ */
+id: string, path: string, change: ChangeKindView, added_lines: number, removed_lines: number, 
+/**
+ * Algún fragmento del archivo se recortó para entrar en el presupuesto.
+ */
+truncated: boolean, 
+/**
+ * Ruta anterior en renombres y copias.
+ */
+from_path: string | null, };
+export type ReviewGroupView = { index: number, estimated_tokens: number, files: Array<ManifestFileView>, };
+export type OmissionView = { path: string, reason: OmissionReasonView, 
+/**
+ * Id de fragmento afectado (`F1:H2`); `None` si se omitió el archivo entero.
+ */
+reference: string | null, };
+export type ReviewPlanView = { plan_id: string, 
+/**
+ * Segundos que el plan sigue vigente en RAM desde su preparación.
+ */
+expires_in_secs: number, provider: string, model: string, prompt_version: string, destination: DestinationView, context_window: number, groups: Array<ReviewGroupView>, omissions: Array<OmissionView>, 
+/**
+ * Estimación conservadora de tokens de entrada (suma de los grupos).
+ */
+estimated_tokens: number, 
+/**
+ * Entrada lista para `start_task` o `retry_task`; el panel la pasa sin tocarla.
+ */
+task_input: StartTaskInput, };
+export type ReviewIpcError = "invalid_patch" | "invalid_objective" | "invalid_settings" | "settings_incomplete" | "auth_required" | "context_exceeded" | "plans_full" | "internal";
+export type Conversation = { id: string, title: string, created_at: string, };
+export type MessageRole = "user" | "assistant" | "system";
+export type Message = { id: string, conversation_id: string, 
+/**
+ * Starts at 1 and grows by one within a conversation.
+ */
+ordinal: number, role: MessageRole, content: string, };
+export type ConversationIpcError = "invalid_input" | "not_found" | "busy" | "storage";
+export type FeedbackIpcError = "invalid_input" | "not_found" | "storage";
+export type CatalogMetricsView = { cases: number, schema_conformance: number | null, invented_confirmed_references: number, repair_rate: number | null, expected_file_coverage: number | null, required_topics_literal: number | null, forbidden_claims_found: number, language_match: number | null, judge_mean: number | null, judge_min: number | null, };
+export type CatalogEntryView = { provider_id: string, model: string, context_window: number, output_mode: OutputModeSetting, prompt_version: string, max_completion_tokens: number, 
+/**
+ * Fin del run que calificó, segundos desde el epoch Unix.
+ */
+evaluated_at: number, metrics: CatalogMetricsView, };
+export type ExportFileInfo = { 
+/**
+ * Nombre dentro del directorio elegido (`diff.patch`, `expected.json`, `respuesta.json`).
+ */
+name: string, 
+/**
+ * Tamaño en bytes del contenido completo.
+ */
+size: number, 
+/**
+ * Primeros caracteres del contenido, para revisar antes de confirmar.
+ */
+preview: string, };
+export type ExportCaseIpcError = "not_found" | "no_confirmed_result" | "conflict" | "internal";
+export type ReviewLanguage = "es" | "en";
+export type ReviewChange = { title: string, detail: string, refs: Array<string>, };
+export type ReviewRisk = { detail: string, refs: Array<string>, };
+export type ReviewOutputBody = { language: ReviewLanguage, summary: string, changes: Array<ReviewChange>, risks: Array<ReviewRisk>, };
+export type ReviewGroupsBody = { groups: Array<ReviewOutputBody>, consolidation_over_budget: boolean, };
+export type ReviewEmptyBody = { summary: string, };
+export type ReviewResultBody = ReviewOutputBody | ReviewGroupsBody | ReviewEmptyBody;
+export type ReviewChangeKind = "added" | "modified" | "deleted" | "renamed" | "copied";
+export type ReviewLineRange = { start: number, end: number, };
+export type ReviewReference = { id: string, kind: ReviewChangeKind, path: string, old_path: string | null, new_path: string | null, old_lines: ReviewLineRange | null, new_lines: ReviewLineRange | null, truncated: boolean, };
+export type ReviewValidationIssue = { "kind": "schema", message: string, } | { "kind": "empty_text", field: string, } | { "kind": "missing_references", field: string, } | { "kind": "unknown_reference", field: string, id: string, } | { "kind": "declared_language", expected: ReviewLanguage, actual: ReviewLanguage, } | { "kind": "detected_language", field: string, expected: ReviewLanguage, detected: string | null, };
+export type ReviewValidationWarning = { "kind": "discarded_reference", field: string, id: string, } | { "kind": "uncited_files", paths: Array<string>, } | { "kind": "text_too_long", actual: number, limit: number, };
+export type ReviewValidationReport = { repair_used: boolean, initial_issues: Array<ReviewValidationIssue>, warnings: Array<ReviewValidationWarning>, };
+export type ReviewCallKind = { "kind": "group", index: number, repair: boolean, } | { "kind": "consolidation", repair: boolean, };
+export type ReviewTokenUsage = { input_tokens: number, output_tokens: number, };
+export type ReviewCallMetrics = { call: ReviewCallKind, usage: ReviewTokenUsage | null, first_token_ms: number | null, duration_ms: number | null, };
+export type ReviewValidation = { repair_used: boolean, groups: Array<ReviewValidationReport>, consolidation: ReviewValidationReport | null, consolidation_over_budget: boolean, calls: Array<ReviewCallMetrics>, };
+export type ReviewOmissionReason = "binary" | "lockfile" | "generated" | "minified" | "vendored" | "hunk_truncated" | "over_budget";
+export type ReviewOmission = { path: string, reason: ReviewOmissionReason, reference: string | null, };

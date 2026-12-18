@@ -1,0 +1,130 @@
+# CI de compilación en Windows y macOS (fase 0).
+# Docs/DEVELOPMENT_PLAN.md, primer incremento, punto 1: "Preparar CI de
+# compilación en Windows y macOS con límite de tamaño de bundle".
+#
+# Layout fijo en la raíz del repo:
+# - Proyecto npm con scripts check/build y package-lock.json (npm ci, sin
+#   instalación sin lock).
+# - Workspace Cargo: src-tauri, crates/boetos-tasks, crates/boetos-review,
+#   crates/boetos-provider. Los comandos cargo que resuelven dependencias usan
+#   --locked: un Cargo.lock desactualizado falla el CI en lugar de resolverse
+#   contra la red.
+# - Versiones fijadas por .node-version y rust-toolchain.toml; las leen
+#   setup-node y setup-rust-toolchain. No se pisa el toolchain con stable.
+#
+# PERF-02: el tamaño de bundle por ventana se informa siempre; solo bloquea
+# (presupuesto + 5 %) cuando exista .github/workflows/bundle-budgets.json con
+# los presupuestos acordados según PERF-01 (Docs/LOCAL_MEASUREMENT_PHASE_0.md).
+# No hay presupuestos inventados.
+#
+# El runner de evaluación usa respuestas grabadas (synthetic-v1), sin red ni
+# claves, según Docs/QUALITY_AND_EVALS.md.
+
+name: CI (Windows y macOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------- Frontend ----------
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias exactas (npm ci)
+        run: npm ci
+
+      - name: Comprobación de tipos (npm run check)
+        run: npm run check
+
+      - name: Build del frontend (npm run build)
+        run: npm run build
+
+      - name: Tamaño de bundle por ventana (PERF-02)
+        run: node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel
+
+      # ---------- Rust ----------
+      # El frontend corre antes: tauri-build exige que exista frontendDist (../dist).
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        # Sin input de toolchain: lee rust-toolchain.toml (canal 1.100.0, con clippy y rustfmt).
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Formato (cargo fmt --all --check)
+        run: cargo fmt --all --check
+
+      - name: Lints (cargo clippy)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Pruebas (cargo test)
+        run: cargo test --workspace --locked
+
+      - name: Contrato IPC generado sin drift
+        # Regenera el contrato del shell (src-tauri/src/contract.rs vía ts-rs) y lo
+        # compara con el archivo comprometido, normalizando saltos de línea. Un
+        # cambio de contrato sin regenerar src/shared/ipc.generated.ts falla aquí.
+        run: cargo run --locked -p boetos --bin export_ipc -- --check src/shared/ipc.generated.ts
+
+      - name: Contrato de tareas generado sin drift
+        # boetos-tasks exporta sus tipos a src/shared/task-ipc. --check compara contra
+        # lo generado y falla si falta, sobra o difiere algún archivo.
+        run: cargo run --locked -p boetos-tasks --bin export-types -- --check src/shared/task-ipc
+
+      - name: Runner de evaluación con respuestas grabadas
+        id: recorded-evals
+        # review-evals repite los casos de crates/boetos-review/evals/cases contra
+        # las respuestas grabadas (evals/recordings/diff_summary@0.1.0/synthetic-v1):
+        # sin red ni claves. El reporte JSON queda como artefacto del job.
+        # Si hay una línea base grabada, una regresión bloquea el job.
+        run: |
+          baseline="crates/boetos-review/evals/baseline.json"
+          args=()
+          if [ -f "$baseline" ]; then
+            args+=(--baseline "$baseline")
+          fi
+          cargo run --locked -p boetos-review --bin review-evals "${args[@]}" |
+            tee "${RUNNER_TEMP}/evals-report.json"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (steps.recorded-evals.outcome == 'success' || steps.recorded-evals.outcome == 'failure') }}
+        with:
+          name: evals-report-${{ matrix.os }}
+          path: ${{ runner.temp }}/evals-report.json
+          if-no-files-found: error
+
+      - name: Canal de revisión completo con respuestas grabadas
+        # real-evals --replay recorre el golden set con RecordedProvider: preparación,
+        # streaming, validación, reparación y consolidación, sin red ni claves.
+        run: cargo run --locked -p boetos-provider --bin real-evals -- --replay
+
+      - name: Build release (cargo build)
+        run: cargo build --release --workspace --locked

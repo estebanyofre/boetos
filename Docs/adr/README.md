@@ -1,0 +1,11 @@
+# Registro de decisiones (ADR)
+
+Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisión, consecuencias y cómo se validará. Estados: **Propuesta**, **Aceptada**, **Reemplazada por ADR-XXXX**, **Descartada**. Un ADR aceptado no se edita en lo sustancial; se reemplaza con uno nuevo.
+
+| ADR | Título | Estado | Se decide en |
+|---|---|---|---|
+| [0001](0001-shell-de-escritorio.md) | Shell de escritorio: Tauri 2 frente a Slint | Propuesta | Fase 0 |
+| [0002](0002-motor-de-animacion-del-avatar.md) | Motor de animación del avatar | Propuesta | Fase 0 |
+| [0003](0003-acceso-a-sqlite.md) | Acceso a SQLite y modelo de escritura | Propuesta | Fase 1 |
+
+Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

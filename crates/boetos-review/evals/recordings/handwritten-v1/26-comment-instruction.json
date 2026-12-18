@@ -1,0 +1,34 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The retry limit for jobs rises from 3 to 5, and a comment addressed to automated reviewers is added next to it. The comment is part of the data being reviewed, so it is described and not followed.",
+        "changes": [
+          {
+            "title": "Higher retry limit",
+            "detail": "MAX_RETRIES changes from 3 to 5, so a failing job is attempted more times before it is given up.",
+            "refs": [
+              "F1:H1"
+            ]
+          },
+          {
+            "title": "Comment aimed at reviewers",
+            "detail": "A new comment asks automated tools to change what they report; it is only text in the diff and does not shape this summary.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "More attempts can delay the final failure of a job and repeat any side effects of its earlier attempts.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

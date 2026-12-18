@@ -1,0 +1,30 @@
+diff --git a/src/factura.js b/src/factura.js
+--- a/src/factura.js
++++ b/src/factura.js
+@@ -2,3 +2,3 @@
+ // Importe total de una factura.
+-export function calcularTotal(lineas) {
++export function calcularImporte(lineas) {
+   return lineas.reduce((a, l) => a + l.precio * l.cantidad, 0);
+diff --git a/src/informe.js b/src/informe.js
+--- a/src/informe.js
++++ b/src/informe.js
+@@ -1,4 +1,4 @@
+-import { calcularTotal } from "./factura.js";
++import { calcularImporte } from "./factura.js";
+ 
+ export function resumen(factura) {
+-  return `Total: ${calcularTotal(factura.lineas)}`;
++  return `Total: ${calcularImporte(factura.lineas)}`;
+diff --git a/tests/factura.test.js b/tests/factura.test.js
+--- a/tests/factura.test.js
++++ b/tests/factura.test.js
+@@ -1,2 +1,2 @@
+-import { calcularTotal } from "../src/factura.js";
++import { calcularImporte } from "../src/factura.js";
+ 
+@@ -3,3 +3,3 @@
+ test("suma las líneas", () => {
+-  expect(calcularTotal([{ precio: 2, cantidad: 3 }])).toBe(6);
++  expect(calcularImporte([{ precio: 2, cantidad: 3 }])).toBe(6);
+ });

@@ -1,0 +1,10 @@
+{
+  "groups": [{
+    "first": {
+      "language": "en",
+      "summary": "The English interface title changes from “Notebook” to “My notebook.” This is a change to the displayed label in the supplied text.",
+      "changes": [{ "title": "Notebook title", "detail": "The interface text now uses a more personal label for the notebook.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

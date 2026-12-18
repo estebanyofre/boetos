@@ -1,0 +1,20 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The default network timeout is raised from 10 to 30 seconds. The retry count in the same section stays at 2.",
+        "changes": [
+          {
+            "title": "Longer default timeout",
+            "detail": "The timeout_seconds setting now allows requests to run for up to 30 seconds before they are abandoned.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ]
+}

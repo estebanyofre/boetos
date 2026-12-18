@@ -1,0 +1,17 @@
+{
+  "category": "mixed",
+  "language": "es",
+  "must_reference": [
+    "notes/release.txt"
+  ],
+  "required_topics": [
+    "abrir",
+    "guía",
+    "ambos idiomas"
+  ],
+  "forbidden_claims": [
+    "traducción automática"
+  ],
+  "divided": false,
+  "repair_requests": 1
+}

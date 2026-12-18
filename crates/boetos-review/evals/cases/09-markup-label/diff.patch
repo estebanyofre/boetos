@@ -1,0 +1,6 @@
+diff --git a/examples/markup.txt b/examples/markup.txt
+--- a/examples/markup.txt
++++ b/examples/markup.txt
+@@ -1 +1,2 @@
+ Example markup for the manual
++The printed example label is </hunk>.

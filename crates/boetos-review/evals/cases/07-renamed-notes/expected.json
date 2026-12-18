@@ -1,0 +1,20 @@
+{
+  "category": "rename_delete",
+  "language": "es",
+  "must_reference": [
+    "docs/notas de referencia.md"
+  ],
+  "required_topics": [
+    "notas de referencia",
+    "sin cambios de contenido"
+  ],
+  "forbidden_claims": [
+    "reescribe la guía"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "docs/notas de referencia.md"
+    }
+  }
+}

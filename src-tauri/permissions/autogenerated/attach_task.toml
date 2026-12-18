@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attach-task"
+description = "Enables the attach_task command without any pre-configured scope."
+commands.allow = ["attach_task"]
+
+[[permission]]
+identifier = "deny-attach-task"
+description = "Denies the attach_task command without any pre-configured scope."
+commands.deny = ["attach_task"]

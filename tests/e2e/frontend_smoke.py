@@ -1,0 +1,782 @@
+"""Pruebas de navegador del frontend (Playwright, Edge). Requiere `npm run build` previo.
+
+Uso, desde la raíz del repo:  python -I tests/e2e/frontend_smoke.py
+Sirve `dist/` en un puerto efímero; no usa red ni el host nativo (IPC simulado).
+"""
+import json
+import re
+import tempfile
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(ROOT / "dist")))
+Thread(target=server.serve_forever, daemon=True).start()
+origin = f"http://127.0.0.1:{server.server_port}"
+shots = Path(tempfile.mkdtemp(prefix="boetos-e2e-"))
+
+# Ventana de avatar nativa simulada: captura la máscara que el frontend envía al host.
+AVATAR_MOCK = """
+window.isTauri = true;
+const callbacks = [];
+const listeners = {};
+window.hitMasks = [];
+window.mockEvent = (event, payload) => callbacks[listeners[event]]?.({ event, payload });
+window.__TAURI_INTERNALS__ = {
+  transformCallback(callback) { return callbacks.push(callback) - 1; },
+  unregisterCallback() {},
+  async invoke(command, args) {
+    switch (command) {
+      case 'plugin:event|listen':
+        listeners[args.event] = args.handler;
+        return args.handler;
+      case 'get_shell_snapshot':
+        return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
+      case 'set_avatar_hit_mask':
+        window.hitMasks.push(args.regions);
+        return null;
+      case 'begin_gesture':
+      case 'show_avatar_menu':
+      case 'set_demo_activity':
+        if (command === 'set_demo_activity') window.mockEvent('demo_activity', args.activity);
+        return null;
+    }
+    return null;
+  },
+};
+"""
+
+# IPC nativo simulado. El estado vive en `window.backend` para que cada prueba lo controle.
+NATIVE_MOCK = """
+window.isTauri = true;
+const callbacks = [];
+const listeners = {};
+let chunkIndex = 0;
+let streamId = null;
+const clone = (v) => JSON.parse(JSON.stringify(v));
+window.invocations = [];
+window.backend = {
+  snapshot: {schema_version: 1, cursor: 0, tasks: []},
+  tasks: {},
+  hold: false,
+  release: null,
+  started: {task_id: 't-new', attempt_id: 'a-new'},
+  plans: [],
+  conversations: [],
+  messages: {},
+  convSeq: 0,
+  msgSeq: 0,
+  busyDelete: false,
+  settings: {
+    settings: {provider_id: 'demo', endpoint: 'https://api.example.test/v1', model: 'm1', context_window: 32000,
+      output_mode: 'json_schema', max_completion_tokens: 2000, language: 'es'},
+    credential_reference: 'demo', credential_saved: true,
+  },
+};
+window.mockEvent = (event, payload) => callbacks[listeners[event]]({event, payload});
+window.sendChunk = (attempt_id, text, task_id = 't1') =>
+  callbacks[streamId]({index: chunkIndex++, message: {task_id, attempt_id, text}});
+window.ev = (seq, task_id, attempt_id, state, stage = null, type = 'state_changed') => ({
+  seq, schema_version: 1, task_id, attempt_id, event_type: type, state, stage,
+  message_key: 'task.' + (stage ?? state), message_args: {}, created_at: '2026-12-17T10:00:00Z',
+});
+window.attempt = (id, number, state, stage = null, extra = {}) => ({
+  id, number, state, stage, error_code: null, result: null,
+  metadata: {provider_id: null, model: null, prompt_version: null, params: null, input_tokens: null,
+    output_tokens: null, first_token_ms: null, duration_ms: null},
+  created_at: '2026-12-17T10:00:0' + number + 'Z', ended_at: null, ...extra,
+});
+window.result = (summary) => ({
+  output_schema_version: 1, summary, result: {}, references: [], validation: {}, omissions: [],
+});
+window.task = (id, objective, attempts) => ({id, objective, created_at: '2026-12-17T10:00:00Z', attempts});
+window.__TAURI_INTERNALS__ = {
+  transformCallback(callback) { return callbacks.push(callback) - 1; },
+  unregisterCallback() {},
+  async invoke(command, args) {
+    window.invocations.push({command, args: args && JSON.parse(JSON.stringify(args, (k, v) => v && v.id !== undefined && v.onmessage !== undefined ? {channel: v.id} : v))});
+    switch (command) {
+      case 'plugin:event|listen':
+        listeners[args.event] = args.handler;
+        return args.handler;
+      case 'get_shell_snapshot':
+        return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
+      case 'get_activity':
+        if (window.backend.hold) {
+          await new Promise((resolve) => { window.backend.release = resolve; });
+          window.backend.hold = false;
+        }
+        return clone(window.backend.snapshot);
+      case 'get_task':
+        return clone(window.backend.tasks[args.taskId] ?? null);
+      case 'subscribe_stream':
+        streamId = args.stream.id;
+        return streamId;
+      case 'start_task':
+        return window.backend.started;
+      case 'cancel_task':
+        return 'cancelling';
+      case 'retry_task':
+        if (window.backend.failRetry) throw 'retry_input_mismatch';
+        return window.backend.started;
+      case 'get_settings':
+        return clone(window.backend.settings);
+      case 'prepare_review':
+        return clone(window.backend.plans.shift());
+      case 'discard_review_plan':
+        return null;
+      case 'credential_status':
+        return {saved: true};
+      case 'save_credential':
+      case 'delete_credential':
+        return null;
+      case 'list_conversations':
+        return clone(window.backend.conversations);
+      case 'get_messages':
+        return clone(window.backend.messages[args.conversationId] ?? []);
+      case 'create_conversation': {
+        const conversation = {id: 'c' + ++window.backend.convSeq, title: args.title, created_at: '2026-12-17T10:00:00Z'};
+        window.backend.conversations.unshift(conversation);
+        return clone(conversation);
+      }
+      case 'append_message': {
+        const list = window.backend.messages[args.conversationId] ?? (window.backend.messages[args.conversationId] = []);
+        const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
+          ordinal: list.length + 1, role: 'user', content: args.content};
+        list.push(message);
+        return clone(message);
+      }
+      case 'delete_conversation':
+        if (window.backend.busyDelete) throw 'busy';
+        window.backend.conversations = window.backend.conversations.filter((c) => c.id !== args.conversationId);
+        delete window.backend.messages[args.conversationId];
+        return null;
+      case 'attach_task':
+        return null;
+    }
+  },
+};
+"""
+
+page_errors: list[str] = []
+
+
+def count(page, command):
+    return page.evaluate("(c) => invocations.filter((i) => i.command === c).length", command)
+
+
+def args_of(page, command, index=0):
+    return page.evaluate("([c, n]) => invocations.filter((i) => i.command === c)[n].args", [command, index])
+
+
+def native_panel(browser, snapshot, tasks=None, hold=False, plans=None, conversations=None,
+                 messages=None, busy_delete=False):
+    context = browser.new_context(viewport={"width": 820, "height": 670})
+    context.add_init_script(NATIVE_MOCK)
+    context.add_init_script(
+        f"window.backend.snapshot = {json.dumps(snapshot)};"
+        f"window.backend.tasks = {json.dumps(tasks or {})};"
+        f"window.backend.hold = {json.dumps(hold)};"
+        f"window.backend.plans = {json.dumps(plans or [])};"
+        f"window.backend.conversations = {json.dumps(conversations or [])};"
+        f"window.backend.messages = {json.dumps(messages or {})};"
+        f"window.backend.convSeq = {json.dumps(len(conversations or []))};"
+        f"window.backend.msgSeq = {json.dumps(sum(len(v) for v in (messages or {}).values()))};"
+        f"window.backend.busyDelete = {json.dumps(busy_delete)};"
+    )
+    page = context.new_page()
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.goto(f"{origin}/panel.html", wait_until="networkidle")
+    return page
+
+
+def snapshot_of(cursor, *tasks):
+    return {"schema_version": 1, "cursor": cursor, "tasks": list(tasks)}
+
+
+def task(id, objective, *attempts):
+    return {"id": id, "objective": objective, "created_at": "2026-12-17T10:00:00Z", "attempts": list(attempts)}
+
+
+def attempt(id, number, state, stage=None, **extra):
+    return {
+        "id": id, "number": number, "state": state, "stage": stage, "error_code": None, "result": None,
+        "metadata": {"provider_id": None, "model": None, "prompt_version": None, "params": None,
+                     "input_tokens": None, "output_tokens": None, "first_token_ms": None, "duration_ms": None},
+        "created_at": f"2026-12-17T10:00:0{number}Z", "ended_at": None, **extra,
+    }
+
+
+def result(summary):
+    return {"output_schema_version": 1, "summary": summary, "result": {}, "references": [], "validation": {}, "omissions": []}
+
+
+def plan(plan_id, kind="local", endpoint="http://127.0.0.1:11434/v1/chat/completions", omissions=None):
+    return {
+        "plan_id": plan_id, "expires_in_secs": 600, "provider": "demo", "model": "m1", "prompt_version": "review-v1",
+        "destination": {"kind": kind, "endpoint": endpoint}, "context_window": 32000,
+        "groups": [{"index": 0, "estimated_tokens": 120, "files": [
+            {"id": "F1", "path": "src/a.rs", "change": "modified", "added_lines": 3, "removed_lines": 1,
+             "truncated": True, "from_path": None}]}],
+        "omissions": omissions or [], "estimated_tokens": 120,
+        "task_input": {"objective": "Revisar el diff", "payload": {"plan_id": plan_id}, "retry_key": "diff-1"},
+    }
+
+
+LOCK = {"path": "Cargo.lock", "reason": "lockfile", "reference": None}
+SECRET = "sk-secret-123"
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(channel="msedge", headless=True)
+
+    # --- Demo en navegador: panel y avatar compartidos por localStorage ---------------------------
+    context = browser.new_context(viewport={"width": 820, "height": 670})
+    panel = context.new_page()
+    panel.on("pageerror", lambda error: page_errors.append(str(error)))
+    avatar = context.new_page()
+    avatar.on("pageerror", lambda error: page_errors.append(str(error)))
+    panel.goto(f"{origin}/panel.html", wait_until="networkidle")
+    avatar.set_viewport_size({"width": 256, "height": 256})
+    avatar.goto(f"{origin}/avatar.html", wait_until="networkidle")
+    expect(avatar.locator("svg")).to_have_attribute("data-pose", "ready")
+    panel.get_by_label("Vista previa del avatar").select_option(label="Completado con avisos")
+    expect(avatar.locator("svg")).to_have_attribute("data-pose", "success_soft")
+    panel.get_by_label("Vista previa del avatar").select_option(label="Error")
+    expect(avatar.locator("svg")).to_have_attribute("data-pose", "error")
+    panel.get_by_label("Movimiento reducido").check()
+    expect(avatar.locator("svg")).to_have_attribute("data-motion", "false")
+    panel.get_by_label("Movimiento reducido").uncheck()
+
+    # UX-01: abrir con el atajo (demo: visibilidad false→true) deja el campo Diff enfocado.
+    avatar.evaluate("localStorage.setItem('boetos:demo-visibility', 'false')")
+    panel.wait_for_timeout(150)
+    avatar.evaluate("localStorage.setItem('boetos:demo-visibility', 'true')")
+    expect(panel.locator("#patch")).to_be_focused()
+
+    # Vista de privacidad: destino remoto exacto, omisiones con motivo y credencial faltante.
+    panel.get_by_role("button", name="Usar un diff de ejemplo").click()
+    panel.get_by_role("button", name="Preparar revisión").click()
+    privacy = panel.locator(".privacy")
+    expect(privacy).to_contain_text("Internet: el diff se enviará a https://api.example.test/v1/chat/completions")
+    expect(privacy).to_contain_text("package-lock.json")
+    expect(privacy).to_contain_text("archivo de dependencias")
+    expect(privacy).to_contain_text("src/config.ts")
+    expect(privacy).to_contain_text("Falta la clave del proveedor.")
+    expect(panel.get_by_role("button", name="Enviar", exact=True)).to_be_disabled()
+    panel.get_by_role("button", name="Cancelar", exact=True).click()
+    expect(panel.locator(".privacy")).to_have_count(0)
+    expect(panel.locator("#patch")).to_have_value(re.compile("diff --git"))
+
+    # Credencial: el campo queda vacío tras guardar y la clave nunca aparece en la página.
+    panel.get_by_role("button", name="Ajustes", exact=True).click()
+    expect(panel.get_by_role("heading", name="Ajustes", exact=True)).to_be_focused()
+    expect(panel.get_by_text("almacén de credenciales de tu sistema operativo")).to_be_visible()
+    expect(panel.get_by_text("No hay una clave guardada.")).to_be_visible()
+    expect(panel.locator("#secret")).to_have_attribute("type", "password")
+    panel.locator("#secret").fill(SECRET)
+    panel.get_by_role("button", name="Guardar clave").click()
+    expect(panel.get_by_text("Clave guardada.", exact=True)).to_be_visible()
+    expect(panel.get_by_text("Hay una clave guardada.")).to_be_visible()
+    expect(panel.locator("#secret")).to_have_value("")
+    assert SECRET not in panel.evaluate("document.documentElement.outerHTML + document.body.innerText")
+    assert SECRET not in panel.evaluate("JSON.stringify(Object.entries(localStorage))")
+    panel.screenshot(path=shots / "settings.png", full_page=True)
+
+    # Revisión completa: borrador como texto plano, luego resultado con referencias internas.
+    panel.get_by_role("button", name="Conversación").click()
+    panel.get_by_role("button", name="Preparar revisión").click()
+    expect(panel.locator(".privacy")).to_contain_text("Clave guardada en el almacén del sistema.")
+    panel.get_by_role("button", name="Enviar", exact=True).click()
+    expect(panel.get_by_text("Borrador ·")).to_be_visible(timeout=6_000)
+    expect(panel.locator(".draft-text")).to_contain_text("La lectura de configuración", timeout=6_000)
+    expect(panel.get_by_text("Resultado", exact=True)).to_be_visible(timeout=12_000)
+    expect(panel.locator(".review-result")).to_contain_text("La revisión cubre 2 archivo(s)")
+    expect(panel.locator(".draft-text")).to_have_count(0)
+    expect(avatar.locator("svg")).to_have_attribute("data-pose", "success")
+    before_url = panel.url
+    panel.get_by_role("link", name="Ver F1:H1").first.click()
+    expect(panel.locator(".ref-detail")).to_contain_text("src/config.ts · líneas 1–3")
+    assert panel.url == before_url, panel.url
+    panel.get_by_text("Omitido (1)").click()
+    expect(panel.locator(".review-result")).to_contain_text("package-lock.json · archivo de dependencias")
+    panel.get_by_text("Verificación", exact=True).click()
+    expect(panel.locator(".review-result")).to_contain_text("sin avisos")
+    panel.screenshot(path=shots / "panel.png", full_page=True)
+
+    # Cancelación durante la ejecución y «Repetir revisión» (prepara un plan nuevo).
+    panel.get_by_role("button", name="Nueva tarea").click()
+    panel.locator("#objective").fill("Algo largo")
+    panel.get_by_role("button", name="Preparar revisión").click()
+    panel.get_by_role("button", name="Enviar", exact=True).click()
+    panel.get_by_role("button", name="Detener").click()
+    expect(panel.get_by_text("Se detuvo la tarea. No hay resultado.")).to_be_visible(timeout=5_000)
+    panel.get_by_role("button", name="Repetir revisión").click()
+    expect(panel.locator(".privacy")).to_be_visible()
+    panel.get_by_role("button", name="Cancelar", exact=True).click()
+
+    # Falla del proveedor: error clasificado con su acción.
+    panel.locator("#objective").fill("Esto falla")
+    panel.get_by_role("button", name="Preparar revisión").click()
+    panel.get_by_role("button", name="Enviar", exact=True).click()
+    expect(panel.get_by_text("El proveedor no está disponible. Reintentá más tarde.")).to_be_visible(timeout=12_000)
+    expect(panel.get_by_role("button", name="Repetir revisión")).to_be_enabled()
+
+    # Resultado hostil: HTML del modelo se pinta como texto, sin elementos activos.
+    panel.get_by_role("button", name="Nueva tarea").click()
+    panel.locator("#objective").fill("html")
+    panel.get_by_role("button", name="Preparar revisión").click()
+    panel.get_by_role("button", name="Enviar", exact=True).click()
+    expect(panel.locator(".review-result")).to_be_visible(timeout=12_000)
+    assert panel.evaluate("window.pwned") is None
+    expect(panel.locator(".review-result img, .review-result script, .review-result b")).to_have_count(0)
+    expect(panel.locator(".review-result")).to_contain_text("<img src=x")
+    expect(panel.locator(".review-result")).to_contain_text("<b>Cambios</b> en src/config.ts")
+    expect(panel.locator(".history li")).to_have_count(4)
+
+    # Conversaciones: crear, mensaje de usuario y mensaje del asistente cuando termina la revisión adherida.
+    panel.get_by_role("button", name="Nueva conversación").click()
+    expect(panel.locator(".thread")).to_be_visible()
+    expect(panel.locator("#thread-title")).to_have_text("Nueva conversación")
+    panel.locator("#chat-input").fill("Mirá este cambio")
+    panel.get_by_role("button", name="Enviar", exact=True).click()
+    expect(panel.locator(".messages li[data-role='user']")).to_contain_text("Mirá este cambio")
+    # Reabrir con una conversación elegida enfoca el campo de mensaje.
+    avatar.evaluate("localStorage.setItem('boetos:demo-visibility', 'false')")
+    panel.wait_for_timeout(150)
+    avatar.evaluate("localStorage.setItem('boetos:demo-visibility', 'true')")
+    expect(panel.locator("#chat-input")).to_be_focused()
+    panel.get_by_role("button", name="Nueva tarea").click()
+    panel.get_by_role("button", name="Preparar revisión").click()
+    panel.locator(".privacy").get_by_role("button", name="Enviar", exact=True).click()
+    expect(panel.locator(".messages li[data-role='assistant']")).to_contain_text("La revisión cubre", timeout=12_000)
+
+    # busy: borrar la conversación con «incluir sus tareas» mientras su tarea sigue activa.
+    panel.get_by_role("button", name="Nueva tarea").click()
+    panel.get_by_role("button", name="Preparar revisión").click()
+    panel.locator(".privacy").get_by_role("button", name="Enviar", exact=True).click()
+    panel.get_by_role("button", name="Borrar", exact=True).click()
+    confirm = panel.get_by_role("group", name="¿Borrar esta conversación?")
+    confirm.get_by_label("Incluir sus tareas").check()
+    confirm.get_by_role("button", name="Borrar").click()
+    expect(panel.get_by_text("Hay una tarea activa de esta conversación. Esperá a que termine o detenela.")).to_be_visible()
+    expect(panel.locator(".thread")).to_be_visible()
+    expect(panel.locator(".messages li[data-role='assistant']")).to_have_count(2, timeout=12_000)
+    confirm = panel.get_by_role("group", name="¿Borrar esta conversación?")
+    confirm.get_by_role("button", name="Conservar").click()
+
+    # Borrar sin tareas: la conversación desaparece, las tareas quedan en el historial.
+    panel.get_by_role("button", name="Borrar", exact=True).click()
+    panel.get_by_role("group", name="¿Borrar esta conversación?").get_by_role("button", name="Borrar").click()
+    expect(panel.locator(".thread")).to_have_count(0)
+    expect(panel.get_by_text("Todavía no hay conversaciones.")).to_be_visible()
+    expect(panel.locator(".conv-list")).to_have_count(0)
+    assert panel.locator(".history li").count() >= 6
+
+    # Avatar escalado a dimensiones representativas (64–256 CSS): proporción y poses completas.
+    def arms_inside(page):
+        return page.evaluate(
+            """() => {
+              const box = document.querySelector('.surface').getBoundingClientRect();
+              const slack = 1.5;
+              return [...document.querySelectorAll('.left-arm, .right-arm, .head, .feet')].every((part) => {
+                const r = part.getBoundingClientRect();
+                return r.left >= box.left - slack && r.top >= box.top - slack &&
+                  r.right <= box.right + slack && r.bottom <= box.bottom + slack;
+              });
+            }"""
+        )
+
+    for size in (64, 128, 256):
+        avatar.set_viewport_size({"width": size, "height": size})
+        expect(avatar.locator("svg")).to_have_attribute("data-pose", "ready")
+        assert abs(avatar.evaluate("document.querySelector('svg').getBoundingClientRect().width") - size) < 0.5
+        for label in ("Completado", "Verificando las referencias", "Enviando al proveedor", "Error", "Listo"):
+            panel.get_by_label("Vista previa del avatar").select_option(label=label)
+            panel.wait_for_timeout(120)
+            assert arms_inside(avatar), (size, label)
+        panel.get_by_label("Vista previa del avatar").select_option(label="Completado")
+        avatar.screenshot(path=shots / f"avatar-{size}.png")
+
+    # Galería.
+    panel.get_by_role("button", name="Galería del avatar").click()
+    expect(panel.get_by_role("heading", name="Galería del avatar")).to_be_focused()
+    for choice in panel.get_by_label("Animación").locator("option").all():
+        panel.get_by_label("Animación").select_option(choice.get_attribute("value"))
+        expect(panel.locator(".exhibit svg")).to_have_attribute("data-pose", choice.get_attribute("value"))
+    panel.get_by_label("Animación").select_option("analyzing")
+    panel.get_by_label("Fondo").select_option("light")
+    panel.get_by_label("Escala").select_option("2")
+    panel.get_by_role("button", name="Pausar").click()
+    expect(panel.locator(".exhibit svg")).to_have_attribute("data-motion", "false")
+    panel.screenshot(path=shots / "gallery.png", full_page=True)
+
+    # Idioma: guardar en inglés cambia la interfaz y el atributo lang.
+    panel.get_by_role("button", name="Ajustes", exact=True).click()
+    panel.locator("#language").select_option("en")
+    panel.get_by_role("button", name="Guardar ajustes").click()
+    expect(panel.get_by_role("button", name="Settings", exact=True)).to_be_visible()
+    expect(panel.get_by_text("Settings saved.")).to_be_visible()
+    expect(panel.get_by_role("heading", name="Settings", exact=True)).to_be_visible()
+    expect(panel.locator("html")).to_have_attribute("lang", "en")
+    panel.get_by_role("button", name="Conversation").click()
+    expect(panel.get_by_role("heading", name="Leave it to me.")).to_be_visible()
+    expect(panel.get_by_label("Avatar preview")).to_be_visible()
+    panel.get_by_role("button", name="Avatar gallery").click()
+    expect(panel.get_by_role("heading", name="Avatar gallery")).to_be_focused()
+    expect(panel.get_by_role("button", name="Play")).to_be_visible()
+    expect(panel.get_by_label("Animation")).to_be_visible()
+    panel.get_by_role("button", name="Settings", exact=True).click()
+    panel.locator("#language").select_option("es")
+    panel.get_by_role("button", name="Save settings").click()
+    expect(panel.get_by_text("Ajustes guardados.")).to_be_visible()
+
+    # --- Máscara nativa del avatar: coordenadas lógicas y proporciones en 64/128/256 -------------
+    context = browser.new_context(viewport={"width": 128, "height": 128})
+    context.add_init_script(AVATAR_MOCK)
+    avatar_native = context.new_page()
+    avatar_native.on("pageerror", lambda error: page_errors.append(str(error)))
+    avatar_native.goto(f"{origin}/avatar.html", wait_until="networkidle")
+    avatar_native.wait_for_function("hitMasks.length > 0")
+    masks = {}
+    for size in (64, 128, 256):
+        avatar_native.evaluate("hitMasks.length = 0")
+        avatar_native.set_viewport_size({"width": size, "height": size})
+        avatar_native.wait_for_function("hitMasks.length > 0")
+        mask = avatar_native.evaluate("hitMasks[hitMasks.length - 1]")
+        assert len(mask) == 5, mask
+        for region in mask:
+            assert region["x"] >= -1 and region["y"] >= -1, (size, region)
+            assert region["x"] + region["width"] <= size + 1, (size, region)
+            assert region["y"] + region["height"] <= size + 1, (size, region)
+        masks[size] = mask
+    # Los puntos extremos del dibujo (unidades del viewBox 200) caen dentro de alguna elipse:
+    # sin estos, `SetWindowRgn` recortaría antenas, orejas, manos o pies en la ventana real.
+    extremities = [
+        (54, 16), (144, 16),  # puntas de antenas (con salto: y≈8)
+        (30, 80), (170, 80),  # bordes de orejas
+        (38, 156), (162, 156),  # manos abajo, borde inferior
+        (60, 173), (140, 173),  # pies, esquinas
+    ]
+    for size in (64, 128, 256):
+        for ux, uy in extremities:
+            px, py = ux * size / 200, uy * size / 200
+            inside = any(
+                ((px - (r["x"] + r["width"] / 2)) / (r["width"] / 2)) ** 2 +
+                ((py - (r["y"] + r["height"] / 2)) / (r["height"] / 2)) ** 2 <= 1.02
+                for r in masks[size]
+            )
+            assert inside, (size, ux, uy, masks[size])
+    # Misma silueta a distinta escala: el ancho relativo al viewport se mantiene.
+    head = 2  # la tercera región (cabeza) es la más ancha
+    assert abs(masks[64][head]["width"] / 64 - masks[128][head]["width"] / 128) < 0.01
+    assert abs(masks[128][head]["width"] / 128 - masks[256][head]["width"] / 256) < 0.01
+    avatar_native.close()
+
+    # --- Panel nativo con IPC simulado ------------------------------------------------------------
+    # 1. Eventos anteriores y posteriores al cursor: los oyentes se registran antes del snapshot,
+    #    el evento viejo (seq 4) se descarta y el nuevo (seq 6) se aplica tras el snapshot.
+    page = native_panel(
+        browser,
+        snapshot_of(5, task("t1", "Resumí", attempt("a1", 1, "running", "sending"))),
+        hold=True,
+    )
+    page.wait_for_function("invocations.some((i) => i.command === 'get_activity')")
+    assert page.evaluate("invocations.findIndex((i) => i.command === 'plugin:event|listen') < invocations.findIndex((i) => i.command === 'get_activity')")
+    page.evaluate("mockEvent('task_activity', ev(4, 't1', 'a1', 'completed'))")
+    page.evaluate("mockEvent('task_activity', ev(6, 't1', 'a1', 'running', 'streaming', 'stage_changed'))")
+    page.evaluate("backend.release()")
+    expect(page.get_by_text("Borrador · Escribiendo el borrador")).to_be_visible()
+    expect(page.get_by_text("Resultado", exact=True)).to_have_count(0)
+    # Evento ya aplicado (seq <= cursor) tras cargar: se ignora.
+    page.evaluate("mockEvent('task_activity', ev(6, 't1', 'a1', 'completed'))")
+    expect(page.get_by_text("Borrador · Escribiendo el borrador")).to_be_visible()
+
+    # Borrador: como máximo una mutación de DOM por frame aunque lleguen muchos fragmentos juntos.
+    mutations = page.evaluate(
+        """async () => {
+          const target = document.querySelector('.draft-text');
+          let records = 0;
+          const observer = new MutationObserver((list) => { records += list.length; });
+          observer.observe(target, {childList: true, characterData: true, subtree: true});
+          for (let i = 0; i < 60; i++) sendChunk('a1', 'x' + i + ' ');
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          observer.disconnect();
+          return records;
+        }"""
+    )
+    assert 1 <= mutations <= 2, mutations
+    expect(page.locator(".draft-text")).to_contain_text("x59")
+
+    # El borrador de un intento terminal nunca se muestra como resultado.
+    page.evaluate(
+        "backend.tasks.t1 = task('t1', 'Resumí', [attempt('a1', 1, 'completed', null, {result: result('Resultado **final**')})]);"
+        "mockEvent('task_activity', ev(7, 't1', 'a1', 'completed'))"
+    )
+    expect(page.get_by_text("Resultado", exact=True)).to_be_visible()
+    expect(page.locator(".markdown strong")).to_have_text("final")
+    expect(page.get_by_text("x59")).to_have_count(0)
+    page.evaluate("sendChunk('a1', 'tardío ')")
+    page.wait_for_timeout(120)
+    expect(page.get_by_text("tardío")).to_have_count(0)
+    expect(page.get_by_text("Borrador")).to_have_count(0)
+
+    # Un intento fallido con borrador tampoco lo muestra.
+    page.evaluate(
+        "backend.tasks.t2 = task('t2', 'Otro', [attempt('b1', 1, 'failed', null, {error_code: 'provider_timeout'})]);"
+        "mockEvent('task_activity', ev(8, 't2', 'b1', 'queued'));"
+    )
+    expect(page.get_by_text("Otro", exact=True).first).to_be_visible()
+    page.evaluate("sendChunk('b1', 'parcial-fallido', 't2')")
+    page.evaluate("mockEvent('task_activity', ev(9, 't2', 'b1', 'failed'))")
+    expect(page.get_by_text("El proveedor tardó demasiado en responder.")).to_be_visible()
+    page.wait_for_timeout(120)
+    expect(page.get_by_text("parcial-fallido")).to_have_count(0)
+    expect(page.get_by_role("button", name="Repetir revisión")).to_be_enabled()
+    page.close()
+
+    # 2. Resync explícito y por salto de secuencia; resultado como texto seguro (sin HTML activo).
+    hostile = 'Hecho <img src=x onerror="window.pwned=1"> [enlace](javascript:alert(1)) <script>window.pwned=2</script>'
+    page = native_panel(browser, snapshot_of(9, task("t1", "Resumí", attempt("a1", 1, "running", "sending"))))
+    expect(page.get_by_text("Borrador ·")).to_be_visible()
+    before = count(page, "get_activity")
+    page.evaluate(
+        f"backend.snapshot = {json.dumps(snapshot_of(12, task('t1', 'Resumí', attempt('a1', 1, 'completed', None, result=result(hostile)))))};"
+        "mockEvent('task_activity_resync', null)"
+    )
+    expect(page.get_by_text("Resultado", exact=True)).to_be_visible()
+    assert count(page, "get_activity") == before + 1
+    assert page.evaluate("window.pwned") is None
+    expect(page.locator(".markdown img, .markdown script, .markdown a")).to_have_count(0)
+    expect(page.locator(".markdown")).to_contain_text("<img src=x")
+    page.evaluate(
+        f"backend.snapshot = {json.dumps(snapshot_of(30, task('t1', 'Resumí', attempt('a1', 1, 'completed', None, result=result('Tras el salto')))))};"
+        "mockEvent('task_activity', ev(25, 't1', 'a1', 'completed'))"
+    )
+    expect(page.get_by_text("Tras el salto")).to_be_visible()
+    assert count(page, "get_activity") == before + 2
+    page.close()
+
+    # 3. Revisión: privacidad nativa, `task_input` intacto, descarte, cancelación y repetición.
+    page = native_panel(
+        browser, snapshot_of(0),
+        plans=[plan("p1", omissions=[LOCK]), plan("p2"), plan("p3", kind="remote", endpoint="https://api.example.test/v1")],
+    )
+    expect(page.get_by_role("button", name="Preparar revisión")).to_be_disabled()
+    page.locator("#patch").fill("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n")
+    page.get_by_role("button", name="Preparar revisión").click()
+    assert args_of(page, "prepare_review")["objective"] is None
+    privacy = page.locator(".privacy")
+    expect(privacy).to_contain_text("Servidor local: http://127.0.0.1:11434/v1/chat/completions")
+    expect(privacy).to_contain_text("Cargo.lock")
+    expect(privacy).to_contain_text("archivo de dependencias")
+    expect(privacy).to_contain_text("Omitido (no se envía): 1")
+    expect(privacy).to_contain_text("recortado")
+    expect(privacy).to_contain_text("≈ 120 tokens estimados de 32000 de contexto")
+    # Cancelar descarta el plan en el host.
+    page.get_by_role("button", name="Cancelar", exact=True).click()
+    assert args_of(page, "discard_review_plan") == {"planId": "p1"}
+    expect(page.locator(".privacy")).to_have_count(0)
+    # Enviar pasa `task_input` sin modificar.
+    page.get_by_role("button", name="Preparar revisión").click()
+    expect(page.locator(".privacy")).to_be_visible()
+    page.evaluate("backend.started = {task_id: 't9', attempt_id: 'a9'}")
+    page.get_by_role("button", name="Enviar", exact=True).click()
+    start = args_of(page, "start_task")
+    assert start["input"] == plan("p2")["task_input"], start
+    assert isinstance(start["requestId"], str) and start["requestId"]
+    page.evaluate(
+        "backend.tasks.t9 = task('t9', 'Revisar el diff', [attempt('a9', 1, 'queued')]);"
+        "mockEvent('task_activity', ev(1, 't9', 'a9', 'queued'))"
+    )
+    expect(page.locator(".submitted")).to_contain_text("Revisar el diff")
+    page.evaluate("mockEvent('task_activity', ev(2, 't9', 'a9', 'running', 'sending', 'stage_changed'))")
+    expect(page.get_by_text("Borrador · Enviando al proveedor")).to_be_visible()
+    page.get_by_role("button", name="Detener").click()
+    assert args_of(page, "cancel_task") == {"taskId": "t9"}
+    page.evaluate("mockEvent('task_activity', ev(3, 't9', 'a9', 'cancelling'))")
+    expect(page.get_by_role("button", name="Detener")).to_be_disabled()
+    page.evaluate(
+        "backend.tasks.t9 = task('t9', 'Revisar el diff', [attempt('a9', 1, 'cancelled')]);"
+        "mockEvent('task_activity', ev(4, 't9', 'a9', 'cancelled'))"
+    )
+    expect(page.get_by_text("Se detuvo la tarea. No hay resultado.")).to_be_visible()
+    # «Repetir revisión» vuelve a preparar (plan nuevo) y nunca usa retry_task.
+    page.get_by_role("button", name="Repetir revisión").click()
+    expect(page.locator(".privacy")).to_contain_text("Internet: el diff se enviará a https://api.example.test/v1")
+    assert count(page, "prepare_review") == 3
+    assert count(page, "retry_task") == 0
+    page.close()
+
+    # 4. Resultado de revisión con referencias internas y texto hostil; omisiones y verificación discretas.
+    review = {
+        "output_schema_version": 1, "summary": "Resumen",
+        "result": {"language": "es", "summary": 'Resumen <img src=x onerror="window.pwned=3">',
+                   "changes": [{"title": "<b>t</b>", "detail": "d", "refs": ["F1:H1"]}], "risks": [
+                       {"detail": "Riesgo", "refs": ["F1:H1", "F9:H9"]}]},
+        "references": [{"id": "F1:H1", "path": "src/a.rs", "old_path": "src/a.rs", "new_path": "src/a.rs",
+                        "old_lines": {"start": 3, "end": 5}, "new_lines": {"start": 3, "end": 9}, "truncated": False}],
+        "validation": {"repair_used": True, "groups": [{"warnings": [{"kind": "discarded_reference", "field": "risks[0]", "id": "F9:H9"}]}]},
+        "omissions": [LOCK],
+    }
+    page = native_panel(browser, snapshot_of(3, task("t1", "Revisar", attempt("a1", 1, "completed", None, result=review))))
+    expect(page.locator(".review-result")).to_contain_text("Resumen <img src=x")
+    expect(page.locator(".review-result img, .review-result b, .review-result script")).to_have_count(0)
+    assert page.evaluate("window.pwned") is None
+    url = page.url
+    page.get_by_role("link", name="Ver F1:H1").first.click()
+    expect(page.locator(".ref-detail")).to_contain_text("src/a.rs · líneas 3–9")
+    assert page.url == url
+    expect(page.locator("a.ref")).to_have_count(2)
+    expect(page.locator(".ref.unknown")).to_have_text("F9:H9")
+    page.get_by_text("Omitido (1)").click()
+    expect(page.locator(".review-result")).to_contain_text("Cargo.lock · archivo de dependencias")
+    page.get_by_text("Verificación", exact=True).click()
+    expect(page.locator(".review-result")).to_contain_text("Referencia descartada: risks[0] · F9:H9")
+    expect(page.locator(".review-result")).to_contain_text("reparación de formato")
+    page.close()
+
+    # 5. Error clasificado → acción «Abrir ajustes»; guardar clave vacía el campo y llega al host.
+    page = native_panel(
+        browser,
+        snapshot_of(3, task("t1", "Revisar", attempt("a1", 1, "failed", None, error_code="auth_required"))),
+    )
+    expect(page.get_by_text("Falta la clave del proveedor.")).to_be_visible()
+    page.get_by_role("button", name="Abrir ajustes").click()
+    expect(page.get_by_role("heading", name="Ajustes", exact=True)).to_be_visible()
+    page.locator("#secret").fill(SECRET)
+    page.get_by_role("button", name="Guardar clave").click()
+    expect(page.get_by_text("Clave guardada.", exact=True)).to_be_visible()
+    assert args_of(page, "save_credential") == {"reference": "demo", "secret": SECRET}
+    expect(page.locator("#secret")).to_have_value("")
+    assert SECRET not in page.evaluate("document.documentElement.outerHTML + document.body.innerText")
+    page.close()
+
+    # 6. Conversaciones nativas: lista, mensajes, crear, enviar, mensaje del asistente, borrar y busy.
+    chat_user = {"id": "m1", "conversation_id": "c1", "ordinal": 1, "role": "user",
+                 "content": "Prepará la revisión", "created_at": "2026-12-17T10:00:00Z"}
+    page = native_panel(
+        browser, snapshot_of(0), plans=[plan("p-conv")],
+        conversations=[{"id": "c1", "title": "Diff del viernes", "created_at": "2026-12-17T10:00:00Z"}],
+        messages={"c1": [chat_user]},
+    )
+    # La conversación más nueva queda seleccionada y sus mensajes cargados.
+    expect(page.locator("#thread-title")).to_have_text("Diff del viernes")
+    expect(page.locator(".messages li[data-role='user']")).to_contain_text("Prepará la revisión")
+    assert args_of(page, "get_messages") == {"conversationId": "c1"}
+    # Crear conversación nueva.
+    page.get_by_role("button", name="Nueva conversación").click()
+    assert args_of(page, "create_conversation") == {"title": "Nueva conversación"}
+    expect(page.locator("#thread-title")).to_have_text("Nueva conversación")
+    expect(page.locator(".messages")).to_have_count(0)
+    # Enviar un mensaje de usuario.
+    page.locator("#chat-input").fill("Hola Boetos")
+    page.get_by_role("button", name="Enviar", exact=True).click()
+    assert args_of(page, "append_message") == {"conversationId": "c2", "content": "Hola Boetos"}
+    expect(page.locator(".messages li[data-role='user']")).to_contain_text("Hola Boetos")
+    # El mensaje del asistente llega por el evento, no por un comando.
+    messages_before = count(page, "get_messages")
+    page.evaluate(
+        "mockEvent('conversation_message', {id: 'm2', conversation_id: 'c2', ordinal: 2,"
+        " role: 'assistant', content: 'Listo: **resumen** de la revisión.', created_at: '2026-12-17T10:05:00Z'})"
+    )
+    expect(page.locator(".messages li[data-role='assistant']")).to_contain_text("resumen")
+    assert count(page, "get_messages") == messages_before
+    # Reintentar el mismo mensaje no duplica (dedupe por id).
+    page.evaluate(
+        "mockEvent('conversation_message', {id: 'm2', conversation_id: 'c2', ordinal: 2,"
+        " role: 'assistant', content: 'Listo: **resumen** de la revisión.', created_at: '2026-12-17T10:05:00Z'})"
+    )
+    expect(page.locator(".messages li[data-role='assistant']")).to_have_count(1)
+    # Iniciar una revisión desde la conversación la vincula con attach_task.
+    page.locator("#patch").fill("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n")
+    page.get_by_role("button", name="Preparar revisión").click()
+    expect(page.locator(".privacy")).to_be_visible()
+    page.evaluate("backend.started = {task_id: 't-new', attempt_id: 'a-new'}")
+    page.locator(".privacy").get_by_role("button", name="Enviar", exact=True).click()
+    assert args_of(page, "attach_task") == {"conversationId": "c2", "taskId": "t-new"}
+    page.evaluate(
+        "mockEvent('conversation_message', {id: 'm3', conversation_id: 'c2', ordinal: 3,"
+        " role: 'assistant', content: 'La revisión terminó.', created_at: '2026-12-17T10:09:00Z'})"
+    )
+    expect(page.locator(".messages li[data-role='assistant']", has_text="La revisión terminó.")).to_be_visible()
+    # Borrar sin tareas.
+    page.get_by_role("button", name="Borrar", exact=True).click()
+    confirm = page.get_by_role("group", name="¿Borrar esta conversación?")
+    confirm.get_by_role("button", name="Borrar").click()
+    assert args_of(page, "delete_conversation", 0) == {"conversationId": "c2", "deleteTasks": False}
+    expect(page.locator(".thread")).to_have_count(0)
+    # busy: con «incluir sus tareas» mientras hay tarea activa.
+    page.evaluate("backend.busyDelete = true")
+    page.get_by_role("button", name="Nueva conversación").click()
+    page.locator("#chat-input").fill("Otra")
+    page.get_by_role("button", name="Enviar", exact=True).click()
+    page.get_by_role("button", name="Borrar", exact=True).click()
+    confirm = page.get_by_role("group", name="¿Borrar esta conversación?")
+    confirm.get_by_label("Incluir sus tareas").check()
+    confirm.get_by_role("button", name="Borrar").click()
+    expect(page.get_by_text("Hay una tarea activa de esta conversación. Esperá a que termine o detenela.")).to_be_visible()
+    assert args_of(page, "delete_conversation", 1) == {"conversationId": "c3", "deleteTasks": True}
+    expect(page.locator(".thread")).to_be_visible()
+    page.close()
+
+    # 7. «Repetir revisión»: prepare_review con el mismo diff y retry_task con el task_input nuevo.
+    t9 = task("t9", "Revisar el diff", [attempt("a9", 1, "cancelled")])
+    page = native_panel(browser, snapshot_of(1, t9), plans=[plan("p-retry"), plan("p-retry-2")])
+    expect(page.locator(".submitted")).to_contain_text("Revisar el diff")
+    # Sin diff en la sesión no se puede repetir: se avisa y se ofrece crear una tarea nueva.
+    page.get_by_role("button", name="Repetir revisión").click()
+    expect(page.get_by_text("No se conserva el diff de esta revisión en esta sesión. Prepará una tarea nueva.")).to_be_visible()
+    page.locator(".host-error.inline").get_by_role("button", name="Nueva tarea").click()
+    expect(page.get_by_role("heading", name="Revisar un diff")).to_be_visible()
+    expect(page.get_by_text("No se conserva el diff de esta revisión en esta sesión. Prepará una tarea nueva.")).to_have_count(0)
+    # Con el diff cargado: Repetir revisión → privacidad → retry_task con el plan nuevo intacto.
+    page.locator("#patch").fill("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n")
+    page.locator(".history li button", has_text="Revisar el diff").click()
+    expect(page.get_by_role("button", name="Repetir revisión")).to_be_enabled()
+    page.get_by_role("button", name="Repetir revisión").click()
+    expect(page.get_by_role("heading", name="Repetir revisión")).to_be_visible()
+    expect(page.locator(".privacy")).to_be_visible()
+    assert count(page, "retry_task") == 0
+    page.evaluate("backend.started = {task_id: 't9', attempt_id: 'a10'}")
+    page.get_by_role("button", name="Enviar", exact=True).click()
+    assert args_of(page, "retry_task") == {"taskId": "t9", "input": plan("p-retry")["task_input"]}
+    page.evaluate(
+        "backend.tasks.t9 = task('t9', 'Revisar el diff', [attempt('a9', 1, 'cancelled'), attempt('a10', 2, 'queued')]);"
+        "mockEvent('task_activity', ev(2, 't9', 'a10', 'queued'))"
+    )
+    expect(page.get_by_label("Intentos anteriores")).to_contain_text("Intento 1: Cancelado")
+    # El intento reintentado termina; recién ahí «Repetir revisión» vuelve a estar disponible.
+    page.evaluate(
+        "backend.tasks.t9 = task('t9', 'Revisar el diff', [attempt('a9', 1, 'cancelled'), attempt('a10', 2, 'cancelled')]);"
+        "mockEvent('task_activity', ev(3, 't9', 'a10', 'cancelled'))"
+    )
+    expect(page.get_by_role("button", name="Repetir revisión")).to_be_enabled()
+    # retry_input_mismatch: error clasificado + acción «Nueva tarea».
+    page.evaluate("backend.failRetry = true")
+    page.get_by_role("button", name="Nueva tarea").click()
+    page.locator(".history li button", has_text="Revisar el diff").click()
+    page.get_by_role("button", name="Repetir revisión").click()
+    expect(page.locator(".privacy")).to_be_visible()
+    page.evaluate("backend.started = {task_id: 't9', attempt_id: 'a11'}")
+    page.get_by_role("button", name="Enviar", exact=True).click()
+    expect(page.get_by_text("El reintento debe usar el mismo pedido.")).to_be_visible()
+    page.locator(".host-error.inline").get_by_role("button", name="Nueva tarea").click()
+    expect(page.get_by_role("heading", name="Revisar un diff")).to_be_visible()
+    expect(page.get_by_text("El reintento debe usar el mismo pedido.")).to_have_count(0)
+    page.close()
+
+    assert not page_errors, page_errors
+    browser.close()
+
+print("ok; capturas en", shots)

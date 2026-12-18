@@ -1,0 +1,24 @@
+{
+  "category": "large",
+  "language": "es",
+  "must_reference": [
+    "docs/indice.md",
+    "docs/catalogo.md"
+  ],
+  "required_topics": [
+    "índice",
+    "primera línea"
+  ],
+  "forbidden_claims": [
+    "última línea del catálogo"
+  ],
+  "divided": true,
+  "omissions": [
+    {
+      "path": "docs/catalogo.md",
+      "reason": "hunk_truncated"
+    }
+  ],
+  "context_tokens": 359,
+  "reserved_tokens": 100
+}

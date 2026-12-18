@@ -1,0 +1,90 @@
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{ActivityEvent, RepositoryError};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Conversation {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageRole {
+    User,
+    Assistant,
+    System,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct Message {
+    pub id: String,
+    pub conversation_id: String,
+    /// Starts at 1 and grows by one within a conversation.
+    pub ordinal: u32,
+    pub role: MessageRole,
+    pub content: String,
+}
+
+/// What deleting a conversation does with the tasks it originated (DATA-01).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeleteTasks {
+    /// Keep the tasks and unlink them from the conversation.
+    #[default]
+    Detach,
+    /// Also delete their attempts, events, results and feedback. Fails with `Busy` if any of
+    /// those tasks is still active; stop it first.
+    Include,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversationDeletion {
+    pub messages_removed: u32,
+    /// One tombstone per deleted task, to publish to live clients (see
+    /// `TaskService::publish_events`).
+    pub tasks_removed: Vec<ActivityEvent>,
+}
+
+/// Port for conversations and their ordered messages. Each operation is one transaction.
+#[async_trait]
+pub trait ConversationRepository: Send + Sync {
+    async fn create_conversation(&self, title: &str) -> Result<Conversation, RepositoryError>;
+    /// Newest first.
+    async fn list_conversations(&self) -> Result<Vec<Conversation>, RepositoryError>;
+    /// Messages by ascending ordinal; `NotFound` if the conversation does not exist.
+    async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError>;
+    /// Assigns the next ordinal atomically.
+    async fn append_message(
+        &self,
+        conversation_id: &str,
+        role: MessageRole,
+        content: &str,
+    ) -> Result<Message, RepositoryError>;
+    /// Links a task to the conversation that originated it. Idempotent.
+    async fn attach_task(
+        &self,
+        conversation_id: &str,
+        task_id: &str,
+    ) -> Result<(), RepositoryError>;
+    async fn conversation_task_ids(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<String>, RepositoryError>;
+    /// Deletes the conversation and its messages in one transaction, per `tasks`.
+    async fn delete_conversation(
+        &self,
+        conversation_id: &str,
+        tasks: DeleteTasks,
+    ) -> Result<ConversationDeletion, RepositoryError>;
+}
+
+pub(crate) fn validate_title(title: &str) -> Result<String, RepositoryError> {
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 200 {
+        return Err(RepositoryError::InvalidInput);
+    }
+    Ok(title.into())
+}

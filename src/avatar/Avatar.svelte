@@ -1,0 +1,146 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { Spring } from 'svelte/motion';
+  import Robot from '../shared/avatar/Robot.svelte';
+  import { avatarProjection, ready } from '../shared/avatar/projection';
+  import { spring } from '../shared/motion';
+  import {
+    beginGesture, native, setHitMask, showAvatarMenu, watchDemoFragments, watchReducedMotion, watchShell, type Point,
+  } from '../shared/visual-host';
+
+  // Silueta para la región nativa de la ventana: en Windows `SetWindowRgn` recorta TODO
+  // lo dibujado a la unión de estas elipses, así que deben cubrir el robot completo en
+  // todas las poses (antenas, orejas, brazos rotados hasta ±131° y salto de ±8px),
+  // con margen para que los bordes de las elipses no corten manos ni pies.
+  const silhouette = [
+    { x: 42, y: 6, width: 28, height: 34 },    // antena izquierda (salto: sube hasta y≈8)
+    { x: 130, y: 6, width: 28, height: 34 },   // antena derecha
+    { x: 16, y: 18, width: 168, height: 100 }, // cabeza + orejas + manos levantadas (saludo, held)
+    { x: 16, y: 82, width: 168, height: 92 },  // torso + brazos abiertos y manos abajo
+    { x: 48, y: 140, width: 104, height: 42 }, // pies (aterrizaje y arrastre)
+  ];
+  const pendulum = new Spring(0, spring.gentle);
+  let surface: HTMLDivElement;
+  let visual = $state(ready);
+  let visible = $state(false);
+  let reduced = $state(false);
+  let grip = $state<Point>();
+  let gaze = $state({ x: 0, y: 0 });
+  let beat = $state(0);
+  let fragment: number | undefined;
+  const projection = avatarProjection((value) => visual = value);
+
+  function coordinates() {
+    const bounds = surface.getBoundingClientRect();
+    const scale = Math.min(bounds.width, bounds.height) / 200;
+    const x = bounds.left + (bounds.width - scale * 200) / 2;
+    const y = bounds.top + (bounds.height - scale * 200) / 2;
+    return { scale, x, y };
+  }
+
+  function point(event: MouseEvent) {
+    const { scale, x, y } = coordinates();
+    return { x: (event.clientX - x) / scale, y: (event.clientY - y) / scale };
+  }
+
+  function hits({ x, y }: Point) {
+    return silhouette.some(({ x: left, y: top, width, height }) =>
+      ((x - left - width / 2) / (width / 2)) ** 2 + ((y - top - height / 2) / (height / 2)) ** 2 <= 1);
+  }
+
+  function pointerDown(event: PointerEvent) {
+    if (!native || event.button !== 0 || !event.isPrimary || !hits(point(event))) return;
+    event.preventDefault();
+    grip = point(event);
+    void beginGesture({ x: event.clientX, y: event.clientY }, (velocity) => {
+      if (visible && !reduced && ['dragged', 'grabbed', 'held'].includes(visual.pose)) {
+        pendulum.target = Math.max(-18, Math.min(18, -velocity.x / 55));
+      }
+    }).catch(console.error);
+  }
+
+  function pointerMove(event: PointerEvent) {
+    if (!visible) return;
+    const position = point(event);
+    projection.hover(hits(position));
+    if (visual.pose === 'look') {
+      gaze = { x: (position.x - 100) / 14, y: (position.y - 80) / 18 };
+    }
+  }
+
+  function click(event: PointerEvent) {
+    if (native || event.button !== 0 || !event.isPrimary || !hits(point(event))) return;
+    projection.gesture('gesture_click');
+    window.open('./panel.html', 'boetos-panel');
+  }
+
+  function contextMenu(event: MouseEvent) {
+    if (!native || !hits(point(event))) return;
+    event.preventDefault();
+    void showAvatarMenu().catch(console.error);
+  }
+
+  onMount(() => {
+    const dispose = watchShell('avatar', {
+      activity: projection.activity,
+      visibility(value) {
+        visible = value;
+        if (!value) void pendulum.set(0, { instant: true });
+        projection.visible(value);
+      },
+      gesture(event, position) {
+        const { scale, x, y } = coordinates();
+        grip = { x: (position.x - x) / scale, y: (position.y - y) / scale };
+        if (event !== 'gesture_hang_started' && event !== 'gesture_drag_started') {
+          void pendulum.set(0, { instant: true });
+        }
+        projection.gesture(event);
+      },
+      error: console.error,
+    });
+    const stopMotion = watchReducedMotion((value) => {
+      reduced = value;
+      if (value) void pendulum.set(0, { instant: true });
+      projection.reduced(value);
+    });
+    const stopFragments = watchDemoFragments((value) => {
+      if (visible && value !== fragment) beat += 1;
+      fragment = value;
+    });
+    const resize = new ResizeObserver(() => {
+      const { scale, x, y } = coordinates();
+      if (scale <= 0) return;
+      void setHitMask(silhouette.map((item) => ({
+        x: x + item.x * scale, y: y + item.y * scale,
+        width: item.width * scale, height: item.height * scale,
+      }))).catch(console.error);
+    });
+    resize.observe(surface);
+    return () => {
+      resize.disconnect();
+      stopMotion();
+      stopFragments();
+      projection.dispose();
+      dispose();
+    };
+  });
+</script>
+
+<div class="surface" bind:this={surface}>
+  <Robot pose={visual.pose} {visible} {reduced} greeting={visual.greeting} replay={visual.replay}
+    {beat} {gaze} {grip} tilt={pendulum.current} badge={visual.badge}/>
+  <!-- svelte-ignore a11y_no_static_element_interactions (native pointer surface; keyboard uses tray and shortcut) -->
+  <div class="pointer-surface" onpointerdown={pointerDown} onpointermove={pointerMove}
+    onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
+  {#if !native}
+    <a class="browser-keyboard" href="./panel.html" target="boetos-panel">Abrir conversación con Boetos</a>
+  {/if}
+</div>
+
+<style>
+  :global(html), :global(body), :global(#app) { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+  .surface { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; }
+  .pointer-surface { position: absolute; inset: 0; touch-action: none; }
+  .browser-keyboard { position: absolute; top: 8px; left: 8px; padding: 8px; color: #edfaf8; background: #10252f; }
+  .browser-keyboard:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+</style>

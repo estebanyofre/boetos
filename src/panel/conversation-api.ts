@@ -1,0 +1,30 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { CONVERSATION_MESSAGE_EVENT, type Conversation, type Message } from '../shared/ipc.generated';
+
+/** Frontera de conversaciones. La implementación nativa llama a Tauri; la demo vive en task-demo.ts. */
+export interface ConversationApi {
+  list(): Promise<Conversation[]>;
+  messages(conversationId: string): Promise<Message[]>;
+  create(title: string): Promise<Conversation>;
+  append(conversationId: string, content: string): Promise<Message>;
+  remove(conversationId: string, deleteTasks: boolean): Promise<void>;
+  attach(conversationId: string, taskId: string): Promise<void>;
+  /** Resuelve cuando el oyente de `conversation_message` ya está registrado. */
+  watchMessages(onMessage: (message: Message) => void): Promise<() => void>;
+}
+
+const target = { target: { kind: 'WebviewWindow', label: 'panel' } } as const;
+
+export const nativeConversationApi: ConversationApi = {
+  list: () => invoke('list_conversations'),
+  messages: (conversationId) => invoke('get_messages', { conversationId }),
+  create: (title) => invoke('create_conversation', { title }),
+  append: (conversationId, content) => invoke('append_message', { conversationId, content }),
+  remove: (conversationId, deleteTasks) => invoke('delete_conversation', { conversationId, deleteTasks }),
+  attach: (conversationId, taskId) => invoke('attach_task', { conversationId, taskId }),
+  async watchMessages(onMessage) {
+    const stop = await listen<Message>(CONVERSATION_MESSAGE_EVENT, ({ payload }) => onMessage(payload), target);
+    return () => stop();
+  },
+};

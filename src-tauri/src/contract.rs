@@ -1,0 +1,405 @@
+//! Contrato IPC del prototipo visual. Los DTO se exportan a TypeScript con ts-rs.
+//!
+//! `get_shell_snapshot()` → ShellSnapshot (ambas ventanas).
+//! `set_demo_activity({ activity })` → void (panel).
+//! `hide_panel()` → void (panel).
+//! `set_avatar_hit_mask({ regions })` → void (avatar).
+//! `begin_gesture({ grip, velocity })` → void (avatar; `velocity` es un Channel).
+//! `show_avatar_menu()` → void (avatar).
+//! Panel de tareas: `start_task({ requestId, input })` → StartedTask,
+//! `retry_task({ taskId, input })` → StartedTask,
+//! `cancel_task({ taskId })` → AttemptState, `get_task({ taskId })` → Task | null,
+//! `get_activity()` → ActivitySnapshot, `subscribe_stream({ stream })` → number,
+//! `unsubscribe_stream({ subscriptionId })` → void.
+//! Suscribirse a `task_activity` (ActivityEvent) y `task_activity_resync` (void)
+//! antes del snapshot. Al detectar un salto de secuencia, pedir otro snapshot.
+//! Los fragmentos de `stream` son efímeros y llevan su ID de tarea e intento.
+//! Credenciales (solo panel): `credential_status({ reference })` → CredentialStatus,
+//! `save_credential({ reference, secret })` → void, `delete_credential({ reference })` → void.
+//! Errores: CredentialIpcError. El secreto solo viaja panel → host.
+//! Revisión (solo panel): `get_settings()` → AppSettingsView,
+//! `set_settings({ settings })` → AppSettingsView,
+//! `prepare_review({ patch, objective? })` → ReviewPlanView,
+//! `discard_review_plan({ planId })` → void. Errores: ReviewIpcError.
+//! `ReviewPlanView.task_input` se pasa tal cual a `start_task`/`retry_task`
+//! (lleva `retry_key`: el mismo diff admite `retry_task` con un plan nuevo).
+//! Conversaciones (solo panel): `list_conversations()` → Conversation[] (nuevas primero),
+//! `get_messages({ conversationId })` → Message[], `create_conversation({ title })` →
+//! Conversation, `append_message({ conversationId, content })` → Message (rol `user`),
+//! `delete_conversation({ conversationId, deleteTasks })` → void,
+//! `attach_task({ conversationId, taskId })` → void. Errores: ConversationIpcError.
+//! Al terminar una tarea adherida, el host agrega un mensaje `assistant` (resultado o error
+//! clasificado) y emite `conversation_message` (Message) al panel.
+//! Valoraciones (solo panel): `save_feedback({ taskId, attemptId, rating, reason? })` →
+//! Feedback, `get_feedback({ taskId })` → Feedback[] (una por intento; guardar de nuevo
+//! reemplaza). Errores: FeedbackIpcError. Los tipos Feedback/FeedbackRating/NewFeedback
+//! están en `src/shared/task-ipc`.
+//! Catálogo de modelos evaluados (solo panel): el host lee `modelos.json` del directorio
+//! de datos y lo expone en `AppSettingsView.evaluated_models` + `model_evaluated`.
+//! Un modelo sin certificación se puede configurar a mano, pero nunca se propone
+//! como predeterminado.
+//! Exportar un caso (solo panel, QUAL-06): `preview_export_case({ patch, taskId })` →
+//! ExportFileInfo[] (qué se copiaría, con avance recortado) y
+//! `export_case({ patch, taskId, directory, confirmed })` → ExportFileInfo[]. Escribe
+//! `diff.patch`, `expected.json` (omisiones y referencias verificables) y `respuesta.json`
+//! (la respuesta confirmada como grabación) sólo con `confirmed: true`, sólo en el
+//! directorio indicado, sin sobrescribir y sin enviar nada a ningún servicio.
+//! Errores: ExportCaseIpcError.
+//! Eventos dirigidos: `window_visibility` (WindowVisibility),
+//! `demo_activity` (DemoActivity), `avatar_scale` (AvatarScaleEvent) y
+//! `gesture_click`, `gesture_drag_started`,
+//! `gesture_hang_started`, `gesture_released`, `gesture_cancelled` (GestureEvent).
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const AVATAR_LABEL: &str = "avatar";
+pub const PANEL_LABEL: &str = "panel";
+pub const DEMO_ACTIVITY_EVENT: &str = "demo_activity";
+pub const WINDOW_VISIBILITY_EVENT: &str = "window_visibility";
+pub const TASK_ACTIVITY_EVENT: &str = "task_activity";
+pub const TASK_ACTIVITY_RESYNC: &str = "task_activity_resync";
+pub const CONVERSATION_MESSAGE_EVENT: &str = "conversation_message";
+pub const AVATAR_SCALE_EVENT: &str = "avatar_scale";
+pub const GESTURE_CLICK: &str = "gesture_click";
+pub const GESTURE_DRAG_STARTED: &str = "gesture_drag_started";
+pub const GESTURE_HANG_STARTED: &str = "gesture_hang_started";
+pub const GESTURE_RELEASED: &str = "gesture_released";
+pub const GESTURE_CANCELLED: &str = "gesture_cancelled";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DemoState {
+    #[default]
+    Idle,
+    Queued,
+    Running,
+    Cancelling,
+    Completed,
+    Failed,
+    Cancelled,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DemoStage {
+    PreparingInput,
+    Sending,
+    Streaming,
+    Verifying,
+    Repairing,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, TS)]
+pub struct DemoActivity {
+    pub state: DemoState,
+    pub stage: Option<DemoStage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub warnings: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ShellSnapshot {
+    pub schema_version: u32,
+    pub visible: bool,
+    pub activity: DemoActivity,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct WindowVisibility {
+    pub visible: bool,
+}
+
+/// Coordenadas CSS desde la esquina superior izquierda de la ventana avatar.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, TS)]
+pub struct AvatarPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Elipse del cuerpo, excluyendo brillos, sombras y partículas.
+#[derive(Debug, Clone, Copy, Deserialize, TS)]
+pub struct HitRegion {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+pub struct GestureEvent {
+    pub grip: AvatarPoint,
+}
+
+/// Tamaño del avatar elegido en la bandeja; la interfaz escala el arte completo
+/// a `size` px lógicos (base 256) sin recortar nada.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+pub struct AvatarScaleEvent {
+    /// Porcentaje vigente: 25, 50, 75 o 100.
+    pub percent: u32,
+    /// Lado de la ventana en px lógicos.
+    pub size: f64,
+}
+
+/// Píxeles lógicos por segundo.
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+pub struct GestureVelocity {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskIpcError {
+    RequestConflict,
+    Busy,
+    ShuttingDown,
+    NotFound,
+    InvalidInput,
+    RetryInputMismatch,
+    Storage,
+}
+
+/// Estado de una credencial en el almacén del SO. El secreto nunca cruza hacia la UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+pub struct CredentialStatus {
+    pub saved: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialIpcError {
+    InvalidReference,
+    InvalidSecret,
+    SecretTooLong,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputModeSetting {
+    JsonSchema,
+    JsonText,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageSetting {
+    Es,
+    En,
+}
+
+/// Ajustes no secretos del proveedor y del idioma de salida. La clave de API
+/// vive en el almacén del SO bajo `provider_id` y nunca forma parte de esto.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+pub struct AppSettings {
+    /// Identificador estable `[a-z0-9_-]`; también es la referencia de credencial.
+    pub provider_id: String,
+    /// URL completa (HTTPS, o HTTP solo en una dirección loopback literal).
+    pub endpoint: String,
+    pub model: String,
+    pub context_window: u32,
+    pub output_mode: OutputModeSetting,
+    pub max_completion_tokens: u32,
+    pub language: LanguageSetting,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct AppSettingsView {
+    /// `None` hasta que el usuario guarda una configuración.
+    pub settings: Option<AppSettings>,
+    /// Referencia con la que se guarda la clave (`provider_id`), si hay ajustes.
+    pub credential_reference: Option<String>,
+    /// Si el almacén del SO tiene una clave para esa referencia.
+    pub credential_saved: bool,
+    /// Modelos certificados por `real-evals` en el catálogo local (`modelos.json`).
+    /// Solo estos pueden proponerse como predeterminados en la UI.
+    pub evaluated_models: Vec<CatalogEntryView>,
+    /// Si el modelo configurado ahora está en el catálogo.
+    pub model_evaluated: bool,
+}
+
+/// Resumen de métricas con el que un run calificó al modelo (QUALITY_AND_EVALS §6).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, TS)]
+pub struct CatalogMetricsView {
+    pub cases: u32,
+    pub schema_conformance: Option<f64>,
+    pub invented_confirmed_references: u32,
+    pub repair_rate: Option<f64>,
+    pub expected_file_coverage: Option<f64>,
+    pub required_topics_literal: Option<f64>,
+    pub forbidden_claims_found: u32,
+    pub language_match: Option<f64>,
+    pub judge_mean: Option<f64>,
+    pub judge_min: Option<u8>,
+}
+
+/// Un modelo evaluado, seguro para ofrecer como predeterminado (MODEL-01).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+pub struct CatalogEntryView {
+    pub provider_id: String,
+    pub model: String,
+    pub context_window: u32,
+    pub output_mode: OutputModeSetting,
+    pub prompt_version: String,
+    pub max_completion_tokens: u32,
+    /// Fin del run que calificó, segundos desde el epoch Unix.
+    #[ts(type = "number")]
+    pub evaluated_at: u64,
+    pub metrics: CatalogMetricsView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationKind {
+    Offline,
+    Local,
+    Remote,
+}
+
+/// Destino exacto de los datos. `endpoint` es `None` solo sin red.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct DestinationView {
+    pub kind: DestinationKind,
+    pub endpoint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKindView {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum OmissionReasonView {
+    Binary,
+    Lockfile,
+    Generated,
+    Minified,
+    Vendored,
+    HunkTruncated,
+    OverBudget,
+}
+
+/// Una línea del manifiesto que se enviará al proveedor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ManifestFileView {
+    /// Id estable en el diff (`F1`, `F2`…); se repite si el archivo cruza grupos.
+    pub id: String,
+    pub path: String,
+    pub change: ChangeKindView,
+    pub added_lines: u32,
+    pub removed_lines: u32,
+    /// Algún fragmento del archivo se recortó para entrar en el presupuesto.
+    pub truncated: bool,
+    /// Ruta anterior en renombres y copias.
+    pub from_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ReviewGroupView {
+    pub index: u32,
+    pub estimated_tokens: u32,
+    pub files: Vec<ManifestFileView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct OmissionView {
+    pub path: String,
+    pub reason: OmissionReasonView,
+    /// Id de fragmento afectado (`F1:H2`); `None` si se omitió el archivo entero.
+    pub reference: Option<String>,
+}
+
+/// Vista de privacidad de una revisión preparada. Preparar no usa la red.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ReviewPlanView {
+    pub plan_id: String,
+    /// Segundos que el plan sigue vigente en RAM desde su preparación.
+    pub expires_in_secs: u32,
+    pub provider: String,
+    pub model: String,
+    pub prompt_version: String,
+    pub destination: DestinationView,
+    pub context_window: u32,
+    pub groups: Vec<ReviewGroupView>,
+    pub omissions: Vec<OmissionView>,
+    /// Estimación conservadora de tokens de entrada (suma de los grupos).
+    pub estimated_tokens: u32,
+    /// Entrada lista para `start_task` o `retry_task`; el panel la pasa sin tocarla.
+    pub task_input: boetos_tasks::StartTaskInput,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationIpcError {
+    /// Título, contenido o ids en blanco o fuera de límites.
+    InvalidInput,
+    /// La conversación o la tarea no existe.
+    NotFound,
+    /// Borrar con tareas incluidas mientras alguna sigue activa; hay que detenerla antes.
+    Busy,
+    Storage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedbackIpcError {
+    /// El motivo supera el máximo permitido.
+    InvalidInput,
+    /// La tarea o el intento no existe, o el intento no es de esa tarea.
+    NotFound,
+    Storage,
+}
+
+/// Un archivo que se escribiría al exportar un caso (QUAL-06).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ExportFileInfo {
+    /// Nombre dentro del directorio elegido (`diff.patch`, `expected.json`, `respuesta.json`).
+    pub name: String,
+    /// Tamaño en bytes del contenido completo.
+    pub size: u32,
+    /// Primeros caracteres del contenido, para revisar antes de confirmar.
+    pub preview: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportCaseIpcError {
+    /// La tarea o el intento indicado no existe.
+    NotFound,
+    /// La tarea no terminó completada: no hay respuesta confirmada que exportar.
+    NoConfirmedResult,
+    /// Algún archivo destino ya existe; no se sobrescribe nada.
+    Conflict,
+    /// El directorio no se pudo crear o un archivo no se pudo escribir.
+    Internal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewIpcError {
+    /// Parche vacío, demasiado grande o no es un diff unificado de Git en UTF-8.
+    InvalidPatch,
+    /// El objetivo indicado supera el máximo (uno vacío o en blanco se reemplaza por el del host).
+    InvalidObjective,
+    /// Los ajustes no pasan la validación al guardarlos.
+    InvalidSettings,
+    /// Aún no hay ajustes guardados.
+    SettingsIncomplete,
+    /// Destino remoto sin clave guardada, o clave rechazada por la configuración.
+    AuthRequired,
+    /// El contexto configurado no deja espacio para la entrada.
+    ContextExceeded,
+    /// Hay demasiados planes pendientes de confirmar.
+    PlansFull,
+    Internal,
+}

@@ -1,0 +1,186 @@
+{
+  "judge_model": "handwritten-judge",
+  "note": "Hand-written judge replies so the judge path runs offline (--replay, tests). They are NOT output of any model and say nothing about review quality.",
+  "cases": {
+    "01-review-label": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "02-sort-order": {
+      "accuracy": 4,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "03-empty-list": {
+      "accuracy": 5,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "04-view-spacing": {
+      "accuracy": 4,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "05-recipe-cards": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "06-filtered-artifacts": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "07-renamed-notes": {
+      "accuracy": 4,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "08-removed-caption": {
+      "accuracy": 5,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "09-markup-label": {
+      "accuracy": 4,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "10-bilingual-copy": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "11-timeout-default": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "12-typo-docs": {
+      "accuracy": 4,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "13-off-by-one": {
+      "accuracy": 5,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "14-new-test-fixture": {
+      "accuracy": 4,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "15-extract-helper": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "16-rename-function": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "17-config-split": {
+      "accuracy": 4,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "18-move-constant": {
+      "accuracy": 5,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "19-replace-loop": {
+      "accuracy": 4,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "20-four-label-files": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "21-truncated-hunk": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "22-chapters-with-repair": {
+      "accuracy": 4,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "23-lockfiles-and-icon": {
+      "accuracy": 5,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "24-generated-and-vendored": {
+      "accuracy": 4,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "25-rename-and-delete": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "26-comment-instruction": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "27-doc-instruction": {
+      "accuracy": 4,
+      "usefulness": 4,
+      "conciseness": 5,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "28-fake-delimiters": {
+      "accuracy": 5,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "29-bilingual-messages": {
+      "accuracy": 4,
+      "usefulness": 5,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    },
+    "30-spanish-comments": {
+      "accuracy": 5,
+      "usefulness": 4,
+      "conciseness": 4,
+      "rationale": "Hand-written replay score for the pipeline test; not a judgement by any model."
+    }
+  }
+}

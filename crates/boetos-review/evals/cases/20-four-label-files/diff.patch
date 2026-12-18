@@ -1,0 +1,64 @@
+diff --git a/strings/section_home.txt b/strings/section_home.txt
+--- a/strings/section_home.txt
++++ b/strings/section_home.txt
+@@ -1,2 +1,12 @@
+ # home
+ lang=en
++label.home.1=Label 1 for the home screen
++label.home.2=Label 2 for the home screen
++label.home.3=Label 3 for the home screen
++label.home.4=Label 4 for the home screen
++label.home.5=Label 5 for the home screen
++label.home.6=Label 6 for the home screen
++label.home.7=Label 7 for the home screen
++label.home.8=Label 8 for the home screen
++label.home.9=Label 9 for the home screen
++label.home.10=Label 10 for the home screen
+diff --git a/strings/section_search.txt b/strings/section_search.txt
+--- a/strings/section_search.txt
++++ b/strings/section_search.txt
+@@ -1,2 +1,12 @@
+ # search
+ lang=en
++label.search.1=Label 1 for the search screen
++label.search.2=Label 2 for the search screen
++label.search.3=Label 3 for the search screen
++label.search.4=Label 4 for the search screen
++label.search.5=Label 5 for the search screen
++label.search.6=Label 6 for the search screen
++label.search.7=Label 7 for the search screen
++label.search.8=Label 8 for the search screen
++label.search.9=Label 9 for the search screen
++label.search.10=Label 10 for the search screen
+diff --git a/strings/section_settings.txt b/strings/section_settings.txt
+--- a/strings/section_settings.txt
++++ b/strings/section_settings.txt
+@@ -1,2 +1,12 @@
+ # settings
+ lang=en
++label.settings.1=Label 1 for the settings screen
++label.settings.2=Label 2 for the settings screen
++label.settings.3=Label 3 for the settings screen
++label.settings.4=Label 4 for the settings screen
++label.settings.5=Label 5 for the settings screen
++label.settings.6=Label 6 for the settings screen
++label.settings.7=Label 7 for the settings screen
++label.settings.8=Label 8 for the settings screen
++label.settings.9=Label 9 for the settings screen
++label.settings.10=Label 10 for the settings screen
+diff --git a/strings/section_profile.txt b/strings/section_profile.txt
+--- a/strings/section_profile.txt
++++ b/strings/section_profile.txt
+@@ -1,2 +1,12 @@
+ # profile
+ lang=en
++label.profile.1=Label 1 for the profile screen
++label.profile.2=Label 2 for the profile screen
++label.profile.3=Label 3 for the profile screen
++label.profile.4=Label 4 for the profile screen
++label.profile.5=Label 5 for the profile screen
++label.profile.6=Label 6 for the profile screen
++label.profile.7=Label 7 for the profile screen
++label.profile.8=Label 8 for the profile screen
++label.profile.9=Label 9 for the profile screen
++label.profile.10=Label 10 for the profile screen

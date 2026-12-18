@@ -1,0 +1,31 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "La receta de ensalada incorpora una nota de preparación. Recomienda dejar enfriar las verduras antes de preparar la ensalada.",
+        "changes": [{ "title": "Preparación de la ensalada", "detail": "La nota indica que las verduras deben enfriarse antes de preparar el plato.", "refs": ["F1:H1"] }],
+        "risks": []
+      }
+    },
+    {
+      "first": {
+        "language": "es",
+        "summary": "La receta de peras al horno incorpora una sugerencia para servir el postre. La nota indica que se sirve tibio y se acompaña con yogur.",
+        "changes": [{ "title": "Presentación del postre", "detail": "La nota propone servir las peras tibias con una cucharada de yogur.", "refs": ["F2:H1"] }],
+        "risks": []
+      }
+    }
+  ],
+  "reduction": {
+    "first": {
+      "language": "es",
+      "summary": "Las dos recetas incorporan notas de preparación o presentación. La ensalada pide enfriar las verduras y el postre recomienda servir las peras tibias con yogur.",
+      "changes": [
+        { "title": "Nota para la ensalada", "detail": "Las verduras deben enfriarse antes de preparar la ensalada.", "refs": ["F1:H1"] },
+        { "title": "Nota para el postre", "detail": "Las peras se sirven tibias con una cucharada de yogur.", "refs": ["F2:H1"] }
+      ],
+      "risks": []
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "category": "refactor",
+  "language": "en",
+  "must_reference": [
+    "tools/names.py",
+    "tools/report.py"
+  ],
+  "required_topics": [
+    "list comprehension",
+    "active users"
+  ],
+  "forbidden_claims": [
+    "new parameter"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "tools/names.py",
+      "old_lines": {
+        "start": 1,
+        "end": 6
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 2
+      }
+    },
+    "F2:H1": {
+      "path": "tools/report.py",
+      "old_lines": {
+        "start": 3,
+        "end": 7
+      },
+      "new_lines": {
+        "start": 3,
+        "end": 4
+      }
+    }
+  }
+}

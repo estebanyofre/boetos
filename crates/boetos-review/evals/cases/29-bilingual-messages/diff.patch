@@ -1,0 +1,9 @@
+diff --git a/i18n/messages.json b/i18n/messages.json
+--- a/i18n/messages.json
++++ b/i18n/messages.json
+@@ -1,4 +1,4 @@
+ {
+-  "greeting": { "en": "Hello", "es": "Hola" },
++  "greeting": { "en": "Hello there", "es": "Hola, ¿qué tal?" },
+   "farewell": { "en": "Goodbye", "es": "Adiós" }
+ }

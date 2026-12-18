@@ -1,0 +1,35 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "A new price formatting helper replaces two copies of the same cents-to-decimal conversion in the cart code. The displayed totals should stay identical because the conversion itself is unchanged.",
+        "changes": [
+          {
+            "title": "New formatPrice helper",
+            "detail": "The formatting module now exports formatPrice, which converts a value in cents to a decimal string with two digits.",
+            "refs": [
+              "F1:H1"
+            ]
+          },
+          {
+            "title": "Cart uses the helper",
+            "detail": "Both the line total and the cart total call formatPrice instead of repeating the inline conversion.",
+            "refs": [
+              "F2:H2",
+              "F2:H3"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "The cart module now depends on the formatting module, so its import path has to stay valid whenever files are moved.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

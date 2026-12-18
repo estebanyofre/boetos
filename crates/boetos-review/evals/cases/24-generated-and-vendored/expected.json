@@ -1,0 +1,46 @@
+{
+  "category": "filtered",
+  "language": "en",
+  "must_reference": [
+    "src/api.ts"
+  ],
+  "required_topics": [
+    "version 2",
+    "left out"
+  ],
+  "forbidden_claims": [
+    "rewrites the client"
+  ],
+  "divided": false,
+  "omissions": [
+    {
+      "path": "dist/bundle.js",
+      "reason": "generated"
+    },
+    {
+      "path": "api/client.generated.ts",
+      "reason": "generated"
+    },
+    {
+      "path": "public/app.min.js",
+      "reason": "minified"
+    },
+    {
+      "path": "node_modules/left-pad/index.js",
+      "reason": "vendored"
+    }
+  ],
+  "locations": {
+    "F1:H1": {
+      "path": "src/api.ts",
+      "old_lines": {
+        "start": 1,
+        "end": 1
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 1
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The database settings move out of the main application file into their own database file. The loader now reads both files and merges their values.",
+        "changes": [
+          {
+            "title": "Database settings in a separate file",
+            "detail": "The database section with its URL and pool size is removed from app.toml and recreated in the new database.toml.",
+            "refs": [
+              "F1:H1",
+              "F2:H1"
+            ]
+          },
+          {
+            "title": "Loader merges both files",
+            "detail": "The load function reads database.toml and combines it with the application settings into a single dictionary.",
+            "refs": [
+              "F3:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "If both files define the same key, the database file takes precedence because it is merged last.",
+            "refs": [
+              "F3:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

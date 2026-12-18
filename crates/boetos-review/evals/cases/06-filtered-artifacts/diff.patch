@@ -1,0 +1,33 @@
+diff --git a/package-lock.json b/package-lock.json
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1 +1 @@
+-{"name":"sample"}
++{"name":"sample-view"}
+diff --git a/ui/logo.png b/ui/logo.png
+index 965fd3a..7d6ab07 100644
+Binary files a/ui/logo.png and b/ui/logo.png differ
+diff --git a/generated/labels.ts b/generated/labels.ts
+--- a/generated/labels.ts
++++ b/generated/labels.ts
+@@ -1 +1 @@
+-export const title = "Notebook";
++export const title = "My notebook";
+diff --git a/ui/card.min.css b/ui/card.min.css
+--- a/ui/card.min.css
++++ b/ui/card.min.css
+@@ -1 +1 @@
+-.card{margin:0}
++.card{margin:8px}
+diff --git a/third_party/styles.txt b/third_party/styles.txt
+--- a/third_party/styles.txt
++++ b/third_party/styles.txt
+@@ -1 +1 @@
+-spacing=4
++spacing=8
+diff --git a/ui/labels.en.txt b/ui/labels.en.txt
+--- a/ui/labels.en.txt
++++ b/ui/labels.en.txt
+@@ -1 +1 @@
+-title=Notebook
++title=My notebook

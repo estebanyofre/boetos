@@ -1,0 +1,10 @@
+{
+  "groups": [{
+    "first": {
+      "language": "es",
+      "summary": "La etiqueta de revisión cambia de «Pendiente» a «Listo para revisar». El nuevo texto aclara que el documento está preparado para la revisión.",
+      "changes": [{ "title": "Etiqueta de revisión", "detail": "La interfaz muestra «Listo para revisar» en lugar de la etiqueta anterior.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

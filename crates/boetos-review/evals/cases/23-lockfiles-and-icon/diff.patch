@@ -1,0 +1,21 @@
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1 +1 @@
+-version = "1.0.1"
++version = "1.0.2"
+diff --git a/src/version.rs b/src/version.rs
+--- a/src/version.rs
++++ b/src/version.rs
+@@ -1 +1 @@
+-pub const VERSION: &str = "1.4.0";
++pub const VERSION: &str = "1.5.0";
+diff --git a/assets/icono.ico b/assets/icono.ico
+index 1111111..2222222 100644
+Binary files a/assets/icono.ico and b/assets/icono.ico differ
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -1 +1 @@
+-lockfileVersion: '9.0'
++lockfileVersion: '9.1'

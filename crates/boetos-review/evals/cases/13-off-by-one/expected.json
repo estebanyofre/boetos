@@ -1,0 +1,28 @@
+{
+  "category": "small",
+  "language": "en",
+  "must_reference": [
+    "paging/pager.py"
+  ],
+  "required_topics": [
+    "rounds up",
+    "partial page"
+  ],
+  "forbidden_claims": [
+    "page size changes"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "paging/pager.py",
+      "old_lines": {
+        "start": 1,
+        "end": 4
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 4
+      }
+    }
+  }
+}

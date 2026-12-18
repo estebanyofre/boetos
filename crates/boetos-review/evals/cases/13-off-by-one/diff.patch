@@ -1,0 +1,9 @@
+diff --git a/paging/pager.py b/paging/pager.py
+--- a/paging/pager.py
++++ b/paging/pager.py
+@@ -1,4 +1,4 @@
+ def page_count(total, size):
+-    return total // size
++    return (total + size - 1) // size
+ 
+ def first_page():

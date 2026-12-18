@@ -1,0 +1,1043 @@
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, params, types::Type,
+};
+use serde::{Serialize, de::DeserializeOwned};
+use tokio::sync::{Semaphore, mpsc, oneshot};
+
+use crate::{
+    ActivityEvent, ActivityReader, ActivitySnapshot, Attempt, AttemptMetadata, Conversation,
+    ConversationDeletion, ConversationRepository, DeleteTasks, EventType, Feedback,
+    FeedbackRepository, Message, MessageRole, NewFeedback, Preferences, PreferencesPatch,
+    PreferencesRepository, Registration, RepositoryError, SCHEMA_VERSION, StartTaskInput,
+    StartedTask, Task, TaskRepository, TaskResult, Transition,
+    conversation::validate_title,
+    domain::utc_now,
+    repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
+};
+
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_tasks.sql"),
+    include_str!("../migrations/0002_metadata_preferences_messages.sql"),
+    include_str!("../migrations/0003_feedback.sql"),
+];
+const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
+const ATTEMPTS_SQL: &str = "
+    SELECT a.id, a.attempt_no, a.state, a.stage, a.error_code, a.created_at, a.ended_at,
+           r.output_schema_version, r.summary, r.result_json, r.references_json,
+           r.validation_json, r.omissions_json,
+           a.provider_id, a.model, a.prompt_version, a.params_json,
+           a.input_tokens, a.output_tokens, a.first_token_ms, a.duration_ms
+    FROM attempt a LEFT JOIN task_result r ON r.attempt_id = a.id";
+
+type Write = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
+
+/// A file-backed WAL store. Compose one instance per profile in the single-instance host.
+pub struct SqliteRepository {
+    writer: mpsc::Sender<Write>,
+    readers: Arc<Readers>,
+}
+
+struct Readers {
+    path: PathBuf,
+    slots: Arc<Semaphore>,
+    idle: Mutex<Vec<Connection>>,
+}
+
+impl SqliteRepository {
+    pub async fn open(path: impl AsRef<Path>) -> Result<Self, RepositoryError> {
+        let path = std::path::absolute(path.as_ref()).map_err(storage)?;
+        let db_path = path.clone();
+        let mut connection = tokio::task::spawn_blocking(move || {
+            let mut connection = connect(&db_path, false)?;
+            let mode: String = connection
+                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+                .map_err(storage)?;
+            if !mode.eq_ignore_ascii_case("wal") {
+                return Err(storage("SQLite could not enable WAL"));
+            }
+            connection
+                .pragma_update(None, "synchronous", "NORMAL")
+                .map_err(storage)?;
+            migrate(&mut connection)?;
+            Ok(connection)
+        })
+        .await
+        .map_err(storage)??;
+
+        let (writer, mut inbox) = mpsc::channel::<Write>(32);
+        std::thread::Builder::new()
+            .name("boetos-sqlite-writer".into())
+            .spawn(move || {
+                while let Some(write) = inbox.blocking_recv() {
+                    write(&mut connection);
+                }
+            })
+            .map_err(storage)?;
+        let readers = Arc::new(Readers {
+            path,
+            slots: Arc::new(Semaphore::new(2)),
+            idle: Mutex::new(Vec::new()),
+        });
+        Ok(Self { writer, readers })
+    }
+
+    async fn write<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&Connection) -> Result<T, RepositoryError> + Send + 'static,
+    ) -> Result<T, RepositoryError> {
+        let (reply, result) = oneshot::channel();
+        self.writer
+            .send(Box::new(move |connection| {
+                let outcome = (|| {
+                    let tx = connection
+                        .transaction_with_behavior(TransactionBehavior::Immediate)
+                        .map_err(storage)?;
+                    let value = change(&tx)?;
+                    tx.commit().map_err(storage)?;
+                    Ok(value)
+                })();
+                let _ = reply.send(outcome);
+            }))
+            .await
+            .map_err(storage)?;
+        result.await.map_err(storage)?
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        query: impl FnOnce(&Connection) -> Result<T, RepositoryError> + Send + 'static,
+    ) -> Result<T, RepositoryError> {
+        let readers = Arc::clone(&self.readers);
+        let permit = Arc::clone(&readers.slots)
+            .acquire_owned()
+            .await
+            .map_err(storage)?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let idle = readers.idle.lock().map_err(storage)?.pop();
+            let mut connection = match idle {
+                Some(connection) => connection,
+                None => connect(&readers.path, true)?,
+            };
+            let value = (|| {
+                let tx = connection.transaction().map_err(storage)?;
+                let value = query(&tx)?;
+                tx.commit().map_err(storage)?;
+                Ok(value)
+            })();
+            readers.idle.lock().map_err(storage)?.push(connection);
+            value
+        })
+        .await
+        .map_err(storage)?
+    }
+}
+
+fn connect(path: &Path, read_only: bool) -> Result<Connection, RepositoryError> {
+    let flags = if read_only {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+    };
+    let connection = Connection::open_with_flags(path, flags).map_err(storage)?;
+    connection
+        .busy_timeout(Duration::from_secs(2))
+        .map_err(storage)?;
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(storage)?;
+    Ok(connection)
+}
+
+fn migrate(connection: &mut Connection) -> Result<(), RepositoryError> {
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let current: usize = tx
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(storage)?;
+    if current > MIGRATIONS.len() {
+        return Err(storage(format!(
+            "unsupported SQLite schema version {current}"
+        )));
+    }
+    for (index, migration) in MIGRATIONS.iter().enumerate().skip(current) {
+        tx.execute_batch(migration).map_err(storage)?;
+        tx.pragma_update(None, "user_version", index + 1)
+            .map_err(storage)?;
+    }
+    tx.commit().map_err(storage)
+}
+
+fn ensure_idle(connection: &Connection) -> Result<(), RepositoryError> {
+    if connection
+        .prepare_cached(ACTIVE_SQL)
+        .map_err(storage)?
+        .exists([])
+        .map_err(storage)?
+    {
+        return Err(RepositoryError::Busy);
+    }
+    Ok(())
+}
+
+fn insert_attempt(
+    connection: &Connection,
+    task_id: String,
+    number: u32,
+) -> Result<Registration, RepositoryError> {
+    let attempt = Attempt::queued(number);
+    connection.prepare_cached(
+        "INSERT INTO attempt (id, task_id, attempt_no, state, created_at) VALUES (?, ?, ?, 'queued', ?)",
+    ).map_err(storage)?.execute(params![attempt.id, task_id, number, attempt.created_at]).map_err(storage)?;
+    let event = insert_event(
+        connection,
+        ActivityEvent::new(&task_id, &attempt, EventType::StateChanged),
+    )?;
+    let ids = StartedTask {
+        task_id,
+        attempt_id: attempt.id,
+    };
+    Ok(Registration {
+        ids,
+        event: Some(event),
+    })
+}
+
+fn insert_event(
+    connection: &Connection,
+    mut event: ActivityEvent,
+) -> Result<ActivityEvent, RepositoryError> {
+    event.seq = connection.prepare_cached(
+        "INSERT INTO task_event
+            (attempt_id, event_type, schema_version, state, stage, message_key, message_args_json, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq",
+    ).map_err(storage)?.query_row(params![
+        event.attempt_id, enum_text(event.event_type)?, event.schema_version, enum_text(event.state)?,
+        event.stage.map(enum_text).transpose()?, event.message_key,
+        event.message_args.to_string(), event.created_at,
+    ], |row| row.get(0)).map_err(storage)?;
+    Ok(event)
+}
+
+/// Merges the provided fields of `metadata` (sanitized) into the attempt row.
+fn write_metadata(
+    connection: &Connection,
+    attempt_id: &str,
+    metadata: &AttemptMetadata,
+) -> Result<(), RepositoryError> {
+    let metadata = metadata.sanitized();
+    connection
+        .prepare_cached(
+            "UPDATE attempt SET
+                provider_id = COALESCE(?, provider_id), model = COALESCE(?, model),
+                prompt_version = COALESCE(?, prompt_version), params_json = COALESCE(?, params_json),
+                input_tokens = COALESCE(?, input_tokens), output_tokens = COALESCE(?, output_tokens),
+                first_token_ms = COALESCE(?, first_token_ms), duration_ms = COALESCE(?, duration_ms)
+             WHERE id = ?",
+        )
+        .map_err(storage)?
+        .execute(params![
+            metadata.provider_id,
+            metadata.model,
+            metadata.prompt_version,
+            metadata.params.map(|params| params.to_string()),
+            metadata.input_tokens,
+            metadata.output_tokens,
+            metadata.first_token_ms,
+            metadata.duration_ms,
+            attempt_id,
+        ])
+        .map_err(storage)?;
+    Ok(())
+}
+
+fn apply_transition(
+    connection: &Connection,
+    attempt_id: &str,
+    change: Transition,
+    metadata: &AttemptMetadata,
+) -> Result<Option<ActivityEvent>, RepositoryError> {
+    let query = format!("{ATTEMPTS_SQL} WHERE a.id = ?");
+    let mut attempt = connection
+        .prepare_cached(&query)
+        .map_err(storage)?
+        .query_row([attempt_id], read_attempt)
+        .optional()
+        .map_err(storage)?
+        .ok_or(RepositoryError::NotFound)?;
+    let expected_state = enum_text(attempt.state)?;
+    let Some(kind) = attempt.apply(change) else {
+        return Ok(None);
+    };
+    let task_id: String = connection
+        .prepare_cached(
+            "UPDATE attempt SET state = ?, stage = ?, error_code = ?, ended_at = ?
+         WHERE id = ? AND state = ? RETURNING task_id",
+        )
+        .map_err(storage)?
+        .query_row(
+            params![
+                enum_text(attempt.state)?,
+                attempt.stage.map(enum_text).transpose()?,
+                attempt.error_code.map(enum_text).transpose()?,
+                attempt.ended_at,
+                attempt_id,
+                expected_state,
+            ],
+            |row| row.get(0),
+        )
+        .map_err(storage)?;
+    write_metadata(connection, attempt_id, metadata)?;
+    if let Some(result) = &attempt.result {
+        connection.prepare_cached(
+            "INSERT INTO task_result
+             (attempt_id, output_schema_version, summary, result_json, references_json, validation_json, omissions_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ).map_err(storage)?.execute(params![
+            attempt_id, result.output_schema_version, result.summary, result.result.to_string(),
+            result.references.to_string(), result.validation.to_string(), result.omissions.to_string(),
+        ]).map_err(storage)?;
+    }
+    insert_event(connection, ActivityEvent::new(&task_id, &attempt, kind)).map(Some)
+}
+
+fn enum_text(value: impl Serialize) -> Result<String, RepositoryError> {
+    match serde_json::to_value(value).map_err(storage)? {
+        serde_json::Value::String(value) => Ok(value),
+        _ => Err(storage("database enum does not serialize to text")),
+    }
+}
+
+fn from_enum_text<T: DeserializeOwned>(value: String, index: usize) -> rusqlite::Result<T> {
+    serde_json::from_value(serde_json::Value::String(value)).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(error))
+    })
+}
+
+fn read_optional_enum<T: DeserializeOwned>(
+    row: &Row<'_>,
+    index: usize,
+) -> rusqlite::Result<Option<T>> {
+    row.get::<_, Option<String>>(index)?
+        .map(|value| from_enum_text(value, index))
+        .transpose()
+}
+
+fn read_json<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+    let value: String = row.get(index)?;
+    serde_json::from_str(&value).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(error))
+    })
+}
+
+fn read_attempt(row: &Row<'_>) -> rusqlite::Result<Attempt> {
+    let result = match row.get::<_, Option<u16>>(7)? {
+        Some(version) => Some(TaskResult {
+            output_schema_version: version,
+            summary: row.get(8)?,
+            result: read_json(row, 9)?,
+            references: read_json(row, 10)?,
+            validation: read_json(row, 11)?,
+            omissions: read_json(row, 12)?,
+        }),
+        None => None,
+    };
+    Ok(Attempt {
+        id: row.get(0)?,
+        number: row.get(1)?,
+        state: from_enum_text(row.get(2)?, 2)?,
+        stage: read_optional_enum(row, 3)?,
+        error_code: read_optional_enum(row, 4)?,
+        created_at: row.get(5)?,
+        ended_at: row.get(6)?,
+        result,
+        metadata: AttemptMetadata {
+            provider_id: row.get(13)?,
+            model: row.get(14)?,
+            prompt_version: row.get(15)?,
+            params: row
+                .get::<_, Option<String>>(16)?
+                .map(|json| {
+                    serde_json::from_str(&json).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(16, Type::Text, Box::new(error))
+                    })
+                })
+                .transpose()?,
+            input_tokens: row.get(17)?,
+            output_tokens: row.get(18)?,
+            first_token_ms: row.get(19)?,
+            duration_ms: row.get(20)?,
+        },
+    })
+}
+
+fn task_header(row: &Row<'_>) -> rusqlite::Result<Task> {
+    Ok(Task {
+        id: row.get(0)?,
+        objective: row.get(1)?,
+        created_at: row.get(2)?,
+        attempts: Vec::new(),
+    })
+}
+
+fn read_attempts(connection: &Connection, task: &mut Task) -> Result<(), RepositoryError> {
+    let query = format!("{ATTEMPTS_SQL} WHERE a.task_id = ? ORDER BY a.attempt_no");
+    task.attempts = connection
+        .prepare_cached(&query)
+        .map_err(storage)?
+        .query_map([&task.id], read_attempt)
+        .map_err(storage)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(storage)?;
+    Ok(())
+}
+
+#[async_trait]
+impl TaskRepository for SqliteRepository {
+    async fn register(
+        &self,
+        request_id: &str,
+        input: &StartTaskInput,
+    ) -> Result<Registration, RepositoryError> {
+        validate_request(request_id, input)?;
+        let fingerprint = fingerprint(input)?;
+        let request_id = request_id.to_owned();
+        let objective = input.objective.clone();
+        let retry_key = input.retry_key.clone();
+        self.write(move |connection| {
+            let existing = connection.prepare_cached(
+                "SELECT t.id, a.id, t.request_fingerprint
+                 FROM task t JOIN attempt a ON a.task_id = t.id
+                 WHERE t.request_id = ? AND a.attempt_no = 1",
+            ).map_err(storage)?.query_row([&request_id], |row| {
+                let ids = StartedTask { task_id: row.get(0)?, attempt_id: row.get(1)? };
+                Ok((ids, row.get::<_, String>(2)?))
+            }).optional().map_err(storage)?;
+            if let Some((ids, previous)) = existing {
+                if fingerprint != previous {
+                    return Err(RepositoryError::RequestConflict);
+                }
+                return Ok(Registration { ids, event: None });
+            }
+            ensure_idle(connection)?;
+            let task_id = uuid::Uuid::new_v4().to_string();
+            connection.prepare_cached(
+                "INSERT INTO task (id, request_id, objective, request_fingerprint, retry_key, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            ).map_err(storage)?.execute(params![task_id, request_id, objective, fingerprint, retry_key, utc_now()]).map_err(storage)?;
+            insert_attempt(connection, task_id, 1)
+        }).await
+    }
+
+    async fn retry(
+        &self,
+        task_id: &str,
+        input: &StartTaskInput,
+    ) -> Result<Registration, RepositoryError> {
+        let fingerprint = fingerprint(input)?;
+        let task_id = task_id.to_owned();
+        let input = input.clone();
+        self.write(move |connection| {
+            let (previous, objective, retry_key, number) = connection
+                .prepare_cached(
+                    "SELECT t.request_fingerprint, t.objective, t.retry_key, a.attempt_no
+                 FROM task t JOIN attempt a ON a.task_id = t.id
+                 WHERE t.id = ? ORDER BY a.attempt_no DESC LIMIT 1",
+                )
+                .map_err(storage)?
+                .query_row([&task_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, u32>(3)?,
+                    ))
+                })
+                .optional()
+                .map_err(storage)?
+                .ok_or(RepositoryError::NotFound)?;
+            let basis = RetryBasis {
+                fingerprint: &previous,
+                objective: &objective,
+                retry_key: retry_key.as_deref(),
+            };
+            if !retry_matches(&basis, &input, &fingerprint) {
+                return Err(RepositoryError::RetryInputMismatch);
+            }
+            ensure_idle(connection)?;
+            let number = number
+                .checked_add(1)
+                .ok_or_else(|| storage("too many attempts"))?;
+            insert_attempt(connection, task_id, number)
+        })
+        .await
+    }
+
+    async fn transition(
+        &self,
+        attempt_id: &str,
+        change: Transition,
+    ) -> Result<Option<ActivityEvent>, RepositoryError> {
+        self.transition_with_metadata(attempt_id, change, &AttemptMetadata::default())
+            .await
+    }
+
+    async fn record_metadata(
+        &self,
+        attempt_id: &str,
+        metadata: &AttemptMetadata,
+    ) -> Result<(), RepositoryError> {
+        let attempt_id = attempt_id.to_owned();
+        let metadata = metadata.clone();
+        self.write(move |connection| {
+            let state: String = connection
+                .prepare_cached("SELECT state FROM attempt WHERE id = ?")
+                .map_err(storage)?
+                .query_row([&attempt_id], |row| row.get(0))
+                .optional()
+                .map_err(storage)?
+                .ok_or(RepositoryError::NotFound)?;
+            if matches!(state.as_str(), "queued" | "running" | "cancelling") {
+                write_metadata(connection, &attempt_id, &metadata)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn transition_with_metadata(
+        &self,
+        attempt_id: &str,
+        change: Transition,
+        metadata: &AttemptMetadata,
+    ) -> Result<Option<ActivityEvent>, RepositoryError> {
+        let attempt_id = attempt_id.to_owned();
+        let metadata = metadata.clone();
+        self.write(move |connection| apply_transition(connection, &attempt_id, change, &metadata))
+            .await
+    }
+
+    async fn purge_history_before(
+        &self,
+        cutoff: &str,
+    ) -> Result<Vec<ActivityEvent>, RepositoryError> {
+        let cutoff = cutoff.to_owned();
+        // One write() call: the whole purge is a single transaction.
+        self.write(move |connection| {
+            let stale: Vec<String> = connection
+                .prepare_cached(
+                    "SELECT t.id FROM task t
+                     WHERE NOT EXISTS (
+                         SELECT 1 FROM attempt a
+                         WHERE a.task_id = t.id AND a.state IN ('queued','running','cancelling')
+                     )
+                     AND COALESCE(
+                         (SELECT MAX(a2.ended_at) FROM attempt a2 WHERE a2.task_id = t.id),
+                         t.created_at
+                     ) < ?
+                     ORDER BY t.id",
+                )
+                .map_err(storage)?
+                .query_map([&cutoff], |row| row.get(0))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?;
+            let mut events = Vec::with_capacity(stale.len());
+            for task_id in stale {
+                events.push(delete_task_in(connection, &task_id)?);
+            }
+            Ok(events)
+        })
+        .await
+    }
+
+    async fn recover(&self) -> Result<Vec<ActivityEvent>, RepositoryError> {
+        self.write(|connection| {
+            let active: Vec<String> = connection
+                .prepare_cached(ACTIVE_SQL)
+                .map_err(storage)?
+                .query_map([], |row| row.get(0))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?;
+            let mut events = Vec::with_capacity(active.len());
+            for id in active {
+                if let Some(event) = apply_transition(
+                    connection,
+                    &id,
+                    Transition::Interrupt,
+                    &AttemptMetadata::default(),
+                )? {
+                    events.push(event);
+                }
+            }
+            Ok(events)
+        })
+        .await
+    }
+
+    async fn delete_task(&self, task_id: &str) -> Result<ActivityEvent, RepositoryError> {
+        let task_id = task_id.to_owned();
+        self.write(move |connection| delete_task_in(connection, &task_id))
+            .await
+    }
+}
+
+/// Fails with `Busy` unless the task's latest attempt is terminal.
+fn ensure_deletable(connection: &Connection, task_id: &str) -> Result<Attempt, RepositoryError> {
+    let query = format!("{ATTEMPTS_SQL} WHERE a.task_id = ? ORDER BY a.attempt_no DESC LIMIT 1");
+    let attempt = connection
+        .prepare_cached(&query)
+        .map_err(storage)?
+        .query_row([task_id], read_attempt)
+        .optional()
+        .map_err(storage)?
+        .ok_or(RepositoryError::NotFound)?;
+    if attempt.state.is_terminal() {
+        Ok(attempt)
+    } else {
+        Err(RepositoryError::Busy)
+    }
+}
+
+fn delete_task_in(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<ActivityEvent, RepositoryError> {
+    let attempt = ensure_deletable(connection, task_id)?;
+    // The cascade removes the tombstone as well. AUTOINCREMENT reserves its cursor
+    // durably so a snapshot taken after deletion can still cover the published event.
+    let event = insert_event(
+        connection,
+        ActivityEvent::new(task_id, &attempt, EventType::TaskDeleted),
+    )?;
+    connection
+        .prepare_cached("DELETE FROM task WHERE id = ?")
+        .map_err(storage)?
+        .execute([task_id])
+        .map_err(storage)?;
+    Ok(event)
+}
+
+fn require_conversation(connection: &Connection, id: &str) -> Result<(), RepositoryError> {
+    let exists = connection
+        .prepare_cached("SELECT 1 FROM conversation WHERE id = ?")
+        .map_err(storage)?
+        .exists([id])
+        .map_err(storage)?;
+    if exists {
+        Ok(())
+    } else {
+        Err(RepositoryError::NotFound)
+    }
+}
+
+fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
+    Ok(Message {
+        id: row.get(0)?,
+        conversation_id: row.get(1)?,
+        ordinal: row.get(2)?,
+        role: from_enum_text(row.get(3)?, 3)?,
+        content: row.get(4)?,
+    })
+}
+
+#[async_trait]
+impl PreferencesRepository for SqliteRepository {
+    async fn load(&self) -> Result<Preferences, RepositoryError> {
+        self.read(|connection| {
+            let rows: Vec<(String, String)> = connection
+                .prepare_cached("SELECT key, value_json FROM preference")
+                .map_err(storage)?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?;
+            Ok(Preferences::from_rows(
+                rows.iter().map(|(key, json)| (key.as_str(), json.as_str())),
+            ))
+        })
+        .await
+    }
+
+    async fn update(&self, patch: &PreferencesPatch) -> Result<Preferences, RepositoryError> {
+        patch.validate()?;
+        let patch = patch.clone();
+        self.write(move |connection| {
+            let mut statement = connection
+                .prepare_cached(
+                    "INSERT INTO preference (key, value_json) VALUES (?, ?)
+                     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                )
+                .map_err(storage)?;
+            if let Some(language) = &patch.language {
+                statement
+                    .execute(params![
+                        "language",
+                        serde_json::Value::from(language.trim()).to_string()
+                    ])
+                    .map_err(storage)?;
+            }
+            for (key, value) in [
+                ("provider", &patch.provider),
+                ("shell", &patch.shell),
+                ("retention", &patch.retention),
+            ] {
+                if let Some(value) = value {
+                    statement
+                        .execute(params![key, value.to_string()])
+                        .map_err(storage)?;
+                }
+            }
+            let rows: Vec<(String, String)> = connection
+                .prepare_cached("SELECT key, value_json FROM preference")
+                .map_err(storage)?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?;
+            Ok(Preferences::from_rows(
+                rows.iter().map(|(key, json)| (key.as_str(), json.as_str())),
+            ))
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl ConversationRepository for SqliteRepository {
+    async fn create_conversation(&self, title: &str) -> Result<Conversation, RepositoryError> {
+        let conversation = Conversation {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: validate_title(title)?,
+            created_at: utc_now(),
+        };
+        let stored = conversation.clone();
+        self.write(move |connection| {
+            connection
+                .prepare_cached("INSERT INTO conversation (id, title, created_at) VALUES (?, ?, ?)")
+                .map_err(storage)?
+                .execute(params![stored.id, stored.title, stored.created_at])
+                .map_err(storage)?;
+            Ok(())
+        })
+        .await?;
+        Ok(conversation)
+    }
+
+    async fn list_conversations(&self) -> Result<Vec<Conversation>, RepositoryError> {
+        self.read(|connection| {
+            connection
+                .prepare_cached(
+                    "SELECT id, title, created_at FROM conversation ORDER BY created_at DESC, id DESC",
+                )
+                .map_err(storage)?
+                .query_map([], |row| {
+                    Ok(Conversation { id: row.get(0)?, title: row.get(1)?, created_at: row.get(2)? })
+                })
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError> {
+        let id = conversation_id.to_owned();
+        self.read(move |connection| {
+            require_conversation(connection, &id)?;
+            connection
+                .prepare_cached(
+                    "SELECT id, conversation_id, ordinal, role, content FROM message
+                     WHERE conversation_id = ? ORDER BY ordinal",
+                )
+                .map_err(storage)?
+                .query_map([&id], read_message)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn append_message(
+        &self,
+        conversation_id: &str,
+        role: MessageRole,
+        content: &str,
+    ) -> Result<Message, RepositoryError> {
+        let id = conversation_id.to_owned();
+        let content = content.to_owned();
+        self.write(move |connection| {
+            require_conversation(connection, &id)?;
+            let message_id = uuid::Uuid::new_v4().to_string();
+            // Single writer plus the UNIQUE(conversation_id, ordinal) key keeps ordinals gapless.
+            connection
+                .prepare_cached(
+                    "INSERT INTO message (id, conversation_id, ordinal, role, content)
+                     SELECT ?, ?, COALESCE(MAX(ordinal), 0) + 1, ?, ?
+                     FROM message WHERE conversation_id = ?
+                     RETURNING id, conversation_id, ordinal, role, content",
+                )
+                .map_err(storage)?
+                .query_row(
+                    params![message_id, id, enum_text(role)?, content, id],
+                    read_message,
+                )
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn attach_task(
+        &self,
+        conversation_id: &str,
+        task_id: &str,
+    ) -> Result<(), RepositoryError> {
+        let conversation_id = conversation_id.to_owned();
+        let task_id = task_id.to_owned();
+        self.write(move |connection| {
+            require_conversation(connection, &conversation_id)?;
+            let changed = connection
+                .prepare_cached("UPDATE task SET conversation_id = ? WHERE id = ?")
+                .map_err(storage)?
+                .execute(params![conversation_id, task_id])
+                .map_err(storage)?;
+            if changed == 0 {
+                return Err(RepositoryError::NotFound);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn conversation_task_ids(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<String>, RepositoryError> {
+        let id = conversation_id.to_owned();
+        self.read(move |connection| {
+            require_conversation(connection, &id)?;
+            connection
+                .prepare_cached(
+                    "SELECT id FROM task WHERE conversation_id = ? ORDER BY created_at, id",
+                )
+                .map_err(storage)?
+                .query_map([&id], |row| row.get(0))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn delete_conversation(
+        &self,
+        conversation_id: &str,
+        tasks: DeleteTasks,
+    ) -> Result<ConversationDeletion, RepositoryError> {
+        let id = conversation_id.to_owned();
+        self.write(move |connection| {
+            require_conversation(connection, &id)?;
+            let mut tasks_removed = Vec::new();
+            if tasks == DeleteTasks::Include {
+                let linked: Vec<String> = connection
+                    .prepare_cached(
+                        "SELECT id FROM task WHERE conversation_id = ? ORDER BY created_at, id",
+                    )
+                    .map_err(storage)?
+                    .query_map([&id], |row| row.get(0))
+                    .map_err(storage)?
+                    .collect::<rusqlite::Result<_>>()
+                    .map_err(storage)?;
+                // Check every task first so an active one aborts before anything is removed.
+                for task_id in &linked {
+                    ensure_deletable(connection, task_id)?;
+                }
+                for task_id in &linked {
+                    tasks_removed.push(delete_task_in(connection, task_id)?);
+                }
+            }
+            let messages_removed: u32 = connection
+                .prepare_cached("SELECT COUNT(*) FROM message WHERE conversation_id = ?")
+                .map_err(storage)?
+                .query_row([&id], |row| row.get(0))
+                .map_err(storage)?;
+            // Messages cascade; tasks that were kept are unlinked by ON DELETE SET NULL.
+            connection
+                .prepare_cached("DELETE FROM conversation WHERE id = ?")
+                .map_err(storage)?
+                .execute([&id])
+                .map_err(storage)?;
+            Ok(ConversationDeletion {
+                messages_removed,
+                tasks_removed,
+            })
+        })
+        .await
+    }
+}
+
+fn read_feedback(row: &Row<'_>) -> rusqlite::Result<Feedback> {
+    Ok(Feedback {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        attempt_id: row.get(2)?,
+        rating: from_enum_text(row.get(3)?, 3)?,
+        reason: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+fn validate_feedback(
+    connection: &Connection,
+    feedback: &NewFeedback,
+) -> Result<Option<String>, RepositoryError> {
+    let exists = connection
+        .prepare_cached("SELECT 1 FROM task WHERE id = ?")
+        .map_err(storage)?
+        .exists([&feedback.task_id])
+        .map_err(storage)?;
+    if !exists {
+        return Err(RepositoryError::NotFound);
+    }
+    let belongs = connection
+        .prepare_cached("SELECT 1 FROM attempt WHERE id = ? AND task_id = ?")
+        .map_err(storage)?
+        .exists(params![feedback.attempt_id, feedback.task_id])
+        .map_err(storage)?;
+    if !belongs {
+        return Err(RepositoryError::NotFound);
+    }
+    feedback.clean_reason()
+}
+
+#[async_trait]
+impl FeedbackRepository for SqliteRepository {
+    async fn save_feedback(&self, feedback: &NewFeedback) -> Result<Feedback, RepositoryError> {
+        let feedback = feedback.clone();
+        self.write(move |connection| {
+            let reason = validate_feedback(connection, &feedback)?;
+            // One rating per attempt: the second save replaces rating and reason.
+            let now = utc_now();
+            connection
+                .prepare_cached(
+                    "INSERT INTO feedback (id, task_id, attempt_id, rating, reason, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(attempt_id) DO UPDATE
+                     SET rating = excluded.rating, reason = excluded.reason, updated_at = excluded.updated_at
+                     RETURNING id, task_id, attempt_id, rating, reason, created_at, updated_at",
+                )
+                .map_err(storage)?
+                .query_row(
+                    params![
+                        uuid::Uuid::new_v4().to_string(),
+                        feedback.task_id,
+                        feedback.attempt_id,
+                        enum_text(feedback.rating)?,
+                        reason,
+                        now.clone(),
+                        now,
+                    ],
+                    read_feedback,
+                )
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn feedback_for_attempt(
+        &self,
+        attempt_id: &str,
+    ) -> Result<Option<Feedback>, RepositoryError> {
+        let attempt_id = attempt_id.to_owned();
+        self.read(move |connection| {
+            connection
+                .prepare_cached(
+                    "SELECT id, task_id, attempt_id, rating, reason, created_at, updated_at
+                     FROM feedback WHERE attempt_id = ?",
+                )
+                .map_err(storage)?
+                .query_row([&attempt_id], read_feedback)
+                .optional()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn feedback_for_task(&self, task_id: &str) -> Result<Vec<Feedback>, RepositoryError> {
+        let task_id = task_id.to_owned();
+        self.read(move |connection| {
+            connection
+                .prepare_cached(
+                    "SELECT id, task_id, attempt_id, rating, reason, created_at, updated_at
+                     FROM feedback WHERE task_id = ? ORDER BY created_at, id",
+                )
+                .map_err(storage)?
+                .query_map([&task_id], read_feedback)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl ActivityReader for SqliteRepository {
+    async fn get_task(&self, task_id: &str) -> Result<Option<Task>, RepositoryError> {
+        let task_id = task_id.to_owned();
+        self.read(move |connection| {
+            let mut task = connection
+                .prepare_cached("SELECT id, objective, created_at FROM task WHERE id = ?")
+                .map_err(storage)?
+                .query_row([task_id], task_header)
+                .optional()
+                .map_err(storage)?;
+            if let Some(task) = &mut task {
+                read_attempts(connection, task)?;
+            }
+            Ok(task)
+        })
+        .await
+    }
+
+    async fn snapshot(&self) -> Result<ActivitySnapshot, RepositoryError> {
+        self.read(|connection| {
+            let cursor = connection
+                .prepare_cached("SELECT seq FROM sqlite_sequence WHERE name = 'task_event'")
+                .map_err(storage)?
+                .query_row([], |row| row.get(0))
+                .optional()
+                .map_err(storage)?
+                .unwrap_or(0);
+            let mut tasks: Vec<Task> = connection
+                .prepare_cached(
+                    "SELECT id, objective, created_at FROM task ORDER BY created_at DESC, id DESC",
+                )
+                .map_err(storage)?
+                .query_map([], task_header)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?;
+            for task in &mut tasks {
+                read_attempts(connection, task)?;
+            }
+            Ok(ActivitySnapshot {
+                schema_version: SCHEMA_VERSION,
+                cursor,
+                tasks,
+            })
+        })
+        .await
+    }
+}

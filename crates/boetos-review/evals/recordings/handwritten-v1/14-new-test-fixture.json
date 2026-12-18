@@ -1,0 +1,20 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "El cambio agrega un archivo de datos de prueba que describe un carrito vacío. El archivo contiene una lista de artículos sin elementos y un total en cero.",
+        "changes": [
+          {
+            "title": "Dato de prueba nuevo",
+            "detail": "El archivo tests/fixtures/carrito_vacio.json define el caso de un carrito sin artículos para usarlo en las pruebas.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ]
+}

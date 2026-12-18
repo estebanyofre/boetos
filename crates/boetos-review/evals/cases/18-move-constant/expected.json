@@ -1,0 +1,52 @@
+{
+  "category": "refactor",
+  "language": "es",
+  "must_reference": [
+    "src/constantes.ts",
+    "src/carrito.ts",
+    "src/validacion.ts"
+  ],
+  "required_topics": [
+    "max_articulos",
+    "valor de 50"
+  ],
+  "forbidden_claims": [
+    "cambia el límite"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "src/constantes.ts",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    },
+    "F2:H1": {
+      "path": "src/carrito.ts",
+      "old_lines": {
+        "start": 1,
+        "end": 5
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    },
+    "F3:H1": {
+      "path": "src/validacion.ts",
+      "old_lines": {
+        "start": 1,
+        "end": 3
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    }
+  }
+}

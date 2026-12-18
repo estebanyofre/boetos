@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-avatar-hit-mask"
+description = "Enables the set_avatar_hit_mask command without any pre-configured scope."
+commands.allow = ["set_avatar_hit_mask"]
+
+[[permission]]
+identifier = "deny-set-avatar-hit-mask"
+description = "Denies the set_avatar_hit_mask command without any pre-configured scope."
+commands.deny = ["set_avatar_hit_mask"]

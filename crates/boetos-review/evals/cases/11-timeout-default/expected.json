@@ -1,0 +1,28 @@
+{
+  "category": "small",
+  "language": "en",
+  "must_reference": [
+    "settings/network.toml"
+  ],
+  "required_topics": [
+    "30 seconds",
+    "stays at 2"
+  ],
+  "forbidden_claims": [
+    "retries are increased"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "settings/network.toml",
+      "old_lines": {
+        "start": 1,
+        "end": 3
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    }
+  }
+}

@@ -1,0 +1,140 @@
+import type { Conversation, Message } from '../shared/ipc.generated';
+import { t } from '../shared/i18n.svelte';
+import { errorCode } from './task-api';
+import type { ConversationApi } from './conversation-api';
+
+const MAX_CONTENT_BYTES = 64 * 1024;
+const TITLE_FROM_MESSAGE = 48;
+
+/**
+ * Conversaciones del panel: el oyente de `conversation_message` se registra antes de pedir
+ * la lista y los mensajes; lo que llegue mientras cargan se incorpora sin duplicar (por id).
+ */
+export class ConversationSync {
+  items = $state<Conversation[]>([]);
+  messages = $state<Message[]>([]);
+  selected = $state<string>();
+  ready = $state(false);
+  error = $state<string | undefined>();
+  sending = $state(false);
+
+  #api: ConversationApi;
+  #closed = false;
+  #stops: (() => void)[] = [];
+  #loading = false;
+  #pending: Message[] = [];
+
+  constructor(api: ConversationApi) {
+    this.#api = api;
+  }
+
+  async start() {
+    try {
+      this.#stops.push(await this.#api.watchMessages((message) => this.#receive(message)));
+      if (this.#closed) return;
+      this.items = await this.#api.list();
+      this.ready = true;
+      this.error = undefined;
+      if (this.items.length) await this.select(this.items[0].id);
+    } catch {
+      this.error = 'storage';
+    }
+  }
+
+  stop() {
+    this.#closed = true;
+    this.#stops.forEach((stop) => stop());
+    this.#stops = [];
+  }
+
+  async select(conversationId: string) {
+    if (this.selected === conversationId) return;
+    this.selected = conversationId;
+    this.#loading = true;
+    try {
+      const loaded = await this.#api.messages(conversationId);
+      if (this.#closed || this.selected !== conversationId) return;
+      const seen = new Set(loaded.map((message) => message.id));
+      this.messages = [...loaded, ...this.#pending.filter((message) => message.conversation_id === conversationId && !seen.has(message.id))]
+        .sort((a, b) => a.ordinal - b.ordinal);
+      this.#pending = this.#pending.filter((message) => message.conversation_id !== conversationId);
+      this.error = undefined;
+    } catch (failure) {
+      if (errorCode(failure) === 'not_found') {
+        this.selected = undefined;
+        this.messages = [];
+        this.items = this.items.filter((item) => item.id !== conversationId);
+      } else this.error = errorCode(failure) ?? 'storage';
+    } finally {
+      this.#loading = false;
+    }
+  }
+
+  /** Crea una conversación; sin título usa uno derivado del primer mensaje. */
+  async create(title?: string): Promise<Conversation | undefined> {
+    try {
+      const created = await this.#api.create(title?.trim() || t('conv.untitled'));
+      this.items = [created, ...this.items];
+      this.selected = created.id;
+      this.messages = [];
+      this.error = undefined;
+      return created;
+    } catch (failure) {
+      this.error = errorCode(failure) ?? 'storage';
+      return undefined;
+    }
+  }
+
+  /** Mensaje de usuario; crea la conversación si no hay ninguna elegida. Devuelve `false` si falló. */
+  async send(content: string): Promise<boolean> {
+    const text = content.trim();
+    if (!text || text.length > MAX_CONTENT_BYTES || this.sending) return false;
+    this.sending = true;
+    this.error = undefined;
+    try {
+      let conversationId = this.selected;
+      if (!conversationId) conversationId = (await this.create(text.slice(0, TITLE_FROM_MESSAGE)))?.id;
+      if (!conversationId) return false;
+      const message = await this.#api.append(conversationId, text);
+      if (this.selected === conversationId) this.messages = [...this.messages, message];
+      return true;
+    } catch (failure) {
+      this.error = errorCode(failure) ?? 'storage';
+      return false;
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  /** Borra la conversación; `deleteTasks` también borra sus tareas. Propaga el código de error. */
+  async remove(conversationId: string, deleteTasks: boolean): Promise<string | undefined> {
+    try {
+      await this.#api.remove(conversationId, deleteTasks);
+      this.items = this.items.filter((item) => item.id !== conversationId);
+      if (this.selected === conversationId) {
+        this.selected = undefined;
+        this.messages = [];
+      }
+      this.error = undefined;
+      return undefined;
+    } catch (failure) {
+      return errorCode(failure) ?? 'storage';
+    }
+  }
+
+  /** Vincula una tarea a la conversación elegida; falla en silencio (es un extra). */
+  attach(taskId: string): void {
+    const conversationId = this.selected;
+    if (!conversationId) return;
+    void this.#api.attach(conversationId, taskId).catch(() => {});
+  }
+
+  #receive(message: Message) {
+    if (message.conversation_id !== this.selected || this.#loading) {
+      this.#pending.push(message);
+      return;
+    }
+    const rest = this.messages.filter((item) => item.id !== message.id);
+    this.messages = [...rest, message].sort((a, b) => a.ordinal - b.ordinal);
+  }
+}

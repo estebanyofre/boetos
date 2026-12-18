@@ -1,0 +1,19 @@
+mod contract;
+mod conversation_ipc;
+mod credential_ipc;
+mod credentials;
+mod data_dir;
+mod export_case_ipc;
+mod feedback_ipc;
+mod gesture;
+mod native;
+mod placement;
+pub mod review_executor;
+mod review_ipc;
+mod settings;
+mod shell;
+mod task_ipc;
+
+pub fn run() -> tauri::Result<()> {
+    shell::run()
+}

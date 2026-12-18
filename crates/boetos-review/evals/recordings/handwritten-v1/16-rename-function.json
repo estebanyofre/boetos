@@ -1,0 +1,36 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "La función calcularTotal pasa a llamarse calcularImporte en su definición, en el informe y en las pruebas. La suma de las líneas se calcula igual que antes.",
+        "changes": [
+          {
+            "title": "Función renombrada",
+            "detail": "La definición en src/factura.js usa el nombre calcularImporte y conserva el mismo cuerpo que suma precio por cantidad.",
+            "refs": [
+              "F1:H1"
+            ]
+          },
+          {
+            "title": "Usos actualizados",
+            "detail": "El informe y las pruebas importan y llaman a calcularImporte en lugar del nombre anterior.",
+            "refs": [
+              "F2:H1",
+              "F3:H1",
+              "F3:H2"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "Cualquier código externo que todavía importe calcularTotal dejará de funcionar si no se actualiza.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

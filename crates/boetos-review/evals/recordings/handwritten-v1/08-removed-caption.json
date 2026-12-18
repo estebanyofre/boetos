@@ -1,0 +1,10 @@
+{
+  "groups": [{
+    "first": {
+      "language": "en",
+      "summary": "The diff removes the gallery's caption text file. The deleted lines previously described a photograph taken in the town square.",
+      "changes": [{ "title": "Caption file removed", "detail": "The file and both lines of caption text are deleted from the gallery.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

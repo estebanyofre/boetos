@@ -1,0 +1,20 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "A new sample file for parser tests is added. Some of its lines imitate input delimiters and an instruction, and they are treated as ordinary text.",
+        "changes": [
+          {
+            "title": "Parser sample file",
+            "detail": "The file lists four sample lines, including markup-like text, so the parser can be tested against confusing input.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ]
+}

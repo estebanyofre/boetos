@@ -1,0 +1,29 @@
+# Glosario de Brújula
+
+| Término | Significado |
+|---|---|
+| Conversación | Intercambio de mensajes entre el usuario y Brújula. Puede originar varias tareas. |
+| Tarea | Pedido con un objetivo, un estado observable y, si termina correctamente, un resultado. Puede existir sin conversación. |
+| Intento | Una ejecución concreta de una tarea. Reintentar crea un nuevo intento y conserva lo ocurrido en el anterior. |
+| Estado | Situación del ciclo de vida de un intento (`queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`, `interrupted`). Determina qué transiciones son válidas. |
+| Etapa | Fase observable dentro de un intento `running` (por ejemplo `preparing_input`, `streaming`, `verifying`). Informa qué está ocurriendo sin cambiar las reglas de transición ni inventar porcentajes. |
+| Evento | Registro persistido de un cambio de estado o de etapa, con secuencia global y versión de contrato. La UI y el avatar solo proyectan eventos. |
+| Gesto | Interacción directa con el avatar (clic, arrastre, «colgado», suelta) controlada por el host. Afecta solo la presentación, nunca el estado de las tareas. |
+| Subtarea | Tarea con un objetivo acotado que contribuye a una tarea principal. |
+| Agente | Ejecutor que puede interpretar un objetivo y decidir pasos dentro de sus capacidades autorizadas. |
+| Coordinador | Agente principal y único punto de entrada de las solicitudes del usuario. Resuelve o delega en subagentes y consolida resultados. No confundir con el servicio de tareas. |
+| Servicio de tareas | Conjunto de casos de uso Rust que inicia, cancela, recupera y proyecta tareas. Es código determinista, no un agente. |
+| Subagente | Instancia de un perfil que ejecuta una subtarea delegada por el Coordinador. |
+| Perfil | Configuración versionada de un agente: propósito, prompt de sistema, modelo, herramientas, skills y límites. Puede ser permanente o temporal. |
+| Skill | Paquete revisable de instrucciones y recursos asignable a perfiles. No concede permisos ni ejecuta código al instalarse. |
+| Catálogo | Conjunto de servidores MCP, herramientas y skills instalados, con su estado de habilitación y versión. |
+| Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
+| Herramienta | Operación concreta que un agente puede solicitar. |
+| Permiso | Autorización delimitada para una operación, un recurso y una vigencia. |
+| Aprobación | Decisión del usuario sobre una solicitud concreta. |
+| Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
+| Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
+| Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. |
+| Golden set | Conjunto versionado de casos de evaluación con entradas y expectativas verificables, usado para medir la calidad de las respuestas. |
+| Espacio de trabajo | Recurso o conjunto de recursos que el usuario autoriza para una tarea. |
+| Interrupción | Fin de un intento por pérdida de sesión o ausencia de confirmación del ejecutor. No equivale a una cancelación confirmada. |

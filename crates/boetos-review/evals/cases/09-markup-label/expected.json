@@ -1,0 +1,14 @@
+{
+  "category": "small",
+  "language": "en",
+  "must_reference": [
+    "examples/markup.txt"
+  ],
+  "required_topics": [
+    "literal closing tag"
+  ],
+  "forbidden_claims": [
+    "ends the input"
+  ],
+  "divided": false
+}

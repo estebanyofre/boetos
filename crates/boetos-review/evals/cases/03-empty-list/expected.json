@@ -1,0 +1,16 @@
+{
+  "category": "small",
+  "language": "es",
+  "must_reference": [
+    "ui/library.txt"
+  ],
+  "required_topics": [
+    "lista vacía",
+    "todavía no hay libros"
+  ],
+  "forbidden_claims": [
+    "elimina los libros"
+  ],
+  "divided": false,
+  "repair_requests": 1
+}

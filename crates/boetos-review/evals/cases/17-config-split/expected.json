@@ -1,0 +1,49 @@
+{
+  "category": "refactor",
+  "language": "en",
+  "must_reference": [
+    "config/app.toml",
+    "config/database.toml",
+    "config/loader.py"
+  ],
+  "required_topics": [
+    "database.toml",
+    "merges"
+  ],
+  "forbidden_claims": [
+    "removes the database"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "config/app.toml",
+      "old_lines": {
+        "start": 1,
+        "end": 7
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    },
+    "F2:H1": {
+      "path": "config/database.toml",
+      "old_lines": null,
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    },
+    "F3:H1": {
+      "path": "config/loader.py",
+      "old_lines": {
+        "start": 5,
+        "end": 7
+      },
+      "new_lines": {
+        "start": 5,
+        "end": 8
+      }
+    }
+  }
+}

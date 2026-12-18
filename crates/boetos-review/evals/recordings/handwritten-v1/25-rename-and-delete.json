@@ -1,0 +1,34 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The utility module is renamed to helpers and its clamp function now uses the standard library method. A legacy file with an old clamp implementation is deleted.",
+        "changes": [
+          {
+            "title": "Module renamed and simplified",
+            "detail": "The file src/util.rs becomes src/helpers.rs, and clamp calls the built-in clamp method instead of chaining max and min.",
+            "refs": [
+              "F1:H1"
+            ]
+          },
+          {
+            "title": "Legacy file removed",
+            "detail": "The file src/legacy.rs, which only held an old clamp function, is deleted together with its three lines.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "Code that still imports the util module by its old path must be updated to use helpers.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

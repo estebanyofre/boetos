@@ -1,0 +1,10 @@
+{
+  "groups": [{
+    "first": {
+      "language": "en",
+      "summary": "The manual's markup example adds a sentence that names a literal closing tag. The tag is shown as part of the example text.",
+      "changes": [{ "title": "Label in the manual", "detail": "The new sentence gives the printed label for the markup example.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

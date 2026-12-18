@@ -1,0 +1,21 @@
+diff --git a/src/util.rs b/src/helpers.rs
+similarity index 92%
+rename from src/util.rs
+rename to src/helpers.rs
+index 1234567..89abcde 100644
+--- a/src/util.rs
++++ b/src/helpers.rs
+@@ -7,3 +7,3 @@
+ pub fn clamp(value: i32, low: i32, high: i32) -> i32 {
+-    value.max(low).min(high)
++    value.clamp(low, high)
+ }
+diff --git a/src/legacy.rs b/src/legacy.rs
+deleted file mode 100644
+index 3333333..0000000
+--- a/src/legacy.rs
++++ /dev/null
+@@ -1,3 +0,0 @@
+-// Old clamp implementation kept for reference.
+-pub fn old_clamp(v: i32) -> i32 { v }
+-

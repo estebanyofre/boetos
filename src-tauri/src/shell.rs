@@ -1,0 +1,626 @@
+use std::{
+    env,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[cfg(target_os = "windows")]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+use tauri::{
+    App, AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+    ipc::Channel,
+    menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    tray::TrayIconBuilder,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use crate::{
+    contract::{
+        AVATAR_LABEL, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity, DemoState, GestureVelocity,
+        HitRegion, PANEL_LABEL, SCHEMA_VERSION, ShellSnapshot, WINDOW_VISIBILITY_EVENT,
+        WindowVisibility,
+    },
+    conversation_ipc,
+    credential_ipc::{self, DesktopCredentials},
+    export_case_ipc, feedback_ipc,
+    gesture::{self, Avatar},
+    native,
+    placement::Destination,
+    review_executor::{PlanLimits, ReviewExecutor},
+    review_ipc,
+    task_ipc::{self, DesktopTasks},
+};
+
+pub const AVATAR_SIZE: f64 = 256.0;
+const TRAY_ID: &str = "boetos";
+const PANEL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
+const MOVE_SHORTCUT: &str = "CommandOrControl+Shift+Alt+Space";
+pub const PLACES: [(&str, &str); 6] = [
+    ("top-left", "Arriba a la izquierda"),
+    ("top-right", "Arriba a la derecha"),
+    ("bottom-left", "Abajo a la izquierda"),
+    ("bottom-right", "Abajo a la derecha"),
+    ("center", "Centro del monitor activo"),
+    ("reset-avatar", "Restablecer posición"),
+];
+
+#[derive(Default)]
+struct Shell {
+    activity: Mutex<ActivityProjection>,
+    panel_opening: AtomicBool,
+    panel_visible: AtomicBool,
+    shutting_down: AtomicBool,
+    shutdown_complete: AtomicBool,
+}
+
+#[derive(Default)]
+struct ActivityProjection {
+    demo: DemoActivity,
+    task: Option<DemoActivity>,
+}
+
+struct TaskMenu {
+    status: MenuItem<tauri::Wry>,
+    cancel: MenuItem<tauri::Wry>,
+}
+
+/// Marcas del submenú «Tamaño del avatar»; se actualizan al cambiar de preset.
+struct AvatarSizeMenu {
+    sizes: Vec<(u32, CheckMenuItem<tauri::Wry>)>,
+}
+
+pub fn run() -> tauri::Result<()> {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            report(open_panel(app));
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(Shell::default())
+        .invoke_handler(tauri::generate_handler![
+            get_shell_snapshot,
+            set_demo_activity,
+            hide_panel,
+            set_avatar_hit_mask,
+            begin_gesture,
+            show_avatar_menu,
+            task_ipc::start_task,
+            task_ipc::retry_task,
+            task_ipc::cancel_task,
+            task_ipc::get_task,
+            task_ipc::get_activity,
+            task_ipc::subscribe_stream,
+            task_ipc::unsubscribe_stream,
+            credential_ipc::credential_status,
+            credential_ipc::save_credential,
+            credential_ipc::delete_credential,
+            review_ipc::get_settings,
+            review_ipc::set_settings,
+            review_ipc::prepare_review,
+            review_ipc::discard_review_plan,
+            conversation_ipc::list_conversations,
+            conversation_ipc::get_messages,
+            conversation_ipc::create_conversation,
+            conversation_ipc::append_message,
+            conversation_ipc::delete_conversation,
+            conversation_ipc::attach_task,
+            feedback_ipc::save_feedback,
+            feedback_ipc::get_feedback,
+            export_case_ipc::preview_export_case,
+            export_case_ipc::export_case,
+        ])
+        .on_menu_event(|app, event| report(menu_action(app, event.id().as_ref())))
+        .setup(setup)
+        .build(tauri::generate_context!())?
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { api, .. } = event
+                && app.try_state::<DesktopTasks>().is_some()
+            {
+                let state = app.state::<Shell>();
+                if state.shutdown_complete.load(Ordering::Acquire) {
+                    return;
+                }
+                api.prevent_exit();
+                if !state.shutting_down.swap(true, Ordering::AcqRel) {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        report(app.state::<DesktopTasks>().shutdown().await);
+                        app.state::<Shell>()
+                            .shutdown_complete
+                            .store(true, Ordering::Release);
+                        app.exit(0);
+                    });
+                }
+            }
+        });
+    Ok(())
+}
+
+fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+    // Las preferencias viven en la base de tareas: se abre antes de crear el
+    // avatar para que nazca con el tamaño guardado y sin parpadeo de escala.
+    let plan_limits = PlanLimits::default();
+    let reviews = Arc::new(ReviewExecutor::new(plan_limits));
+    let repository = DesktopTasks::setup(app.handle(), Arc::clone(&reviews))?;
+    review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))?;
+    conversation_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    feedback_ipc::setup(app.handle(), repository)?;
+    export_case_ipc::setup(app.handle())?;
+    let size_percent = {
+        let preferences = app.state::<DesktopTasks>().preferences();
+        let stored = tauri::async_runtime::block_on(preferences.load())?;
+        gesture::parse_size_percent(&stored.shell)
+    };
+    let avatar_size = gesture::size_css(size_percent);
+
+    let avatar =
+        WebviewWindowBuilder::new(app, AVATAR_LABEL, WebviewUrl::App("avatar.html".into()))
+            .on_navigation(allow_desktop_navigation)
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .title("Boetos · Avatar")
+            .inner_size(avatar_size, avatar_size)
+            .decorations(false)
+            .shadow(false)
+            .visible(false)
+            .focused(false)
+            .focusable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .accept_first_mouse(true)
+            .transparent(true)
+            .build()?;
+    avatar.set_ignore_cursor_events(true)?;
+    app.manage(Avatar::new(&avatar)?);
+    native::install(&avatar)?;
+    {
+        let window = avatar.clone();
+        avatar.on_window_event(move |event| match event {
+            WindowEvent::Moved(_)
+            | WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. } => {
+                // El sondeo del puntero lee posición, tamaño y DPI de aquí.
+                report(gesture::update_window_metrics(&window));
+            }
+            _ => {}
+        });
+    }
+    gesture::init_size(&avatar, size_percent);
+    gesture::update_window_metrics(&avatar)?;
+    native::spawn_pointer_poll(avatar.clone());
+    if !env_flag("BOETOS_TRAY_ONLY") {
+        gesture::place(&avatar, None)?;
+        gesture::set_visible(&avatar, true)?;
+    }
+    build_tray(app.handle())?;
+    app.manage(DesktopCredentials::native()?);
+    if !env_flag("BOETOS_LAZY_PANEL") {
+        build_panel(app.handle())?;
+    }
+
+    let panel_shortcut =
+        env::var("BOETOS_PANEL_SHORTCUT").unwrap_or_else(|_| PANEL_SHORTCUT.into());
+    let move_shortcut = env::var("BOETOS_MOVE_SHORTCUT").unwrap_or_else(|_| MOVE_SHORTCUT.into());
+    report(
+        app.global_shortcut()
+            .on_shortcut(panel_shortcut.as_str(), |app, _, event| {
+                if event.state() == ShortcutState::Pressed {
+                    report(open_panel(app));
+                }
+            }),
+    );
+    report(
+        app.global_shortcut()
+            .on_shortcut(move_shortcut.as_str(), |app, _, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let app_handle = app.clone();
+                    report(app.run_on_main_thread(move || {
+                        report(move_avatar(&app_handle, Destination::Center))
+                    }));
+                }
+            }),
+    );
+    Ok(())
+}
+
+fn env_flag(name: &str) -> bool {
+    env::var(name).is_ok_and(|value| value == "1")
+}
+
+pub fn report(result: Result<(), impl std::fmt::Display>) {
+    if let Err(error) = result {
+        eprintln!("Boetos: {error}");
+    }
+}
+
+fn allow_desktop_navigation(url: &tauri::Url) -> bool {
+    matches!(
+        (url.scheme(), url.host_str(), url.port()),
+        ("tauri", Some("localhost"), None) | ("http", Some("tauri.localhost"), None)
+    ) || (cfg!(not(feature = "custom-protocol"))
+        && (url.scheme(), url.host_str(), url.port()) == ("http", Some("localhost"), Some(1420)))
+}
+
+fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let panel = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel.html".into()))
+        .on_navigation(allow_desktop_navigation)
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .title("Boetos")
+        .inner_size(820.0, 670.0)
+        .min_inner_size(400.0, 420.0)
+        .center()
+        .visible(false)
+        .focused(false)
+        .build()?;
+    let window = panel.clone();
+    panel.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            report(hide_panel_window(&window));
+        }
+        WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+            report(
+                panel_is_visible(&window)
+                    .and_then(|visible| set_panel_visibility(&window, visible)),
+            );
+        }
+        _ => {}
+    });
+    Ok(panel)
+}
+
+fn window(app: &AppHandle, label: &str) -> tauri::Result<WebviewWindow> {
+    app.get_webview_window(label)
+        .ok_or(tauri::Error::WindowNotFound)
+}
+
+fn panel_is_visible(panel: &WebviewWindow) -> tauri::Result<bool> {
+    Ok(panel.is_visible()? && !panel.is_minimized()?)
+}
+
+pub fn emit_visibility(window: &WebviewWindow, visible: bool) -> tauri::Result<()> {
+    window.emit_to(
+        window.label(),
+        WINDOW_VISIBILITY_EVENT,
+        WindowVisibility { visible },
+    )
+}
+
+fn set_panel_visibility(panel: &WebviewWindow, visible: bool) -> tauri::Result<()> {
+    let state = panel.state::<Shell>();
+    if state.panel_visible.swap(visible, Ordering::AcqRel) != visible {
+        emit_visibility(panel, visible)?;
+    }
+    Ok(())
+}
+
+fn show_panel_window(panel: &WebviewWindow) -> tauri::Result<()> {
+    panel.show()?;
+    if panel.is_minimized()? {
+        panel.unminimize()?;
+    }
+    panel.set_focus()?;
+    set_panel_visibility(panel, true)
+}
+
+fn hide_panel_window(panel: &WebviewWindow) -> tauri::Result<()> {
+    panel.hide()?;
+    set_panel_visibility(panel, false)
+}
+
+pub fn open_panel(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(panel) = app.get_webview_window(PANEL_LABEL) {
+        return show_panel_window(&panel);
+    }
+    let state = app.state::<Shell>();
+    if state.panel_opening.swap(true, Ordering::AcqRel) {
+        return Ok(());
+    }
+    // WebView2 creation cannot block the thread running the Windows loop.
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = build_panel(&app).and_then(|panel| show_panel_window(&panel));
+        app.state::<Shell>()
+            .panel_opening
+            .store(false, Ordering::Release);
+        report(result);
+    });
+    Ok(())
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let panel = item(app, "open-panel", "Abrir panel")?;
+    let avatar = item(app, "toggle-avatar", "Mostrar u ocultar avatar")?;
+    let places = places_menu(app)?;
+    let sizes = size_menu(app)?;
+    let status = MenuItem::with_id(
+        app,
+        "demo-status",
+        "Simulación · Listo",
+        false,
+        None::<&str>,
+    )?;
+    let exit = item(app, "exit", "Salir de Boetos")?;
+    let cancel = MenuItem::with_id(
+        app,
+        "cancel-task",
+        "Cancelar tarea activa",
+        false,
+        None::<&str>,
+    )?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &panel,
+            &avatar,
+            &places,
+            &sizes,
+            &status,
+            &cancel,
+            &PredefinedMenuItem::separator(app)?,
+            &exit,
+        ],
+    )?;
+
+    let mut tray = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Boetos")
+        .menu(&menu)
+        .on_tray_icon_event(|tray, event| {
+            #[cfg(target_os = "windows")]
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+            ) {
+                report(open_panel(tray.app_handle()));
+            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = (tray, event);
+        });
+    #[cfg(target_os = "windows")]
+    {
+        tray = tray.show_menu_on_left_click(false);
+    }
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    app.manage(TaskMenu { status, cancel });
+    Ok(())
+}
+
+/// Submenú «Tamaño del avatar»: presets 25/50/75/100 % con la marca activa.
+fn size_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
+    let current = app
+        .get_webview_window(AVATAR_LABEL)
+        .map(|avatar| gesture::current_size_percent(&avatar))
+        .unwrap_or(gesture::DEFAULT_SIZE_PERCENT);
+    let submenu = Submenu::with_id(app, "avatar-size-menu", "Tamaño del avatar", true)?;
+    let mut sizes = Vec::new();
+    for percent in gesture::AVATAR_SIZES {
+        let item = CheckMenuItem::with_id(
+            app,
+            format!("avatar-size-{percent}"),
+            format!("{percent} %"),
+            true,
+            percent == current,
+            None::<&str>,
+        )?;
+        sizes.push((percent, item));
+    }
+    let items: Vec<&dyn IsMenuItem<tauri::Wry>> = sizes
+        .iter()
+        .map(|(_, item)| item as &dyn IsMenuItem<tauri::Wry>)
+        .collect();
+    submenu.append_items(&items)?;
+    app.manage(AvatarSizeMenu { sizes });
+    Ok(submenu)
+}
+
+/// Sincroniza la marca activa del submenú de tamaños.
+pub fn sync_avatar_size_menu(app: &AppHandle, percent: u32) {
+    if let Some(state) = app.try_state::<AvatarSizeMenu>() {
+        for (value, item) in &state.sizes {
+            report(item.set_checked(*value == percent));
+        }
+    }
+}
+
+pub fn item(app: &AppHandle, id: &str, title: &str) -> tauri::Result<MenuItem<tauri::Wry>> {
+    MenuItem::with_id(app, id, title, true, None::<&str>)
+}
+
+pub fn places_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
+    let places = Submenu::new(app, "Mover avatar", true)?;
+    for (id, title) in PLACES {
+        places.append(&item(app, id, title)?)?;
+    }
+    Ok(places)
+}
+
+fn move_avatar(app: &AppHandle, destination: Destination) -> Result<(), String> {
+    let avatar = window(app, AVATAR_LABEL).map_err(|error| error.to_string())?;
+    gesture::place(&avatar, Some(destination))?;
+    if !native::display_visible(&avatar)? {
+        gesture::set_visible(&avatar, true)?;
+    }
+    Ok(())
+}
+
+fn menu_action(app: &AppHandle, id: &str) -> Result<(), String> {
+    match id {
+        "open-panel" => open_panel(app).map_err(|e| e.to_string())?,
+        "toggle-avatar" | "hide-avatar" => {
+            let avatar = window(app, AVATAR_LABEL).map_err(|e| e.to_string())?;
+            let visible = id == "toggle-avatar" && !native::display_visible(&avatar)?;
+            gesture::set_visible(&avatar, visible)?;
+        }
+        "top-left" => move_avatar(app, Destination::TopLeft)?,
+        "top-right" => move_avatar(app, Destination::TopRight)?,
+        "bottom-left" => move_avatar(app, Destination::BottomLeft)?,
+        "bottom-right" | "reset-avatar" => move_avatar(app, Destination::BottomRight)?,
+        "center" => move_avatar(app, Destination::Center)?,
+        id if id.starts_with("avatar-size-") => {
+            let percent: u32 = id["avatar-size-".len()..]
+                .parse()
+                .map_err(|_| "Identificador de tamaño inválido".to_owned())?;
+            let avatar = window(app, AVATAR_LABEL).map_err(|e| e.to_string())?;
+            gesture::set_avatar_size(&avatar, percent)?;
+        }
+        "cancel-task" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                report(app.state::<DesktopTasks>().cancel_active().await);
+            });
+        }
+        "exit" => app.exit(0),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn require(window: &WebviewWindow, label: &str) -> Result<(), String> {
+    if window.label() == label {
+        Ok(())
+    } else {
+        Err("Ventana sin permiso para este comando".into())
+    }
+}
+
+/// All native AppKit/window mutations are serialized on the desktop thread.
+async fn on_main<T: Send + 'static>(
+    window: WebviewWindow,
+    action: impl FnOnce(&WebviewWindow) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            // Capacity is one and there is exactly one sender.
+            let _ = sender.try_send(action(&target));
+        })
+        .map_err(|error| error.to_string())?;
+    receiver
+        .recv()
+        .await
+        .ok_or_else(|| "El host cerró la ventana".to_owned())?
+}
+
+#[tauri::command]
+async fn get_shell_snapshot(window: WebviewWindow) -> Result<ShellSnapshot, String> {
+    on_main(window, |window| {
+        let visible = match window.label() {
+            AVATAR_LABEL => native::display_visible(window),
+            PANEL_LABEL => panel_is_visible(window).map_err(|error| error.to_string()),
+            _ => return Err("Ventana sin acceso al snapshot".into()),
+        }?;
+        let shell = window.state::<Shell>();
+        let projection = shell.activity.lock().map_err(|e| e.to_string())?;
+        let activity = projection.task.unwrap_or(projection.demo);
+        Ok(ShellSnapshot {
+            schema_version: SCHEMA_VERSION,
+            visible,
+            activity,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_demo_activity(window: WebviewWindow, activity: DemoActivity) -> Result<(), String> {
+    require(&window, PANEL_LABEL)?;
+    if (activity.state == DemoState::Running) != activity.stage.is_some() {
+        return Err("La simulación solo admite una etapa para el estado running".into());
+    }
+    on_main(window, move |window| {
+        let app = window.app_handle();
+        let shell = app.state::<Shell>();
+        let manual = {
+            let mut projection = shell.activity.lock().map_err(|e| e.to_string())?;
+            projection.demo = activity;
+            projection.task.is_none()
+        };
+        if manual {
+            emit_activity(app, activity, false)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+pub fn set_task_projection(app: &AppHandle, task: Option<DemoActivity>) -> Result<(), String> {
+    let state = app.state::<Shell>();
+    let activity = {
+        let mut projection = state.activity.lock().map_err(|e| e.to_string())?;
+        projection.task = task;
+        task.unwrap_or(projection.demo)
+    };
+    emit_activity(app, activity, task.is_some())
+}
+
+fn emit_activity(app: &AppHandle, activity: DemoActivity, persisted: bool) -> Result<(), String> {
+    let status = match activity.state {
+        DemoState::Idle => "Listo",
+        DemoState::Queued => "En cola",
+        DemoState::Running => "En ejecución",
+        DemoState::Cancelling => "Cancelando",
+        DemoState::Completed => "Completado",
+        DemoState::Failed => "Fallido",
+        DemoState::Cancelled => "Cancelado",
+        DemoState::Interrupted => "Interrumpido",
+    };
+    if let Some(menu) = app.try_state::<TaskMenu>() {
+        report(menu.status.set_text(format!("Simulación · {status}")));
+        report(menu.cancel.set_enabled(
+            persisted && matches!(activity.state, DemoState::Queued | DemoState::Running),
+        ));
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        report(tray.set_tooltip(Some(format!("Boetos · {status}"))));
+    }
+    app.emit_to(AVATAR_LABEL, DEMO_ACTIVITY_EVENT, activity)
+        .map_err(|e| e.to_string())?;
+    app.emit_to(PANEL_LABEL, DEMO_ACTIVITY_EVENT, activity)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn hide_panel(window: WebviewWindow) -> Result<(), String> {
+    require(&window, PANEL_LABEL)?;
+    on_main(window, |window| {
+        hide_panel_window(window).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_avatar_hit_mask(window: WebviewWindow, regions: Vec<HitRegion>) -> Result<(), String> {
+    require(&window, AVATAR_LABEL)?;
+    on_main(window, move |window| gesture::set_mask(window, regions)).await
+}
+
+#[tauri::command]
+async fn begin_gesture(
+    window: WebviewWindow,
+    grip: AvatarPoint,
+    velocity: Channel<GestureVelocity>,
+) -> Result<(), String> {
+    require(&window, AVATAR_LABEL)?;
+    on_main(window, move |window| gesture::begin(window, grip, velocity)).await
+}
+
+#[tauri::command]
+async fn show_avatar_menu(window: WebviewWindow) -> Result<(), String> {
+    require(&window, AVATAR_LABEL)?;
+    on_main(window, native::show_context_menu).await
+}

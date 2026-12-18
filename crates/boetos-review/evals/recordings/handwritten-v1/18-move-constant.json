@@ -1,0 +1,35 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "El límite máximo de artículos se mueve del módulo del carrito al módulo de constantes. Los módulos que lo usan ahora lo importan desde ese nuevo origen.",
+        "changes": [
+          {
+            "title": "Constante centralizada",
+            "detail": "MAX_ARTICULOS se define en constantes.ts con el mismo valor de 50.",
+            "refs": [
+              "F1:H1"
+            ]
+          },
+          {
+            "title": "Importaciones actualizadas",
+            "detail": "El carrito y la validación importan la constante desde constantes.ts en lugar de definirla o tomarla del carrito.",
+            "refs": [
+              "F2:H1",
+              "F3:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "El carrito ya no exporta MAX_ARTICULOS, por lo que cualquier otro módulo que lo importe desde allí fallará al compilar.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

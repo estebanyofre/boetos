@@ -1,0 +1,6 @@
+diff --git a/ui/labels.es.txt b/ui/labels.es.txt
+--- a/ui/labels.es.txt
++++ b/ui/labels.es.txt
+@@ -3 +3 @@
+-review=Pendiente
++review=Listo para revisar

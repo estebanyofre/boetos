@@ -1,0 +1,16 @@
+{
+  "groups": [{
+    "first": {
+      "language": "es",
+      "summary": "The release note now tells readers to open the guide rather than download it. The same wording change applies in both languages.",
+      "changes": [{ "title": "Release note wording", "detail": "Both versions of the line now ask the reader to open the guide.", "refs": ["F1:H1"] }],
+      "risks": []
+    },
+    "repair": {
+      "language": "es",
+      "summary": "La nota de lanzamiento ahora invita a abrir la guía en lugar de descargarla. Se aplica el mismo cambio de redacción en ambos idiomas.",
+      "changes": [{ "title": "Redacción de la nota", "detail": "Las dos versiones de la frase reemplazan la descarga por la indicación de abrir la guía.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

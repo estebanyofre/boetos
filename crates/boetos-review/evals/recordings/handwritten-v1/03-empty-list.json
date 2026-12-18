@@ -1,0 +1,11 @@
+{
+  "groups": [{
+    "first": "{\"language\":\"es\",\"summary\":",
+    "repair": {
+      "language": "es",
+      "summary": "La biblioteca incorpora un mensaje para el estado de lista vacía. El texto avisa que todavía no hay libros para mostrar.",
+      "changes": [{ "title": "Mensaje de lista vacía", "detail": "El archivo suma una etiqueta para cuando la biblioteca está vacía.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

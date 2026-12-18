@@ -1,0 +1,10 @@
+diff --git a/src/avisos.py b/src/avisos.py
+--- a/src/avisos.py
++++ b/src/avisos.py
+@@ -1,4 +1,5 @@
+ def notify(user, text):
+-    # Envía un aviso por correo.
++    # Envía un aviso por correo y por mensaje interno.
+     send_mail(user.email, text)
++    send_inbox(user.id, text)
+     return True

@@ -1,0 +1,34 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "Two helper functions replace explicit loops with list comprehensions. Their inputs and returned lists should stay the same.",
+        "changes": [
+          {
+            "title": "Active names as a comprehension",
+            "detail": "The function active_names builds its list in a single expression and keeps the filter on active users.",
+            "refs": [
+              "F1:H1"
+            ]
+          },
+          {
+            "title": "Emails as a comprehension",
+            "detail": "The function emails now returns the list of addresses directly instead of appending to a temporary variable.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "The change is stylistic, so only the existing tests can show that behavior is preserved for users without an email address.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "groups": [{
+    "first": {
+      "language": "es",
+      "summary": "El documento de notas rápidas pasa a llamarse «notas de referencia». El diff registra el cambio de nombre sin cambios de contenido.",
+      "changes": [{ "title": "Renombrado del documento", "detail": "El documento cambia de nombre dentro del mismo directorio y mantiene su contenido.", "refs": ["F1:H1"] }],
+      "risks": []
+    }
+  }]
+}

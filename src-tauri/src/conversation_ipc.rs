@@ -1,0 +1,657 @@
+//! Conversaciones y mensajes (solo panel).
+//!
+//! El panel crea conversaciones, agrega mensajes de usuario y adhiere tareas. El
+//! host es dueño del ciclo de vida: cuando una tarea adherida llega a un estado
+//! terminal agrega él mismo el mensaje del asistente (resultado o error
+//! clasificado) y avisa al panel con `conversation_message`.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use boetos_tasks::{
+    AttemptState, ConversationRepository, DeleteTasks, RepositoryError, SqliteRepository,
+    TaskService,
+};
+use boetos_tasks::{Conversation, Message, MessageRole};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::{
+    contract::{CONVERSATION_MESSAGE_EVENT, ConversationIpcError, PANEL_LABEL},
+    shell,
+    task_ipc::DesktopTasks,
+};
+
+const MAX_CONTENT_BYTES: usize = 64 * 1024;
+
+impl From<RepositoryError> for ConversationIpcError {
+    fn from(error: RepositoryError) -> Self {
+        match error {
+            RepositoryError::InvalidInput => Self::InvalidInput,
+            RepositoryError::NotFound => Self::NotFound,
+            RepositoryError::Busy => Self::Busy,
+            _ => Self::Storage,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Links {
+    /// Tarea → conversación. Se reconstruye al arrancar y crece con `attach_task`.
+    attached: HashMap<String, String>,
+    /// Intentos ya anunciados: cada intento terminal produce un solo mensaje.
+    announced: HashSet<String>,
+}
+
+pub struct ConversationService {
+    repository: Arc<dyn ConversationRepository>,
+    tasks: TaskService,
+    links: Mutex<Links>,
+}
+
+pub fn setup(
+    app: &AppHandle,
+    repository: Arc<SqliteRepository>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let tasks = app.state::<DesktopTasks>().service().clone();
+    let service = ConversationService::new(repository, tasks);
+    tauri::async_runtime::block_on(async {
+        service
+            .rebuild_links()
+            .await
+            .map_err(|error| error.to_string())?;
+        // Al arrancar, completa los mensajes que falten de intentos ya terminados.
+        service
+            .catch_up()
+            .await
+            .map_err(|_| "no se pudo completar la conversación al arrancar".to_owned())
+    })?;
+    app.manage(service);
+    Ok(())
+}
+
+/// Revisa las tareas adheridas terminadas y agrega el mensaje que falte. Se usa
+/// al arrancar y cuando el panel pide una resincronización de la actividad.
+pub async fn catch_up(app: &AppHandle) {
+    if let Some(service) = app.try_state::<ConversationService>()
+        && let Err(error) = service.catch_up().await
+    {
+        eprintln!("Boetos: no se pudo completar la conversación al resincronizar: {error:?}");
+    }
+}
+
+/// Anuncia el cierre de un intento en su conversación, si la hay.
+pub async fn announce_terminal(app: &AppHandle, task_id: &str, attempt_id: &str) {
+    let Some(service) = app.try_state::<ConversationService>() else {
+        return;
+    };
+    match service.announce(task_id, attempt_id).await {
+        Ok(Some(message)) => {
+            shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message))
+        }
+        Ok(None) => (),
+        Err(error) => {
+            eprintln!("Boetos: no se pudo registrar el resultado en la conversación: {error:?}")
+        }
+    }
+}
+
+impl ConversationService {
+    pub(crate) fn new(repository: Arc<dyn ConversationRepository>, tasks: TaskService) -> Self {
+        Self {
+            repository,
+            tasks,
+            links: Mutex::new(Links::default()),
+        }
+    }
+
+    fn links(&self) -> MutexGuard<'_, Links> {
+        self.links.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn rebuild_links(&self) -> Result<(), RepositoryError> {
+        let mut attached = HashMap::new();
+        for conversation in self.repository.list_conversations().await? {
+            for task_id in self
+                .repository
+                .conversation_task_ids(&conversation.id)
+                .await?
+            {
+                attached.insert(task_id, conversation.id.clone());
+            }
+        }
+        self.links().attached = attached;
+        Ok(())
+    }
+
+    pub(crate) async fn list(&self) -> Result<Vec<Conversation>, ConversationIpcError> {
+        Ok(self.repository.list_conversations().await?)
+    }
+
+    pub(crate) async fn messages(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<Message>, ConversationIpcError> {
+        Ok(self.repository.messages(conversation_id).await?)
+    }
+
+    pub(crate) async fn create(&self, title: &str) -> Result<Conversation, ConversationIpcError> {
+        Ok(self.repository.create_conversation(title).await?)
+    }
+
+    /// Solo mensajes de usuario: los del asistente los escribe el host.
+    pub(crate) async fn append(
+        &self,
+        conversation_id: &str,
+        content: &str,
+    ) -> Result<Message, ConversationIpcError> {
+        if content.trim().is_empty() || content.len() > MAX_CONTENT_BYTES {
+            return Err(ConversationIpcError::InvalidInput);
+        }
+        Ok(self
+            .repository
+            .append_message(conversation_id, MessageRole::User, content)
+            .await?)
+    }
+
+    /// Con `delete_tasks`, borra también las tareas de la conversación (`Busy` si
+    /// alguna sigue activa); si no, las conserva sin vínculo.
+    pub(crate) async fn delete(
+        &self,
+        conversation_id: &str,
+        delete_tasks: bool,
+    ) -> Result<(), ConversationIpcError> {
+        let mode = if delete_tasks {
+            DeleteTasks::Include
+        } else {
+            DeleteTasks::Detach
+        };
+        let deletion = self
+            .repository
+            .delete_conversation(conversation_id, mode)
+            .await?;
+        self.tasks.publish_events(deletion.tasks_removed);
+        self.links()
+            .attached
+            .retain(|_, conversation| conversation != conversation_id);
+        Ok(())
+    }
+
+    /// Vincula la tarea y, si ya terminó antes de vincularse, devuelve su mensaje.
+    pub(crate) async fn attach(
+        &self,
+        conversation_id: &str,
+        task_id: &str,
+    ) -> Result<Option<Message>, ConversationIpcError> {
+        let task = self
+            .tasks
+            .get_task(task_id)
+            .await?
+            .ok_or(ConversationIpcError::NotFound)?;
+        self.repository
+            .attach_task(conversation_id, task_id)
+            .await?;
+        let already_attached = self
+            .links()
+            .attached
+            .insert(task_id.to_owned(), conversation_id.to_owned())
+            .is_some();
+        match task.attempts.last() {
+            Some(attempt) if !already_attached && attempt.state.is_terminal() => {
+                self.announce_attempt(conversation_id, attempt.clone())
+                    .await
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Agrega el mensaje del asistente de un intento terminal, una sola vez.
+    pub(crate) async fn announce(
+        &self,
+        task_id: &str,
+        attempt_id: &str,
+    ) -> Result<Option<Message>, ConversationIpcError> {
+        let conversation_id = match self.links().attached.get(task_id) {
+            Some(conversation_id) => conversation_id.clone(),
+            None => return Ok(None),
+        };
+        let attempt = match self.tasks.get_task(task_id).await {
+            Ok(Some(task)) => task
+                .attempts
+                .iter()
+                .find(|attempt| attempt.id == attempt_id)
+                .cloned(),
+            Ok(None) | Err(_) => return Ok(None),
+        };
+        match attempt {
+            Some(attempt) => self.announce_attempt(&conversation_id, attempt).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Recorre las tareas adheridas y completa los mensajes de intentos
+    /// terminados que falten (arranque o resincronización), sin repetir ninguno.
+    pub(crate) async fn catch_up(&self) -> Result<(), ConversationIpcError> {
+        let pairs: Vec<(String, String)> = {
+            self.links()
+                .attached
+                .iter()
+                .map(|(task_id, conversation_id)| (task_id.clone(), conversation_id.clone()))
+                .collect()
+        };
+        for (task_id, conversation_id) in pairs {
+            let task = match self.tasks.get_task(&task_id).await {
+                Ok(Some(task)) => task,
+                Ok(None) | Err(_) => continue,
+            };
+            for attempt in task.attempts.iter().filter(|a| a.state.is_terminal()) {
+                self.announce_attempt(&conversation_id, attempt.clone())
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Cuerpo común de `announce` y `catch_up`: un intento terminal produce un
+    /// solo mensaje. Un intento ya anunciado en esta sesión se salta; uno de una
+    /// sesión anterior se reconoce porque la conversación ya tiene ese texto.
+    async fn announce_attempt(
+        &self,
+        conversation_id: &str,
+        attempt: boetos_tasks::Attempt,
+    ) -> Result<Option<Message>, ConversationIpcError> {
+        let Some(content) = attempt_text(&attempt) else {
+            return Ok(None);
+        };
+        if !self.links().announced.insert(attempt.id.clone()) {
+            return Ok(None);
+        }
+        let already = self
+            .repository
+            .messages(conversation_id)
+            .await?
+            .iter()
+            .any(|message| message.role == MessageRole::Assistant && message.content == content);
+        if already {
+            return Ok(None);
+        }
+        match self
+            .repository
+            .append_message(conversation_id, MessageRole::Assistant, &content)
+            .await
+        {
+            Ok(message) => Ok(Some(message)),
+            Err(error) => {
+                self.links().announced.remove(&attempt.id);
+                Err(error.into())
+            }
+        }
+    }
+}
+
+/// Texto del asistente para un intento terminal; `None` si no hay nada que decir.
+fn attempt_text(attempt: &boetos_tasks::Attempt) -> Option<String> {
+    match attempt.state {
+        AttemptState::Completed => attempt.result.as_ref().map(|result| result.summary.clone()),
+        AttemptState::Failed => {
+            let code = attempt
+                .error_code
+                .and_then(|code| serde_json::to_value(code).ok())
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "unknown".to_owned());
+            Some(format!("No se pudo completar la tarea: {code}."))
+        }
+        AttemptState::Cancelled => Some("La tarea se canceló.".to_owned()),
+        AttemptState::Interrupted => Some("La tarea se interrumpió.".to_owned()),
+        AttemptState::Queued | AttemptState::Running | AttemptState::Cancelling => None,
+    }
+}
+
+#[tauri::command]
+pub async fn list_conversations(
+    service: State<'_, ConversationService>,
+) -> Result<Vec<Conversation>, ConversationIpcError> {
+    service.list().await
+}
+
+#[tauri::command]
+pub async fn get_messages(
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+) -> Result<Vec<Message>, ConversationIpcError> {
+    service.messages(&conversation_id).await
+}
+
+#[tauri::command]
+pub async fn create_conversation(
+    service: State<'_, ConversationService>,
+    title: String,
+) -> Result<Conversation, ConversationIpcError> {
+    service.create(&title).await
+}
+
+#[tauri::command]
+pub async fn append_message(
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+    content: String,
+) -> Result<Message, ConversationIpcError> {
+    service.append(&conversation_id, &content).await
+}
+
+#[tauri::command]
+pub async fn delete_conversation(
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+    delete_tasks: bool,
+) -> Result<(), ConversationIpcError> {
+    service.delete(&conversation_id, delete_tasks).await
+}
+
+#[tauri::command]
+pub async fn attach_task(
+    app: AppHandle,
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+    task_id: String,
+) -> Result<(), ConversationIpcError> {
+    if let Some(message) = service.attach(&conversation_id, &task_id).await? {
+        shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use boetos_tasks::{
+        ControlledExecutor, ErrorCode, ExecutionOutcome, MemoryRepository, StartTaskInput,
+        TimeLimits,
+    };
+
+    use super::*;
+
+    fn service_with(
+        executor: Arc<dyn boetos_tasks::TaskExecutor>,
+    ) -> (ConversationService, TaskService) {
+        let repository = Arc::new(MemoryRepository::default());
+        let tasks = TaskService::new(
+            Arc::clone(&repository) as Arc<dyn boetos_tasks::TaskStore>,
+            executor,
+            TimeLimits::default(),
+        );
+        (ConversationService::new(repository, tasks.clone()), tasks)
+    }
+
+    async fn finished(tasks: &TaskService, task_id: &str) {
+        for _ in 0..500 {
+            let task = tasks.get_task(task_id).await.unwrap().unwrap();
+            if task.attempts.last().unwrap().state.is_terminal() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("la tarea no terminó");
+    }
+
+    #[tokio::test]
+    async fn conversations_hold_user_messages_in_order_and_validate_input() {
+        let (service, _) = service_with(Arc::new(boetos_tasks::SimulatedExecutor));
+        let conversation = service.create("  Revisión  ").await.unwrap();
+        assert_eq!(conversation.title, "Revisión");
+        assert_eq!(
+            service.create("   ").await.unwrap_err(),
+            ConversationIpcError::InvalidInput
+        );
+        service.append(&conversation.id, "uno").await.unwrap();
+        let second = service.append(&conversation.id, "dos").await.unwrap();
+        assert_eq!((second.ordinal, second.role), (2, MessageRole::User));
+        for content in ["", "  \n", &"x".repeat(MAX_CONTENT_BYTES + 1)] {
+            assert_eq!(
+                service.append(&conversation.id, content).await.unwrap_err(),
+                ConversationIpcError::InvalidInput
+            );
+        }
+        assert_eq!(
+            service.append("desconocida", "hola").await.unwrap_err(),
+            ConversationIpcError::NotFound
+        );
+        let texts: Vec<_> = service
+            .messages(&conversation.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|message| message.content)
+            .collect();
+        assert_eq!(texts, ["uno", "dos"]);
+        assert_eq!(service.list().await.unwrap().len(), 1);
+        service.delete(&conversation.id, false).await.unwrap();
+        assert!(service.list().await.unwrap().is_empty());
+        assert_eq!(
+            service.messages(&conversation.id).await.unwrap_err(),
+            ConversationIpcError::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn a_terminal_task_adds_one_assistant_message_with_its_result() {
+        let (service, tasks) = service_with(Arc::new(boetos_tasks::SimulatedExecutor));
+        let conversation = service.create("Demo").await.unwrap();
+        let started = tasks
+            .start_task("solicitud".into(), StartTaskInput::new("Resumir"))
+            .await
+            .unwrap();
+        // Adherida antes de terminar: el anuncio llega con el evento terminal.
+        assert_eq!(
+            service
+                .attach(&conversation.id, &started.task_id)
+                .await
+                .unwrap(),
+            None
+        );
+        finished(&tasks, &started.task_id).await;
+        let message = service
+            .announce(&started.task_id, &started.attempt_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(message.role, MessageRole::Assistant);
+        let task = tasks.get_task(&started.task_id).await.unwrap().unwrap();
+        let summary = &task.attempts[0].result.as_ref().unwrap().summary;
+        assert_eq!(&message.content, summary);
+        // Un intento se anuncia una sola vez, y las tareas ajenas no dejan rastro.
+        assert_eq!(
+            service
+                .announce(&started.task_id, &started.attempt_id)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(service.announce("otra", "otro").await.unwrap(), None);
+        assert_eq!(service.messages(&conversation.id).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn attaching_an_already_finished_task_announces_it_once() {
+        let (service, tasks) = service_with(Arc::new(boetos_tasks::SimulatedExecutor));
+        let conversation = service.create("Demo").await.unwrap();
+        let started = tasks
+            .start_task("solicitud".into(), StartTaskInput::new("Resumir"))
+            .await
+            .unwrap();
+        finished(&tasks, &started.task_id).await;
+        let message = service
+            .attach(&conversation.id, &started.task_id)
+            .await
+            .unwrap();
+        assert_eq!(message.unwrap().role, MessageRole::Assistant);
+        // Repetir el vínculo es idempotente y no duplica el mensaje.
+        assert_eq!(
+            service
+                .attach(&conversation.id, &started.task_id)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(service.messages(&conversation.id).await.unwrap().len(), 1);
+        assert_eq!(
+            service
+                .attach(&conversation.id, "no-existe")
+                .await
+                .unwrap_err(),
+            ConversationIpcError::NotFound
+        );
+        assert_eq!(
+            service
+                .attach("no-existe", &started.task_id)
+                .await
+                .unwrap_err(),
+            ConversationIpcError::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_task_reports_its_classified_error() {
+        let (executor, mut runs) = ControlledExecutor::new();
+        let (service, tasks) = service_with(Arc::new(executor));
+        let conversation = service.create("Error").await.unwrap();
+        let started = tasks
+            .start_task("solicitud".into(), StartTaskInput::new("Resumir"))
+            .await
+            .unwrap();
+        service
+            .attach(&conversation.id, &started.task_id)
+            .await
+            .unwrap();
+        runs.recv()
+            .await
+            .unwrap()
+            .finish(ExecutionOutcome::Failed(ErrorCode::AuthRequired))
+            .unwrap();
+        finished(&tasks, &started.task_id).await;
+        let message = service
+            .announce(&started.task_id, &started.attempt_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            message.content,
+            "No se pudo completar la tarea: auth_required."
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_with_tasks_is_busy_while_one_is_active_and_detaches_otherwise() {
+        let (executor, mut runs) = ControlledExecutor::new();
+        let (service, tasks) = service_with(Arc::new(executor));
+        let conversation = service.create("Activa").await.unwrap();
+        let started = tasks
+            .start_task("solicitud".into(), StartTaskInput::new("Resumir"))
+            .await
+            .unwrap();
+        service
+            .attach(&conversation.id, &started.task_id)
+            .await
+            .unwrap();
+        let run = runs.recv().await.unwrap();
+        assert_eq!(
+            service.delete(&conversation.id, true).await.unwrap_err(),
+            ConversationIpcError::Busy
+        );
+        // Nada se borró.
+        assert_eq!(service.list().await.unwrap().len(), 1);
+        assert!(tasks.get_task(&started.task_id).await.unwrap().is_some());
+
+        run.finish(ExecutionOutcome::Failed(ErrorCode::ProviderUnavailable))
+            .unwrap();
+        finished(&tasks, &started.task_id).await;
+        let mut events = tasks.subscribe_activity();
+        service.delete(&conversation.id, true).await.unwrap();
+        assert!(tasks.get_task(&started.task_id).await.unwrap().is_none());
+        // Los tombstones llegan a los oyentes en vivo.
+        assert_eq!(
+            events.recv().await.unwrap().event_type,
+            boetos_tasks::EventType::TaskDeleted
+        );
+    }
+
+    #[tokio::test]
+    async fn catch_up_backfills_a_finished_task_exactly_once() {
+        let repository = Arc::new(MemoryRepository::default());
+        let tasks = TaskService::new(
+            Arc::clone(&repository) as Arc<dyn boetos_tasks::TaskStore>,
+            Arc::new(boetos_tasks::SimulatedExecutor),
+            TimeLimits::default(),
+        );
+        let conversation = repository.create_conversation("Recuperada").await.unwrap();
+        let started = tasks
+            .start_task("solicitud".into(), StartTaskInput::new("Resumir"))
+            .await
+            .unwrap();
+        for _ in 0..500 {
+            let task = tasks.get_task(&started.task_id).await.unwrap().unwrap();
+            if task.attempts.last().unwrap().state.is_terminal() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Como tras un reinicio: el vínculo existe en la base, el mensaje no.
+        repository
+            .attach_task(&conversation.id, &started.task_id)
+            .await
+            .unwrap();
+        let service = ConversationService::new(
+            Arc::clone(&repository) as Arc<dyn ConversationRepository>,
+            tasks.clone(),
+        );
+        // El arranque reconstruye el mapa tarea → conversación desde la base.
+        service.rebuild_links().await.unwrap();
+        service.catch_up().await.unwrap();
+        let messages = service.messages(&conversation.id).await.unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, MessageRole::Assistant);
+        let task = tasks.get_task(&started.task_id).await.unwrap().unwrap();
+        assert_eq!(
+            messages[0].content,
+            task.attempts[0].result.as_ref().unwrap().summary
+        );
+        // Repetir el barrido (otra resincronización) no duplica nada, ni tampoco
+        // un anuncio en vivo posterior del mismo intento.
+        service.catch_up().await.unwrap();
+        assert_eq!(
+            service
+                .announce(&started.task_id, &started.attempt_id)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(service.messages(&conversation.id).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn detaching_keeps_the_tasks() {
+        let (service, tasks) = service_with(Arc::new(boetos_tasks::SimulatedExecutor));
+        let conversation = service.create("Demo").await.unwrap();
+        let started = tasks
+            .start_task("solicitud".into(), StartTaskInput::new("Resumir"))
+            .await
+            .unwrap();
+        service
+            .attach(&conversation.id, &started.task_id)
+            .await
+            .unwrap();
+        finished(&tasks, &started.task_id).await;
+        service.delete(&conversation.id, false).await.unwrap();
+        assert!(tasks.get_task(&started.task_id).await.unwrap().is_some());
+        // Ya sin vínculo, un cierre posterior no escribe en ninguna conversación.
+        assert_eq!(
+            service
+                .announce(&started.task_id, &started.attempt_id)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+}

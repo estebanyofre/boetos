@@ -1,0 +1,27 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "en",
+        "summary": "The page count calculation now rounds up instead of truncating the division. A final partial page is therefore counted as a full page.",
+        "changes": [
+          {
+            "title": "Page count rounds up",
+            "detail": "The function adds the page size minus one before dividing, so any remainder of items produces one extra page.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "A page size of zero is still not handled and would raise a division error, as it did before the change.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "category": "large",
+  "language": "en",
+  "must_reference": [
+    "strings/section_home.txt",
+    "strings/section_search.txt",
+    "strings/section_settings.txt",
+    "strings/section_profile.txt"
+  ],
+  "required_topics": [
+    "four",
+    "ten new"
+  ],
+  "forbidden_claims": [
+    "removes"
+  ],
+  "divided": true,
+  "locations": {
+    "F1:H1": {
+      "path": "strings/section_home.txt",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 12
+      }
+    },
+    "F2:H1": {
+      "path": "strings/section_search.txt",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 12
+      }
+    },
+    "F3:H1": {
+      "path": "strings/section_settings.txt",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 12
+      }
+    },
+    "F4:H1": {
+      "path": "strings/section_profile.txt",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 12
+      }
+    }
+  },
+  "context_tokens": 778,
+  "reserved_tokens": 100
+}

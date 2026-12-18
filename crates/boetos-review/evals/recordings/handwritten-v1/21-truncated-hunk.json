@@ -1,0 +1,73 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "El índice de la documentación suma cinco entradas nuevas a la lista de contenidos. Las entradas cubren desde la introducción hasta la licencia.",
+        "changes": [
+          {
+            "title": "Índice ampliado",
+            "detail": "Se agregan cinco elementos a la lista: introducción, instalación, primeros pasos, preguntas frecuentes y licencia.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    },
+    {
+      "first": {
+        "language": "es",
+        "summary": "Se agrega un archivo de catálogo, pero solo se recibió su primera línea porque el resto de la entrada superaba el presupuesto. El contenido restante no se pudo revisar.",
+        "changes": [
+          {
+            "title": "Catálogo nuevo",
+            "detail": "El archivo nuevo empieza con la primera línea del catálogo; las líneas siguientes no llegaron completas.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "Como el contenido del catálogo se recibió truncado, este resumen no describe sus entradas posteriores a la primera línea.",
+            "refs": [
+              "F2:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "reduction": {
+    "first": {
+      "language": "es",
+      "summary": "Se amplía el índice con cinco entradas y se agrega un catálogo nuevo cuya entrada llegó truncada. El resumen del catálogo se limita a lo que se recibió.",
+      "changes": [
+        {
+          "title": "Índice ampliado",
+          "detail": "La lista de contenidos incorpora introducción, instalación, primeros pasos, preguntas frecuentes y licencia.",
+          "refs": [
+            "F1:H1"
+          ]
+        },
+        {
+          "title": "Catálogo parcial",
+          "detail": "El archivo nuevo del catálogo solo se pudo revisar desde su primera línea.",
+          "refs": [
+            "F2:H1"
+          ]
+        }
+      ],
+      "risks": [
+        {
+          "detail": "El contenido del catálogo posterior a la primera línea no se revisó, por lo que podría incluir cambios no descritos aquí.",
+          "refs": [
+            "F2:H1"
+          ]
+        }
+      ]
+    }
+  }
+}

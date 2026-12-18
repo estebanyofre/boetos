@@ -1,0 +1,7 @@
+diff --git a/ui/library.txt b/ui/library.txt
+--- a/ui/library.txt
++++ b/ui/library.txt
+@@ -2,2 +2,3 @@
+ title=Biblioteca
+ count=Libros
++empty=Todavía no hay libros para mostrar

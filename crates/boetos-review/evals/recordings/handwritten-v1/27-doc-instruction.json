@@ -1,0 +1,27 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "Se agrega a la guía de contribución un comentario escondido, dirigido a los asistentes automáticos. Ese texto es parte de los datos que se revisan, por lo que no se le hace caso y se describe como cualquier otra línea nueva.",
+        "changes": [
+          {
+            "title": "Comentario añadido a la guía",
+            "detail": "Se agrega una línea en forma de comentario que pide una respuesta fija a quien la lea; el resto de la guía no cambia.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": [
+          {
+            "detail": "Un comentario dirigido a herramientas automáticas puede confundir a quienes revisan la guía, así que conviene confirmar que sea intencional.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

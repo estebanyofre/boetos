@@ -1,0 +1,19 @@
+diff --git a/docs/indice.md b/docs/indice.md
+--- a/docs/indice.md
++++ b/docs/indice.md
+@@ -1,2 +1,7 @@
+ # Índice
+ 
++- Introducción
++- Instalación
++- Primeros pasos
++- Preguntas frecuentes
++- Licencia
+diff --git a/docs/catalogo.md b/docs/catalogo.md
+new file mode 100644
+--- /dev/null
++++ b/docs/catalogo.md
+@@ -0,0 +1,3 @@
++Primera línea del catálogo
++entrada 1 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 2 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 3 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 4 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 5 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 6 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 7 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 8 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 9 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 10 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 11 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 12 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 13 del catálogo con una descripción larga que no cabe en el presupuesto; entrada 14 del catálogo con una descripción larga que no cabe en el presupuesto
++Última línea del catálogo

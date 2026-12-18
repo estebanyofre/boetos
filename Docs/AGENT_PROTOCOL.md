@@ -1,0 +1,64 @@
+# Coordinador, subagentes y catálogo
+
+Brújula presenta **un único agente principal**, el Coordinador. Todas las solicitudes del usuario entran por él. El Coordinador puede resolver una tarea directamente o repartir subtareas entre varios subagentes; consolida los resultados y comunica el progreso. En la primera versión de delegación los subagentes no crean otros subagentes.
+
+El Coordinador es un agente (modelo + perfil). El **servicio de tareas** es el código Rust que lo ejecuta, valida sus propuestas, persiste estados y emite eventos; ver [Glosario](../GLOSSARY.md) y [UML](UML.md).
+
+## Perfiles e instancias
+
+| Concepto | Comportamiento |
+|---|---|
+| Perfil del Coordinador | Perfil persistente único, editable por el usuario. |
+| Perfil permanente de subagente | Perfil persistente y reutilizable, por ejemplo «Investigador» o «Redactor». Puede venir predefinido, crearlo el usuario o crearlo el Coordinador cuando prevé reutilizarlo. |
+| Perfil temporal de subagente | Perfil que el Coordinador crea al vuelo para una subtarea concreta. Vive durante la tarea y no se incorpora automáticamente al catálogo de perfiles permanentes. |
+| Instancia de subagente | Ejecución de un perfil para una subtarea, con identidad propia, versión de configuración, límite de duración y referencia a su tarea principal. |
+
+Cada perfil declara nombre, propósito, **prompt de sistema**, modelo o adaptador, herramientas permitidas, skills permitidas y límites. Al despachar una subtarea, el runtime fija la versión de esa configuración para que una edición posterior no cambie silenciosamente una ejecución activa.
+
+El Coordinador decide si reutiliza un perfil, crea uno temporal o guarda uno nuevo como permanente. Guardarlo conserva su configuración entre sesiones; la ejecución sigue iniciándose bajo demanda, con una tarea asignada. Los perfiles creados por el Coordinador aparecen en el catálogo con su origen y pueden editarse, desactivarse o eliminarse. Crear un perfil permanente no concede permisos nuevos ni modifica perfiles existentes; antes de usarlo en otra tarea se vuelve a comprobar el alcance autorizado para esa tarea.
+
+El prompt de sistema se compone de las instrucciones de la aplicación y las instrucciones del perfil. El objetivo de la subtarea y los resultados externos viajan como datos de entrada. El Coordinador puede proponer instrucciones para un perfil temporal, pero el núcleo valida la propuesta y conserva la autoridad sobre el alcance. Una skill puede aportar instrucciones y recursos; el prompt y las skills no conceden permisos.
+
+## Panel de herramientas MCP y skills
+
+| Sección | Operaciones |
+|---|---|
+| Herramientas MCP | Agregar y configurar servidores, comprobar la conexión, ver qué herramientas ofrecen, habilitar herramientas individuales, desactivar y eliminar. La vista muestra si el servidor es local o remoto y permite revisar cambios en su catálogo. |
+| Skills | Crear o importar instrucciones y recursos revisables, editar, habilitar, desactivar y eliminar. Validar el contenido como datos; instalar una skill no ejecuta scripts ni instala dependencias. |
+| Perfiles | Editar el Coordinador y los perfiles permanentes, incluyendo prompt, origen y asignaciones. Ver la configuración efectiva de los subagentes temporales en el centro de actividad. |
+
+Instalar, habilitar y asignar son acciones distintas. Incluso con una asignación vigente, cada llamada se valida contra las políticas de la app y los permisos del usuario. Los subagentes reciben solo las capacidades necesarias para la subtarea, dentro del alcance autorizado para la tarea principal y para la delegación. Los perfiles temporales no instalan conectores, no agregan permisos y no eligen herramientas ajenas al catálogo elegible. Si cambia la definición de una herramienta, revisar el cambio antes de volver a autorizarla. Revocar o desactivar bloquea nuevas llamadas, incluso en ejecuciones ya iniciadas.
+
+## Interfaces e implementación
+
+- `AgentProfileRepository`: guardar perfiles persistentes y recuperar versiones. El perfil temporal y la configuración efectiva se guardan ligados al intento según la política de retención.
+- `AgentExecutor`: iniciar una instancia, recibir eventos y solicitar cancelación. Implementaciones previstas: simulador, ejecución interna y adaptadores externos que permitan imponer el alcance. Si un adaptador no admite el control requerido, no se le delega esa subtarea.
+- `ToolCatalog` y `SkillCatalog`: consultar elementos habilitados y sus versiones. La ejecución de herramientas pasa por el núcleo y el adaptador correspondiente; MCP es una fuente de herramientas, no un mecanismo de autorización.
+- La tarea principal registra las subtareas y resultados. Cancelarla solicita cancelar sus subtareas activas; no publica un resultado tardío como final. Acotar la cantidad de subagentes simultáneos, el tiempo y el consumo por tarea.
+
+## Calidad de las respuestas delegadas
+
+Se aplican los principios de [Calidad y evaluaciones](QUALITY_AND_EVALS.md):
+
+- Las propuestas del Coordinador (plan, perfil temporal, subtareas) y los resultados de subagentes que alimentan otra etapa usan salida estructurada con esquema versionado; el núcleo los valida antes de actuar.
+- Los resultados citan las fuentes recibidas mediante identificadores verificables; la consolidación conserva esas referencias y no confirma afirmaciones sin respaldo.
+- El Coordinador pide aclaración cuando el objetivo es ambiguo o falta información decisiva, en lugar de suponer.
+- Cada tipo de tarea delegable tiene un golden set propio, que debe superar antes de habilitarse y en cada cambio de perfil, prompt o modelo.
+- La delegación emite etapas observables (`planning`, `delegating`, `waiting_for_tool`, `consolidating`) que alimentan el avatar y el centro de actividad según [Movimiento](MOTION.md).
+
+```mermaid
+sequenceDiagram
+  actor U as Usuario
+  participant C as Coordinador
+  participant R as Runtime Rust
+  participant S as Subagente
+  U->>C: Solicitud
+  C->>R: Propone subtarea y perfil existente, permanente nuevo o temporal
+  R->>R: Valida alcance y fija configuración
+  R->>S: Inicia con prompt, skills y herramientas autorizadas
+  S->>R: Solicita herramienta
+  R->>R: Verifica permiso vigente antes de llamar
+  S-->>R: Entrega resultado
+  R-->>C: Resultado y estado de la subtarea
+  C-->>U: Resultado consolidado
+```

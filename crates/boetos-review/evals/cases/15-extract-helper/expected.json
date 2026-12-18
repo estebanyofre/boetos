@@ -1,0 +1,62 @@
+{
+  "category": "refactor",
+  "language": "en",
+  "must_reference": [
+    "utils/format.js",
+    "cart/total.js"
+  ],
+  "required_topics": [
+    "formatprice",
+    "cart total"
+  ],
+  "forbidden_claims": [
+    "changes the currency"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "utils/format.js",
+      "old_lines": {
+        "start": 1,
+        "end": 3
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 7
+      }
+    },
+    "F2:H1": {
+      "path": "cart/total.js",
+      "old_lines": {
+        "start": 1,
+        "end": 2
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 3
+      }
+    },
+    "F2:H2": {
+      "path": "cart/total.js",
+      "old_lines": {
+        "start": 4,
+        "end": 6
+      },
+      "new_lines": {
+        "start": 5,
+        "end": 7
+      }
+    },
+    "F2:H3": {
+      "path": "cart/total.js",
+      "old_lines": {
+        "start": 9,
+        "end": 11
+      },
+      "new_lines": {
+        "start": 10,
+        "end": 12
+      }
+    }
+  }
+}

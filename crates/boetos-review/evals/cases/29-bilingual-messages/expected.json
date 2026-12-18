@@ -1,0 +1,28 @@
+{
+  "category": "mixed",
+  "language": "en",
+  "must_reference": [
+    "i18n/messages.json"
+  ],
+  "required_topics": [
+    "both english and spanish",
+    "farewell"
+  ],
+  "forbidden_claims": [
+    "goodbye changes"
+  ],
+  "divided": false,
+  "locations": {
+    "F1:H1": {
+      "path": "i18n/messages.json",
+      "old_lines": {
+        "start": 1,
+        "end": 4
+      },
+      "new_lines": {
+        "start": 1,
+        "end": 4
+      }
+    }
+  }
+}

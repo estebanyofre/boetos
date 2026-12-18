@@ -1,0 +1,13 @@
+diff --git a/themes/compact.toml b/themes/compact.toml
+--- a/themes/compact.toml
++++ b/themes/compact.toml
+@@ -1,2 +1,2 @@
+ [spacing]
+-row_gap = 12
++row_gap = 8
+diff --git a/views/sidebar.toml b/views/sidebar.toml
+--- a/views/sidebar.toml
++++ b/views/sidebar.toml
+@@ -4 +4 @@
+-row_gap = 12
++row_gap_token = "compact.row_gap"

@@ -1,0 +1,20 @@
+{
+  "groups": [
+    {
+      "first": {
+        "language": "es",
+        "summary": "El cambio corrige la ortografía del título de una sección de la guía. Se agrega la tilde que faltaba en la palabra «Instalación».",
+        "changes": [
+          {
+            "title": "Ortografía del encabezado",
+            "detail": "El encabezado de la sección pasa de «Instalacion» a «Instalación» sin tocar el resto del texto de la guía.",
+            "refs": [
+              "F1:H1"
+            ]
+          }
+        ],
+        "risks": []
+      }
+    }
+  ]
+}

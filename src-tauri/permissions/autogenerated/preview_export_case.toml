@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-export-case"
+description = "Enables the preview_export_case command without any pre-configured scope."
+commands.allow = ["preview_export_case"]
+
+[[permission]]
+identifier = "deny-preview-export-case"
+description = "Denies the preview_export_case command without any pre-configured scope."
+commands.deny = ["preview_export_case"]
