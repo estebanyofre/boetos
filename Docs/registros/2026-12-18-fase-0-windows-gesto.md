@@ -70,3 +70,7 @@ Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-multidpi-co
 ## Secuencia de suelta, caída y aterrizaje (TK #13)
 
 Sobre `da2dc82`, build debug con `custom-protocol`, perfil aislado y fondo de prueba uniforme. Se agarró el avatar desde el centro, se lo desplazó y se mantuvo 700 ms (pose «colgado»); al soltar se capturaron siete cuadros cada ~110 ms y la posición final. Las capturas muestran el personaje completo en reposo, colgado, en caída (ojos cerrados) y aterrizado, sin marco visible ni recorte en ninguna pose; el panel no se abrió al soltar. Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-tk13-0720f7837a1447a39c193e6fcb891e25\` (`reposo.png`, `colgado.png`, `caida-1.png` … `caida-7.png`, `aterrizado.png`).
+
+## Alternativa sin ratón para mover el avatar (G11)
+
+Sobre el mismo build, con perfil aislado: se colocó el avatar en (120, 120) y se envió el atajo predeterminado `Ctrl+Mayús+Alt+Espacio` (`MOVE_SHORTCUT`). La ventana se movió sola al centro del monitor activo (−1088, 388), sin interacción con el puntero. Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-g11-150054013ac14c6cb836d63709b1e633\`.
