@@ -587,32 +587,17 @@ mod tests {
             y: 588.0,
         };
         assert!(over_silhouette(&snapshot, center, false));
-        // Justo al borde: entra sin histéresis, pero dentro no se sale.
-        let edge_x = 1000.0 + 64.0 + 128.0; // borde derecho de la elipse
-        assert!(!over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 1.0,
-                y: 588.0
-            },
-            false
-        ));
-        assert!(over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 2.0,
-                y: 588.0
-            },
-            true
-        ));
-        assert!(!over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 10.0,
-                y: 588.0
-            },
-            true
-        ));
+        // Borde derecho de la elipse, en el eje central (histéresis radial de 4 px).
+        let edge_x = 1000.0 + 64.0 + 128.0;
+        let edge = |offset: f64| Point {
+            x: edge_x + offset,
+            y: 500.0 + 128.0, // eje central de la elipse
+        };
+        assert!(!over_silhouette(&snapshot, edge(1.0), false));
+        // Ya dentro: +2 px fuera del borde no suelta el avatar...
+        assert!(over_silhouette(&snapshot, edge(2.0), true));
+        // ...pero +8 px sí.
+        assert!(!over_silhouette(&snapshot, edge(8.0), true));
         // Oculto nunca recibe; sin escala tampoco.
         assert!(!over_silhouette(
             &PointerSnapshot {
