@@ -52,3 +52,17 @@ Las capturas al cruzar muestran el avatar completo sobre ambos escritorios, sin 
 **Hallazgo:** el agarre se conserva, pero el ancla se desvía 16 px por eje en el borde. [`gesture.rs`](../../src-tauri/src/gesture.rs) calcula la posición con la escala del monitor del cursor, mientras que el HWND aún puede conservar el DPI del otro monitor. La prueba no acredita alineación exacta durante el cruce; sí acredita el realineamiento cuando cambia el DPI. No se midió la duración de ese desfase.
 
 Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-multidpi-ea5795e.json` y `Docs/assets/evidencia/fase-0/2026-12-18-windows-multidpi-*-ea5795e.png` (reposo, cruce y llegada en ambas direcciones).
+
+### Repetición con la corrección del ancla
+
+Sobre `14d672910b061cdba0dba9346e1551fb8efcda40` más el cambio en `gesture.rs` incluido con este registro. Mismo equipo, monitores, escalas, build y puntos de muestreo. El cálculo del ancla pasó a usar el DPI vigente de la ventana; el monitor del cursor sigue determinando la frecuencia de seguimiento y el límite de colocación.
+
+| Punto de control | Antes | Con la corrección |
+|---|---|---|
+| Ida a X = −12 px | 120 DPI, desviación de −16 px por eje | 96 DPI, 128 × 128 px, desviación de 0 px por eje |
+| Vuelta a X = +12 px | 96 DPI, desviación de +16 px por eje | 120 DPI, 160 × 160 px, desviación de 0 px por eje |
+| Las 14 muestras del recorrido | 2 fuera del centro | 14 centradas (0,500, 0,500) |
+
+El avatar conservó el agarre en ambas direcciones y el panel no se abrió. La ventana inferior no recibió clics durante los arrastres; sí recibió el clic en la esquina en cada uno de los tres puntos de reposo. La cara siguió capturando el puntero y las dos capturas en el borde muestran el avatar completo. Se muestreó después de 140 ms de estabilización por punto; no se midió el desplazamiento entre cuadros.
+
+Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-multidpi-correccion.json` y `Docs/assets/evidencia/fase-0/2026-12-18-windows-multidpi-corregido-*-14d6729.png`. Pasaron `cargo fmt --all --check`, `cargo test -p boetos --lib --locked` (42 pruebas) y `cargo clippy -p boetos --all-targets --locked -- -D warnings`.

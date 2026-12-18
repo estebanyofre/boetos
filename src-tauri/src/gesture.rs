@@ -429,6 +429,10 @@ pub fn begin(
     Ok(())
 }
 
+/// Avanza el agarre de `window` en el hilo del shell: mantiene el ancla lógica
+/// bajo el cursor físico con el DPI vigente del avatar. El monitor del cursor
+/// determina la frecuencia y el límite de colocación; al soltar, guarda la
+/// posición válida. Escape, cursor inaccesible o fallos de movimiento cancelan.
 fn tick(window: &WebviewWindow) {
     let (pressed, escape) = native::buttons();
     let (Ok(cursor), false) = (native::cursor(), escape) else {
@@ -440,6 +444,8 @@ fn tick(window: &WebviewWindow) {
         let Ok(mut runtime) = avatar.runtime.lock() else {
             return;
         };
+        // Al cruzar el borde, el cursor puede cambiar de monitor antes que el HWND.
+        let window_scale = runtime.scale;
         let Some(gesture) = runtime.gesture.as_mut() else {
             return;
         };
@@ -463,8 +469,8 @@ fn tick(window: &WebviewWindow) {
             .interval
             .store(display.interval.as_nanos() as u64, Ordering::Relaxed);
         let point = (phase != Phase::Pressed).then_some(Point {
-            x: cursor.x - gesture.grip.x * display.scale,
-            y: cursor.y - gesture.grip.y * display.scale,
+            x: cursor.x - gesture.grip.x * window_scale,
+            y: cursor.y - gesture.grip.y * window_scale,
         });
         if let Some(point) = point {
             gesture.last_valid = placement::constrain(display, point);
