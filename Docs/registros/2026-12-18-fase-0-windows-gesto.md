@@ -66,3 +66,7 @@ Sobre `14d672910b061cdba0dba9346e1551fb8efcda40` más el cambio en `gesture.rs` 
 El avatar conservó el agarre en ambas direcciones y el panel no se abrió. La ventana inferior no recibió clics durante los arrastres; sí recibió el clic en la esquina en cada uno de los tres puntos de reposo. La cara siguió capturando el puntero y las dos capturas en el borde muestran el avatar completo. Se muestreó después de 140 ms de estabilización por punto; no se midió el desplazamiento entre cuadros.
 
 Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-multidpi-correccion.json` y `Docs/assets/evidencia/fase-0/2026-12-18-windows-multidpi-corregido-*-14d6729.png`. Pasaron `cargo fmt --all --check`, `cargo test -p boetos --lib --locked` (42 pruebas) y `cargo clippy -p boetos --all-targets --locked -- -D warnings`.
+
+## Secuencia de suelta, caída y aterrizaje (TK #13)
+
+Sobre `da2dc82`, build debug con `custom-protocol`, perfil aislado y fondo de prueba uniforme. Se agarró el avatar desde el centro, se lo desplazó y se mantuvo 700 ms (pose «colgado»); al soltar se capturaron siete cuadros cada ~110 ms y la posición final. Las capturas muestran el personaje completo en reposo, colgado, en caída (ojos cerrados) y aterrizado, sin marco visible ni recorte en ninguna pose; el panel no se abrió al soltar. Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-tk13-0720f7837a1447a39c193e6fcb891e25\` (`reposo.png`, `colgado.png`, `caida-1.png` … `caida-7.png`, `aterrizado.png`).
