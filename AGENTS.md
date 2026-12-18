@@ -13,6 +13,7 @@ Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Taur
 ## Flujo de trabajo (TK y ramas)
 
 - Todo desarrollo (feature, arreglo o refactor) necesita un TK: un issue en GitHub creado ANTES de escribir código, con la estructura de abajo (`.github/ISSUE_TEMPLATE/tk.md` la precarga al crearlo; los issues en blanco están deshabilitados). La rama de trabajo se llama `tk/<número>-<resumen>` y cada commit referencia el TK (`(#N)`); «Closes #N» en un commit que llega a `main` lo cierra.
+- Crear un TK NO implica implementarlo: al crearlo queda como trabajo planificado y no se escribe código para ese TK hasta que se indique explícitamente («implementá el TK #N»). Pedir la creación de uno o más TKs no autoriza a empezar ninguna implementación.
 - CI/CD solo en `main` y `develop`: ci.yml corre para pushes a esas ramas y PRs que las apuntan (más corridas manuales con `workflow_dispatch`). Las ramas `tk/*` no disparan CI: la validación ahí es local, con el espejo de comandos de la sección siguiente.
 - Estructura obligatoria de un TK:
   1. **Problema** — qué está roto o qué falta, y su impacto.
