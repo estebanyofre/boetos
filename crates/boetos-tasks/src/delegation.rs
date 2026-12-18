@@ -7,7 +7,9 @@
 //! Cada decisión se exige contra el alcance efectivo: lo que la parte delegada
 //! *solicitó* para su subtarea recortado por lo *concedido* para la tarea. Una
 //! capacidad concedida pero jamás solicitada también se niega, porque el
-//! delegado recibe solo las capacidades necesarias para su subtarea.
+//! delegado recibe solo las capacidades necesarias para su subtarea. La
+//! construcción de la política falla cerrada: una raíz vacía o relativa, o una
+//! concesión con entradas vacías, se rechaza antes de poder decidir nada.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -23,6 +25,9 @@ pub enum Capability {
 }
 
 /// Alcance declarado: rutas y comandos que una parte está dispuesta a cubrir.
+///
+/// Las entradas de ruta pueden ser relativas a la raíz de aislamiento o
+/// absolutas; una entrada vacía no cubre nada (no equivale a pedir la raíz).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Scope {
     pub reads: Vec<PathBuf>,
@@ -64,9 +69,47 @@ pub struct DecisionRecord {
     pub decision: Decision,
 }
 
+/// Por qué no pudo construirse la política: falla cerrada antes de que una
+/// raíz o una concesión inválidas amplíen el alcance en silencio.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PolicyError {
+    /// La raíz de aislamiento quedó vacía tras normalizarse (vacía de origen, o
+    /// un exceso de `..` la vació).
+    EmptyRoot,
+    /// La raíz normalizada no es absoluta: dependería del directorio de
+    /// trabajo del proceso y no aísla nada.
+    RelativeRoot(PathBuf),
+    /// La concesión contiene una ruta vacía, que cubriría la raíz entera.
+    EmptyPath,
+    /// La concesión contiene un comando vacío o solo espacios.
+    EmptyCommand,
+}
+
+impl std::fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyRoot => write!(f, "la raíz de aislamiento quedó vacía"),
+            Self::RelativeRoot(root) => {
+                write!(
+                    f,
+                    "la raíz de aislamiento «{}» no es absoluta",
+                    root.display()
+                )
+            }
+            Self::EmptyPath => write!(f, "la concesión contiene una ruta vacía"),
+            Self::EmptyCommand => {
+                write!(f, "la concesión contiene un comando vacío o solo espacios")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PolicyError {}
+
 /// Política de delegación: raíz de aislamiento, alcance concedido y modo de aprobación.
 ///
-/// `root` es la única zona del sistema de archivos alcanzable. El alcance
+/// `root` es la única zona del sistema de archivos alcanzable y se valida al
+/// construir: debe normalizarse a una ruta absoluta no vacía. El alcance
 /// concedido nunca se amplía: lo pedido fuera de él se niega, y la aprobación
 /// solo habilita acciones mutantes *dentro* del alcance efectivo.
 /// [`DelegationPolicy::decide`] exige además lo solicitado en cada decisión:
@@ -80,13 +123,33 @@ pub struct DelegationPolicy {
 }
 
 impl DelegationPolicy {
-    /// Crea la política con su raíz de aislamiento ya normalizada.
-    pub fn new(root: impl Into<PathBuf>, granted: Scope, mode: ApprovalMode) -> Self {
-        Self {
-            root: normalize_absolute(&root.into()),
+    /// Crea la política validando su raíz de aislamiento y su concesión.
+    ///
+    /// `root` (relativo o absoluto) debe normalizarse a una ruta absoluta y no
+    /// vacía: una raíz relativa dependería del directorio del proceso y una
+    /// vacía haría pasar cualquier ruta, así que se rechazan con `EmptyRoot` o
+    /// `RelativeRoot`. La concesión no admite rutas vacías (`EmptyPath`, que
+    /// cubrirían la raíz entera) ni comandos que queden vacíos al recortar
+    /// espacios (`EmptyCommand`). Ante cualquier entrada inválida devuelve el
+    /// error y no construye la política.
+    pub fn new(
+        root: impl Into<PathBuf>,
+        granted: Scope,
+        mode: ApprovalMode,
+    ) -> Result<Self, PolicyError> {
+        let granted = validate_grant(granted)?;
+        let root = normalize_absolute(&root.into());
+        if root.as_os_str().is_empty() {
+            return Err(PolicyError::EmptyRoot);
+        }
+        if !root.is_absolute() {
+            return Err(PolicyError::RelativeRoot(root));
+        }
+        Ok(Self {
+            root,
             granted,
             mode,
-        }
+        })
     }
 
     /// Alcance que realmente puede ejercerse: intersección de lo pedido con lo
@@ -100,7 +163,9 @@ impl DelegationPolicy {
             commands: requested
                 .commands
                 .iter()
-                .filter(|command| self.granted.commands.contains(command))
+                .filter(|command| {
+                    !command.trim().is_empty() && self.granted.commands.contains(command)
+                })
                 .cloned()
                 .collect(),
         }
@@ -114,8 +179,11 @@ impl DelegationPolicy {
     /// contra [`DelegationPolicy::effective_scope`] de esa petición: fuera de la
     /// raíz o de la concesión se niega siempre, concedido pero no solicitado
     /// también se niega, y las acciones mutantes dentro del alcance efectivo
-    /// dependen del modo. El registro incluye el alcance efectivo para auditar
-    /// qué se pidió, qué se concedió y cómo se resolvió.
+    /// dependen del modo. Un comando que queda vacío al recortar espacios se
+    /// niega sin excepción, venga de una concesión o de una petición; el
+    /// recorte solo define vacío, no normaliza nombres. El registro incluye el
+    /// alcance efectivo para auditar qué se pidió, qué se concedió y cómo se
+    /// resolvió.
     pub fn decide(&self, requested: &Scope, capability: &Capability) -> DecisionRecord {
         let decision = match capability {
             Capability::Read(path) => {
@@ -139,7 +207,9 @@ impl DelegationPolicy {
                 }
             }
             Capability::Run(command) => {
-                if !self.granted.commands.iter().any(|c| c == command) {
+                if command.trim().is_empty() {
+                    Decision::Deny("comando vacío fuera del alcance efectivo".into())
+                } else if !self.granted.commands.iter().any(|c| c == command) {
                     Decision::Deny(format!("comando «{command}» fuera del alcance concedido"))
                 } else if !requested.commands.iter().any(|c| c == command) {
                     Decision::Deny(format!("comando «{command}» fuera del alcance solicitado"))
@@ -198,7 +268,8 @@ impl DelegationPolicy {
     }
 
     /// Confirma que `resolved` (ya normalizado contra la raíz) queda dentro de
-    /// algún candidato, normalizado igual que él.
+    /// algún candidato, normalizado igual que él. Los candidatos que `resolve`
+    /// rechaza (vacíos o fuera de la raíz) no cubren nada.
     fn covered_by(&self, resolved: &Path, candidates: &[PathBuf]) -> bool {
         candidates.iter().any(|candidate| {
             self.resolve(candidate)
@@ -208,7 +279,8 @@ impl DelegationPolicy {
 
     /// Intersección de los conjuntos de rutas pedidas y concedidas, ya
     /// normalizadas y sin duplicar: de cada par que se solapa queda el prefijo
-    /// más angosto, y los pares ajenos no aportan nada.
+    /// más angosto, y los pares ajenos no aportan nada. Las entradas que
+    /// `resolve` rechaza (vacías o fuera de la raíz) no piden ni conceden nada.
     fn intersect(&self, requested: &[PathBuf], granted: &[PathBuf]) -> Vec<PathBuf> {
         let granted: Vec<PathBuf> = granted.iter().filter_map(|p| self.resolve(p)).collect();
         let mut effective: Vec<PathBuf> = Vec::new();
@@ -235,8 +307,17 @@ impl DelegationPolicy {
         effective
     }
 
-    /// Resuelve `path` de forma léxica contra la raíz; `None` si escapa de ella.
+    /// Resuelve `path` de forma léxica contra la raíz; `None` si escapa de ella
+    /// o si está vacía.
+    ///
+    /// Una ruta de acción vacía no nombra ningún archivo y se rechaza aunque
+    /// ambos lados del alcance cubran la raíz: si no,
+    /// `Capability::Read(PathBuf::new())` resolvería contra la raíz misma y
+    /// dejaría leerla entera.
     fn resolve(&self, path: &Path) -> Option<PathBuf> {
+        if path.as_os_str().is_empty() {
+            return None;
+        }
         let joined = if path.is_absolute() {
             path.to_path_buf()
         } else {
@@ -247,7 +328,36 @@ impl DelegationPolicy {
     }
 }
 
-/// Normaliza una ruta absoluta resolviendo `.` y `..` sin tocar el disco.
+/// Valida la concesión al construir la política: ninguna entrada vacía.
+///
+/// Una ruta vacía en `reads` o `writes` resolvería contra la raíz y la
+/// concedería entera; un comando que queda vacío al recortar espacios no
+/// nombra nada (el recorte solo define vacío, no normaliza nombres). Devuelve
+/// la concesión intacta si es admisible.
+fn validate_grant(granted: Scope) -> Result<Scope, PolicyError> {
+    let empty_path = granted
+        .reads
+        .iter()
+        .chain(granted.writes.iter())
+        .any(|path| path.as_os_str().is_empty());
+    if empty_path {
+        return Err(PolicyError::EmptyPath);
+    }
+    if granted
+        .commands
+        .iter()
+        .any(|command| command.trim().is_empty())
+    {
+        return Err(PolicyError::EmptyCommand);
+    }
+    Ok(granted)
+}
+
+/// Normaliza una ruta resolviendo `.` y `..` sin tocar el disco.
+///
+/// Los `..` que se pasan del inicio de una ruta relativa la dejan vacía: quien
+/// llama debe tratar ese resultado como inválido y fallar cerrado. Sobre la
+/// raíz de un volumen (`/`, `C:\`) `pop` no tiene efecto y la raíz se conserva.
 fn normalize_absolute(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
@@ -266,9 +376,22 @@ fn normalize_absolute(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// Raíz de aislamiento absoluta en cualquier plataforma. No se toca disco:
+    /// la política es puramente léxica, solo se usa para que la ruta exista
+    /// como absoluta tanto en Windows como en Unix.
+    fn root() -> PathBuf {
+        std::env::temp_dir().join("boetos-delegation")
+    }
+
+    /// Ruta absoluta garantizada fuera de [`root`]: hermana de la raíz bajo el
+    /// mismo directorio temporal.
+    fn outside() -> PathBuf {
+        std::env::temp_dir().join("boetos-delegation-outside/secret.txt")
+    }
+
     fn policy(mode: ApprovalMode) -> DelegationPolicy {
         DelegationPolicy::new(
-            "C:/work",
+            root(),
             Scope {
                 reads: vec![PathBuf::from("src")],
                 writes: vec![PathBuf::from("src/out")],
@@ -276,6 +399,7 @@ mod tests {
             },
             mode,
         )
+        .expect("la raíz y la concesión de prueba son válidas")
     }
 
     /// Petición típica del delegado: un subconjunto angosto de lo concedido.
@@ -334,16 +458,47 @@ mod tests {
             Decision::Deny("ruta fuera de la raíz de aislamiento: src/../../secret.txt".into())
         );
         assert_eq!(
-            manual
-                .decide(&asked, &Capability::Read("C:/other/secret.txt".into()))
-                .decision,
-            Decision::Deny("ruta fuera de la raíz de aislamiento: C:/other/secret.txt".into())
+            manual.decide(&asked, &Capability::Read(outside())).decision,
+            Decision::Deny(format!(
+                "ruta fuera de la raíz de aislamiento: {}",
+                outside().display()
+            ))
         );
         assert_eq!(
             manual
                 .decide(&asked, &Capability::Read("src/main.rs".into()))
                 .decision,
             Decision::Allow
+        );
+    }
+
+    #[test]
+    fn absolute_paths_inside_the_root_behave_like_relative_ones() {
+        let all = policy(ApprovalMode::AllGranted);
+        let asked = requested();
+        // Absoluta dentro de la raíz y del alcance: igual que la relativa.
+        assert_eq!(
+            all.decide(&asked, &Capability::Read(root().join("src/main.rs")))
+                .decision,
+            Decision::Allow
+        );
+        // Absoluta dentro de la raíz pero fuera del alcance solicitado: el
+        // motivo conserva la ruta tal como se pidió, ahora absoluta.
+        assert_eq!(
+            all.decide(&asked, &Capability::Read(root().join("src/lib.rs")))
+                .decision,
+            Decision::Deny(format!(
+                "ruta fuera del alcance solicitado: {}",
+                root().join("src/lib.rs").display()
+            ))
+        );
+        // Absoluta fuera de la raíz: se niega por aislamiento en ambas familias.
+        assert_eq!(
+            all.decide(&asked, &Capability::Read(outside())).decision,
+            Decision::Deny(format!(
+                "ruta fuera de la raíz de aislamiento: {}",
+                outside().display()
+            ))
         );
     }
 
@@ -382,11 +537,8 @@ mod tests {
             commands: vec!["cargo".into(), "powershell".into()],
         };
         let effective = manual.effective_scope(&asked);
-        assert_eq!(effective.reads, vec![PathBuf::from("C:/work/src/lib.rs")]);
-        assert_eq!(
-            effective.writes,
-            vec![PathBuf::from("C:/work/src/out/result.json")]
-        );
+        assert_eq!(effective.reads, vec![root().join("src/lib.rs")]);
+        assert_eq!(effective.writes, vec![root().join("src/out/result.json")]);
         assert_eq!(effective.commands, vec!["cargo".to_string()]);
     }
 
@@ -410,13 +562,14 @@ mod tests {
         );
         // Comandos: la concesión extra no autoriza lo no pedido.
         let wide = DelegationPolicy::new(
-            "C:/work",
+            root(),
             Scope {
                 commands: vec!["cargo".into(), "powershell".into()],
                 ..Scope::default()
             },
             ApprovalMode::AllGranted,
-        );
+        )
+        .expect("la concesión de prueba es válida");
         assert_eq!(
             wide.decide(&requested(), &Capability::Run("powershell".into()))
                 .decision,
@@ -450,7 +603,7 @@ mod tests {
         let all = policy(ApprovalMode::AllGranted);
         let ambitious = Scope {
             reads: vec![PathBuf::from("../secret.txt")],
-            writes: vec![PathBuf::from("C:/elsewhere/a.txt")],
+            writes: vec![outside()],
             commands: vec!["powershell".into()],
         };
         assert_eq!(
@@ -459,9 +612,12 @@ mod tests {
             Decision::Deny("ruta fuera de la raíz de aislamiento: ../secret.txt".into())
         );
         assert_eq!(
-            all.decide(&ambitious, &Capability::Write("C:/elsewhere/a.txt".into()))
+            all.decide(&ambitious, &Capability::Write(outside()))
                 .decision,
-            Decision::Deny("ruta fuera de la raíz de aislamiento: C:/elsewhere/a.txt".into())
+            Decision::Deny(format!(
+                "ruta fuera de la raíz de aislamiento: {}",
+                outside().display()
+            ))
         );
         assert_eq!(
             all.decide(&ambitious, &Capability::Run("powershell".into()))
@@ -479,14 +635,8 @@ mod tests {
         let allowed = manual.decide(&asked, &Capability::Read("src/main.rs".into()));
         assert_eq!(allowed.decision, Decision::Allow);
         assert_eq!(allowed.effective, manual.effective_scope(&asked));
-        assert_eq!(
-            allowed.effective.reads,
-            vec![PathBuf::from("C:/work/src/main.rs")]
-        );
-        assert_eq!(
-            allowed.effective.writes,
-            vec![PathBuf::from("C:/work/src/out/a.txt")]
-        );
+        assert_eq!(allowed.effective.reads, vec![root().join("src/main.rs")]);
+        assert_eq!(allowed.effective.writes, vec![root().join("src/out/a.txt")]);
         assert_eq!(allowed.effective.commands, vec!["cargo".to_string()]);
         // También el registro de una denegación conserva el alcance efectivo.
         let denied = manual.decide(&asked, &Capability::Read("src/lib.rs".into()));
@@ -498,20 +648,21 @@ mod tests {
         // La petición pide `src` entero; la concesión solo cubre `src/main.rs`:
         // el alcance efectivo es lo más angosto de cada par solapado.
         let narrow_grant = DelegationPolicy::new(
-            "C:/work",
+            root(),
             Scope {
                 reads: vec![PathBuf::from("src/main.rs")],
                 ..Scope::default()
             },
             ApprovalMode::AllGranted,
-        );
+        )
+        .expect("la concesión de prueba es válida");
         let broad = Scope {
             reads: vec![PathBuf::from("src")],
             ..Scope::default()
         };
         assert_eq!(
             narrow_grant.effective_scope(&broad).reads,
-            vec![PathBuf::from("C:/work/src/main.rs")]
+            vec![root().join("src/main.rs")]
         );
         assert_eq!(
             narrow_grant
@@ -524,6 +675,167 @@ mod tests {
                 .decide(&broad, &Capability::Read("src/lib.rs".into()))
                 .decision,
             Decision::Deny("ruta fuera del alcance concedido: src/lib.rs".into())
+        );
+    }
+
+    #[test]
+    fn an_empty_or_relative_root_fails_closed() {
+        // Vacía de origen.
+        assert_eq!(
+            DelegationPolicy::new("", Scope::default(), ApprovalMode::AllGranted).unwrap_err(),
+            PolicyError::EmptyRoot
+        );
+        // Vacía tras normalizar: los `..` se pasan del inicio de una relativa.
+        // Antes el `pop` quedaba «work» en silencio; ahora se rechaza.
+        assert_eq!(
+            DelegationPolicy::new("src/../..", Scope::default(), ApprovalMode::AllGranted)
+                .unwrap_err(),
+            PolicyError::EmptyRoot
+        );
+        // Relativa de origen.
+        assert_eq!(
+            DelegationPolicy::new("../work", Scope::default(), ApprovalMode::AllGranted)
+                .unwrap_err(),
+            PolicyError::RelativeRoot(PathBuf::from("work"))
+        );
+        // «C:/work» solo es absoluta en Windows: en Unix es relativa y debe
+        // rechazarse en vez de usarse como raíz rota.
+        let windowsish =
+            DelegationPolicy::new("C:/work", Scope::default(), ApprovalMode::AllGranted);
+        if cfg!(windows) {
+            assert!(windowsish.is_ok());
+        } else {
+            assert_eq!(
+                windowsish.unwrap_err(),
+                PolicyError::RelativeRoot(PathBuf::from("C:/work"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_grant_with_empty_entries_is_rejected() {
+        let empty_read = Scope {
+            reads: vec![PathBuf::from("")],
+            ..Scope::default()
+        };
+        assert_eq!(
+            DelegationPolicy::new(root(), empty_read, ApprovalMode::AllGranted).unwrap_err(),
+            PolicyError::EmptyPath
+        );
+        let empty_write = Scope {
+            writes: vec![PathBuf::from("")],
+            ..Scope::default()
+        };
+        assert_eq!(
+            DelegationPolicy::new(root(), empty_write, ApprovalMode::AllGranted).unwrap_err(),
+            PolicyError::EmptyPath
+        );
+        let empty_command = Scope {
+            commands: vec![String::new()],
+            ..Scope::default()
+        };
+        assert_eq!(
+            DelegationPolicy::new(root(), empty_command, ApprovalMode::AllGranted).unwrap_err(),
+            PolicyError::EmptyCommand
+        );
+    }
+
+    #[test]
+    fn an_empty_action_path_is_denied_even_when_both_sides_cover_the_root() {
+        // Concesión y petición de la raíz entera («.»): la ruta de acción
+        // vacía no nombra nada y no puede usarse para leer la raíz.
+        let grant_root = Scope {
+            reads: vec![PathBuf::from(".")],
+            writes: vec![PathBuf::from(".")],
+            commands: vec!["cargo".into()],
+        };
+        let all = DelegationPolicy::new(root(), grant_root.clone(), ApprovalMode::AllGranted)
+            .expect("la concesión de prueba es válida");
+        assert_eq!(
+            all.decide(&grant_root, &Capability::Read(PathBuf::new()))
+                .decision,
+            Decision::Deny("ruta fuera de la raíz de aislamiento: ".into())
+        );
+        assert_eq!(
+            all.decide(&grant_root, &Capability::Write(PathBuf::new()))
+                .decision,
+            Decision::Deny("ruta fuera de la raíz de aislamiento: ".into())
+        );
+    }
+
+    #[test]
+    fn a_whitespace_only_command_is_rejected_like_an_empty_one() {
+        // La concesión tampoco admite comandos que quedan vacíos al recortar.
+        let blank_grant = Scope {
+            commands: vec!["   ".into()],
+            ..Scope::default()
+        };
+        assert_eq!(
+            DelegationPolicy::new(root(), blank_grant, ApprovalMode::AllGranted).unwrap_err(),
+            PolicyError::EmptyCommand
+        );
+        // Y una capacidad con nombre solo espacios se niega como vacía.
+        let manual = policy(ApprovalMode::Manual);
+        let blank_ask = Scope {
+            commands: vec!["  ".into()],
+            ..requested()
+        };
+        assert_eq!(
+            manual
+                .decide(&blank_ask, &Capability::Run("  ".into()))
+                .decision,
+            Decision::Deny("comando vacío fuera del alcance efectivo".into())
+        );
+        // El recorte solo define «vacío»: los nombres se comparan exactos.
+        assert_eq!(
+            manual
+                .decide(&requested(), &Capability::Run(" cargo ".into()))
+                .decision,
+            Decision::Deny("comando « cargo » fuera del alcance concedido".into())
+        );
+    }
+
+    #[test]
+    fn an_empty_requested_path_covers_nothing() {
+        let all = policy(ApprovalMode::AllGranted);
+        // Pedir «» no equivale a pedir la raíz entera: no cubre nada.
+        let sneaky = Scope {
+            reads: vec![PathBuf::from("")],
+            ..Scope::default()
+        };
+        assert_eq!(
+            all.decide(&sneaky, &Capability::Read("src/main.rs".into()))
+                .decision,
+            Decision::Deny("ruta fuera del alcance solicitado: src/main.rs".into())
+        );
+        assert_eq!(all.effective_scope(&sneaky), Scope::default());
+    }
+
+    #[test]
+    fn an_empty_command_is_denied_whatever_the_grant_or_the_request_say() {
+        let asked = Scope {
+            commands: vec![String::new()],
+            ..requested()
+        };
+        // Ni en modo todo-concedido: el nombre vacío no ejerce nada.
+        assert_eq!(
+            policy(ApprovalMode::AllGranted)
+                .decide(&asked, &Capability::Run(String::new()))
+                .decision,
+            Decision::Deny("comando vacío fuera del alcance efectivo".into())
+        );
+        assert_eq!(
+            policy(ApprovalMode::Manual)
+                .decide(&asked, &Capability::Run(String::new()))
+                .decision,
+            Decision::Deny("comando vacío fuera del alcance efectivo".into())
+        );
+        // Tampoco el alcance efectivo registra un comando vacío.
+        assert_eq!(
+            policy(ApprovalMode::Manual)
+                .effective_scope(&asked)
+                .commands,
+            Vec::<String>::new()
         );
     }
 }
