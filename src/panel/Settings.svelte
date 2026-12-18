@@ -24,6 +24,17 @@
 
   let reference = $derived(view?.credential_reference ?? null);
   let saved = $derived(view?.credential_saved ?? false);
+  /** Catálogo local de modelos que superaron la evaluación con proveedor real. */
+  let catalog = $derived(view?.evaluated_models ?? []);
+
+  /** Copia un modelo evaluado al formulario; recién se guarda al enviarlo. */
+  function useCatalogEntry(entry: (typeof catalog)[number]) {
+    form = {
+      ...form, provider_id: entry.provider_id, model: entry.model,
+      context_window: entry.context_window, output_mode: entry.output_mode,
+      max_completion_tokens: entry.max_completion_tokens,
+    };
+  }
 
   function fail(failure: unknown) {
     message = '';
@@ -107,6 +118,30 @@
     <p class={error ? 'host-error inline' : 'ok'} role={error ? 'alert' : 'status'} data-testid="panel:settings-status">{error || message}</p>
   {/if}
 
+  <section class="catalog" aria-labelledby="catalog-heading">
+    <h2 id="catalog-heading">{t('settings.catalog.title')}</h2>
+    {#if view?.settings}
+      <p class="state" data-saved={view.model_evaluated}>
+        {view.model_evaluated ? t('settings.catalog.evaluated') : t('settings.catalog.notEvaluated')}
+      </p>
+    {/if}
+    {#if catalog.length}
+      <ul class="catalog-list">
+        {#each catalog as entry (entry.provider_id + '/' + entry.model)}
+          <li>
+            <button type="button" class="secondary" data-testid="panel:catalog-use"
+              onclick={() => useCatalogEntry(entry)}>
+              {entry.model}
+              <span class="help">{t('settings.catalog.meta', { provider: entry.provider_id, context: entry.context_window })}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="help">{t('settings.catalog.empty')}</p>
+    {/if}
+  </section>
+
   <form onsubmit={save}>
     <h2>{t('settings.provider')}</h2>
     <label for="provider-id">{t('settings.providerId')}</label>
@@ -178,4 +213,6 @@
   .ok { margin: 0; color: var(--aqua); }
   .state { margin: 0; font-size: .86rem; }
   .state[data-saved='false'] { color: #ffdc91; }
+  .catalog-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+  .catalog-list button { width: 100%; text-align: left; display: grid; gap: 2px; }
 </style>

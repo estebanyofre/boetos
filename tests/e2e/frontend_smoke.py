@@ -81,7 +81,13 @@ window.backend = {
   settings: {
     settings: {provider_id: 'demo', endpoint: 'https://api.example.test/v1', model: 'm1', context_window: 32000,
       output_mode: 'json_schema', max_completion_tokens: 2000, language: 'es'},
-    credential_reference: 'demo', credential_saved: true,
+    credential_reference: 'demo', credential_saved: true, model_evaluated: false,
+    evaluated_models: [{provider_id: 'demo', model: 'certified-1', context_window: 128000,
+      output_mode: 'json_schema', prompt_version: 'diff_summary@1.1.0', max_completion_tokens: 4000,
+      evaluated_at: 1700000000, metrics: {cases: 30, schema_conformance: 1.0,
+        invented_confirmed_references: 0, repair_rate: 0.05, expected_file_coverage: 1.0,
+        required_topics_literal: 1.0, forbidden_claims_found: 0, language_match: 1.0,
+        judge_mean: 4.5, judge_min: 4}}],
   },
 };
 window.mockEvent = (event, payload) => callbacks[listeners[event]]({event, payload});
@@ -682,6 +688,16 @@ with sync_playwright() as playwright:
     assert args_of(page, "save_credential") == {"reference": "demo", "secret": SECRET}
     expect(page.locator("#secret")).to_have_value("")
     assert SECRET not in page.evaluate("document.documentElement.outerHTML + document.body.innerText")
+    page.close()
+
+    # 5b. Catálogo de modelos evaluados: se lista y al elegirlo copia sus parámetros al formulario.
+    page = native_panel(browser, snapshot_of(1))
+    page.get_by_test_id("panel:tab-settings").click()
+    expect(page.get_by_text("El modelo configurado no está en el catálogo de evaluados.")).to_be_visible()
+    expect(page.get_by_test_id("panel:catalog-use")).to_contain_text("certified-1")
+    page.get_by_test_id("panel:catalog-use").click()
+    expect(page.locator("#model")).to_have_value("certified-1")
+    expect(page.locator("#context")).to_have_value("128000")
     page.close()
 
     # 6. Conversaciones nativas: lista, mensajes, crear, enviar, mensaje del asistente, borrar y busy.

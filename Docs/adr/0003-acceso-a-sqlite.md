@@ -1,6 +1,8 @@
 # ADR-0003: Acceso a SQLite y modelo de escritura
 
-**Estado:** Propuesta · **Se decide en:** fase 1 · **Requisitos:** TASK-02, DATA-01, ARCH-01, PERF-01
+**Estado:** Aceptada (2026-12-18) · **Se decide en:** fase 1 · **Requisitos:** TASK-02, DATA-01, ARCH-01, PERF-01
+
+**Evidencia al aceptar:** `crates/boetos-tasks/src/sqlite.rs` implementa el actor escritor único por canal `mpsc`, `journal_mode=WAL`, `busy_timeout` de 2 s y `foreign_keys=ON`; la suite de contrato compartida memoria/SQLite, las migraciones y la atomicidad pasan en `cargo test --workspace --locked`, y el flujo vertical completo se verificó con la app real (ver `../registros/2026-12-18-fase-1-windows.md`).
 
 ## Contexto
 
