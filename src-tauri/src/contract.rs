@@ -45,6 +45,27 @@
 //! (la respuesta confirmada como grabación) sólo con `confirmed: true`, sólo en el
 //! directorio indicado, sin sobrescribir y sin enviar nada a ningún servicio.
 //! Errores: ExportCaseIpcError.
+//! Perfiles y catálogo MCP/skills (solo panel): `list_profiles()` → ProfilesView
+//! (perfiles vigentes: los predefinidos derivados primero, luego los persistentes,
+//! con las opciones provider/model/reasoning admisibles del catálogo evaluado),
+//! `create_profile({ profile })` → ProfileView,
+//! `update_profile({ id, profile })` → ProfileView,
+//! `delete_profile({ id })` → void,
+//! `list_catalog()` → CatalogItemView[] (por id),
+//! `effective_catalog_items({ profileId })` → CatalogItemView[] (por id),
+//! `assign_catalog_item({ profileId, itemId })` → void (idempotente; exige un
+//! titular real y vigente: un predefinido conocido o un perfil guardado no
+//! vencido), `revoke_catalog_item({ profileId, itemId })` → RevokedItemView,
+//! `revoke_catalog_item_everywhere({ itemId })` → RevokedItemsView.
+//! Errores: ProfileIpcError. Los perfiles se validan en el host contra el
+//! catálogo evaluado (`modelos.json`): solo se admiten pares provider+model
+//! evaluados y niveles de razonamiento que el catálogo declare. Los
+//! predefinidos solo existen mientras el catálogo esté disponible: sin él no
+//! se derivan y sus ids no reciben asignaciones. El tiempo lo mide siempre el
+//! reloj del host; la UI nunca aporta vencimientos vigentes. La baja y la
+//! revocación siguen disponibles aunque el modelo del perfil se retire.
+//! Ningún comando de este grupo acepta ni devuelve secretos: las claves viven
+//! en el almacén del SO y siguen sin cruzar hacia la UI.
 //! Eventos dirigidos: `window_visibility` (WindowVisibility),
 //! `demo_activity` (DemoActivity), `avatar_scale` (AvatarScaleEvent) y
 //! `gesture_click`, `gesture_drag_started`,
@@ -402,4 +423,153 @@ pub enum ReviewIpcError {
     /// Hay demasiados planes pendientes de confirmar.
     PlansFull,
     Internal,
+}
+
+/// Nivel de razonamiento pedido a un modelo. Solo se admite si el catálogo
+/// evaluado lo declara para el par provider+model del perfil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningLevelView {
+    Low,
+    Medium,
+    High,
+}
+
+/// Origen del perfil. `Predefined` solo aparece en listados: los predefinidos
+/// se derivan en el host y ninguna creación o actualización puede fijarlos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileKindView {
+    Predefined,
+    Permanent,
+    Temporary,
+}
+
+/// Tipo de ítem del catálogo MCP/skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogKindView {
+    McpServer,
+    Skill,
+}
+
+/// Un perfil vigente. Los temporales llevan `prompt` propio y `expires_at`
+/// (segundos Unix, estrictamente futuro); en las otras clases ambos faltan.
+/// El `prompt` es instrucción de usuario, no material sensible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ProfileView {
+    /// Estable y reutilizable tras la baja: una reutilización nunca hereda
+    /// asignaciones anteriores.
+    pub id: String,
+    pub name: String,
+    pub kind: ProfileKindView,
+    pub provider_id: String,
+    pub model: String,
+    pub reasoning: ReasoningLevelView,
+    /// Prompt propio; presente solo en los temporales.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prompt: Option<String>,
+    /// Vencimiento en segundos Unix; presente solo en los temporales.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub expires_at: Option<u64>,
+}
+
+/// Datos que el panel envía para crear un perfil o reemplazar uno existente.
+/// El host valida todo: ids `[a-z0-9_-]` que no empiecen con `predefined-`,
+/// textos acotados, temporal con prompt propio y vencimiento futuro, y
+/// permanente con prompt y vencimiento nulos.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct ProfileInput {
+    /// `[a-z0-9_-]` (1..=100), sin empezar con `predefined-`; no puede cambiar
+    /// al actualizar (es la identidad del perfil).
+    pub id: String,
+    /// 1..=200 caracteres tras recortar espacios; se guarda recortado.
+    pub name: String,
+    /// Solo `Permanent` o `Temporary`; `Predefined` se rechaza.
+    pub kind: ProfileKindView,
+    pub provider_id: String,
+    pub model: String,
+    pub reasoning: ReasoningLevelView,
+    /// Obligatorio no vacío en temporales; debe ser nulo en permanentes.
+    #[serde(default)]
+    #[ts(optional)]
+    pub prompt: Option<String>,
+    /// Segundos Unix, estrictamente futuro en temporales; nulo en permanentes.
+    #[serde(default)]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub expires_at: Option<u64>,
+}
+
+/// Par provider+model admisible para perfiles, con los niveles de razonamiento
+/// que se le pueden pedir. Hoy cada modelo declara solo `Medium` como
+/// representación de su comportamiento por defecto —las llamadas no llevan
+/// override de razonamiento—; no afirma que la evaluación certificara ese
+/// nivel explícitamente y ningún otro nivel se ofrece sin soporte declarado.
+/// La lista viene de `modelos.json`; sin catálogo no hay opciones ni perfiles
+/// predefinidos derivados.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ProfileModelOptionView {
+    pub provider_id: String,
+    pub model: String,
+    pub reasoning: Vec<ReasoningLevelView>,
+}
+
+/// Perfiles vigentes y opciones admisibles. Los predefinidos derivados van
+/// primero (anclados al primer modelo del catálogo evaluado); después los
+/// persistentes, en orden de alta. El panel vuelve a pedir esta vista después
+/// de cada mutación.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ProfilesView {
+    pub profiles: Vec<ProfileView>,
+    pub options: Vec<ProfileModelOptionView>,
+}
+
+/// Un ítem registrado del catálogo MCP/skills. El panel solo lo lista y lo
+/// asigna: el registro de ítems nuevos es operación del host (fase 7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CatalogItemView {
+    pub id: String,
+    pub name: String,
+    pub kind: CatalogKindView,
+    /// Versión declarada del ítem (p. ej. `1.2.0`).
+    pub version: String,
+    /// Si el ítem declara ser de solo lectura (relevante para el modo automático).
+    pub read_only: bool,
+}
+
+/// Resultado de revocar la asignación de un ítem a un perfil: `false` si no
+/// estaba asignada (la revocación nunca es error).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+pub struct RevokedItemView {
+    pub revoked: bool,
+}
+
+/// Resultado de la revocación global de un ítem: cuántas asignaciones se
+/// quitaron (0 si no había ninguna).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+pub struct RevokedItemsView {
+    pub revoked: u32,
+}
+
+/// Errores de los comandos de perfiles y catálogo. `RequestConflict` solo lo
+/// producen las creaciones (id ya existente); `NotFound`, perfiles,
+/// actualizaciones y asignaciones con perfil o ítem desconocido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileIpcError {
+    /// Ya existe un perfil con ese id.
+    RequestConflict,
+    /// No hay un perfil o un ítem de catálogo con ese id.
+    NotFound,
+    /// Regla de admisión incumplida: ids o textos inválidos, modelo no
+    /// evaluado, nivel de razonamiento no declarado, temporal sin prompt o sin
+    /// vencimiento futuro, permanente con prompt o vencimiento, cambio de
+    /// identidad o de clase, titular temporal ya vencido.
+    InvalidInput,
+    /// Persistencia o lectura del catálogo evaluado falló.
+    Storage,
 }

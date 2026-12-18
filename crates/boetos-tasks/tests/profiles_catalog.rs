@@ -1,7 +1,8 @@
 use boetos_tasks::{
-    CatalogItem, CatalogKind, CatalogRepository, MemoryRepository, ModelOption, PREDEFINED_DEEP_ID,
-    PREDEFINED_FAST_ID, Profile, ProfileCatalogStore, ProfileKind, ProfileRepository,
-    ReasoningLevel, RepositoryError, SqliteRepository,
+    CatalogItem, CatalogKind, CatalogRepository, MAX_ITEM_ID_CHARS, MAX_PROFILE_ID_CHARS,
+    MemoryRepository, ModelOption, PREDEFINED_DEEP_ID, PREDEFINED_FAST_ID, Profile,
+    ProfileCatalogStore, ProfileKind, ProfileRepository, ReasoningLevel, RepositoryError,
+    SqliteRepository,
 };
 use rusqlite::Connection;
 
@@ -104,9 +105,10 @@ async fn contract(store: &dyn ProfileCatalogStore) {
         ),
         "the reserved prefix is not storable, whatever the kind"
     );
-    // Identity shape: blank or edge-spaced ids are rejected without
-    // normalization, and no rejected attempt leaves a row behind.
-    for invalid_id in ["", "   ", "revisor ", " revisor"] {
+    // Identity shape: blank, edge-spaced, uppercase or overlong ids are
+    // rejected without normalization (the host cannot reference what the
+    // store must not admit), and no rejected attempt leaves a row behind.
+    for invalid_id in ["", "   ", "revisor ", " revisor", "ABC", "re visor"] {
         assert!(matches!(
             store
                 .add_profile(&permanent(invalid_id), &catalog(), now)
@@ -118,6 +120,14 @@ async fn contract(store: &dyn ProfileCatalogStore) {
             Err(RepositoryError::NotFound)
         ));
     }
+    // The 100-ASCII-character limit is shared with the host: 101 is too long.
+    let overlong = "a".repeat(MAX_PROFILE_ID_CHARS + 1);
+    assert!(matches!(
+        store
+            .add_profile(&permanent(&overlong), &catalog(), now)
+            .await,
+        Err(RepositoryError::InvalidInput)
+    ));
     let mut rogue = permanent("rogue");
     rogue.model = "sin-evaluar".into();
     assert!(matches!(
@@ -240,9 +250,10 @@ async fn contract(store: &dyn ProfileCatalogStore) {
             .await,
         Err(RepositoryError::RequestConflict)
     ));
-    // Item shape: blank ids/names/versions and edge-spaced ids are rejected,
-    // and nothing rejected gets registered.
-    for invalid_id in ["", "  ", "ítem "] {
+    // Item shape: blank ids/names/versions, and ids with spaces anywhere (no
+    // normalization) or beyond the shared 200-Unicode-character limit are
+    // rejected, and nothing rejected gets registered.
+    for invalid_id in ["", "  ", "ítem ", "fs mcp"] {
         assert!(matches!(
             store
                 .register_item(&item(invalid_id, CatalogKind::Skill))
@@ -250,6 +261,14 @@ async fn contract(store: &dyn ProfileCatalogStore) {
             Err(RepositoryError::InvalidInput)
         ));
     }
+    let overlong_item = item(
+        "é".repeat(MAX_ITEM_ID_CHARS + 1).as_str(),
+        CatalogKind::Skill,
+    );
+    assert!(matches!(
+        store.register_item(&overlong_item).await,
+        Err(RepositoryError::InvalidInput)
+    ));
     let mut unnamed = item("unnamed", CatalogKind::Skill);
     unnamed.name = "  ".into();
     assert!(matches!(
@@ -438,6 +457,30 @@ async fn contract(store: &dyn ProfileCatalogStore) {
     ));
     // Listing at the deadline prunes it (and every other expired holder).
     assert_eq!(store.list_profiles(3_000).await.unwrap().len(), 4);
+
+    // The shape limits are exactly the ones the host may reference: a
+    // 100-ASCII-character profile id and a 200-Unicode-character item id are
+    // storable, assignable and then referable through the same predicates.
+    let wide_profile = "a".repeat(MAX_PROFILE_ID_CHARS);
+    store
+        .add_profile(&permanent(&wide_profile), &catalog(), 3_000)
+        .await
+        .unwrap();
+    let wide_item = "é".repeat(MAX_ITEM_ID_CHARS);
+    store
+        .register_item(&item(&wide_item, CatalogKind::Skill))
+        .await
+        .unwrap();
+    store
+        .assign_item(PREDEFINED_FAST_ID, &wide_item, 3_100)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .is_item_allowed(PREDEFINED_FAST_ID, &wide_item, 3_100)
+            .await
+            .unwrap()
+    );
 
     store.remove_profile("temporal").await.unwrap();
     assert!(matches!(

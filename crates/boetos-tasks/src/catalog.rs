@@ -34,6 +34,21 @@ pub struct CatalogItem {
     pub read_only: bool,
 }
 
+/// Tope del id de un ítem del catálogo, en caracteres Unicode.
+pub const MAX_ITEM_ID_CHARS: usize = 200;
+
+/// El formato del id de un ítem del catálogo: no vacío, sin espacios —nada se
+/// normaliza: `"  x  "` es un error de forma, no otro id— y de hasta 200
+/// caracteres Unicode. Es el único predicado de forma: lo usan el registro y
+/// la asignación (la validación del dominio y de los dos adaptadores) y las
+/// referencias del host, de modo que ningún ítem registrable resulte después
+/// irrevocable.
+pub fn is_item_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= MAX_ITEM_ID_CHARS
+        && !id.chars().any(char::is_whitespace)
+}
+
 /// Por qué una operación de catálogo no prospera.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogError {
@@ -41,8 +56,8 @@ pub enum CatalogError {
     DuplicateItem(String),
     /// No hay un ítem con ese id en el catálogo.
     UnknownItem(String),
-    /// El ítem declara id, nombre o versión vacíos, o un id con espacios en
-    /// los extremos.
+    /// El ítem declara un id fuera de [`is_item_id`], o un nombre o versión
+    /// vacíos.
     InvalidItem(String),
 }
 
@@ -53,7 +68,7 @@ impl std::fmt::Display for CatalogError {
             Self::UnknownItem(id) => write!(f, "el ítem «{id}» no está en el catálogo"),
             Self::InvalidItem(id) => write!(
                 f,
-                "el ítem «{id}» necesita id, nombre y versión no vacíos, y un id sin espacios en los extremos"
+                "el ítem «{id}» necesita un id dentro de is_item_id (no vacío, sin espacios, hasta 200 caracteres), y nombre y versión no vacíos"
             ),
         }
     }
@@ -74,13 +89,11 @@ impl From<CatalogError> for RepositoryError {
     }
 }
 
-/// Reglas de forma de un ítem registrable: id, nombre y versión no vacíos, y
-/// un id sin espacios en los extremos (se rechaza, no se normaliza). Es la
-/// misma validación para los dos adaptadores: la base solo replica lo que
-/// aquí se rechaza.
+/// Reglas de forma de un ítem registrable: el id cumple [`is_item_id`] y el
+/// nombre y la versión no quedan vacíos. Es la misma validación para los dos
+/// adaptadores: la base solo replica lo que aquí se rechaza.
 pub(crate) fn validate_item(item: &CatalogItem) -> Result<(), CatalogError> {
-    let id = item.id.trim();
-    if id.is_empty() || id != item.id {
+    if !is_item_id(&item.id) {
         return Err(CatalogError::InvalidItem(item.id.clone()));
     }
     if item.name.trim().is_empty() || item.version.trim().is_empty() {
@@ -96,8 +109,8 @@ pub(crate) fn validate_item(item: &CatalogItem) -> Result<(), CatalogError> {
 #[async_trait]
 pub trait CatalogRepository: Send + Sync {
     /// Registra un ítem. Falla con `RequestConflict` si el id ya existe y con
-    /// `InvalidInput` si el ítem declara id, nombre o versión vacíos, o un id
-    /// con espacios en los extremos; un rechazo no deja fila.
+    /// `InvalidInput` si el ítem declara un id fuera de [`is_item_id`], o un
+    /// nombre o versión vacíos; un rechazo no deja fila.
     async fn register_item(&self, item: &CatalogItem) -> Result<(), RepositoryError>;
     /// Todos los ítems registrados, ordenados por id.
     async fn catalog_items(&self) -> Result<Vec<CatalogItem>, RepositoryError>;
@@ -160,8 +173,8 @@ impl CatalogStore {
         Self::default()
     }
 
-    /// Registra un ítem. Falla si el ítem declara id, nombre o versión
-    /// vacíos, o un id con espacios en los extremos, o si el id ya existe.
+    /// Registra un ítem. Falla si el ítem declara un id fuera de [`is_item_id`],
+    /// o un nombre o versión vacíos, o si el id ya existe.
     pub fn register(&mut self, item: CatalogItem) -> Result<(), CatalogError> {
         validate_item(&item)?;
         if self.items.iter().any(|existing| existing.id == item.id) {
@@ -291,20 +304,27 @@ mod tests {
     #[test]
     fn items_need_a_clean_id_name_and_version() {
         let mut store = CatalogStore::new();
+        for invalid_id in ["", "  ", "ítem ", " fs-mcp", "fs mcp", "fs\tmcp"] {
+            assert_eq!(
+                store
+                    .register(item(invalid_id, CatalogKind::Skill))
+                    .unwrap_err(),
+                CatalogError::InvalidItem(invalid_id.into()),
+                "{invalid_id:?}"
+            );
+        }
+        // El límite del id se cuenta en caracteres Unicode: 200 entran
+        // (multibyte incluidos) y 201 no.
+        let mut wide = item("fs-mcp", CatalogKind::Skill);
+        wide.id = "é".repeat(MAX_ITEM_ID_CHARS);
+        wide.name = wide.id.clone();
+        store.register(wide).unwrap();
+        let mut overwide = item("fs-mcp", CatalogKind::Skill);
+        overwide.id = "é".repeat(MAX_ITEM_ID_CHARS + 1);
+        overwide.name = overwide.id.clone();
         assert_eq!(
-            store.register(item("", CatalogKind::Skill)).unwrap_err(),
-            CatalogError::InvalidItem("".into())
-        );
-        assert_eq!(
-            store.register(item("  ", CatalogKind::Skill)).unwrap_err(),
-            CatalogError::InvalidItem("  ".into())
-        );
-        // Los espacios en los extremos del id se rechazan sin normalizarlos.
-        assert_eq!(
-            store
-                .register(item("ítem ", CatalogKind::Skill))
-                .unwrap_err(),
-            CatalogError::InvalidItem("ítem ".into())
+            store.register(overwide).unwrap_err(),
+            CatalogError::InvalidItem("é".repeat(MAX_ITEM_ID_CHARS + 1))
         );
         let mut unnamed = item("unnamed", CatalogKind::Skill);
         unnamed.name = " ".into();
@@ -319,6 +339,27 @@ mod tests {
             CatalogError::InvalidItem("unversioned".into())
         );
         // Ningún rechazo dejó un ítem registrado.
-        assert!(store.items().is_empty());
+        assert_eq!(store.items().len(), 1);
+    }
+
+    /// El predicado público de formato es el mismo que aplica el registro.
+    #[test]
+    fn is_item_id_accepts_exactly_the_registerable_format() {
+        assert!(is_item_id("fs-mcp"));
+        assert!(is_item_id("pdf_skill.2"));
+        assert!(is_item_id("árbol-de-mcp"));
+        assert!(is_item_id(&"é".repeat(MAX_ITEM_ID_CHARS)));
+        for invalid in [
+            "",
+            "   ",
+            " fs-mcp",
+            "fs-mcp ",
+            "fs mcp",
+            "fs\tmcp",
+            "fs\nmcp",
+            &"é".repeat(MAX_ITEM_ID_CHARS + 1),
+        ] {
+            assert!(!is_item_id(invalid), "{invalid:?}");
+        }
     }
 }

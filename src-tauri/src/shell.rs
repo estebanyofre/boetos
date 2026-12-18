@@ -29,6 +29,7 @@ use crate::{
     gesture::{self, Avatar},
     native,
     placement::Destination,
+    profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
     review_ipc,
     task_ipc::{self, DesktopTasks},
@@ -106,6 +107,15 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::append_message,
             conversation_ipc::delete_conversation,
             conversation_ipc::attach_task,
+            profile_ipc::list_profiles,
+            profile_ipc::create_profile,
+            profile_ipc::update_profile,
+            profile_ipc::delete_profile,
+            profile_ipc::list_catalog,
+            profile_ipc::effective_catalog_items,
+            profile_ipc::assign_catalog_item,
+            profile_ipc::revoke_catalog_item,
+            profile_ipc::revoke_catalog_item_everywhere,
             feedback_ipc::save_feedback,
             feedback_ipc::get_feedback,
             export_case_ipc::preview_export_case,
@@ -151,6 +161,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let repository = DesktopTasks::setup(app.handle(), Arc::clone(&reviews))?;
     review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))?;
     conversation_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    profile_ipc::setup(app.handle(), Arc::clone(&repository))?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
     let size_percent = {

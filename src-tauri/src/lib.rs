@@ -8,6 +8,7 @@ mod feedback_ipc;
 mod gesture;
 mod native;
 mod placement;
+mod profile_ipc;
 pub mod review_executor;
 mod review_ipc;
 mod settings;

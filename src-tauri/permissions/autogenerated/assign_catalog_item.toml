@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-assign-catalog-item"
+description = "Enables the assign_catalog_item command without any pre-configured scope."
+commands.allow = ["assign_catalog_item"]
+
+[[permission]]
+identifier = "deny-assign-catalog-item"
+description = "Denies the assign_catalog_item command without any pre-configured scope."
+commands.deny = ["assign_catalog_item"]

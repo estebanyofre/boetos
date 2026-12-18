@@ -30,6 +30,15 @@ fn main() {
         "append_message",
         "delete_conversation",
         "attach_task",
+        "list_profiles",
+        "create_profile",
+        "update_profile",
+        "delete_profile",
+        "list_catalog",
+        "effective_catalog_items",
+        "assign_catalog_item",
+        "revoke_catalog_item",
+        "revoke_catalog_item_everywhere",
     ]);
     if let Err(error) =
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))

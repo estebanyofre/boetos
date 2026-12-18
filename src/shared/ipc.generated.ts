@@ -12,11 +12,11 @@ export type WindowVisibility = { visible: boolean, };
 export type AvatarPoint = { x: number, y: number, };
 export type HitRegion = { x: number, y: number, width: number, height: number, };
 export type GestureEvent = { grip: AvatarPoint, };
-export type AvatarScaleEvent = { 
+export type AvatarScaleEvent = {
 /**
  * Porcentaje vigente: 25, 50, 75 o 100.
  */
-percent: number, 
+percent: number,
 /**
  * Lado de la ventana en px lógicos.
  */
@@ -27,11 +27,11 @@ export type AttemptState = "queued" | "running" | "cancelling" | "completed" | "
 export type Stage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing";
 export type ErrorCode = "auth_required" | "usage_limited" | "provider_timeout" | "provider_unavailable" | "context_exceeded" | "content_rejected" | "invalid_output" | "attempt_timeout";
 export type EventType = "state_changed" | "stage_changed" | "task_deleted";
-export type StartTaskInput = { objective: string, 
+export type StartTaskInput = { objective: string,
 /**
  * Execution-only data. Only its fingerprint goes into the task history.
  */
-payload: JsonValue, 
+payload: JsonValue,
 /**
  * Stable discriminant for retries. When present, `retry_task` accepts any payload as long
  * as the objective and this key match the original task; when absent, the whole input must
@@ -40,17 +40,17 @@ payload: JsonValue,
 retry_key?: string, };
 export type StartedTask = { task_id: string, attempt_id: string, };
 export type TaskResult = { output_schema_version: number, summary: string, result: JsonValue, references: JsonValue, validation: JsonValue, omissions: JsonValue, };
-export type AttemptMetadata = { provider_id: string | null, model: string | null, prompt_version: string | null, params: JsonValue | null, input_tokens: number | null, output_tokens: number | null, 
+export type AttemptMetadata = { provider_id: string | null, model: string | null, prompt_version: string | null, params: JsonValue | null, input_tokens: number | null, output_tokens: number | null,
 /**
  * Milliseconds from the start of execution to the first provider text.
  */
-first_token_ms: number | null, 
+first_token_ms: number | null,
 /**
  * Milliseconds from the start of execution to the end of the attempt.
  */
 duration_ms: number | null, };
 export type Attempt = { id: string, number: number, state: AttemptState, stage: Stage | null, error_code: ErrorCode | null, result: TaskResult | null, metadata: AttemptMetadata, created_at: string, ended_at: string | null, };
-export type Task = { id: string, objective: string, created_at: string, 
+export type Task = { id: string, objective: string, created_at: string,
 /**
  * Ascending attempt number. The last attempt determines the task state.
  */
@@ -63,33 +63,33 @@ export type CredentialStatus = { saved: boolean, };
 export type CredentialIpcError = "invalid_reference" | "invalid_secret" | "secret_too_long" | "unavailable";
 export type OutputModeSetting = "json_schema" | "json_text";
 export type LanguageSetting = "es" | "en";
-export type AppSettings = { 
+export type AppSettings = {
 /**
  * Identificador estable `[a-z0-9_-]`; también es la referencia de credencial.
  */
-provider_id: string, 
+provider_id: string,
 /**
  * URL completa (HTTPS, o HTTP solo en una dirección loopback literal).
  */
 endpoint: string, model: string, context_window: number, output_mode: OutputModeSetting, max_completion_tokens: number, language: LanguageSetting, };
-export type AppSettingsView = { 
+export type AppSettingsView = {
 /**
  * `None` hasta que el usuario guarda una configuración.
  */
-settings: AppSettings | null, 
+settings: AppSettings | null,
 /**
  * Referencia con la que se guarda la clave (`provider_id`), si hay ajustes.
  */
-credential_reference: string | null, 
+credential_reference: string | null,
 /**
  * Si el almacén del SO tiene una clave para esa referencia.
  */
-credential_saved: boolean, 
+credential_saved: boolean,
 /**
  * Modelos certificados por `real-evals` en el catálogo local (`modelos.json`).
  * Solo estos pueden proponerse como predeterminados en la UI.
  */
-evaluated_models: Array<CatalogEntryView>, 
+evaluated_models: Array<CatalogEntryView>,
 /**
  * Si el modelo configurado ahora está en el catálogo.
  */
@@ -98,34 +98,34 @@ export type DestinationKind = "offline" | "local" | "remote";
 export type DestinationView = { kind: DestinationKind, endpoint: string | null, };
 export type ChangeKindView = "added" | "modified" | "deleted" | "renamed" | "copied";
 export type OmissionReasonView = "binary" | "lockfile" | "generated" | "minified" | "vendored" | "hunk_truncated" | "over_budget";
-export type ManifestFileView = { 
+export type ManifestFileView = {
 /**
  * Id estable en el diff (`F1`, `F2`…); se repite si el archivo cruza grupos.
  */
-id: string, path: string, change: ChangeKindView, added_lines: number, removed_lines: number, 
+id: string, path: string, change: ChangeKindView, added_lines: number, removed_lines: number,
 /**
  * Algún fragmento del archivo se recortó para entrar en el presupuesto.
  */
-truncated: boolean, 
+truncated: boolean,
 /**
  * Ruta anterior en renombres y copias.
  */
 from_path: string | null, };
 export type ReviewGroupView = { index: number, estimated_tokens: number, files: Array<ManifestFileView>, };
-export type OmissionView = { path: string, reason: OmissionReasonView, 
+export type OmissionView = { path: string, reason: OmissionReasonView,
 /**
  * Id de fragmento afectado (`F1:H2`); `None` si se omitió el archivo entero.
  */
 reference: string | null, };
-export type ReviewPlanView = { plan_id: string, 
+export type ReviewPlanView = { plan_id: string,
 /**
  * Segundos que el plan sigue vigente en RAM desde su preparación.
  */
-expires_in_secs: number, provider: string, model: string, prompt_version: string, destination: DestinationView, context_window: number, groups: Array<ReviewGroupView>, omissions: Array<OmissionView>, 
+expires_in_secs: number, provider: string, model: string, prompt_version: string, destination: DestinationView, context_window: number, groups: Array<ReviewGroupView>, omissions: Array<OmissionView>,
 /**
  * Estimación conservadora de tokens de entrada (suma de los grupos).
  */
-estimated_tokens: number, 
+estimated_tokens: number,
 /**
  * Entrada lista para `start_task` o `retry_task`; el panel la pasa sin tocarla.
  */
@@ -133,7 +133,7 @@ task_input: StartTaskInput, };
 export type ReviewIpcError = "invalid_patch" | "invalid_objective" | "invalid_settings" | "settings_incomplete" | "auth_required" | "context_exceeded" | "plans_full" | "internal";
 export type Conversation = { id: string, title: string, created_at: string, };
 export type MessageRole = "user" | "assistant" | "system";
-export type Message = { id: string, conversation_id: string, 
+export type Message = { id: string, conversation_id: string,
 /**
  * Starts at 1 and grows by one within a conversation.
  */
@@ -141,20 +141,73 @@ ordinal: number, role: MessageRole, content: string, };
 export type ConversationIpcError = "invalid_input" | "not_found" | "busy" | "storage";
 export type FeedbackIpcError = "invalid_input" | "not_found" | "storage";
 export type CatalogMetricsView = { cases: number, schema_conformance: number | null, invented_confirmed_references: number, repair_rate: number | null, expected_file_coverage: number | null, required_topics_literal: number | null, forbidden_claims_found: number, language_match: number | null, judge_mean: number | null, judge_min: number | null, };
-export type CatalogEntryView = { provider_id: string, model: string, context_window: number, output_mode: OutputModeSetting, prompt_version: string, max_completion_tokens: number, 
+export type CatalogEntryView = { provider_id: string, model: string, context_window: number, output_mode: OutputModeSetting, prompt_version: string, max_completion_tokens: number,
 /**
  * Fin del run que calificó, segundos desde el epoch Unix.
  */
 evaluated_at: number, metrics: CatalogMetricsView, };
-export type ExportFileInfo = { 
+export type ReasoningLevelView = "low" | "medium" | "high";
+export type ProfileKindView = "predefined" | "permanent" | "temporary";
+export type CatalogKindView = "mcp_server" | "skill";
+export type ProfileView = {
+/**
+ * Estable y reutilizable tras la baja: una reutilización nunca hereda
+ * asignaciones anteriores.
+ */
+id: string, name: string, kind: ProfileKindView, provider_id: string, model: string, reasoning: ReasoningLevelView,
+/**
+ * Prompt propio; presente solo en los temporales.
+ */
+prompt?: string,
+/**
+ * Vencimiento en segundos Unix; presente solo en los temporales.
+ */
+expires_at?: number, };
+export type ProfileInput = {
+/**
+ * `[a-z0-9_-]` (1..=100), sin empezar con `predefined-`; no puede cambiar
+ * al actualizar (es la identidad del perfil).
+ */
+id: string,
+/**
+ * 1..=200 caracteres tras recortar espacios; se guarda recortado.
+ */
+name: string,
+/**
+ * Solo `Permanent` o `Temporary`; `Predefined` se rechaza.
+ */
+kind: ProfileKindView, provider_id: string, model: string, reasoning: ReasoningLevelView,
+/**
+ * Obligatorio no vacío en temporales; debe ser nulo en permanentes.
+ */
+prompt?: string,
+/**
+ * Segundos Unix, estrictamente futuro en temporales; nulo en permanentes.
+ */
+expires_at?: number, };
+export type ProfileModelOptionView = { provider_id: string, model: string, reasoning: Array<ReasoningLevelView>, };
+export type ProfilesView = { profiles: Array<ProfileView>, options: Array<ProfileModelOptionView>, };
+export type CatalogItemView = { id: string, name: string, kind: CatalogKindView,
+/**
+ * Versión declarada del ítem (p. ej. `1.2.0`).
+ */
+version: string,
+/**
+ * Si el ítem declara ser de solo lectura (relevante para el modo automático).
+ */
+read_only: boolean, };
+export type RevokedItemView = { revoked: boolean, };
+export type RevokedItemsView = { revoked: number, };
+export type ProfileIpcError = "request_conflict" | "not_found" | "invalid_input" | "storage";
+export type ExportFileInfo = {
 /**
  * Nombre dentro del directorio elegido (`diff.patch`, `expected.json`, `respuesta.json`).
  */
-name: string, 
+name: string,
 /**
  * Tamaño en bytes del contenido completo.
  */
-size: number, 
+size: number,
 /**
  * Primeros caracteres del contenido, para revisar antes de confirmar.
  */

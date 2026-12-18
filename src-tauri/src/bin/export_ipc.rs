@@ -27,6 +27,11 @@ use contract::{
     ReviewPlanView, ShellSnapshot, TaskIpcError, WindowVisibility,
 };
 use contract::{CatalogEntryView, CatalogMetricsView};
+use contract::{
+    CatalogItemView, CatalogKindView, ProfileInput, ProfileIpcError, ProfileKindView,
+    ProfileModelOptionView, ProfileView, ProfilesView, ReasoningLevelView, RevokedItemView,
+    RevokedItemsView,
+};
 use ts_rs::{Config, TS};
 
 fn main() -> io::Result<()> {
@@ -87,6 +92,17 @@ fn main() -> io::Result<()> {
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),
         CatalogEntryView::decl(&config),
+        ReasoningLevelView::decl(&config),
+        ProfileKindView::decl(&config),
+        CatalogKindView::decl(&config),
+        ProfileView::decl(&config),
+        ProfileInput::decl(&config),
+        ProfileModelOptionView::decl(&config),
+        ProfilesView::decl(&config),
+        CatalogItemView::decl(&config),
+        RevokedItemView::decl(&config),
+        RevokedItemsView::decl(&config),
+        ProfileIpcError::decl(&config),
         ExportFileInfo::decl(&config),
         ExportCaseIpcError::decl(&config),
         ReviewLanguage::decl(&config),
@@ -123,8 +139,11 @@ fn main() -> io::Result<()> {
     ));
     for declaration in declarations {
         output.push_str("export ");
-        output.push_str(&declaration);
-        output.push('\n');
+        // ts-rs deja espacios antes de los comentarios de campos documentados.
+        for line in declaration.lines() {
+            output.push_str(line.trim_end());
+            output.push('\n');
+        }
     }
     if check {
         if fs::read_to_string(&path)?.replace("\r\n", "\n") != output {

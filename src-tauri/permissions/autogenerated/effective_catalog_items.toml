@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-effective-catalog-items"
+description = "Enables the effective_catalog_items command without any pre-configured scope."
+commands.allow = ["effective_catalog_items"]
+
+[[permission]]
+identifier = "deny-effective-catalog-items"
+description = "Denies the effective_catalog_items command without any pre-configured scope."
+commands.deny = ["effective_catalog_items"]

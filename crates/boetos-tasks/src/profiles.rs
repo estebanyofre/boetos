@@ -23,6 +23,21 @@ pub const PREDEFINED_FAST_ID: &str = "predefined-rapido";
 /// Id del perfil predefinido profundo (se deriva al arrancar, nunca se guarda).
 pub const PREDEFINED_DEEP_ID: &str = "predefined-profundo";
 
+/// Tope del id de perfil, en caracteres ASCII (`[a-z0-9_-]`).
+pub const MAX_PROFILE_ID_CHARS: usize = 100;
+
+/// El formato del id de un perfil: `[a-z0-9_-]` (1..=100 ASCII). Es el único
+/// predicado de forma: lo usan el alta (la validación del dominio y de los dos
+/// adaptadores) y las referencias del host, de modo que ningún id guardable
+/// resulte después irrevocable o inborrable. Nada se normaliza: el id que se
+/// envía es el que se guarda y el que después se cita.
+pub fn is_profile_id(id: &str) -> bool {
+    (1..=MAX_PROFILE_ID_CHARS).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
 /// Mayor vencimiento guardable: la base lo guarda como entero con signo de 64
 /// bits, así que un temporal que pida más no es admisible.
 const MAX_EXPIRES_AT: u64 = i64::MAX as u64;
@@ -131,7 +146,7 @@ pub enum ProfileError {
         from: ProfileKind,
         to: ProfileKind,
     },
-    /// El identificador está vacío o lleva espacios en los extremos.
+    /// El identificador no cumple el formato [`is_profile_id`].
     InvalidId(String),
     /// El nombre declarado está vacío o es solo espacios.
     BlankName(String),
@@ -184,7 +199,7 @@ impl std::fmt::Display for ProfileError {
             }
             Self::InvalidId(id) => write!(
                 f,
-                "el identificador del perfil «{id}» está vacío o lleva espacios en los extremos"
+                "el identificador del perfil «{id}» no cumple el formato [a-z0-9_-] (1..=100)"
             ),
             Self::BlankName(id) => write!(f, "el perfil «{id}» necesita un nombre no vacío"),
             Self::NonTemporaryFields(id) => write!(
@@ -306,11 +321,11 @@ impl ProfileStore {
 
     /// Valida y agrega un perfil a `now` (segundos Unix). Falla si el id
     /// existe o usa el prefijo reservado de los predefinidos (se derivan,
-    /// nunca se guardan), si el id está vacío o lleva espacios en los
-    /// extremos, si su nombre está vacío, si es un temporal sin prompt o sin
-    /// vencimiento estrictamente futuro y guardable, si declara prompt o
-    /// vencimiento sin ser temporal, o si su modelo no está en el catálogo o
-    /// no admite el nivel de razonamiento pedido.
+    /// nunca se guardan), si el id no cumple el formato [`is_profile_id`], si su
+    /// nombre está vacío, si es un temporal sin prompt o sin vencimiento
+    /// estrictamente futuro y guardable, si declara prompt o vencimiento sin ser
+    /// temporal, o si su modelo no está en el catálogo o no admite el nivel de
+    /// razonamiento pedido.
     pub fn add(
         &mut self,
         profile: Profile,
@@ -491,8 +506,7 @@ pub(crate) fn validate(
     catalog: &[ModelOption],
     now: u64,
 ) -> Result<(), ProfileError> {
-    let id = profile.id.trim();
-    if id.is_empty() || id != profile.id {
+    if !is_profile_id(&profile.id) {
         return Err(ProfileError::InvalidId(profile.id.clone()));
     }
     if profile.name.trim().is_empty() {
@@ -757,7 +771,7 @@ mod tests {
     #[test]
     fn profiles_need_a_clean_id_and_name() {
         let mut store = ProfileStore::new();
-        for invalid_id in ["", "   ", "revisor ", " revisor"] {
+        for invalid_id in ["", "   ", "revisor ", " revisor", "Revisor", "re visor"] {
             assert_eq!(
                 store
                     .add(permanent(invalid_id), &catalog(), 100)
@@ -773,6 +787,30 @@ mod tests {
         );
         // Ningún rechazo dejó un perfil guardado.
         assert!(store.list(100).is_empty());
+    }
+
+    /// El predicado público de formato es el mismo que aplica el alta: el
+    /// límite es de caracteres ASCII del alfabeto `[a-z0-9_-]`.
+    #[test]
+    fn is_profile_id_accepts_exactly_the_storable_format() {
+        assert!(is_profile_id("predefined-rapido"));
+        assert!(is_profile_id("revisor_1"));
+        assert!(is_profile_id(&"a".repeat(MAX_PROFILE_ID_CHARS)));
+        for invalid in [
+            "",
+            "   ",
+            " revisor",
+            "revisor ",
+            "re visor",
+            "Revisor",
+            "REVISOR",
+            "revisor.1",
+            "revisor/1",
+            "ámbito",
+            &"a".repeat(MAX_PROFILE_ID_CHARS + 1),
+        ] {
+            assert!(!is_profile_id(invalid), "{invalid:?}");
+        }
     }
 
     #[test]
