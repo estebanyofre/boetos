@@ -18,6 +18,7 @@ namespace BoetosNative
     public sealed class WindowInfo
     {
         public long Handle;
+        public string Title;
         public bool Visible;
         public int Width, Height, ClientWidth, ClientHeight;
     }
@@ -41,6 +42,8 @@ namespace BoetosNative
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc p, IntPtr l);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr h, StringBuilder title, int capacity);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out RECT r);
@@ -67,9 +70,12 @@ namespace BoetosNative
                 RECT outer, client;
                 GetWindowRect(h, out outer);
                 GetClientRect(h, out client);
+                var title = new StringBuilder(256);
+                GetWindowText(h, title, title.Capacity);
                 list.Add(new WindowInfo
                 {
                     Handle = h.ToInt64(),
+                    Title = title.ToString(),
                     Visible = IsWindowVisible(h),
                     Width = outer.Right - outer.Left, Height = outer.Bottom - outer.Top,
                     ClientWidth = client.Right, ClientHeight = client.Bottom,
@@ -145,12 +151,10 @@ function Find-AvatarWindow($Windows, [int] $AvatarSize = 128) {
     return $null
 }
 
+# Identifica el panel incluso oculto o redimensionado, excluyendo las ventanas
+# auxiliares de WebView2. Devuelve $null mientras el panel diferido no exista.
 function Find-PanelWindow($Windows) {
-    # El WebView2 crea ventanas auxiliares grandes y ocultas: se prefieren las
-    # visibles y, entre las ocultas, la más angosta (la del panel).
-    $candidates = @($Windows | Where-Object { $_.ClientWidth -ge 600 -and $_.ClientHeight -ge 400 })
-    if ($candidates.Count -eq 0) { return $null }
-    return ($candidates | Sort-Object -Property @{ Expression = 'Visible'; Descending = $true }, @{ Expression = 'ClientWidth'; Descending = $false } | Select-Object -First 1)
+    return ($Windows | Where-Object Title -CEQ 'Boetos' | Select-Object -First 1)
 }
 
 function New-WindowBitmap($window) {
