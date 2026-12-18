@@ -26,6 +26,7 @@ const VELOCITY_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 
 /// Margen (px lógicos) para salir de la silueta: al cursor ya sobre el avatar
 /// hay que alejarse un poco más para dejarlo, y así el borde no parpadea.
+#[cfg(any(target_os = "windows", test))]
 const HYSTERESIS_PX: f64 = 4.0;
 
 /// Tamaños del avatar, en porcentaje de la base. 50 % por defecto.
@@ -84,9 +85,11 @@ impl AvatarRuntime {
 }
 
 /// Vista del estado del avatar para el sondeo del puntero (ver `native`).
+#[cfg(any(target_os = "windows", test))]
 #[derive(Clone)]
 pub struct PointerSnapshot {
     pub visible: bool,
+    #[cfg(target_os = "windows")]
     pub holding: bool,
     pub mask: Vec<HitRegion>,
     pub scale: f64,
@@ -196,6 +199,7 @@ fn contains(mask: &[HitRegion], point: AvatarPoint) -> bool {
 /// está en píxeles físicos de pantalla. `was_over` amplía el margen de salida
 /// para evitar alternar el paso de clics repetidamente en el borde.
 /// Devuelve `false` si el avatar está oculto o la escala no es utilizable.
+#[cfg(any(target_os = "windows", test))]
 pub fn over_silhouette(snapshot: &PointerSnapshot, cursor: Point, was_over: bool) -> bool {
     if !snapshot.visible || snapshot.scale <= 0.0 {
         return false;
@@ -223,6 +227,7 @@ pub fn current_size_percent(window: &WebviewWindow) -> u32 {
 }
 
 /// Estado para el sondeo del puntero; barato de clonar a 30 Hz.
+#[cfg(target_os = "windows")]
 pub fn pointer_snapshot(window: &WebviewWindow) -> Option<PointerSnapshot> {
     let avatar = window.try_state::<Avatar>()?;
     let runtime = avatar.runtime.lock().ok()?;
@@ -585,6 +590,7 @@ mod tests {
     fn the_silhouette_test_holds_the_cursor_inside_with_hysteresis() {
         let snapshot = PointerSnapshot {
             visible: true,
+            #[cfg(target_os = "windows")]
             holding: false,
             mask: vec![HitRegion {
                 x: 64.0,
