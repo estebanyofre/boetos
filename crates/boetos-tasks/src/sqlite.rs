@@ -18,10 +18,10 @@ use crate::{
     Preferences, PreferencesPatch, PreferencesRepository, Profile, ProfileKind, ProfileRepository,
     Registration, RepositoryError, SCHEMA_VERSION, StartTaskInput, StartedTask, Task,
     TaskRepository, TaskResult, Transition,
-    catalog::CatalogError,
+    catalog::{CatalogError, validate_item},
     conversation::validate_title,
     domain::utc_now,
-    profiles::{ProfileError, validate},
+    profiles::{ProfileError, ensure_assignable_profile, validate},
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
 };
 
@@ -1093,6 +1093,12 @@ fn prune_expired_profiles(connection: &Connection, now: u64) -> Result<(), Repos
 }
 
 fn insert_profile(connection: &Connection, profile: &Profile) -> Result<(), RepositoryError> {
+    // Admission already bounded the deadline; a failure here is a bug, not a NULL.
+    let expires_at = profile
+        .expires_at
+        .map(i64::try_from)
+        .transpose()
+        .map_err(storage)?;
     connection
         .prepare_cached(
             "INSERT INTO profile
@@ -1108,25 +1114,29 @@ fn insert_profile(connection: &Connection, profile: &Profile) -> Result<(), Repo
             profile.model,
             enum_text(profile.reasoning)?,
             profile.prompt,
-            profile
-                .expires_at
-                .and_then(|deadline| i64::try_from(deadline).ok()),
+            expires_at,
             utc_now(),
         ])
         .map_err(storage)?;
     Ok(())
 }
 
-/// Fails with `NotFound` unless the stored profile exists; returns its kind.
-fn require_profile_kind(connection: &Connection, id: &str) -> Result<ProfileKind, RepositoryError> {
-    let kind: String = connection
-        .prepare_cached("SELECT kind FROM profile WHERE id = ?")
+/// Fails with `NotFound` unless the stored profile exists; returns its kind
+/// and deadline, to tell a live temporary from an expired one.
+fn require_stored_profile(
+    connection: &Connection,
+    id: &str,
+) -> Result<(ProfileKind, Option<u64>), RepositoryError> {
+    let (kind, expires_at): (String, Option<i64>) = connection
+        .prepare_cached("SELECT kind, expires_at FROM profile WHERE id = ?")
         .map_err(storage)?
-        .query_row([id], |row| row.get(0))
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()
         .map_err(storage)?
         .ok_or(ProfileError::UnknownId(id.to_owned()))?;
-    from_enum_text(kind, 0).map_err(storage)
+    let kind = from_enum_text(kind, 0).map_err(storage)?;
+    let expires_at = expires_at.map(u64::try_from).transpose().map_err(storage)?;
+    Ok((kind, expires_at))
 }
 
 #[async_trait]
@@ -1177,7 +1187,7 @@ impl ProfileRepository for SqliteRepository {
         let replacement = replacement.clone();
         let catalog = catalog.to_vec();
         self.write(move |connection| {
-            let stored_kind = require_profile_kind(connection, &id)?;
+            let (stored_kind, stored_expires_at) = require_stored_profile(connection, &id)?;
             if replacement.id != id {
                 return Err(ProfileError::IdentityChange {
                     id,
@@ -1193,7 +1203,19 @@ impl ProfileRepository for SqliteRepository {
                 }
                 .into());
             }
+            // An expired temporary must not be revived: the replacement may look
+            // valid, but the stored deadline has already passed.
+            if stored_kind == ProfileKind::Temporary
+                && stored_expires_at.is_some_and(|deadline| now >= deadline)
+            {
+                return Err(ProfileError::Expired(id).into());
+            }
             validate(&replacement, &catalog, now)?;
+            let expires_at = replacement
+                .expires_at
+                .map(i64::try_from)
+                .transpose()
+                .map_err(storage)?;
             let changed = connection
                 .prepare_cached(
                     "UPDATE profile
@@ -1207,9 +1229,7 @@ impl ProfileRepository for SqliteRepository {
                     replacement.model,
                     enum_text(replacement.reasoning)?,
                     replacement.prompt,
-                    replacement
-                        .expires_at
-                        .and_then(|deadline| i64::try_from(deadline).ok()),
+                    expires_at,
                     replacement.id,
                     enum_text(stored_kind)?,
                 ])
@@ -1271,10 +1291,30 @@ fn read_catalog_item(row: &Row<'_>) -> rusqlite::Result<CatalogItem> {
     })
 }
 
+/// Loads the stored profile (if any) and checks that the id names a profile the
+/// catalog can be assigned to at `now`: one of the two known predefined ids or
+/// a stored, unexpired profile. Callers run it inside their transaction so
+/// existence, validity and the assignment are decided atomically.
+fn ensure_profile_holder(
+    connection: &Connection,
+    profile_id: &str,
+    now: u64,
+) -> Result<(), RepositoryError> {
+    let stored = connection
+        .prepare_cached(&format!("{PROFILE_SQL} WHERE id = ?"))
+        .map_err(storage)?
+        .query_row([profile_id], read_profile)
+        .optional()
+        .map_err(storage)?;
+    ensure_assignable_profile(stored.as_ref(), profile_id, now)
+}
+
 #[async_trait]
 impl CatalogRepository for SqliteRepository {
     async fn register_item(&self, item: &CatalogItem) -> Result<(), RepositoryError> {
         let item = item.clone();
+        // Same shape rules as the in-memory store, before touching the base.
+        validate_item(&item)?;
         self.write(move |connection| {
             let exists = connection
                 .prepare_cached("SELECT 1 FROM catalog_item WHERE id = ?")
@@ -1316,7 +1356,12 @@ impl CatalogRepository for SqliteRepository {
         .await
     }
 
-    async fn assign_item(&self, profile_id: &str, item_id: &str) -> Result<(), RepositoryError> {
+    async fn assign_item(
+        &self,
+        profile_id: &str,
+        item_id: &str,
+        now: u64,
+    ) -> Result<(), RepositoryError> {
         let profile_id = profile_id.to_owned();
         let item_id = item_id.to_owned();
         self.write(move |connection| {
@@ -1328,6 +1373,9 @@ impl CatalogRepository for SqliteRepository {
             if !exists {
                 return Err(CatalogError::UnknownItem(item_id).into());
             }
+            // One write() call: item existence, holder existence and validity,
+            // and the assignment itself commit together.
+            ensure_profile_holder(connection, &profile_id, now)?;
             // Assigning twice is idempotent.
             connection
                 .prepare_cached(
@@ -1374,10 +1422,14 @@ impl CatalogRepository for SqliteRepository {
         &self,
         profile_id: &str,
         item_id: &str,
+        now: u64,
     ) -> Result<bool, RepositoryError> {
         let profile_id = profile_id.to_owned();
         let item_id = item_id.to_owned();
         self.read(move |connection| {
+            // Holder validated in the same read: expired or unknown profiles
+            // expose no permission even before the next pruning.
+            ensure_profile_holder(connection, &profile_id, now)?;
             connection
                 .prepare_cached(
                     "SELECT 1 FROM catalog_assignment WHERE profile_id = ? AND item_id = ?",
@@ -1389,9 +1441,14 @@ impl CatalogRepository for SqliteRepository {
         .await
     }
 
-    async fn effective_items(&self, profile_id: &str) -> Result<Vec<CatalogItem>, RepositoryError> {
+    async fn effective_items(
+        &self,
+        profile_id: &str,
+        now: u64,
+    ) -> Result<Vec<CatalogItem>, RepositoryError> {
         let profile_id = profile_id.to_owned();
         self.read(move |connection| {
+            ensure_profile_holder(connection, &profile_id, now)?;
             connection
                 .prepare_cached(&format!(
                     "{CATALOG_ITEM_SQL} i

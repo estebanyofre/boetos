@@ -41,6 +41,9 @@ pub enum CatalogError {
     DuplicateItem(String),
     /// No hay un ítem con ese id en el catálogo.
     UnknownItem(String),
+    /// El ítem declara id, nombre o versión vacíos, o un id con espacios en
+    /// los extremos.
+    InvalidItem(String),
 }
 
 impl std::fmt::Display for CatalogError {
@@ -48,6 +51,10 @@ impl std::fmt::Display for CatalogError {
         match self {
             Self::DuplicateItem(id) => write!(f, "ya existe el ítem «{id}» en el catálogo"),
             Self::UnknownItem(id) => write!(f, "el ítem «{id}» no está en el catálogo"),
+            Self::InvalidItem(id) => write!(
+                f,
+                "el ítem «{id}» necesita id, nombre y versión no vacíos, y un id sin espacios en los extremos"
+            ),
         }
     }
 }
@@ -55,43 +62,81 @@ impl std::fmt::Display for CatalogError {
 impl std::error::Error for CatalogError {}
 
 /// Mapea los fallos de dominio al error del puerto de persistencia: ítem
-/// duplicado → `RequestConflict`; ítem desconocido → `NotFound`.
+/// duplicado → `RequestConflict`; ítem desconocido → `NotFound`; ítem mal
+/// formado → `InvalidInput`.
 impl From<CatalogError> for RepositoryError {
     fn from(error: CatalogError) -> Self {
         match error {
             CatalogError::DuplicateItem(_) => Self::RequestConflict,
             CatalogError::UnknownItem(_) => Self::NotFound,
+            CatalogError::InvalidItem(_) => Self::InvalidInput,
         }
     }
 }
 
+/// Reglas de forma de un ítem registrable: id, nombre y versión no vacíos, y
+/// un id sin espacios en los extremos (se rechaza, no se normaliza). Es la
+/// misma validación para los dos adaptadores: la base solo replica lo que
+/// aquí se rechaza.
+pub(crate) fn validate_item(item: &CatalogItem) -> Result<(), CatalogError> {
+    let id = item.id.trim();
+    if id.is_empty() || id != item.id {
+        return Err(CatalogError::InvalidItem(item.id.clone()));
+    }
+    if item.name.trim().is_empty() || item.version.trim().is_empty() {
+        return Err(CatalogError::InvalidItem(item.id.clone()));
+    }
+    Ok(())
+}
+
 /// Puerto de persistencia del catálogo MCP/skills y sus asignaciones por
-/// perfil. La revocación es efectiva de inmediato: las consultas de uso nunca
-/// ven asignaciones revocadas.
+/// perfil. La revocación es efectiva de inmediato y toda asignación o consulta
+/// valida al titular: las consultas de uso nunca ven asignaciones de perfiles
+/// inexistentes o vencidos.
 #[async_trait]
 pub trait CatalogRepository: Send + Sync {
-    /// Registra un ítem. Falla con `RequestConflict` si el id ya existe.
+    /// Registra un ítem. Falla con `RequestConflict` si el id ya existe y con
+    /// `InvalidInput` si el ítem declara id, nombre o versión vacíos, o un id
+    /// con espacios en los extremos; un rechazo no deja fila.
     async fn register_item(&self, item: &CatalogItem) -> Result<(), RepositoryError>;
     /// Todos los ítems registrados, ordenados por id.
     async fn catalog_items(&self) -> Result<Vec<CatalogItem>, RepositoryError>;
-    /// Asigna `item_id` al perfil `profile_id`. Asignar dos veces es
-    /// idempotente. Falla con `NotFound` si el ítem no está registrado; el
-    /// perfil puede ser cualquier id (también un predefinido derivado).
-    async fn assign_item(&self, profile_id: &str, item_id: &str) -> Result<(), RepositoryError>;
+    /// Asigna `item_id` al perfil `profile_id` a `now` (segundos Unix).
+    /// Asignar dos veces es idempotente. En una sola operación valida que el
+    /// ítem esté registrado y que `profile_id` nombre a un titular existente y
+    /// vigente: solo se admiten los dos predefinidos conocidos y los perfiles
+    /// guardados no vencidos. `NotFound` si el ítem o el perfil son
+    /// desconocidos; `InvalidInput` si el titular es un temporal ya vencido,
+    /// incluso en el límite (`now == expires_at`).
+    async fn assign_item(
+        &self,
+        profile_id: &str,
+        item_id: &str,
+        now: u64,
+    ) -> Result<(), RepositoryError>;
     /// Revoca la asignación de un ítem a un perfil. Devuelve `true` si la quitó.
     async fn revoke_item(&self, profile_id: &str, item_id: &str) -> Result<bool, RepositoryError>;
     /// Revocación global: quita el ítem de todos los perfiles y devuelve
     /// cuántas asignaciones eliminó.
     async fn revoke_item_everywhere(&self, item_id: &str) -> Result<usize, RepositoryError>;
-    /// Si el ítem está asignado y vigente para el perfil ahora mismo.
+    /// Si el ítem está asignado y vigente para el perfil a `now` (segundos
+    /// Unix). El titular debe existir y estar vigente: `NotFound` si el perfil
+    /// es desconocido, `InvalidInput` si es un temporal ya vencido. No poda:
+    /// la poda ocurre al listar.
     async fn is_item_allowed(
         &self,
         profile_id: &str,
         item_id: &str,
+        now: u64,
     ) -> Result<bool, RepositoryError>;
-    /// Ítems efectivos del perfil: asignados y todavía en el catálogo,
-    /// ordenados por id.
-    async fn effective_items(&self, profile_id: &str) -> Result<Vec<CatalogItem>, RepositoryError>;
+    /// Ítems efectivos del perfil a `now` (segundos Unix): asignados y
+    /// todavía en el catálogo, ordenados por id. Mismas reglas de titular que
+    /// `is_item_allowed`; no poda.
+    async fn effective_items(
+        &self,
+        profile_id: &str,
+        now: u64,
+    ) -> Result<Vec<CatalogItem>, RepositoryError>;
 }
 
 /// Catálogo con sus asignaciones por perfil.
@@ -115,8 +160,10 @@ impl CatalogStore {
         Self::default()
     }
 
-    /// Registra un ítem. Falla si el id ya existe.
+    /// Registra un ítem. Falla si el ítem declara id, nombre o versión
+    /// vacíos, o un id con espacios en los extremos, o si el id ya existe.
     pub fn register(&mut self, item: CatalogItem) -> Result<(), CatalogError> {
+        validate_item(&item)?;
         if self.items.iter().any(|existing| existing.id == item.id) {
             return Err(CatalogError::DuplicateItem(item.id));
         }
@@ -239,5 +286,39 @@ mod tests {
                 .unwrap_err(),
             CatalogError::DuplicateItem("fs-mcp".into())
         );
+    }
+
+    #[test]
+    fn items_need_a_clean_id_name_and_version() {
+        let mut store = CatalogStore::new();
+        assert_eq!(
+            store.register(item("", CatalogKind::Skill)).unwrap_err(),
+            CatalogError::InvalidItem("".into())
+        );
+        assert_eq!(
+            store.register(item("  ", CatalogKind::Skill)).unwrap_err(),
+            CatalogError::InvalidItem("  ".into())
+        );
+        // Los espacios en los extremos del id se rechazan sin normalizarlos.
+        assert_eq!(
+            store
+                .register(item("ítem ", CatalogKind::Skill))
+                .unwrap_err(),
+            CatalogError::InvalidItem("ítem ".into())
+        );
+        let mut unnamed = item("unnamed", CatalogKind::Skill);
+        unnamed.name = " ".into();
+        assert_eq!(
+            store.register(unnamed).unwrap_err(),
+            CatalogError::InvalidItem("unnamed".into())
+        );
+        let mut unversioned = item("unversioned", CatalogKind::Skill);
+        unversioned.version = "".into();
+        assert_eq!(
+            store.register(unversioned).unwrap_err(),
+            CatalogError::InvalidItem("unversioned".into())
+        );
+        // Ningún rechazo dejó un ítem registrado.
+        assert!(store.items().is_empty());
     }
 }

@@ -14,6 +14,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::RepositoryError;
 
+/// Prefijo reservado de los ids que trae la app: ningún perfil personalizado
+/// puede usarlo, de modo que los predefinidos derivados nunca colisionan con
+/// los que guarda el Coordinador.
+pub const RESERVED_PREFIX: &str = "predefined-";
+/// Id del perfil predefinido rápido (se deriva al arrancar, nunca se guarda).
+pub const PREDEFINED_FAST_ID: &str = "predefined-rapido";
+/// Id del perfil predefinido profundo (se deriva al arrancar, nunca se guarda).
+pub const PREDEFINED_DEEP_ID: &str = "predefined-profundo";
+
+/// Mayor vencimiento guardable: la base lo guarda como entero con signo de 64
+/// bits, así que un temporal que pida más no es admisible.
+const MAX_EXPIRES_AT: u64 = i64::MAX as u64;
+
 /// Nivel de razonamiento pedido al modelo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,6 +131,14 @@ pub enum ProfileError {
         from: ProfileKind,
         to: ProfileKind,
     },
+    /// El identificador está vacío o lleva espacios en los extremos.
+    InvalidId(String),
+    /// El nombre declarado está vacío o es solo espacios.
+    BlankName(String),
+    /// El perfil no es temporal pero declara prompt o vencimiento propio.
+    NonTemporaryFields(String),
+    /// El vencimiento declarado excede el rango que la base puede guardar.
+    ExpirationOutOfRange(String),
 }
 
 impl std::fmt::Display for ProfileError {
@@ -161,6 +182,19 @@ impl std::fmt::Display for ProfileError {
                     "no se puede cambiar la clase del perfil «{id}»: {from} → {to}"
                 )
             }
+            Self::InvalidId(id) => write!(
+                f,
+                "el identificador del perfil «{id}» está vacío o lleva espacios en los extremos"
+            ),
+            Self::BlankName(id) => write!(f, "el perfil «{id}» necesita un nombre no vacío"),
+            Self::NonTemporaryFields(id) => write!(
+                f,
+                "el perfil «{id}» no es temporal y no admite prompt ni vencimiento propio"
+            ),
+            Self::ExpirationOutOfRange(id) => write!(
+                f,
+                "el vencimiento del temporal «{id}» excede el rango admitido"
+            ),
         }
     }
 }
@@ -215,13 +249,13 @@ pub fn predefined_profiles(default_model: &ModelOption) -> Vec<Profile> {
     };
     vec![
         Profile {
-            id: "predefined-rapido".into(),
+            id: PREDEFINED_FAST_ID.into(),
             name: "Rápido".into(),
             reasoning: fast,
             ..base.clone()
         },
         Profile {
-            id: "predefined-profundo".into(),
+            id: PREDEFINED_DEEP_ID.into(),
             name: "Profundo".into(),
             reasoning: deep,
             ..base
@@ -247,6 +281,13 @@ impl ProfileStore {
             .map(|p| p.id.as_str())
     }
 
+    /// El perfil guardado con ese id, sin validar su vigencia: sirve para
+    /// decidir si el id nombra a un titular de asignaciones del catálogo (los
+    /// predefinidos no se guardan aquí).
+    pub(crate) fn stored(&self, id: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|p| p.id == id)
+    }
+
     /// Almacén vacío.
     pub fn new() -> Self {
         Self::default()
@@ -264,17 +305,19 @@ impl ProfileStore {
     }
 
     /// Valida y agrega un perfil a `now` (segundos Unix). Falla si el id
-    /// existe, si pretende guardar un predefinido (se derivan, nunca se
-    /// guardan), si es un temporal sin prompt o sin vencimiento estrictamente
-    /// futuro, o si su modelo no está en el catálogo o no admite el nivel de
-    /// razonamiento pedido.
+    /// existe o usa el prefijo reservado de los predefinidos (se derivan,
+    /// nunca se guardan), si el id está vacío o lleva espacios en los
+    /// extremos, si su nombre está vacío, si es un temporal sin prompt o sin
+    /// vencimiento estrictamente futuro y guardable, si declara prompt o
+    /// vencimiento sin ser temporal, o si su modelo no está en el catálogo o
+    /// no admite el nivel de razonamiento pedido.
     pub fn add(
         &mut self,
         profile: Profile,
         catalog: &[ModelOption],
         now: u64,
     ) -> Result<(), ProfileError> {
-        if profile.kind == ProfileKind::Predefined || profile.id.starts_with("predefined-") {
+        if profile.kind == ProfileKind::Predefined || profile.id.starts_with(RESERVED_PREFIX) {
             return Err(ProfileError::PredefinedImmutable(profile.id));
         }
         if self.profiles.iter().any(|p| p.id == profile.id) {
@@ -289,6 +332,9 @@ impl ProfileStore {
     /// Los predefinidos son inmutables y ninguna actualización cambia la
     /// identidad (`id`) ni la clase (`kind`) del perfil reemplazado: si
     /// `replacement` pretende hacerlo, se rechaza y el guardado queda intacto.
+    /// Un temporal ya vencido tampoco se actualiza (`Expired`), aunque el
+    /// reemplazo traiga un vencimiento futuro: no hay reviviciones, y quien
+    /// quiera el id debe esperar a que `list` lo pode.
     pub fn update(
         &mut self,
         id: &str,
@@ -303,6 +349,9 @@ impl ProfileStore {
             .ok_or_else(|| ProfileError::UnknownId(id.to_string()))?;
         if slot.kind == ProfileKind::Predefined {
             return Err(ProfileError::PredefinedImmutable(id.to_string()));
+        }
+        if is_expired(slot, now) {
+            return Err(ProfileError::Expired(id.to_string()));
         }
         if replacement.id != id {
             return Err(ProfileError::IdentityChange {
@@ -362,6 +411,32 @@ fn is_expired(profile: &Profile, now: u64) -> bool {
         && profile.expires_at.is_some_and(|deadline| now >= deadline)
 }
 
+/// Si el id nombra a uno de los dos predefinidos conocidos que trae la app:
+/// los únicos sin fila guardada a los que el catálogo puede asignar.
+pub(crate) fn is_known_predefined(id: &str) -> bool {
+    id == PREDEFINED_FAST_ID || id == PREDEFINED_DEEP_ID
+}
+
+/// Valida que `id` nombra a un titular de asignaciones del catálogo a `now`
+/// (segundos Unix): uno de los dos predefinidos conocidos —no vencen porque no
+/// se guardan— o un perfil guardado que no sea un temporal vencido. `NotFound`
+/// si el id es desconocido; `InvalidInput` si el temporal ya venció, incluso
+/// en el límite (`now == expires_at`).
+pub(crate) fn ensure_assignable_profile(
+    stored: Option<&Profile>,
+    id: &str,
+    now: u64,
+) -> Result<(), RepositoryError> {
+    if is_known_predefined(id) {
+        return Ok(());
+    }
+    let profile = stored.ok_or(ProfileError::UnknownId(id.to_owned()))?;
+    if is_expired(profile, now) {
+        return Err(ProfileError::Expired(id.to_owned()).into());
+    }
+    Ok(())
+}
+
 /// Puerto de persistencia de los perfiles personalizados (permanentes y
 /// temporales). Los predefinidos se derivan al arrancar y nunca se guardan:
 /// guardar o actualizar uno se rechaza con `InvalidInput`.
@@ -382,8 +457,9 @@ pub trait ProfileRepository: Send + Sync {
     ) -> Result<(), RepositoryError>;
     /// Reemplaza el perfil `id` con `replacement` a `now` (segundos Unix) con
     /// las mismas reglas que `ProfileStore::update`: identidad (`id`) y clase
-    /// (`kind`) inmutables y `replacement` admisible; si se rechaza, el
-    /// guardado queda intacto.
+    /// (`kind`) inmutables, `replacement` admisible y ningún temporal vencido
+    /// se actualiza aunque el reemplazo traiga vencimiento futuro (no revive);
+    /// si se rechaza, el guardado queda intacto.
     async fn update_profile(
         &self,
         id: &str,
@@ -404,29 +480,43 @@ pub trait ProfileRepository: Send + Sync {
     ) -> Result<Profile, RepositoryError>;
 }
 
-/// Reglas de admisión de un perfil a `now` (segundos Unix): prompt propio y
-/// vencimiento estrictamente futuro si es temporal, modelo presente en el
-/// catálogo y nivel de razonamiento entre los que el modelo admite.
+/// Reglas de admisión de un perfil a `now` (segundos Unix): identificador sin
+/// espacios en los extremos (se rechaza, no se normaliza), nombre no vacío,
+/// prompt propio solo en temporales, vencimiento estrictamente futuro y
+/// guardable solo en temporales, modelo presente en el catálogo y nivel de
+/// razonamiento entre los que el modelo admite. Es la misma validación para
+/// los dos adaptadores: la base solo replica lo que aquí se rechaza.
 pub(crate) fn validate(
     profile: &Profile,
     catalog: &[ModelOption],
     now: u64,
 ) -> Result<(), ProfileError> {
-    if profile.kind == ProfileKind::Temporary
-        && profile
+    let id = profile.id.trim();
+    if id.is_empty() || id != profile.id {
+        return Err(ProfileError::InvalidId(profile.id.clone()));
+    }
+    if profile.name.trim().is_empty() {
+        return Err(ProfileError::BlankName(profile.id.clone()));
+    }
+    if profile.kind == ProfileKind::Temporary {
+        if profile
             .prompt
             .as_deref()
             .is_none_or(|prompt| prompt.trim().is_empty())
-    {
-        return Err(ProfileError::TemporaryWithoutPrompt(profile.id.clone()));
-    }
-    if profile.kind == ProfileKind::Temporary {
+        {
+            return Err(ProfileError::TemporaryWithoutPrompt(profile.id.clone()));
+        }
         let Some(deadline) = profile.expires_at else {
             return Err(ProfileError::TemporaryWithoutExpiration(profile.id.clone()));
         };
         if now >= deadline {
             return Err(ProfileError::Expired(profile.id.clone()));
         }
+        if deadline > MAX_EXPIRES_AT {
+            return Err(ProfileError::ExpirationOutOfRange(profile.id.clone()));
+        }
+    } else if profile.prompt.is_some() || profile.expires_at.is_some() {
+        return Err(ProfileError::NonTemporaryFields(profile.id.clone()));
     }
     let Some(option) = catalog
         .iter()
@@ -661,6 +751,81 @@ mod tests {
                 .update("temp", temporary("temp", 100), &catalog(), 150)
                 .unwrap_err(),
             ProfileError::Expired("temp".into())
+        );
+    }
+
+    #[test]
+    fn profiles_need_a_clean_id_and_name() {
+        let mut store = ProfileStore::new();
+        for invalid_id in ["", "   ", "revisor ", " revisor"] {
+            assert_eq!(
+                store
+                    .add(permanent(invalid_id), &catalog(), 100)
+                    .unwrap_err(),
+                ProfileError::InvalidId(invalid_id.into())
+            );
+        }
+        let mut blank = permanent("sin-nombre");
+        blank.name = "   ".into();
+        assert_eq!(
+            store.add(blank, &catalog(), 100).unwrap_err(),
+            ProfileError::BlankName("sin-nombre".into())
+        );
+        // Ningún rechazo dejó un perfil guardado.
+        assert!(store.list(100).is_empty());
+    }
+
+    #[test]
+    fn updates_reject_expired_temporaries_instead_of_reviving_them() {
+        let mut store = ProfileStore::new();
+        store.add(temporary("temp", 200), &catalog(), 100).unwrap();
+        // Un reemplazo con vencimiento futuro no revive al temporal vencido...
+        assert_eq!(
+            store
+                .update("temp", temporary("temp", 500), &catalog(), 300)
+                .unwrap_err(),
+            ProfileError::Expired("temp".into())
+        );
+        // ...ni siquiera en el límite: vencer «ahora» ya es estar vencido.
+        assert_eq!(
+            store
+                .update("temp", temporary("temp", 500), &catalog(), 200)
+                .unwrap_err(),
+            ProfileError::Expired("temp".into())
+        );
+        // El guardado conserva su vencimiento original (sigue vigente hasta 200).
+        assert_eq!(
+            store.select("temp", &catalog(), 199).unwrap().expires_at,
+            Some(200)
+        );
+    }
+
+    #[test]
+    fn admission_validates_name_shape_and_temporary_fields() {
+        let mut store = ProfileStore::new();
+        let mut blank = permanent("blank");
+        blank.name = "   ".into();
+        assert_eq!(
+            store.add(blank, &catalog(), 100).unwrap_err(),
+            ProfileError::BlankName("blank".into())
+        );
+        let mut prompted = permanent("prompted");
+        prompted.prompt = Some("no corresponde".into());
+        assert_eq!(
+            store.add(prompted, &catalog(), 100).unwrap_err(),
+            ProfileError::NonTemporaryFields("prompted".into())
+        );
+        let mut scheduled = permanent("scheduled");
+        scheduled.expires_at = Some(500);
+        assert_eq!(
+            store.add(scheduled, &catalog(), 100).unwrap_err(),
+            ProfileError::NonTemporaryFields("scheduled".into())
+        );
+        // Un vencimiento más allá del rango guardable no es admisible.
+        let unbounded = temporary("unbounded", u64::MAX);
+        assert_eq!(
+            store.add(unbounded, &catalog(), 100).unwrap_err(),
+            ProfileError::ExpirationOutOfRange("unbounded".into())
         );
     }
 

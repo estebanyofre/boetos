@@ -11,7 +11,7 @@ use crate::{
     catalog::CatalogStore,
     conversation::validate_title,
     domain::utc_now,
-    profiles::ProfileStore,
+    profiles::{ProfileStore, ensure_assignable_profile},
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
 };
 
@@ -405,8 +405,16 @@ impl CatalogRepository for MemoryRepository {
         Ok(items)
     }
 
-    async fn assign_item(&self, profile_id: &str, item_id: &str) -> Result<(), RepositoryError> {
+    async fn assign_item(
+        &self,
+        profile_id: &str,
+        item_id: &str,
+        now: u64,
+    ) -> Result<(), RepositoryError> {
         let mut data = self.data.lock().map_err(storage)?;
+        // Existencia y vigencia del titular en la misma exclusión que la
+        // asignación: nada fantasma ni vencido consigue un permiso.
+        ensure_assignable_profile(data.profiles.stored(profile_id), profile_id, now)?;
         data.catalog
             .assign(profile_id, item_id)
             .map_err(RepositoryError::from)
@@ -426,13 +434,20 @@ impl CatalogRepository for MemoryRepository {
         &self,
         profile_id: &str,
         item_id: &str,
+        now: u64,
     ) -> Result<bool, RepositoryError> {
         let data = self.data.lock().map_err(storage)?;
+        ensure_assignable_profile(data.profiles.stored(profile_id), profile_id, now)?;
         Ok(data.catalog.is_allowed(profile_id, item_id))
     }
 
-    async fn effective_items(&self, profile_id: &str) -> Result<Vec<CatalogItem>, RepositoryError> {
+    async fn effective_items(
+        &self,
+        profile_id: &str,
+        now: u64,
+    ) -> Result<Vec<CatalogItem>, RepositoryError> {
         let data = self.data.lock().map_err(storage)?;
+        ensure_assignable_profile(data.profiles.stored(profile_id), profile_id, now)?;
         let mut items = data
             .catalog
             .effective_items(profile_id)
