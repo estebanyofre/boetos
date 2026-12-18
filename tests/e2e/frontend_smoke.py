@@ -647,6 +647,27 @@ with sync_playwright() as playwright:
     expect(page.locator(".review-result")).to_contain_text("reparación de formato")
     page.close()
 
+    # 4b. Sin barra en el borde exterior (TK #11): con la ventana baja, el documento
+    # no se desplaza; desplaza el área de contenido y el cierre queda visible.
+    page = native_panel(browser, snapshot_of(3, task("t1", "Revisar", attempt("a1", 1, "completed", None, result=review))))
+    page.set_viewport_size({"width": 820, "height": 380})
+    layout = page.evaluate("""() => {
+        const doc = document.documentElement;
+        const conv = document.querySelector('.conversation');
+        const before = conv.scrollTop;
+        conv.scrollTop = 9999;
+        return {
+            doc_overflows: doc.scrollHeight > doc.clientHeight || doc.scrollWidth > doc.clientWidth,
+            conv_scrollable: conv.scrollHeight > conv.clientHeight,
+            conv_scrolled: conv.scrollTop > before,
+        };
+    }""")
+    assert layout["conv_scrollable"] and layout["conv_scrolled"], layout
+    assert not layout["doc_overflows"], layout
+    expect(page.locator("header .icon-button")).to_be_visible()
+    page.screenshot(path=str(shots / "panel-ventana-baja.png"))
+    page.close()
+
     # 5. Error clasificado → acción «Abrir ajustes»; guardar clave vacía el campo y llega al host.
     page = native_panel(
         browser,
