@@ -96,7 +96,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
 }
 
 #[tokio::test]
@@ -135,5 +135,45 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 4);
+}
+
+#[tokio::test]
+async fn upgrading_a_version_3_database_keeps_its_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(include_str!("../migrations/0001_tasks.sql"))
+            .unwrap();
+        old.execute_batch(include_str!(
+            "../migrations/0002_metadata_preferences_messages.sql"
+        ))
+        .unwrap();
+        old.execute_batch(include_str!("../migrations/0003_feedback.sql"))
+            .unwrap();
+        old.pragma_update(None, "user_version", 3).unwrap();
+        old.execute_batch(
+            "INSERT INTO task (id, request_id, objective, request_fingerprint, created_at)
+                 VALUES ('t1', 'r1', 'Old objective', 'fp', '2026-01-01T00:00:00Z');
+             INSERT INTO attempt (id, task_id, attempt_no, state, created_at, ended_at)
+                 VALUES ('a1', 't1', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
+             INSERT INTO feedback (id, task_id, attempt_id, rating, created_at, updated_at)
+                 VALUES ('f1', 't1', 'a1', 'up', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z');",
+        )
+        .unwrap();
+    }
+    let store = SqliteRepository::open(&path).await.unwrap();
+    // The rating survives; the new tables are usable and start empty.
+    use boetos_tasks::{CatalogRepository, FeedbackRepository, ProfileRepository};
+    let feedback = store.feedback_for_task("t1").await.unwrap();
+    assert_eq!(feedback.len(), 1);
+    assert_eq!(feedback[0].rating, boetos_tasks::FeedbackRating::Up);
+    assert_eq!(store.list_profiles(0).await.unwrap(), Vec::new());
+    assert_eq!(store.catalog_items().await.unwrap(), Vec::new());
+    let version: u32 = Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
 }

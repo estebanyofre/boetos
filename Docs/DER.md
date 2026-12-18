@@ -2,6 +2,8 @@
 
 Modelo físico inicial para SQLite. El DER describe el MVP; voz, conectores, permisos persistentes y DAG requieren migraciones posteriores. El modo de acceso (escritor único, WAL) está en [ADR-0003](adr/0003-acceso-a-sqlite.md).
 
+La migración 0004 guarda perfiles personalizados (`profile`), servidores MCP y skills (`catalog_item`) y sus asignaciones (`catalog_assignment`, clave compuesta por perfil e ítem). Los predefinidos se derivan en ejecución, por eso solo el ítem tiene clave foránea. Al eliminar, podar o crear un perfil se limpian las asignaciones de ese id en la misma transacción. Antes de autorizar una acción hay que validar la vigencia del perfil además de consultar la asignación.
+
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context

@@ -95,6 +95,10 @@ pub trait ActivityReader: Send + Sync {
 pub trait TaskStore: TaskRepository + ActivityReader {}
 impl<T: TaskRepository + ActivityReader> TaskStore for T {}
 
+/// Both profile and catalog ports must observe the same store.
+pub trait ProfileCatalogStore: crate::ProfileRepository + crate::CatalogRepository {}
+impl<T: crate::ProfileRepository + crate::CatalogRepository> ProfileCatalogStore for T {}
+
 pub(crate) fn fingerprint(input: &StartTaskInput) -> Result<String, RepositoryError> {
     fn canonical(value: &mut serde_json::Value) {
         match value {

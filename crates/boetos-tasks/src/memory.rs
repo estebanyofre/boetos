@@ -3,13 +3,15 @@ use std::{collections::HashMap, sync::Mutex};
 use async_trait::async_trait;
 
 use crate::{
-    ActivityEvent, ActivityReader, ActivitySnapshot, Attempt, AttemptMetadata, Conversation,
-    ConversationDeletion, ConversationRepository, DeleteTasks, EventType, Feedback,
-    FeedbackRepository, Message, MessageRole, NewFeedback, Preferences, PreferencesPatch,
-    PreferencesRepository, Registration, RepositoryError, SCHEMA_VERSION, StartTaskInput,
-    StartedTask, Task, TaskRepository, Transition,
+    ActivityEvent, ActivityReader, ActivitySnapshot, Attempt, AttemptMetadata, CatalogItem,
+    CatalogRepository, Conversation, ConversationDeletion, ConversationRepository, DeleteTasks,
+    EventType, Feedback, FeedbackRepository, Message, MessageRole, ModelOption, NewFeedback,
+    Preferences, PreferencesPatch, PreferencesRepository, Profile, ProfileRepository, Registration,
+    RepositoryError, SCHEMA_VERSION, StartTaskInput, StartedTask, Task, TaskRepository, Transition,
+    catalog::CatalogStore,
     conversation::validate_title,
     domain::utc_now,
+    profiles::ProfileStore,
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
 };
 
@@ -29,6 +31,8 @@ struct Data {
     links: HashMap<String, String>,
     feedback: Vec<Feedback>,
     preferences: Preferences,
+    profiles: ProfileStore,
+    catalog: CatalogStore,
 }
 
 struct Record {
@@ -324,6 +328,119 @@ impl PreferencesRepository for MemoryRepository {
         let mut data = self.data.lock().map_err(storage)?;
         data.preferences.apply(patch);
         Ok(data.preferences.clone())
+    }
+}
+
+#[async_trait]
+impl ProfileRepository for MemoryRepository {
+    async fn list_profiles(&self, now: u64) -> Result<Vec<Profile>, RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        let Data {
+            profiles, catalog, ..
+        } = &mut *data;
+        for id in profiles.expired_ids(now) {
+            catalog.clear_profile(id);
+        }
+        Ok(profiles.list(now).to_vec())
+    }
+
+    async fn add_profile(
+        &self,
+        profile: &Profile,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<(), RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        data.profiles.add(profile.clone(), catalog, now)?;
+        data.catalog.clear_profile(&profile.id);
+        Ok(())
+    }
+
+    async fn update_profile(
+        &self,
+        id: &str,
+        replacement: &Profile,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<(), RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        data.profiles
+            .update(id, replacement.clone(), catalog, now)
+            .map_err(RepositoryError::from)
+    }
+
+    async fn remove_profile(&self, id: &str) -> Result<(), RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        data.profiles.remove(id)?;
+        data.catalog.clear_profile(id);
+        Ok(())
+    }
+
+    async fn select_profile(
+        &self,
+        id: &str,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<Profile, RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        data.profiles
+            .select(id, catalog, now)
+            .map_err(RepositoryError::from)
+    }
+}
+
+#[async_trait]
+impl CatalogRepository for MemoryRepository {
+    async fn register_item(&self, item: &CatalogItem) -> Result<(), RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        data.catalog
+            .register(item.clone())
+            .map_err(RepositoryError::from)
+    }
+
+    async fn catalog_items(&self) -> Result<Vec<CatalogItem>, RepositoryError> {
+        let data = self.data.lock().map_err(storage)?;
+        let mut items = data.catalog.items().to_vec();
+        items.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        Ok(items)
+    }
+
+    async fn assign_item(&self, profile_id: &str, item_id: &str) -> Result<(), RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        data.catalog
+            .assign(profile_id, item_id)
+            .map_err(RepositoryError::from)
+    }
+
+    async fn revoke_item(&self, profile_id: &str, item_id: &str) -> Result<bool, RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        Ok(data.catalog.revoke(profile_id, item_id))
+    }
+
+    async fn revoke_item_everywhere(&self, item_id: &str) -> Result<usize, RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        Ok(data.catalog.revoke_everywhere(item_id))
+    }
+
+    async fn is_item_allowed(
+        &self,
+        profile_id: &str,
+        item_id: &str,
+    ) -> Result<bool, RepositoryError> {
+        let data = self.data.lock().map_err(storage)?;
+        Ok(data.catalog.is_allowed(profile_id, item_id))
+    }
+
+    async fn effective_items(&self, profile_id: &str) -> Result<Vec<CatalogItem>, RepositoryError> {
+        let data = self.data.lock().map_err(storage)?;
+        let mut items = data
+            .catalog
+            .effective_items(profile_id)
+            .into_iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        items.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        Ok(items)
     }
 }
 

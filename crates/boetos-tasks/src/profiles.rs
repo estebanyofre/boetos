@@ -9,8 +9,14 @@
 //! cambiarlas se rechaza sin alterar el perfil guardado. Nada aquí toca disco
 //! ni red.
 
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::RepositoryError;
+
 /// Nivel de razonamiento pedido al modelo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReasoningLevel {
     Low,
     Medium,
@@ -32,7 +38,8 @@ impl std::fmt::Display for ReasoningLevel {
 ///
 /// Es parte de la identidad del perfil: se fija al crearlo y ninguna
 /// actualización lo cambia (un permanente no se vuelve temporal ni al revés).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ProfileKind {
     /// Viene con la app; no se edita ni se borra.
     Predefined,
@@ -160,6 +167,20 @@ impl std::fmt::Display for ProfileError {
 
 impl std::error::Error for ProfileError {}
 
+/// Mapea los fallos de dominio al error del puerto de persistencia: id
+/// duplicado → `RequestConflict`; id desconocido → `NotFound`; toda otra regla
+/// incumplida (modelo no evaluado, razonamiento no admitido, temporal mal
+/// formado o vencido, cambio de identidad o de clase) → `InvalidInput`.
+impl From<ProfileError> for RepositoryError {
+    fn from(error: ProfileError) -> Self {
+        match error {
+            ProfileError::DuplicateId(_) => Self::RequestConflict,
+            ProfileError::UnknownId(_) => Self::NotFound,
+            _ => Self::InvalidInput,
+        }
+    }
+}
+
 /// Perfiles que trae la app, anclados al modelo evaluado por defecto dado.
 ///
 /// Devuelve dos: uno rápido y uno profundo. El rápido pide el nivel mínimo y
@@ -218,6 +239,14 @@ pub struct ProfileStore {
 }
 
 impl ProfileStore {
+    /// Identifica los permisos a retirar antes de podar a `now` (segundos Unix).
+    pub(crate) fn expired_ids(&self, now: u64) -> impl Iterator<Item = &str> {
+        self.profiles
+            .iter()
+            .filter(move |p| is_expired(p, now))
+            .map(|p| p.id.as_str())
+    }
+
     /// Almacén vacío.
     pub fn new() -> Self {
         Self::default()
@@ -235,7 +264,8 @@ impl ProfileStore {
     }
 
     /// Valida y agrega un perfil a `now` (segundos Unix). Falla si el id
-    /// existe, si es un temporal sin prompt o sin vencimiento estrictamente
+    /// existe, si pretende guardar un predefinido (se derivan, nunca se
+    /// guardan), si es un temporal sin prompt o sin vencimiento estrictamente
     /// futuro, o si su modelo no está en el catálogo o no admite el nivel de
     /// razonamiento pedido.
     pub fn add(
@@ -244,6 +274,9 @@ impl ProfileStore {
         catalog: &[ModelOption],
         now: u64,
     ) -> Result<(), ProfileError> {
+        if profile.kind == ProfileKind::Predefined || profile.id.starts_with("predefined-") {
+            return Err(ProfileError::PredefinedImmutable(profile.id));
+        }
         if self.profiles.iter().any(|p| p.id == profile.id) {
             return Err(ProfileError::DuplicateId(profile.id));
         }
@@ -329,10 +362,56 @@ fn is_expired(profile: &Profile, now: u64) -> bool {
         && profile.expires_at.is_some_and(|deadline| now >= deadline)
 }
 
+/// Puerto de persistencia de los perfiles personalizados (permanentes y
+/// temporales). Los predefinidos se derivan al arrancar y nunca se guardan:
+/// guardar o actualizar uno se rechaza con `InvalidInput`.
+#[async_trait]
+pub trait ProfileRepository: Send + Sync {
+    /// Perfiles vigentes a `now` (segundos Unix). Poda primero los temporales
+    /// vencidos —la misma poda que hace `ProfileStore::list`— y devuelve los
+    /// restantes; el orden no está garantizado.
+    async fn list_profiles(&self, now: u64) -> Result<Vec<Profile>, RepositoryError>;
+    /// Valida y guarda un perfil nuevo a `now` (segundos Unix). Falla con
+    /// `RequestConflict` si el id ya existe y con `InvalidInput` si incumple
+    /// alguna regla de admisión; un rechazo no altera lo guardado.
+    async fn add_profile(
+        &self,
+        profile: &Profile,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<(), RepositoryError>;
+    /// Reemplaza el perfil `id` con `replacement` a `now` (segundos Unix) con
+    /// las mismas reglas que `ProfileStore::update`: identidad (`id`) y clase
+    /// (`kind`) inmutables y `replacement` admisible; si se rechaza, el
+    /// guardado queda intacto.
+    async fn update_profile(
+        &self,
+        id: &str,
+        replacement: &Profile,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<(), RepositoryError>;
+    /// Borra un perfil personalizado. Falla con `NotFound` si no existe.
+    async fn remove_profile(&self, id: &str) -> Result<(), RepositoryError>;
+    /// Resuelve el perfil `id` para usarlo a `now` (segundos Unix): debe
+    /// existir y cumplir las reglas de admisión vigentes; devuelve una copia
+    /// lista para el host.
+    async fn select_profile(
+        &self,
+        id: &str,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<Profile, RepositoryError>;
+}
+
 /// Reglas de admisión de un perfil a `now` (segundos Unix): prompt propio y
 /// vencimiento estrictamente futuro si es temporal, modelo presente en el
 /// catálogo y nivel de razonamiento entre los que el modelo admite.
-fn validate(profile: &Profile, catalog: &[ModelOption], now: u64) -> Result<(), ProfileError> {
+pub(crate) fn validate(
+    profile: &Profile,
+    catalog: &[ModelOption],
+    now: u64,
+) -> Result<(), ProfileError> {
     if profile.kind == ProfileKind::Temporary
         && profile
             .prompt

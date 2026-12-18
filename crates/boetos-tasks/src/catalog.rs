@@ -7,8 +7,14 @@
 
 use std::collections::HashSet;
 
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+
+use crate::RepositoryError;
+
 /// Tipo de ítem del catálogo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CatalogKind {
     /// Servidor MCP local o remoto.
     McpServer,
@@ -48,6 +54,46 @@ impl std::fmt::Display for CatalogError {
 
 impl std::error::Error for CatalogError {}
 
+/// Mapea los fallos de dominio al error del puerto de persistencia: ítem
+/// duplicado → `RequestConflict`; ítem desconocido → `NotFound`.
+impl From<CatalogError> for RepositoryError {
+    fn from(error: CatalogError) -> Self {
+        match error {
+            CatalogError::DuplicateItem(_) => Self::RequestConflict,
+            CatalogError::UnknownItem(_) => Self::NotFound,
+        }
+    }
+}
+
+/// Puerto de persistencia del catálogo MCP/skills y sus asignaciones por
+/// perfil. La revocación es efectiva de inmediato: las consultas de uso nunca
+/// ven asignaciones revocadas.
+#[async_trait]
+pub trait CatalogRepository: Send + Sync {
+    /// Registra un ítem. Falla con `RequestConflict` si el id ya existe.
+    async fn register_item(&self, item: &CatalogItem) -> Result<(), RepositoryError>;
+    /// Todos los ítems registrados, ordenados por id.
+    async fn catalog_items(&self) -> Result<Vec<CatalogItem>, RepositoryError>;
+    /// Asigna `item_id` al perfil `profile_id`. Asignar dos veces es
+    /// idempotente. Falla con `NotFound` si el ítem no está registrado; el
+    /// perfil puede ser cualquier id (también un predefinido derivado).
+    async fn assign_item(&self, profile_id: &str, item_id: &str) -> Result<(), RepositoryError>;
+    /// Revoca la asignación de un ítem a un perfil. Devuelve `true` si la quitó.
+    async fn revoke_item(&self, profile_id: &str, item_id: &str) -> Result<bool, RepositoryError>;
+    /// Revocación global: quita el ítem de todos los perfiles y devuelve
+    /// cuántas asignaciones eliminó.
+    async fn revoke_item_everywhere(&self, item_id: &str) -> Result<usize, RepositoryError>;
+    /// Si el ítem está asignado y vigente para el perfil ahora mismo.
+    async fn is_item_allowed(
+        &self,
+        profile_id: &str,
+        item_id: &str,
+    ) -> Result<bool, RepositoryError>;
+    /// Ítems efectivos del perfil: asignados y todavía en el catálogo,
+    /// ordenados por id.
+    async fn effective_items(&self, profile_id: &str) -> Result<Vec<CatalogItem>, RepositoryError>;
+}
+
 /// Catálogo con sus asignaciones por perfil.
 ///
 /// Las asignaciones viven como pares (perfil, ítem); revocar elimina el par al
@@ -59,6 +105,11 @@ pub struct CatalogStore {
 }
 
 impl CatalogStore {
+    /// Retira todas las asignaciones del id al cambiar de titular o vencer.
+    pub(crate) fn clear_profile(&mut self, id: &str) {
+        self.assignments.retain(|(profile, _)| profile != id);
+    }
+
     /// Catálogo vacío.
     pub fn new() -> Self {
         Self::default()

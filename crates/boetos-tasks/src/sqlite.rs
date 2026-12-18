@@ -12,13 +12,16 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::{
-    ActivityEvent, ActivityReader, ActivitySnapshot, Attempt, AttemptMetadata, Conversation,
-    ConversationDeletion, ConversationRepository, DeleteTasks, EventType, Feedback,
-    FeedbackRepository, Message, MessageRole, NewFeedback, Preferences, PreferencesPatch,
-    PreferencesRepository, Registration, RepositoryError, SCHEMA_VERSION, StartTaskInput,
-    StartedTask, Task, TaskRepository, TaskResult, Transition,
+    ActivityEvent, ActivityReader, ActivitySnapshot, Attempt, AttemptMetadata, CatalogItem,
+    CatalogRepository, Conversation, ConversationDeletion, ConversationRepository, DeleteTasks,
+    EventType, Feedback, FeedbackRepository, Message, MessageRole, ModelOption, NewFeedback,
+    Preferences, PreferencesPatch, PreferencesRepository, Profile, ProfileKind, ProfileRepository,
+    Registration, RepositoryError, SCHEMA_VERSION, StartTaskInput, StartedTask, Task,
+    TaskRepository, TaskResult, Transition,
+    catalog::CatalogError,
     conversation::validate_title,
     domain::utc_now,
+    profiles::{ProfileError, validate},
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
 };
 
@@ -26,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_tasks.sql"),
     include_str!("../migrations/0002_metadata_preferences_messages.sql"),
     include_str!("../migrations/0003_feedback.sql"),
+    include_str!("../migrations/0004_profiles_catalog.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -1037,6 +1041,369 @@ impl ActivityReader for SqliteRepository {
                 cursor,
                 tasks,
             })
+        })
+        .await
+    }
+}
+
+const PROFILE_SQL: &str = "
+    SELECT id, name, kind, provider_id, model, reasoning, prompt, expires_at
+    FROM profile";
+const CATALOG_ITEM_SQL: &str = "SELECT id, name, kind, version, read_only FROM catalog_item";
+
+fn read_profile(row: &Row<'_>) -> rusqlite::Result<Profile> {
+    Ok(Profile {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: from_enum_text(row.get(2)?, 2)?,
+        provider_id: row.get(3)?,
+        model: row.get(4)?,
+        reasoning: from_enum_text(row.get(5)?, 5)?,
+        prompt: row.get(6)?,
+        expires_at: row
+            .get::<_, Option<i64>>(7)?
+            .map(|deadline| {
+                u64::try_from(deadline).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(7, Type::Integer, Box::new(error))
+                })
+            })
+            .transpose()?,
+    })
+}
+
+fn load_profiles(connection: &Connection) -> Result<Vec<Profile>, RepositoryError> {
+    connection
+        .prepare_cached(&format!("{PROFILE_SQL} ORDER BY created_at, id"))
+        .map_err(storage)?
+        .query_map([], read_profile)
+        .map_err(storage)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(storage)
+}
+
+/// Deletes the temporaries whose deadline has passed, so they stop being listed,
+/// selectable and re-creatable under their id (same pruning as `ProfileStore::list`).
+fn prune_expired_profiles(connection: &Connection, now: u64) -> Result<(), RepositoryError> {
+    connection
+        .prepare_cached("DELETE FROM profile WHERE kind = 'temporary' AND expires_at <= ?")
+        .map_err(storage)?
+        .execute([now])
+        .map_err(storage)?;
+    Ok(())
+}
+
+fn insert_profile(connection: &Connection, profile: &Profile) -> Result<(), RepositoryError> {
+    connection
+        .prepare_cached(
+            "INSERT INTO profile
+                (id, name, kind, provider_id, model, reasoning, prompt, expires_at, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .map_err(storage)?
+        .execute(params![
+            profile.id,
+            profile.name,
+            enum_text(profile.kind)?,
+            profile.provider_id,
+            profile.model,
+            enum_text(profile.reasoning)?,
+            profile.prompt,
+            profile
+                .expires_at
+                .and_then(|deadline| i64::try_from(deadline).ok()),
+            utc_now(),
+        ])
+        .map_err(storage)?;
+    Ok(())
+}
+
+/// Fails with `NotFound` unless the stored profile exists; returns its kind.
+fn require_profile_kind(connection: &Connection, id: &str) -> Result<ProfileKind, RepositoryError> {
+    let kind: String = connection
+        .prepare_cached("SELECT kind FROM profile WHERE id = ?")
+        .map_err(storage)?
+        .query_row([id], |row| row.get(0))
+        .optional()
+        .map_err(storage)?
+        .ok_or(ProfileError::UnknownId(id.to_owned()))?;
+    from_enum_text(kind, 0).map_err(storage)
+}
+
+#[async_trait]
+impl ProfileRepository for SqliteRepository {
+    async fn list_profiles(&self, now: u64) -> Result<Vec<Profile>, RepositoryError> {
+        // One write() call: pruning and reading commit together, through the single writer.
+        self.write(move |connection| {
+            prune_expired_profiles(connection, now)?;
+            load_profiles(connection)
+        })
+        .await
+    }
+
+    async fn add_profile(
+        &self,
+        profile: &Profile,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<(), RepositoryError> {
+        let profile = profile.clone();
+        let catalog = catalog.to_vec();
+        self.write(move |connection| {
+            if profile.kind == ProfileKind::Predefined || profile.id.starts_with("predefined-") {
+                return Err(ProfileError::PredefinedImmutable(profile.id).into());
+            }
+            let exists = connection
+                .prepare_cached("SELECT 1 FROM profile WHERE id = ?")
+                .map_err(storage)?
+                .exists([&profile.id])
+                .map_err(storage)?;
+            if exists {
+                return Err(ProfileError::DuplicateId(profile.id).into());
+            }
+            validate(&profile, &catalog, now)?;
+            insert_profile(connection, &profile)
+        })
+        .await
+    }
+
+    async fn update_profile(
+        &self,
+        id: &str,
+        replacement: &Profile,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<(), RepositoryError> {
+        let id = id.to_owned();
+        let replacement = replacement.clone();
+        let catalog = catalog.to_vec();
+        self.write(move |connection| {
+            let stored_kind = require_profile_kind(connection, &id)?;
+            if replacement.id != id {
+                return Err(ProfileError::IdentityChange {
+                    id,
+                    replacement_id: replacement.id,
+                }
+                .into());
+            }
+            if replacement.kind != stored_kind {
+                return Err(ProfileError::KindChange {
+                    id,
+                    from: stored_kind,
+                    to: replacement.kind,
+                }
+                .into());
+            }
+            validate(&replacement, &catalog, now)?;
+            let changed = connection
+                .prepare_cached(
+                    "UPDATE profile
+                     SET name = ?, provider_id = ?, model = ?, reasoning = ?, prompt = ?, expires_at = ?
+                     WHERE id = ? AND kind = ?",
+                )
+                .map_err(storage)?
+                .execute(params![
+                    replacement.name,
+                    replacement.provider_id,
+                    replacement.model,
+                    enum_text(replacement.reasoning)?,
+                    replacement.prompt,
+                    replacement
+                        .expires_at
+                        .and_then(|deadline| i64::try_from(deadline).ok()),
+                    replacement.id,
+                    enum_text(stored_kind)?,
+                ])
+                .map_err(storage)?;
+            if changed == 0 {
+                return Err(ProfileError::UnknownId(replacement.id).into());
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn remove_profile(&self, id: &str) -> Result<(), RepositoryError> {
+        let id = id.to_owned();
+        self.write(move |connection| {
+            let changed = connection
+                .prepare_cached("DELETE FROM profile WHERE id = ?")
+                .map_err(storage)?
+                .execute([&id])
+                .map_err(storage)?;
+            if changed == 0 {
+                return Err(ProfileError::UnknownId(id).into());
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    async fn select_profile(
+        &self,
+        id: &str,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<Profile, RepositoryError> {
+        let id = id.to_owned();
+        let catalog = catalog.to_vec();
+        self.read(move |connection| {
+            let profile = connection
+                .prepare_cached(&format!("{PROFILE_SQL} WHERE id = ?"))
+                .map_err(storage)?
+                .query_row([&id], read_profile)
+                .optional()
+                .map_err(storage)?
+                .ok_or(ProfileError::UnknownId(id))?;
+            validate(&profile, &catalog, now)?;
+            Ok(profile)
+        })
+        .await
+    }
+}
+
+fn read_catalog_item(row: &Row<'_>) -> rusqlite::Result<CatalogItem> {
+    Ok(CatalogItem {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        kind: from_enum_text(row.get(2)?, 2)?,
+        version: row.get(3)?,
+        read_only: row.get(4)?,
+    })
+}
+
+#[async_trait]
+impl CatalogRepository for SqliteRepository {
+    async fn register_item(&self, item: &CatalogItem) -> Result<(), RepositoryError> {
+        let item = item.clone();
+        self.write(move |connection| {
+            let exists = connection
+                .prepare_cached("SELECT 1 FROM catalog_item WHERE id = ?")
+                .map_err(storage)?
+                .exists([&item.id])
+                .map_err(storage)?;
+            if exists {
+                return Err(CatalogError::DuplicateItem(item.id).into());
+            }
+            connection
+                .prepare_cached(
+                    "INSERT INTO catalog_item (id, name, kind, version, read_only)
+                     VALUES (?, ?, ?, ?, ?)",
+                )
+                .map_err(storage)?
+                .execute(params![
+                    item.id,
+                    item.name,
+                    enum_text(item.kind)?,
+                    item.version,
+                    item.read_only,
+                ])
+                .map_err(storage)?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn catalog_items(&self) -> Result<Vec<CatalogItem>, RepositoryError> {
+        self.read(|connection| {
+            connection
+                .prepare_cached(&format!("{CATALOG_ITEM_SQL} ORDER BY id"))
+                .map_err(storage)?
+                .query_map([], read_catalog_item)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn assign_item(&self, profile_id: &str, item_id: &str) -> Result<(), RepositoryError> {
+        let profile_id = profile_id.to_owned();
+        let item_id = item_id.to_owned();
+        self.write(move |connection| {
+            let exists = connection
+                .prepare_cached("SELECT 1 FROM catalog_item WHERE id = ?")
+                .map_err(storage)?
+                .exists([&item_id])
+                .map_err(storage)?;
+            if !exists {
+                return Err(CatalogError::UnknownItem(item_id).into());
+            }
+            // Assigning twice is idempotent.
+            connection
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO catalog_assignment (profile_id, item_id)
+                     VALUES (?, ?)",
+                )
+                .map_err(storage)?
+                .execute(params![profile_id, item_id])
+                .map_err(storage)?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn revoke_item(&self, profile_id: &str, item_id: &str) -> Result<bool, RepositoryError> {
+        let profile_id = profile_id.to_owned();
+        let item_id = item_id.to_owned();
+        self.write(move |connection| {
+            let changed = connection
+                .prepare_cached(
+                    "DELETE FROM catalog_assignment WHERE profile_id = ? AND item_id = ?",
+                )
+                .map_err(storage)?
+                .execute(params![profile_id, item_id])
+                .map_err(storage)?;
+            Ok(changed > 0)
+        })
+        .await
+    }
+
+    async fn revoke_item_everywhere(&self, item_id: &str) -> Result<usize, RepositoryError> {
+        let item_id = item_id.to_owned();
+        self.write(move |connection| {
+            connection
+                .prepare_cached("DELETE FROM catalog_assignment WHERE item_id = ?")
+                .map_err(storage)?
+                .execute([&item_id])
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn is_item_allowed(
+        &self,
+        profile_id: &str,
+        item_id: &str,
+    ) -> Result<bool, RepositoryError> {
+        let profile_id = profile_id.to_owned();
+        let item_id = item_id.to_owned();
+        self.read(move |connection| {
+            connection
+                .prepare_cached(
+                    "SELECT 1 FROM catalog_assignment WHERE profile_id = ? AND item_id = ?",
+                )
+                .map_err(storage)?
+                .exists(params![profile_id, item_id])
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn effective_items(&self, profile_id: &str) -> Result<Vec<CatalogItem>, RepositoryError> {
+        let profile_id = profile_id.to_owned();
+        self.read(move |connection| {
+            connection
+                .prepare_cached(&format!(
+                    "{CATALOG_ITEM_SQL} i
+                     JOIN catalog_assignment a ON a.item_id = i.id
+                     WHERE a.profile_id = ?
+                     ORDER BY i.id"
+                ))
+                .map_err(storage)?
+                .query_map([&profile_id], read_catalog_item)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
         })
         .await
     }
