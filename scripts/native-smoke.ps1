@@ -16,7 +16,7 @@ param(
     [int] $StartupTimeoutSec = 45,
     [int] $PanelTimeoutSec = 10,
     [string] $TypedText = 'hola',
-    [int] $AvatarSize = 256,
+    [int] $AvatarSize = 128,
     # Posición del primer campo de texto, como fracción del área cliente del panel.
     [double] $FieldX = 0.30,
     [double] $FieldY = 0.72,
@@ -119,7 +119,8 @@ try {
         }
         finally { $beforeTyping.Dispose() }
     }
-    if ($TypedText -and -not ($report.typed_text_changed_panel -eq $true)) {
+    if ($report.panel_opened -and $report.panel_focused -and $TypedText -and
+        -not ($report.typed_text_changed_panel -eq $true)) {
         # Segunda prueba: si el texto no entró solo, se hace clic en el primer campo
         # de texto y se repite. Distingue «la detección no funciona» de «el panel no
         # enfoca el campo al abrirse».

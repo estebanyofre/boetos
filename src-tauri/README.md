@@ -92,12 +92,22 @@ Limitaciones conocidas:
   repositorios en memoria o bases SQLite temporales; el cliente HTTP real solo
   se construye (nunca se llama).
 
-## Hit-test y foco: pendientes de ADR-0001
+## Avatar: hit-test por sondeo, tamaños y foco
 
-- **Windows:** una región Win32 con la unión de las elipses permite que el SO
-  entregue el clic detrás del avatar fuera de la silueta, sin Raw Input ni
-  un hook global. La región de ventana también recorta los efectos renderizados
-  fuera de esa forma cuando no hay gesto. Durante el gesto se retira la región.
+- **Windows:** la ventana del avatar nunca cambia de forma (no hay
+  `SetWindowRgn`): el render completo —brazos incluidos— siempre se pinta y no
+  queda un rectángulo expuesto al arrastrar. Un hilo de sondeo a 30 Hz lee la
+  posición del cursor y activa el click-through (`WS_EX_TRANSPARENT` vía
+  `set_ignore_cursor_events`) cuando el cursor no está sobre la silueta
+  declarada por la interfaz, con 4 px de histéresis para que el borde no
+  parpadee. Durante un gesto la ventana siempre recibe el puntero. El sondeo es
+  el mismo modelo de GiaAgents; no hay hooks globales. El tamaño se elige en la
+  bandeja (25/50/75/100 %, 50 % por defecto, con la marca activa y persistido en
+  la sección `shell` de las preferencias: `{"avatar_size_percent": 50}`). Al
+  cambiar, el host redimensiona la ventana, ajusta la posición al monitor,
+  persiste y emite `avatar_scale` ({percent, size}): la interfaz debe escalar el
+  arte completo a ese lado lógico (base 256), sin recortes, y enviar la máscara
+  de hits en las coordenadas lógicas de la ventana.
 - **macOS:** el WebView del avatar se aloja en un `NSPanel` no activable. El
   host delega las zonas de alfa cero al compositor y solo valida la máscara
   cuando empieza el gesto. Un brillo no transparente fuera de la silueta
@@ -108,8 +118,8 @@ Limitaciones conocidas:
   gesto, con una cadencia nominal basada en el monitor y muestras de velocidad
   limitadas a 60/s. La cadencia no está sincronizada con VSync; hay que medir el
   desfase y el consumo según el protocolo antes de aceptar la decisión.
-- **Panel:** sin decoraciones del SO: la cabecera web es la barra de título
 - **Panel:** sin decoraciones del SO ni sombra nativa (`shadow(false)`): con
   sombra, Tao solo habilita el borde superior para redimensionar ventanas sin
   decoraciones. La cabecera web es la barra de título (arrastre por
   `data-tauri-drag-region`) e incluye el control para ocultarlo; el resto de
+  los bordes redimensionan por el hit-test completo de Tao.

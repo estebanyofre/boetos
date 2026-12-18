@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import {
   SCHEMA_VERSION,
   type AvatarPoint,
+  type AvatarScaleEvent,
   type DemoActivity,
   type GestureEvent as GesturePayload,
   type GestureVelocity,
@@ -11,7 +12,7 @@ import {
   type WindowVisibility,
 } from './ipc.generated';
 
-export type { DemoStage, DemoState, DemoActivity, AvatarPoint as Point } from './ipc.generated';
+export type { DemoStage, DemoState, DemoActivity, AvatarPoint as Point, AvatarScaleEvent } from './ipc.generated';
 
 const gestureEvents = [
   'gesture_click', 'gesture_drag_started', 'gesture_hang_started', 'gesture_released', 'gesture_cancelled',
@@ -152,6 +153,17 @@ export function getReducedMotion() {
 
 export function setHitMask(regions: HitRegion[]) {
   return native ? invoke('set_avatar_hit_mask', { regions }) : Promise.resolve();
+}
+
+/**
+ * Escala vigente del avatar (presets de la bandeja del host): `percent` (25/50/75/100) y
+ * `size`, el lado de la ventana en px lógicos. En el navegador no hay eventos del shell:
+ * devuelve un desuscriptor sin efecto para que el llamador no bifurque por entorno.
+ */
+export function watchAvatarScale(onScale: (value: AvatarScaleEvent) => void): Promise<() => void> {
+  if (!native) return Promise.resolve(() => {});
+  return listen<AvatarScaleEvent>('avatar_scale', ({ payload }) => onScale(payload),
+    { target: { kind: 'WebviewWindow', label: 'avatar' } });
 }
 
 export function beginGesture(grip: AvatarPoint, sample: (value: GestureVelocity) => void) {

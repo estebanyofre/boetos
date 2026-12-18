@@ -5,7 +5,7 @@
   import { avatarProjection, ready } from '../shared/avatar/projection';
   import { spring } from '../shared/motion';
   import {
-    beginGesture, native, setHitMask, showAvatarMenu, watchDemoFragments, watchReducedMotion, watchShell, type Point,
+    beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchReducedMotion, watchShell, type Point,
   } from '../shared/visual-host';
 
   // Silueta para la región nativa de la ventana: en Windows `SetWindowRgn` recorta TODO
@@ -81,6 +81,25 @@
   }
 
   onMount(() => {
+    let maskFrame = 0;
+    /**
+     * Recalcula la máscara con la geometría vigente del viewport (px lógicos: el host
+     * los multiplica por el `scale_factor`). Agrupa los avisos en un frame; la observa
+     * el `ResizeObserver` (medición inicial incluida) y el evento `avatar_scale`,
+     * así la máscara inicial y dinámica coinciden siempre con el viewport de 64–256.
+     */
+    function syncMask() {
+      if (maskFrame) return;
+      maskFrame = requestAnimationFrame(() => {
+        maskFrame = 0;
+        const { scale, x, y } = coordinates();
+        if (scale <= 0) return;
+        void setHitMask(silhouette.map((item) => ({
+          x: x + item.x * scale, y: y + item.y * scale,
+          width: item.width * scale, height: item.height * scale,
+        }))).catch(console.error);
+      });
+    }
     const dispose = watchShell('avatar', {
       activity: projection.activity,
       visibility(value) {
@@ -98,6 +117,7 @@
       },
       error: console.error,
     });
+    const stopScale = watchAvatarScale(() => syncMask());
     const stopMotion = watchReducedMotion((value) => {
       reduced = value;
       if (value) void pendulum.set(0, { instant: true });
@@ -107,17 +127,12 @@
       if (visible && value !== fragment) beat += 1;
       fragment = value;
     });
-    const resize = new ResizeObserver(() => {
-      const { scale, x, y } = coordinates();
-      if (scale <= 0) return;
-      void setHitMask(silhouette.map((item) => ({
-        x: x + item.x * scale, y: y + item.y * scale,
-        width: item.width * scale, height: item.height * scale,
-      }))).catch(console.error);
-    });
+    const resize = new ResizeObserver(syncMask);
     resize.observe(surface);
     return () => {
+      cancelAnimationFrame(maskFrame);
       resize.disconnect();
+      void stopScale.then((stop) => stop());
       stopMotion();
       stopFragments();
       projection.dispose();

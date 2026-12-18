@@ -136,9 +136,11 @@ function Get-AppWindows([int] $ProcessId) {
     return ,([BoetosNative.Native]::WindowsOf([uint32] $ProcessId))
 }
 
-function Find-AvatarWindow($Windows, [int] $AvatarSize = 256) {
+function Find-AvatarWindow($Windows, [int] $AvatarSize = 128) {
+    # Win32 puede devolver un área cliente unos píxeles más ancha por el marco y el DPI.
     foreach ($window in $Windows) {
-        if ($window.ClientWidth -eq $AvatarSize -and $window.ClientHeight -eq $AvatarSize) { return $window }
+        if ([Math]::Abs($window.ClientWidth - $AvatarSize) -le 8 -and
+            [Math]::Abs($window.ClientHeight - $AvatarSize) -le 8) { return $window }
     }
     return $null
 }
@@ -195,7 +197,7 @@ function Stop-Boetos($Process) {
 # Espera a que la app esté lista: el avatar visible y la ventana del panel
 # creada (oculta o bajo demanda), según lo que se pida. Devuelve los milisegundos
 # transcurridos, o lanza si la app termina o no queda lista a tiempo.
-function Wait-BoetosReady($Process, [int] $TimeoutSec, [System.Diagnostics.Stopwatch] $Watch, [int] $AvatarSize = 256, [bool] $RequireAvatar = $true, [bool] $RequirePanel = $true) {
+function Wait-BoetosReady($Process, [int] $TimeoutSec, [System.Diagnostics.Stopwatch] $Watch, [int] $AvatarSize = 128, [bool] $RequireAvatar = $true, [bool] $RequirePanel = $true) {
     while ($Watch.Elapsed.TotalSeconds -lt $TimeoutSec) {
         if ($Process.HasExited) { throw "Boetos terminó durante el arranque con código $($Process.ExitCode)." }
         $windows = Get-AppWindows $Process.Id
