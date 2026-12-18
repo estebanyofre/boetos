@@ -1,6 +1,7 @@
 //! Task lifecycle and persistence, independent of the desktop host.
 
 mod catalog;
+mod connectors;
 mod conversation;
 mod delegation;
 mod domain;
@@ -14,6 +15,7 @@ mod service;
 mod sqlite;
 
 pub use catalog::*;
+pub use connectors::*;
 pub use conversation::*;
 pub use delegation::*;
 pub use domain::*;
