@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use coordinator::{
-    CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError, ReviewEvent, ReviewPlan,
-    ReviewRun,
+    AgentCall, AgentExecutor, CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError,
+    ReviewEvent, ReviewPlan, ReviewRun,
 };
 pub use judge::{
     JUDGE_PROMPT_VERSION, JudgeInput, JudgeProvider, Judgement, RecordedJudge, parse_judgement,
