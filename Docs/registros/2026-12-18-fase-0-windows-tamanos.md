@@ -34,3 +34,17 @@ Repetición aislada sobre `6737e38513b33f8adcca67a27fa708ad826b8238`, mismo equi
 El preset solicita 128 × 128 px lógicos, 160 × 160 físicos a 120 DPI. La diferencia está en la geometría nativa al crear la ventana: el ancho inicial coincide exactamente con el mínimo horizontal del sistema a ese DPI; la altura y el estilo no cambian. Tao usa `CreateWindowExW` al construir la ventana y el preset de bandeja redimensiona el mismo HWND mediante `set_size`. La medición apunta al mínimo aplicado durante la creación; no se trazaron los mensajes Win32 de inicialización para confirmar en cuál se aplica.
 
 El dibujo mantiene sus proporciones y su altura; el espacio sobrante lo centra horizontalmente unos 3,5 px físicos respecto al origen del cliente. El cálculo de [`coordinates()`](../../src/avatar/Avatar.svelte) usa ese mismo centrado para enviar la máscara de clic. Al mover el puntero sobre los tres puntos de la tabla, `WS_EX_TRANSPARENT` se activó en el margen y la esquina y se desactivó sobre la cara en ambos tamaños. No se verificó cada píxel del contorno.
+
+## Verificación de la corrección al 125 %
+
+Se compiló el árbol de `da8eca5` más la corrección en [`shell.rs`](../../src-tauri/src/shell.rs) incluida en el mismo commit que este registro. En Windows, el host vuelve a aplicar el tamaño lógico con la ventana oculta, antes de medirla y mostrarla. Se repitió la prueba en el mismo equipo y en el monitor a 120 DPI, con perfil nuevo, seleccionando 50 % desde la bandeja y reiniciando mediante «Salir de Boetos».
+
+| Paso | Cliente y exterior | Superficie CSS | SVG: escala X/Y; desplazamiento X/Y | Esquina / cara / margen derecho |
+|---|---:|---:|---|---|
+| Arranque | 160 × 160 px | 128 × 128 | 0,64 / 0,64; 0 / 0 | pasa / captura / pasa |
+| Seleccionar 50 % | 160 × 160 px | 128 × 128 | 0,64 / 0,64; 0 / 0 | pasa / captura / pasa |
+| Reinicio | 160 × 160 px | 128 × 128 | 0,64 / 0,64; 0 / 0 | pasa / captura / pasa |
+
+La bandeja mostró el 50 % marcado antes de seleccionarlo y después del reinicio. El mínimo de Windows siguió en 166 px; ya no se refleja en el ancho visible del avatar. Se verificaron la transformación del SVG en WebView2 y el estado nativo de click-through en los tres puntos, sin repetir una prueba de clic entregado a otra ventana.
+
+Evidencia local: `%LOCALAPPDATA%\Temp\opencode\boetos-avatar-arranque-125.json`. Pasaron `cargo fmt --all --check`, `cargo test -p boetos --lib --locked` (42 pruebas) y `cargo clippy -p boetos --all-targets --locked -- -D warnings`.

@@ -179,6 +179,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             .accept_first_mouse(true)
             .transparent(true)
             .build()?;
+    // Win32 puede ensanchar el HWND al crearlo hasta el mínimo del sistema.
+    // Reaplicar el tamaño cliente con la ventana oculta, antes de medirla.
+    #[cfg(target_os = "windows")]
+    avatar.set_size(tauri::LogicalSize::new(avatar_size, avatar_size))?;
     avatar.set_ignore_cursor_events(true)?;
     app.manage(Avatar::new(&avatar)?);
     native::install(&avatar)?;
