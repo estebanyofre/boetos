@@ -1,4 +1,16 @@
 <script lang="ts">
+  import Profiles from './Profiles.svelte';
+  import { native } from '../shared/visual-host';
+  import { tick } from 'svelte';
+  let profiles = $state(false);
+  let launcher = $state<HTMLButtonElement>();
+
+  /** Vuelve a los ajustes aún sin guardar y recupera el foco de teclado. */
+  async function closeProfiles() {
+    profiles = false;
+    await tick();
+    launcher?.focus();
+  }
   import type { AppSettings, AppSettingsView } from '../shared/ipc.generated';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
   import { errorCode } from './task-api';
@@ -102,8 +114,16 @@
   }
 </script>
 
+{#if profiles}
+  <Profiles back={closeProfiles} />
+{:else}
 <section class="settings" aria-labelledby="settings-heading">
-  <h1 id="settings-heading" tabindex="-1">{t('settings.title')}</h1>
+  <header>
+    <h1 id="settings-heading" tabindex="-1">{t('settings.title')}</h1>
+    {#if native}
+      <button class="secondary" data-testid="profiles-open" bind:this={launcher} onclick={() => profiles = true}>{t('profiles.title')} ›</button>
+    {/if}
+  </header>
   <p class="lead">{t('settings.lead')}</p>
 
   <div class="disclosure">
@@ -188,8 +208,10 @@
     </div>
   </form>
 </section>
+{/if}
 
 <style>
+  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   .settings { padding: 21px 24px; display: grid; gap: 10px; max-width: 640px; }
   h1 { margin: 0; font-size: 1.4rem; letter-spacing: -.02em; }
   h2 { margin: 12px 0 2px; font-size: 1rem; }
