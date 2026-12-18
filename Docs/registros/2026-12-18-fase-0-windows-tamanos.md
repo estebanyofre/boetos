@@ -14,6 +14,23 @@
 | Elegir 75 % | 240 × 240 px | 75 % tras salir y reiniciar |
 | Reiniciar con el mismo perfil | 240 × 240 px | 75 % |
 
-El 50 % predeterminado se confirmó por la marca y la altura esperada. En ambas corridas el ancho inicial fue 6 px mayor que el de seleccionar 50 % desde el menú; la causa y el efecto visual de esa diferencia no se verificaron en esta prueba.
+El 50 % predeterminado se confirmó por la marca y la altura esperada. En ambas corridas el ancho inicial fue 6 px mayor que el de seleccionar 50 % desde el menú; véase el diagnóstico debajo.
 
 Salida JSON de la segunda corrida fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-tray-ea7cd46.json`. Se verificó la persistencia del preset 75 % al salir normalmente. No se comprobó el cambio de monitor, la misma secuencia a 150 % ni la persistencia de cada preset por separado.
+
+## Diagnóstico del ancho inicial al 125 %
+
+Repetición aislada sobre `6737e38513b33f8adcca67a27fa708ad826b8238`, mismo equipo y build debug. Se seleccionó 50 % directamente desde el 50 % de arranque, sin pasar por otro preset. Se midieron el HWND con Win32 y el SVG real en WebView2 por CDP local.
+
+| Medida | Al arrancar | Tras elegir 50 % | Tras reiniciar |
+|---|---:|---:|---:|
+| Cliente y rectángulo exterior (px físicos) | 166 × 160 | 160 × 160 | 166 × 160 |
+| `GetSystemMetricsForDpi(SM_CXMINTRACK, 120)` | 166 px | 166 px | 166 px |
+| Estilo Win32 | `0x14C80000` | `0x14C80000` | `0x14C80000` |
+| Escala horizontal y vertical del SVG | 0,64 | 0,64 | — |
+| Desplazamiento horizontal del SVG desde el origen CSS | 2,8 px CSS | 0 px CSS | — |
+| Esquina (3, 3), centro de la cara (80, 51) y margen derecho (ancho − 2, 80), en px físicos cliente | pasa, captura, pasa | pasa, captura, pasa | — |
+
+El preset solicita 128 × 128 px lógicos, 160 × 160 físicos a 120 DPI. La diferencia está en la geometría nativa al crear la ventana: el ancho inicial coincide exactamente con el mínimo horizontal del sistema a ese DPI; la altura y el estilo no cambian. Tao usa `CreateWindowExW` al construir la ventana y el preset de bandeja redimensiona el mismo HWND mediante `set_size`. La medición apunta al mínimo aplicado durante la creación; no se trazaron los mensajes Win32 de inicialización para confirmar en cuál se aplica.
+
+El dibujo mantiene sus proporciones y su altura; el espacio sobrante lo centra horizontalmente unos 3,5 px físicos respecto al origen del cliente. El cálculo de [`coordinates()`](../../src/avatar/Avatar.svelte) usa ese mismo centrado para enviar la máscara de clic. Al mover el puntero sobre los tres puntos de la tabla, `WS_EX_TRANSPARENT` se activó en el margen y la esquina y se desactivó sobre la cara en ambos tamaños. No se verificó cada píxel del contorno.
