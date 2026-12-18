@@ -1,8 +1,13 @@
 //! Perfiles de agente (fase 5): predefinidos, permanentes y temporales.
 //!
 //! Código puro: un perfil combina proveedor, modelo y nivel de razonamiento, y
-//! solo es seleccionable si ese par proveedor+modelo está en el catálogo de
-//! evaluados y —para los temporales— no venció. Nada aquí toca disco ni red.
+//! solo es admisible si ese par proveedor+modelo está en el catálogo de
+//! evaluados y el nivel de razonamiento pedido está entre los que el modelo
+//! admite. Los temporales, además, necesitan prompt propio y un vencimiento
+//! estrictamente futuro ya al agregarse. La identidad (`id`) y la clase
+//! (`ProfileKind`) de un perfil son inmutables: una actualización que pretenda
+//! cambiarlas se rechaza sin alterar el perfil guardado. Nada aquí toca disco
+//! ni red.
 
 /// Nivel de razonamiento pedido al modelo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,7 +17,21 @@ pub enum ReasoningLevel {
     High,
 }
 
+impl std::fmt::Display for ReasoningLevel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        };
+        f.write_str(name)
+    }
+}
+
 /// Origen del perfil: define si puede editarse y si vence.
+///
+/// Es parte de la identidad del perfil: se fija al crearlo y ninguna
+/// actualización lo cambia (un permanente no se vuelve temporal ni al revés).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileKind {
     /// Viene con la app; no se edita ni se borra.
@@ -21,6 +40,16 @@ pub enum ProfileKind {
     Permanent,
     /// Con prompt propio y vencimiento; al vencer deja de ser seleccionable.
     Temporary,
+}
+
+impl std::fmt::Display for ProfileKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Predefined => f.write_str("predefinido"),
+            Self::Permanent => f.write_str("permanente"),
+            Self::Temporary => f.write_str("temporal"),
+        }
+    }
 }
 
 /// Un perfil completo: qué proveedor/modelo usar y con qué criterio.
@@ -34,15 +63,21 @@ pub struct Profile {
     pub reasoning: ReasoningLevel,
     /// Prompt propio; obligatorio en los temporales.
     pub prompt: Option<String>,
-    /// Vencimiento (segundos Unix); solo aplica a los temporales.
+    /// Vencimiento (segundos Unix); obligatorio y estrictamente futuro en los
+    /// temporales. En las otras clases se ignora.
     pub expires_at: Option<u64>,
 }
 
 /// Par proveedor+modelo presente en el catálogo de evaluados.
+///
+/// `reasoning` enumera los niveles de razonamiento que la evaluación le
+/// reconoció al modelo; debe declarar al menos uno. Un perfil que pida un
+/// nivel de fuera de la lista no es admisible (no se guarda ni se selecciona).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelOption {
     pub provider_id: String,
     pub model: String,
+    pub reasoning: Vec<ReasoningLevel>,
 }
 
 /// Por qué un perfil no puede guardarse ni seleccionarse.
@@ -56,10 +91,26 @@ pub enum ProfileError {
     PredefinedImmutable(String),
     /// El par proveedor+modelo no está en el catálogo de evaluados.
     ModelNotEvaluated { provider_id: String, model: String },
+    /// El modelo no admite el nivel de razonamiento que el perfil pide.
+    ReasoningNotSupported {
+        provider_id: String,
+        model: String,
+        reasoning: ReasoningLevel,
+    },
     /// Un temporal sin prompt propio no es válido.
     TemporaryWithoutPrompt(String),
+    /// Un temporal sin vencimiento declarado no es válido.
+    TemporaryWithoutExpiration(String),
     /// El temporal venció (`now` ya pasó su `expires_at`).
     Expired(String),
+    /// La actualización intenta renombrar el perfil (cambia su identidad).
+    IdentityChange { id: String, replacement_id: String },
+    /// La actualización intenta cambiar la clase (origen) del perfil.
+    KindChange {
+        id: String,
+        from: ProfileKind,
+        to: ProfileKind,
+    },
 }
 
 impl std::fmt::Display for ProfileError {
@@ -73,10 +124,36 @@ impl std::fmt::Display for ProfileError {
             Self::ModelNotEvaluated { provider_id, model } => {
                 write!(f, "el modelo «{model}» de «{provider_id}» no está evaluado")
             }
+            Self::ReasoningNotSupported {
+                provider_id,
+                model,
+                reasoning,
+            } => write!(
+                f,
+                "el modelo «{model}» de «{provider_id}» no admite el nivel de razonamiento «{reasoning}»"
+            ),
             Self::TemporaryWithoutPrompt(id) => {
                 write!(f, "el perfil temporal «{id}» necesita un prompt propio")
             }
+            Self::TemporaryWithoutExpiration(id) => {
+                write!(
+                    f,
+                    "el perfil temporal «{id}» necesita un vencimiento futuro"
+                )
+            }
             Self::Expired(id) => write!(f, "el perfil temporal «{id}» venció"),
+            Self::IdentityChange { id, replacement_id } => {
+                write!(
+                    f,
+                    "no se puede renombrar el perfil «{id}» como «{replacement_id}»"
+                )
+            }
+            Self::KindChange { id, from, to } => {
+                write!(
+                    f,
+                    "no se puede cambiar la clase del perfil «{id}»: {from} → {to}"
+                )
+            }
         }
     }
 }
@@ -85,9 +162,26 @@ impl std::error::Error for ProfileError {}
 
 /// Perfiles que trae la app, anclados al modelo evaluado por defecto dado.
 ///
-/// Devuelve dos: uno rápido (razonamiento bajo) y uno profundo (alto). Sus
-/// ids son estables y no colisionan con los creados por el coordinador.
+/// Devuelve dos: uno rápido y uno profundo. El rápido pide el nivel mínimo y
+/// el profundo el máximo de los que el modelo admite, de modo que ambos
+/// siempre resulten seleccionables. Sus ids son estables y no colisionan con
+/// los creados por el coordinador.
 pub fn predefined_profiles(default_model: &ModelOption) -> Vec<Profile> {
+    // La evaluación declara al menos un nivel admitido; si no lo hiciera,
+    // Medium mantiene el perfil construible y la validación lo rechaza al
+    // seleccionar, que es el comportamiento seguro.
+    let fast = default_model
+        .reasoning
+        .iter()
+        .min()
+        .copied()
+        .unwrap_or(ReasoningLevel::Medium);
+    let deep = default_model
+        .reasoning
+        .iter()
+        .max()
+        .copied()
+        .unwrap_or(ReasoningLevel::Medium);
     let base = Profile {
         id: String::new(),
         name: String::new(),
@@ -102,13 +196,13 @@ pub fn predefined_profiles(default_model: &ModelOption) -> Vec<Profile> {
         Profile {
             id: "predefined-rapido".into(),
             name: "Rápido".into(),
-            reasoning: ReasoningLevel::Low,
+            reasoning: fast,
             ..base.clone()
         },
         Profile {
             id: "predefined-profundo".into(),
             name: "Profundo".into(),
-            reasoning: ReasoningLevel::High,
+            reasoning: deep,
             ..base
         },
     ]
@@ -140,18 +234,28 @@ impl ProfileStore {
         &self.profiles
     }
 
-    /// Valida y agrega un perfil. Falla si el id existe, si es un temporal sin
-    /// prompt, o si su modelo no está en el catálogo.
-    pub fn add(&mut self, profile: Profile, catalog: &[ModelOption]) -> Result<(), ProfileError> {
+    /// Valida y agrega un perfil a `now` (segundos Unix). Falla si el id
+    /// existe, si es un temporal sin prompt o sin vencimiento estrictamente
+    /// futuro, o si su modelo no está en el catálogo o no admite el nivel de
+    /// razonamiento pedido.
+    pub fn add(
+        &mut self,
+        profile: Profile,
+        catalog: &[ModelOption],
+        now: u64,
+    ) -> Result<(), ProfileError> {
         if self.profiles.iter().any(|p| p.id == profile.id) {
             return Err(ProfileError::DuplicateId(profile.id));
         }
-        validate(&profile, catalog, None)?;
+        validate(&profile, catalog, now)?;
         self.profiles.push(profile);
         Ok(())
     }
 
-    /// Reemplaza el perfil `id`. Los predefinidos son inmutables.
+    /// Reemplaza el perfil `id` con `replacement` a `now` (segundos Unix).
+    /// Los predefinidos son inmutables y ninguna actualización cambia la
+    /// identidad (`id`) ni la clase (`kind`) del perfil reemplazado: si
+    /// `replacement` pretende hacerlo, se rechaza y el guardado queda intacto.
     pub fn update(
         &mut self,
         id: &str,
@@ -167,7 +271,20 @@ impl ProfileStore {
         if slot.kind == ProfileKind::Predefined {
             return Err(ProfileError::PredefinedImmutable(id.to_string()));
         }
-        validate(&replacement, catalog, Some(now))?;
+        if replacement.id != id {
+            return Err(ProfileError::IdentityChange {
+                id: id.to_string(),
+                replacement_id: replacement.id.clone(),
+            });
+        }
+        if replacement.kind != slot.kind {
+            return Err(ProfileError::KindChange {
+                id: id.to_string(),
+                from: slot.kind,
+                to: replacement.kind,
+            });
+        }
+        validate(&replacement, catalog, now)?;
         *slot = replacement;
         Ok(())
     }
@@ -186,8 +303,10 @@ impl ProfileStore {
         Ok(())
     }
 
-    /// Resuelve el perfil `id` para usar ahora: debe existir, no estar vencido
-    /// y tener su modelo en el catálogo. Devuelve una copia lista para el host.
+    /// Resuelve el perfil `id` para usar a `now` (segundos Unix): debe
+    /// existir, cumplir las reglas de admisión vigentes (vencimiento futuro si
+    /// es temporal, nivel de razonamiento admitido por su modelo) y tener su
+    /// modelo en el catálogo. Devuelve una copia lista para el host.
     pub fn select(
         &mut self,
         id: &str,
@@ -200,7 +319,7 @@ impl ProfileStore {
             .find(|p| p.id == id)
             .ok_or_else(|| ProfileError::UnknownId(id.to_string()))?
             .clone();
-        validate(&profile, catalog, Some(now))?;
+        validate(&profile, catalog, now)?;
         Ok(profile)
     }
 }
@@ -210,13 +329,10 @@ fn is_expired(profile: &Profile, now: u64) -> bool {
         && profile.expires_at.is_some_and(|deadline| now >= deadline)
 }
 
-/// Reglas de admisión de un perfil; `now = None` solo se usa al agregar, donde
-/// el vencimiento todavía no debería haber pasado si `expires_at` es futuro.
-fn validate(
-    profile: &Profile,
-    catalog: &[ModelOption],
-    now: Option<u64>,
-) -> Result<(), ProfileError> {
+/// Reglas de admisión de un perfil a `now` (segundos Unix): prompt propio y
+/// vencimiento estrictamente futuro si es temporal, modelo presente en el
+/// catálogo y nivel de razonamiento entre los que el modelo admite.
+fn validate(profile: &Profile, catalog: &[ModelOption], now: u64) -> Result<(), ProfileError> {
     if profile.kind == ProfileKind::Temporary
         && profile
             .prompt
@@ -225,18 +341,28 @@ fn validate(
     {
         return Err(ProfileError::TemporaryWithoutPrompt(profile.id.clone()));
     }
-    if let Some(now) = now
-        && is_expired(profile, now)
-    {
-        return Err(ProfileError::Expired(profile.id.clone()));
+    if profile.kind == ProfileKind::Temporary {
+        let Some(deadline) = profile.expires_at else {
+            return Err(ProfileError::TemporaryWithoutExpiration(profile.id.clone()));
+        };
+        if now >= deadline {
+            return Err(ProfileError::Expired(profile.id.clone()));
+        }
     }
-    let evaluated = catalog
+    let Some(option) = catalog
         .iter()
-        .any(|option| option.provider_id == profile.provider_id && option.model == profile.model);
-    if !evaluated {
+        .find(|option| option.provider_id == profile.provider_id && option.model == profile.model)
+    else {
         return Err(ProfileError::ModelNotEvaluated {
             provider_id: profile.provider_id.clone(),
             model: profile.model.clone(),
+        });
+    };
+    if !option.reasoning.contains(&profile.reasoning) {
+        return Err(ProfileError::ReasoningNotSupported {
+            provider_id: profile.provider_id.clone(),
+            model: profile.model.clone(),
+            reasoning: profile.reasoning,
         });
     }
     Ok(())
@@ -251,10 +377,20 @@ mod tests {
             ModelOption {
                 provider_id: "ollama".into(),
                 model: "qwen3".into(),
+                reasoning: vec![
+                    ReasoningLevel::Low,
+                    ReasoningLevel::Medium,
+                    ReasoningLevel::High,
+                ],
             },
             ModelOption {
                 provider_id: "openai".into(),
                 model: "gpt-x".into(),
+                reasoning: vec![
+                    ReasoningLevel::Low,
+                    ReasoningLevel::Medium,
+                    ReasoningLevel::High,
+                ],
             },
         ]
     }
@@ -286,6 +422,11 @@ mod tests {
         let mut store = ProfileStore::with_profiles(predefined_profiles(&ModelOption {
             provider_id: "ollama".into(),
             model: "qwen3".into(),
+            reasoning: vec![
+                ReasoningLevel::Low,
+                ReasoningLevel::Medium,
+                ReasoningLevel::High,
+            ],
         }));
         let err = store
             .update(
@@ -315,15 +456,15 @@ mod tests {
         let mut rogue = permanent("rogue");
         rogue.model = "sin-evaluar".into();
         assert_eq!(
-            store.add(rogue, &catalog()).unwrap_err(),
+            store.add(rogue, &catalog(), 100).unwrap_err(),
             ProfileError::ModelNotEvaluated {
                 provider_id: "ollama".into(),
                 model: "sin-evaluar".into(),
             }
         );
-        store.add(permanent("ok"), &catalog()).unwrap();
+        store.add(permanent("ok"), &catalog(), 100).unwrap();
         assert_eq!(
-            store.add(permanent("ok"), &catalog()).unwrap_err(),
+            store.add(permanent("ok"), &catalog(), 100).unwrap_err(),
             ProfileError::DuplicateId("ok".into())
         );
         assert!(store.select("ok", &catalog(), 100).is_ok());
@@ -334,15 +475,75 @@ mod tests {
     }
 
     #[test]
+    fn profiles_must_request_a_reasoning_level_the_model_supports() {
+        let mut store = ProfileStore::new();
+        let restricted = vec![ModelOption {
+            provider_id: "ollama".into(),
+            model: "qwen3-mini".into(),
+            reasoning: vec![ReasoningLevel::Medium],
+        }];
+        let mut ambitious = permanent("ambitious");
+        ambitious.model = "qwen3-mini".into();
+        ambitious.reasoning = ReasoningLevel::High;
+        assert_eq!(
+            store.add(ambitious, &restricted, 100).unwrap_err(),
+            ProfileError::ReasoningNotSupported {
+                provider_id: "ollama".into(),
+                model: "qwen3-mini".into(),
+                reasoning: ReasoningLevel::High,
+            }
+        );
+        let mut adequate = permanent("adequate");
+        adequate.model = "qwen3-mini".into();
+        store.add(adequate.clone(), &restricted, 100).unwrap();
+        // Tampoco al actualizar: el reemplazo con nivel no admitido se rechaza...
+        let mut upgraded = adequate;
+        upgraded.reasoning = ReasoningLevel::High;
+        assert_eq!(
+            store
+                .update("adequate", upgraded, &restricted, 100)
+                .unwrap_err(),
+            ProfileError::ReasoningNotSupported {
+                provider_id: "ollama".into(),
+                model: "qwen3-mini".into(),
+                reasoning: ReasoningLevel::High,
+            }
+        );
+        // ...y el perfil guardado sigue pidiendo el nivel admitido.
+        let kept = store.select("adequate", &restricted, 100).unwrap();
+        assert_eq!(kept.reasoning, ReasoningLevel::Medium);
+    }
+
+    #[test]
+    fn predefined_profiles_only_request_supported_levels() {
+        // Sin soporte completo, «Rápido» y «Profundo» se restringen al máximo
+        // y mínimo que el modelo admite: nunca piden un nivel de fuera.
+        let medium_only = predefined_profiles(&ModelOption {
+            provider_id: "ollama".into(),
+            model: "qwen3-mini".into(),
+            reasoning: vec![ReasoningLevel::Medium],
+        });
+        assert_eq!(medium_only[0].reasoning, ReasoningLevel::Medium);
+        assert_eq!(medium_only[1].reasoning, ReasoningLevel::Medium);
+        let partial = predefined_profiles(&ModelOption {
+            provider_id: "ollama".into(),
+            model: "qwen3".into(),
+            reasoning: vec![ReasoningLevel::High, ReasoningLevel::Low],
+        });
+        assert_eq!(partial[0].reasoning, ReasoningLevel::Low);
+        assert_eq!(partial[1].reasoning, ReasoningLevel::High);
+    }
+
+    #[test]
     fn temporary_profiles_need_a_prompt_and_expire() {
         let mut store = ProfileStore::new();
         let mut bare = temporary("bare", 200);
         bare.prompt = None;
         assert_eq!(
-            store.add(bare, &catalog()).unwrap_err(),
+            store.add(bare, &catalog(), 100).unwrap_err(),
             ProfileError::TemporaryWithoutPrompt("bare".into())
         );
-        store.add(temporary("temp", 200), &catalog()).unwrap();
+        store.add(temporary("temp", 200), &catalog(), 100).unwrap();
         assert!(store.select("temp", &catalog(), 150).is_ok());
         assert_eq!(
             store.select("temp", &catalog(), 200).unwrap_err(),
@@ -352,9 +553,83 @@ mod tests {
     }
 
     #[test]
+    fn temporary_profiles_require_a_future_expiration() {
+        let mut store = ProfileStore::new();
+        let mut open_ended = temporary("open", 500);
+        open_ended.expires_at = None;
+        assert_eq!(
+            store.add(open_ended, &catalog(), 100).unwrap_err(),
+            ProfileError::TemporaryWithoutExpiration("open".into())
+        );
+        // El vencimiento debe ser futuro ya al agregarse, no solo al usarse.
+        assert_eq!(
+            store
+                .add(temporary("pasado", 50), &catalog(), 100)
+                .unwrap_err(),
+            ProfileError::Expired("pasado".into())
+        );
+        // El borde: vencer «ahora» ya cuenta como vencido (estrictamente futuro).
+        assert_eq!(
+            store
+                .add(temporary("borde", 100), &catalog(), 100)
+                .unwrap_err(),
+            ProfileError::Expired("borde".into())
+        );
+        store.add(temporary("temp", 300), &catalog(), 100).unwrap();
+        // Una actualización tampoco puede dejar el vencimiento no futuro.
+        assert_eq!(
+            store
+                .update("temp", temporary("temp", 100), &catalog(), 150)
+                .unwrap_err(),
+            ProfileError::Expired("temp".into())
+        );
+    }
+
+    #[test]
+    fn updates_cannot_change_identity_or_kind() {
+        let mut store = ProfileStore::new();
+        store.add(permanent("main"), &catalog(), 100).unwrap();
+        // Identidad: un reemplazo con otro id no renombra el perfil.
+        assert_eq!(
+            store
+                .update("main", permanent("otro"), &catalog(), 100)
+                .unwrap_err(),
+            ProfileError::IdentityChange {
+                id: "main".into(),
+                replacement_id: "otro".into(),
+            }
+        );
+        // Clase: un permanente no se vuelve temporal.
+        assert_eq!(
+            store
+                .update("main", temporary("main", 400), &catalog(), 100)
+                .unwrap_err(),
+            ProfileError::KindChange {
+                id: "main".into(),
+                from: ProfileKind::Permanent,
+                to: ProfileKind::Temporary,
+            }
+        );
+        // Un temporal sigue siendo temporal aunque se renueve su vencimiento.
+        store.add(temporary("temp", 200), &catalog(), 100).unwrap();
+        store
+            .update("temp", temporary("temp", 400), &catalog(), 110)
+            .unwrap();
+        assert_eq!(
+            store.select("temp", &catalog(), 150).unwrap().expires_at,
+            Some(400)
+        );
+        // El permanente quedó intacto tras los rechazos.
+        assert_eq!(
+            store.select("main", &catalog(), 100).unwrap().name,
+            "Revisor"
+        );
+    }
+
+    #[test]
     fn permanent_profiles_can_be_updated_to_another_evaluated_model() {
         let mut store = ProfileStore::new();
-        store.add(permanent("main"), &catalog()).unwrap();
+        store.add(permanent("main"), &catalog(), 100).unwrap();
         let mut replacement = permanent("main");
         replacement.provider_id = "openai".into();
         replacement.model = "gpt-x".into();
