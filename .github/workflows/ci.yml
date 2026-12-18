@@ -22,10 +22,15 @@
 
 name: CI (Windows y macOS)
 
+# Regla de AGENTS.md («Flujo de trabajo»): el CI/CD solo corre en main y
+# develop — pushes a esas ramas y PRs que las apuntan. Las ramas de trabajo
+# (tk/*) no disparan CI; ahí la validación es local. workflow_dispatch queda
+# solo para corridas manuales deliberadas.
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:

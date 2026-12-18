@@ -10,6 +10,18 @@ Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Taur
 - Toolchains fijados: Node 24 (`.node-version`) y Rust 1.100.0 con clippy y rustfmt (`rust-toolchain.toml`). No subir de canal.
 - ADR-0001/0002/0003 siguen «Propuesta»: se aceptan al cerrar la fase 0 con mediciones adjuntas. Un ADR aceptado no se edita; se reemplaza con uno nuevo ([Docs/adr/README.md](Docs/adr/README.md)).
 
+## Flujo de trabajo (TK y ramas)
+
+- Todo desarrollo (feature, arreglo o refactor) necesita un TK: un issue en GitHub creado ANTES de escribir código, con la estructura de abajo (`.github/ISSUE_TEMPLATE/tk.md` la precarga al crearlo; los issues en blanco están deshabilitados). La rama de trabajo se llama `tk/<número>-<resumen>` y cada commit referencia el TK (`(#N)`); «Closes #N» en un commit que llega a `main` lo cierra.
+- CI/CD solo en `main` y `develop`: ci.yml corre para pushes a esas ramas y PRs que las apuntan (más corridas manuales con `workflow_dispatch`). Las ramas `tk/*` no disparan CI: la validación ahí es local, con el espejo de comandos de la sección siguiente.
+- Estructura obligatoria de un TK:
+  1. **Problema** — qué está roto o qué falta, y su impacto.
+  2. **Reproducción** — pasos exactos, entorno y esperado vs. obtenido («N/A» en features).
+  3. **Criterios de aceptación** — lista verificable que define «terminado».
+  4. **Plan** — enfoque de arreglo o implementación, archivos/módulos tocados y decisiones de diseño.
+  5. **Unit tests** — pruebas nuevas a crear y existentes a correr, con el comando exacto.
+  6. **Pruebas manuales** — procedimiento paso a paso para lo que el CI no cubre (UI, foco, gestos), por plataforma y con la evidencia esperada según [Docs/LOCAL_GRAPHICAL_TESTING.md](Docs/LOCAL_GRAPHICAL_TESTING.md).
+
 ## Comandos (espejo de [.github/workflows/ci.yml](.github/workflows/ci.yml))
 
 - `npm ci` (nunca instalar sin lock); `npm run check` (svelte-check); `npm run build` (check + `vite build` → `dist/`).
@@ -46,6 +58,7 @@ Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Taur
 
 ## Documentación (se mantiene junto con el código)
 
+- Al agregar o modificar una función, documentá junto a su declaración por qué existe, qué objetivo cumple, qué espera de cada parámetro (unidades o restricciones cuando correspondan) y qué devuelve o qué efecto produce. Incluí los errores que el llamador deba manejar. Usá el formato del lenguaje (`///` en Rust, JSDoc en TypeScript) y explicá lo que la firma no cuenta.
 - Un cambio que invalida lo que dice un doc se hace en el mismo cambio: la tabla de [Docs/README.md](Docs/README.md) mapea cada tema con su documento (arquitectura, calidad, movimiento, DER, seguridad, plan, protocolo de agentes...).
 - Término nuevo del dominio → [GLOSSARY.md](GLOSSARY.md). Decisión costosa de revertir → ADR nuevo: copiar la plantilla existente, numerar consecutivo y sumarlo a la tabla de [Docs/adr/README.md](Docs/adr/README.md).
 - Evidencia de pruebas gráficas: `Docs/assets/evidencia/fase-0/` (la carpeta se crea al usarla), con fecha/plataforma/SHA en el nombre según LOCAL_GRAPHICAL_TESTING.md.
