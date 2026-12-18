@@ -62,6 +62,7 @@ $report = [ordered]@{
     timeline = @()
 }
 $process = $null
+$expectPrecreatedPanel = $env:BOETOS_LAZY_PANEL -ne '1'
 try {
     $process = Start-Boetos $Exe $stdout $stderr
 
@@ -82,7 +83,8 @@ try {
         if (@($windows | ForEach-Object { $_.Handle }) -contains [BoetosNative.Native]::Foreground()) {
             $report.app_took_focus_during_startup = $true
         }
-        if (($null -ne $avatar) -and $avatar.Visible -and ($null -ne $panel) -and ($watch.ElapsedMilliseconds -gt 1500)) { break }
+        $panelReady = ($null -ne $panel) -or -not $expectPrecreatedPanel
+        if (($null -ne $avatar) -and $avatar.Visible -and $panelReady -and ($watch.ElapsedMilliseconds -gt 1500)) { break }
         Start-Sleep -Milliseconds 250
     }
     $report.ready = [int] $watch.ElapsedMilliseconds
