@@ -14,6 +14,7 @@ mod profiles;
 mod repository;
 mod service;
 mod sqlite;
+mod tools;
 
 pub use catalog::*;
 pub use connectors::*;
@@ -29,3 +30,4 @@ pub use profiles::*;
 pub use repository::*;
 pub use service::*;
 pub use sqlite::SqliteRepository;
+pub use tools::*;
