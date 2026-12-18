@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import Robot from '../shared/avatar/Robot.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import Markdown from '../shared/Markdown.svelte';
   import { eventMessage, lookup, setLanguage, t } from '../shared/i18n.svelte';
   import type { AppSettingsView } from '../shared/ipc.generated';
   import type { ErrorCode } from '../shared/task-ipc/ErrorCode';
+  import type { FeedbackRating } from '../shared/task-ipc/FeedbackRating';
   import type { Task } from '../shared/task-ipc/Task';
   import { duration, ease } from '../shared/motion';
   import {
@@ -49,6 +51,8 @@
   let deleteTasks = $state(false);
   let convNotice = $state(false);
   let convFailure = $state('');
+  let currentRating = $state<FeedbackRating>();
+  let feedbackError = $state('');
   let preview = $state<DemoActivity>();
   let selectedScenario = $state(0);
 
@@ -61,6 +65,33 @@
   let taskActivity = $derived<DemoActivity>(attempt ? { state: attempt.state, stage: attempt.stage } : idle);
   let activity = $derived(preview ?? taskActivity);
   let draft = $derived(attempt && working ? sync?.drafts[attempt.id] : undefined);
+  /** Carga la valoración guardada del intento mostrado para marcar el botón activo. */
+  $effect(() => {
+    const taskId = shown?.id;
+    const attemptId = shown && lastAttempt(shown)?.id;
+    currentRating = undefined;
+    feedbackError = '';
+    if (!taskId || !attemptId || !native) return;
+    invoke<{ rating: FeedbackRating; attempt_id: string }[]>('get_feedback', { taskId })
+      .then((all) => {
+        const found = [...all].reverse().find((item) => item.attempt_id === attemptId);
+        if (shown?.id === taskId) currentRating = found?.rating;
+      })
+      .catch(() => { feedbackError = 'No se pudo leer la valoración.'; });
+  });
+  /** Guarda la valoración del intento completado; el backend deja una sola por intento. */
+  async function saveRating(rating: FeedbackRating) {
+    if (!shown || !attempt || attempt.state !== 'completed') return;
+    feedbackError = '';
+    try {
+      const saved = await invoke<{ rating: FeedbackRating }>('save_feedback', {
+        taskId: shown.id, attemptId: attempt.id, rating, reason: null,
+      });
+      currentRating = saved.rating;
+    } catch {
+      feedbackError = 'No se pudo guardar la valoración.';
+    }
+  }
   let history = $derived([...(sync?.tasks ?? [])].reverse());
   let previous = $derived(shown ? shown.attempts.slice(0, -1).reverse() : []);
   let detail = $derived(t(`scenario.detail.${activity.state === 'completed' && activity.warnings
@@ -367,6 +398,15 @@
                 {:else if attempt.state === 'completed' && attempt.result}
                   <div class="draft-label">{t('result.label')}</div>
                   <ReviewResult result={attempt.result}/>
+                  <div class="feedback">
+                    <button type="button" class="secondary" data-testid="panel:feedback-up"
+                      aria-pressed={currentRating === 'up'} disabled={!native}
+                      onclick={() => saveRating('up')}>👍</button>
+                    <button type="button" class="secondary" data-testid="panel:feedback-down"
+                      aria-pressed={currentRating === 'down'} disabled={!native}
+                      onclick={() => saveRating('down')}>👎</button>
+                    {#if feedbackError}<p class="note">{feedbackError}</p>{/if}
+                  </div>
                 {:else if attempt.state === 'completed'}
                   <div class="draft-label">{t('result.label')}</div>
                   <p>{t('result.loading')}</p>
