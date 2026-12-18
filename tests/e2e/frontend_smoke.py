@@ -6,6 +6,7 @@ Sirve `dist/` en un puerto efímero; no usa red ni el host nativo (IPC simulado)
 import json
 import re
 import tempfile
+from datetime import datetime, timedelta
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -78,6 +79,13 @@ window.backend = {
   convSeq: 0,
   msgSeq: 0,
   busyDelete: false,
+  // Perfiles y catálogo MCP: estado por perfil con las mismas reglas que profile_ipc.rs.
+  profiles: {
+    options: [{provider_id: 'demo', model: 'certified-1', reasoning: ['medium']}],
+    items: [{id: 'fs-mcp', name: 'fs-mcp', kind: 'mcp_server', version: '1.0.0', read_only: true}],
+    saved: [],
+    assignments: [],
+  },
   settings: {
     settings: {provider_id: 'demo', endpoint: 'https://api.example.test/v1', model: 'm1', context_window: 32000,
       output_mode: 'json_schema', max_completion_tokens: 2000, language: 'es'},
@@ -89,6 +97,69 @@ window.backend = {
         required_topics_literal: 1.0, forbidden_claims_found: 0, language_match: 1.0,
         judge_mean: 4.5, judge_min: 4}}],
   },
+};
+// Reglas del host para perfiles (profile_ipc.rs): forma de ids, textos recortados con tope,
+// par provider+model evaluado con nivel declarado, temporal con prompt y vencimiento
+// estrictamente futuro, permanente sin campos propios y predefinidos derivados del primer
+// modelo del catálogo. Un comando rechazado rechaza la promesa con el mismo snake_case.
+const PID = /^[a-z0-9_-]{1,100}$/;
+const LEVEL_RANK = {low: 0, medium: 1, high: 2};
+const LEVEL_NAME = ['low', 'medium', 'high'];
+window.validItemId = (id) => typeof id === 'string' && id.length > 0 && id.length <= 200 && !/\\s/.test(id);
+window.profilesNow = () => Math.floor(Date.now() / 1000);
+window.predefinedProfiles = () => {
+  const first = window.backend.profiles.options[0];
+  if (!first) return [];
+  const levels = first.reasoning.map((r) => LEVEL_RANK[r]).sort((a, b) => a - b);
+  const base = {kind: 'predefined', provider_id: first.provider_id, model: first.model};
+  return [
+    {...base, id: 'predefined-rapido', name: 'Rápido', reasoning: LEVEL_NAME[levels[0]]},
+    {...base, id: 'predefined-profundo', name: 'Profundo', reasoning: LEVEL_NAME[levels[levels.length - 1]]},
+  ];
+};
+window.ensureAssignable = (profileId) => {
+  if (!PID.test(profileId)) throw 'invalid_input';
+  const state = window.backend.profiles;
+  if (profileId === 'predefined-rapido' || profileId === 'predefined-profundo') {
+    if (!state.options.length) throw 'not_found';
+    return;
+  }
+  const saved = state.saved.find((p) => p.id === profileId);
+  if (!saved) throw 'not_found';
+  const option = state.options.find((o) => o.provider_id === saved.provider_id && o.model === saved.model);
+  if (!option || !option.reasoning.includes(saved.reasoning)) throw 'invalid_input';
+  if (saved.kind === 'temporary' && saved.expires_at <= window.profilesNow()) throw 'invalid_input';
+};
+window.cleanProfileInput = (input) => {
+  const invalid = () => ({error: 'invalid_input'});
+  if (!input || !PID.test(input.id) || input.id.startsWith('predefined-')) return invalid();
+  if (input.kind !== 'permanent' && input.kind !== 'temporary') return invalid();
+  if (!['low', 'medium', 'high'].includes(input.reasoning)) return invalid();
+  const text = (value) => {
+    const trimmed = String(value ?? '').trim();
+    return trimmed && [...trimmed].length <= 200 ? trimmed : null;
+  };
+  const name = text(input.name);
+  const provider = text(input.provider_id);
+  const model = text(input.model);
+  if (!name || !provider || !model) return invalid();
+  let prompt = null;
+  let expiresAt = null;
+  if (input.kind === 'temporary') {
+    prompt = text(input.prompt);
+    if (!prompt) return invalid();
+    expiresAt = input.expires_at;
+    if (typeof expiresAt !== 'number' || expiresAt <= window.profilesNow()) return invalid();
+  } else if (input.prompt != null || input.expires_at != null) {
+    return invalid();
+  }
+  const option = window.backend.profiles.options.find(
+    (o) => o.provider_id === provider && o.model === model && o.reasoning.includes(input.reasoning));
+  if (!option) return invalid();
+  const profile = {id: input.id, name, kind: input.kind, provider_id: provider, model, reasoning: input.reasoning};
+  if (prompt !== null) profile.prompt = prompt;
+  if (expiresAt !== null) profile.expires_at = expiresAt;
+  return {profile};
 };
 window.mockEvent = (event, payload) => callbacks[listeners[event]]({event, payload});
 window.sendChunk = (attempt_id, text, task_id = 't1') =>
@@ -170,6 +241,79 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'attach_task':
         return null;
+      // Perfiles y catálogo (los 9 comandos de profile_ipc.rs, mismo orden de validación).
+      case 'list_profiles': {
+        const state = window.backend.profiles;
+        const now = window.profilesNow();
+        // Los temporales vencidos se podan del listado y su id queda libre.
+        const saved = state.saved.filter((p) => p.kind !== 'temporary' || p.expires_at > now);
+        return {profiles: [...window.predefinedProfiles(), ...clone(saved)], options: clone(state.options)};
+      }
+      case 'create_profile': {
+        const cleaned = window.cleanProfileInput(args.profile);
+        if (cleaned.error) throw cleaned.error;
+        const state = window.backend.profiles;
+        if (state.saved.some((p) => p.id === cleaned.profile.id)) throw 'request_conflict';
+        state.saved.push(cleaned.profile);
+        return clone(cleaned.profile);
+      }
+      case 'update_profile': {
+        const cleaned = window.cleanProfileInput(args.profile);
+        if (cleaned.error) throw cleaned.error;
+        if (cleaned.profile.id !== args.id) throw 'invalid_input';
+        const state = window.backend.profiles;
+        const existing = state.saved.find((p) => p.id === args.id);
+        if (!existing) throw 'not_found';
+        if (existing.kind !== cleaned.profile.kind) throw 'invalid_input';
+        Object.assign(existing, cleaned.profile);
+        return clone(existing);
+      }
+      case 'delete_profile': {
+        if (!PID.test(args.id)) throw 'invalid_input';
+        // Los predefinidos se derivan: existen pero no se borran.
+        if (args.id.startsWith('predefined-')) throw 'invalid_input';
+        const state = window.backend.profiles;
+        const index = state.saved.findIndex((p) => p.id === args.id);
+        if (index < 0) throw 'not_found';
+        state.saved.splice(index, 1);
+        // Al reutilizar el id, el nuevo titular no hereda asignaciones.
+        state.assignments = state.assignments.filter((a) => a.profile_id !== args.id);
+        return null;
+      }
+      case 'list_catalog':
+        return clone(window.backend.profiles.items);
+      case 'effective_catalog_items': {
+        window.ensureAssignable(args.profileId);
+        const state = window.backend.profiles;
+        return clone(state.items.filter((item) =>
+          state.assignments.some((a) => a.profile_id === args.profileId && a.item_id === item.id)));
+      }
+      case 'assign_catalog_item': {
+        window.ensureAssignable(args.profileId);
+        if (!window.validItemId(args.itemId)) throw 'invalid_input';
+        const state = window.backend.profiles;
+        if (!state.items.some((i) => i.id === args.itemId)) throw 'not_found';
+        // Idempotente: asignar dos veces no duplica.
+        if (!state.assignments.some((a) => a.profile_id === args.profileId && a.item_id === args.itemId)) {
+          state.assignments.push({profile_id: args.profileId, item_id: args.itemId});
+        }
+        return null;
+      }
+      case 'revoke_catalog_item': {
+        if (!PID.test(args.profileId) || !window.validItemId(args.itemId)) throw 'invalid_input';
+        const state = window.backend.profiles;
+        const before = state.assignments.length;
+        state.assignments = state.assignments.filter(
+          (a) => !(a.profile_id === args.profileId && a.item_id === args.itemId));
+        return {revoked: state.assignments.length < before};
+      }
+      case 'revoke_catalog_item_everywhere': {
+        if (!window.validItemId(args.itemId)) throw 'invalid_input';
+        const state = window.backend.profiles;
+        const before = state.assignments.length;
+        state.assignments = state.assignments.filter((a) => a.item_id !== args.itemId);
+        return {revoked: before - state.assignments.length};
+      }
     }
   },
 };
@@ -184,6 +328,11 @@ def count(page, command):
 
 def args_of(page, command, index=0):
     return page.evaluate("([c, n]) => invocations.filter((i) => i.command === c)[n].args", [command, index])
+
+
+def wait_command(page, command, minimum=1):
+    page.wait_for_function(
+        "([c, n]) => invocations.filter((i) => i.command === c).length >= n", arg=[command, minimum])
 
 
 def native_panel(browser, snapshot, tasks=None, hold=False, plans=None, conversations=None,
@@ -698,6 +847,114 @@ with sync_playwright() as playwright:
     page.get_by_test_id("panel:catalog-use").click()
     expect(page.locator("#model")).to_have_value("certified-1")
     expect(page.locator("#context")).to_have_value("128000")
+    page.close()
+
+    # 5c. Perfiles y catálogo MCP (sección de Ajustes) contra el mock con las reglas de
+    # profile_ipc.rs: predefinidos inmutables, alta con UUID, edición, temporal con prompt y
+    # vencimiento, asignación y revocaciones (individual y global).
+    page = native_panel(browser, snapshot_of(1))
+    page.get_by_test_id("panel:tab-settings").click()
+    page.get_by_test_id("profiles-open").click()
+    page.wait_for_function("invocations.some((i) => i.command === 'list_profiles')")
+    wait_command(page, "list_catalog")
+    select = page.get_by_test_id("profile-select")
+    expect(select).to_have_value("predefined-rapido")
+    assert select.evaluate("el => [...el.options].map((o) => o.value)") == \
+        ["predefined-rapido", "predefined-profundo"]
+    # Los predefinidos se derivan del primer modelo evaluado: sin editar ni borrar.
+    for predefined in ("predefined-rapido", "predefined-profundo"):
+        select.select_option(predefined)
+        expect(page.get_by_test_id("profile-edit")).to_have_count(0)
+        expect(page.get_by_test_id("profile-delete")).to_have_count(0)
+
+    # Alta de un permanente: el id lo genera la UI (UUID) y, al guardar, queda seleccionado.
+    page.get_by_test_id("profile-new").click()
+    expect(page.get_by_test_id("profile-kind")).to_have_value("permanent")
+    page.get_by_test_id("profile-name").fill("Revisor")
+    page.get_by_test_id("profile-save").click()
+    wait_command(page, "create_profile")
+    created = args_of(page, "create_profile")["profile"]
+    assert re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", created["id"]), created
+    assert created["name"] == "Revisor" and created["kind"] == "permanent"
+    assert created.get("prompt") is None and created.get("expires_at") is None
+    options = page.evaluate("backend.profiles.options")
+    assert any(o["provider_id"] == created["provider_id"] and o["model"] == created["model"] for o in options), created
+    expect(select).to_have_value(created["id"])
+    assert page.evaluate("backend.profiles.saved.map((p) => p.id)") == [created["id"]]
+
+    # Asignación individual de fs-mcp al perfil seleccionado; el mismo botón revoca y
+    # refleja el estado de la asignación con aria-pressed.
+    toggle = page.get_by_test_id("profile-toggle").first
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    toggle.click()
+    wait_command(page, "assign_catalog_item")
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    assert args_of(page, "assign_catalog_item") == {"profileId": created["id"], "itemId": "fs-mcp"}
+    assert page.evaluate("backend.profiles.assignments") == [{"profile_id": created["id"], "item_id": "fs-mcp"}]
+    page.screenshot(path=shots / "profiles.png")
+    toggle.click()
+    wait_command(page, "revoke_catalog_item")
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    assert args_of(page, "revoke_catalog_item") == {"profileId": created["id"], "itemId": "fs-mcp"}
+    assert page.evaluate("backend.profiles.assignments") == []
+
+    # Revocación global: quita el ítem de todos los titulares, predefinidos incluidos.
+    select.select_option("predefined-rapido")
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    toggle.click()
+    wait_command(page, "assign_catalog_item", 2)
+    expect(toggle).to_have_attribute("aria-pressed", "true")
+    assert args_of(page, "assign_catalog_item", 1) == {"profileId": "predefined-rapido", "itemId": "fs-mcp"}
+    page.get_by_test_id("profile-global").first.click()
+    page.get_by_test_id("profile-confirm").click()
+    wait_command(page, "revoke_catalog_item_everywhere")
+    expect(toggle).to_have_attribute("aria-pressed", "false")
+    assert args_of(page, "revoke_catalog_item_everywhere") == {"itemId": "fs-mcp"}
+    assert page.evaluate("backend.profiles.assignments") == []
+
+    # Edición: identidad inmutable (mismo id en la ruta y en la entrada), nombre reemplazado.
+    select.select_option(created["id"])
+    page.get_by_test_id("profile-edit").click()
+    page.get_by_test_id("profile-name").fill("Revisor fino")
+    page.get_by_test_id("profile-save").click()
+    wait_command(page, "update_profile")
+    updated = args_of(page, "update_profile")
+    assert updated["id"] == created["id"] and updated["profile"]["id"] == created["id"], updated
+    assert updated["profile"]["name"] == "Revisor fino"
+
+    # Temporal: prompt propio y vencimiento futuro; captura del formulario antes de guardar.
+    page.get_by_test_id("profile-new").click()
+    page.get_by_test_id("profile-kind").select_option("temporary")
+    page.get_by_test_id("profile-name").fill("Revisor temporal")
+    page.get_by_test_id("profile-prompt").fill("Revisá solo el diff adjunto.")
+    expiry = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M")
+    page.get_by_test_id("profile-expiry").fill(expiry)
+    page.screenshot(path=shots / "profile-form.png")
+    page.get_by_test_id("profile-save").click()
+    wait_command(page, "create_profile", 2)
+    temporary = args_of(page, "create_profile", 1)["profile"]
+    assert temporary["kind"] == "temporary", temporary
+    assert temporary["name"] == "Revisor temporal"
+    assert temporary["prompt"] == "Revisá solo el diff adjunto."
+    expected = int(datetime.strptime(expiry, "%Y-%m-%dT%H:%M").timestamp())
+    assert abs(temporary["expires_at"] - expected) <= 60, (temporary["expires_at"], expected)
+    expect(select).to_have_value(temporary["id"])
+    assert page.evaluate("backend.profiles.saved.map((p) => p.id)") == [created["id"], temporary["id"]]
+
+    # Baja con confirmación: el temporal desaparece del selector; después, el permanente.
+    select.select_option(temporary["id"])
+    page.get_by_test_id("profile-delete").click()
+    page.get_by_test_id("profile-confirm").click()
+    wait_command(page, "delete_profile")
+    assert args_of(page, "delete_profile") == {"id": temporary["id"]}
+    expect(select.locator(f"option[value='{temporary['id']}']")).to_have_count(0)
+    select.select_option(created["id"])
+    page.get_by_test_id("profile-delete").click()
+    page.get_by_test_id("profile-confirm").click()
+    wait_command(page, "delete_profile", 2)
+    assert args_of(page, "delete_profile", 1) == {"id": created["id"]}
+    assert select.evaluate("el => [...el.options].map((o) => o.value)") == \
+        ["predefined-rapido", "predefined-profundo"]
     page.close()
 
     # 6. Conversaciones nativas: lista, mensajes, crear, enviar, mensaje del asistente, borrar y busy.

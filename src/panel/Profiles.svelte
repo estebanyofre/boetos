@@ -222,7 +222,7 @@
         <div class="row tool">
           <div class="info">
             <strong>{tool.name}</strong>
-            <small>{#if active}<span>✓ {t('profiles.assigned')}</span> · {/if}{tool.kind === 'skill' ? 'Skill' : 'MCP'} · {tool.version}{tool.read_only ? ` · ${t('profiles.read')}` : ''}</small>
+            <small>{#if active}<span>✓ {t('profiles.assigned')}</span>{/if}{tool.kind === 'skill' ? 'Skill' : 'MCP'} · {tool.version}{tool.read_only ? ` · ${t('profiles.read')}` : ''}</small>
           </div>
           <button class="secondary" data-testid="profile-toggle" disabled={busy || failed}
             aria-pressed={available ? active : undefined} onclick={() => toggle(tool.id)}>{t(active || !available ? 'profiles.revoke' : 'profiles.assign')}</button>
@@ -247,6 +247,7 @@
   .link:hover { text-decoration: underline; }
   .danger, [role=alert] { color: #ffbbaa; }
   [role=status], small span { color: var(--aqua); }
+  small span { margin-inline-end: .65em; }
   small, label, p { display: block; color: var(--muted); font-size: .88rem; }
   label { margin-bottom: 4px; }
   fieldset { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
