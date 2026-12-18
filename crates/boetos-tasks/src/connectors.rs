@@ -59,6 +59,8 @@ pub enum ConnectorError {
     CredentialRevoked(String),
     /// No hay un borrador con ese id.
     UnknownDraft(String),
+    /// El id ya identifica otro borrador, incluso si fue descartado.
+    DuplicateDraft(String),
     /// El borrador no está en el estado que la operación exige.
     InvalidTransition { draft_id: String, from: DraftState },
 }
@@ -70,6 +72,7 @@ impl std::fmt::Display for ConnectorError {
             Self::UnknownConnector(id) => write!(f, "no existe el conector «{id}»"),
             Self::CredentialRevoked(id) => write!(f, "la credencial de «{id}» está revocada"),
             Self::UnknownDraft(id) => write!(f, "no existe el borrador «{id}»"),
+            Self::DuplicateDraft(id) => write!(f, "ya existe el borrador «{id}»"),
             Self::InvalidTransition { draft_id, from } => {
                 write!(f, "el borrador «{draft_id}» está en estado {from:?}")
             }
@@ -116,8 +119,18 @@ impl ConnectorStore {
         Ok(())
     }
 
-    /// Crea un borrador en estado `Draft`. Exige credencial vigente.
+    /// Exige id nuevo, estado `Draft` y credencial vigente. Rechaza estados
+    /// precargados para que la aprobación pase siempre por `approve`.
     pub fn create_draft(&mut self, draft: Draft) -> Result<Draft, ConnectorError> {
+        if draft.state != DraftState::Draft {
+            return Err(ConnectorError::InvalidTransition {
+                draft_id: draft.id,
+                from: draft.state,
+            });
+        }
+        if self.drafts.iter().any(|existing| existing.id == draft.id) {
+            return Err(ConnectorError::DuplicateDraft(draft.id));
+        }
         let connector = self.connector(&draft.connector_id)?;
         if connector.revoked {
             return Err(ConnectorError::CredentialRevoked(
@@ -227,6 +240,23 @@ mod tests {
             body: "Contenido".into(),
             state: DraftState::Draft,
         }
+    }
+
+    #[test]
+    fn rejects_preapproved_and_duplicate_drafts() {
+        let mut store = mail_store();
+        let mut forged = draft("x");
+        forged.state = DraftState::Approved;
+        assert!(matches!(
+            store.create_draft(forged),
+            Err(ConnectorError::InvalidTransition { .. })
+        ));
+        store.create_draft(draft("x")).unwrap();
+        assert_eq!(
+            store.create_draft(draft("x")),
+            Err(ConnectorError::DuplicateDraft("x".into()))
+        );
+        assert!(store.send("x").is_err());
     }
 
     #[test]

@@ -16,6 +16,7 @@
 | Subagente | Instancia de un perfil que ejecuta una subtarea delegada por el Coordinador. |
 | Perfil | Configuración versionada de un agente: propósito, prompt de sistema, modelo, herramientas, skills y límites. Puede ser permanente o temporal. |
 | Skill | Paquete revisable de instrucciones y recursos asignable a perfiles. No concede permisos ni ejecuta código al instalarse. |
+| Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Catálogo | Conjunto de servidores MCP, herramientas y skills instalados, con su estado de habilitación y versión. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
 | Herramienta | Operación concreta que un agente puede solicitar. |
