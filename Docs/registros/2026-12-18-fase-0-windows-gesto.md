@@ -15,3 +15,24 @@
 Evidencia fuera de Git: capturas de arrastre en `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-596fa7a23291480ea8e46b7c41641c5a\` (`before.png`, `held.png`, `after.png`); corrida de clic en `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-f0354fb705f2454aa236664aa7850861\`. Los recortes contienen parte del fondo del escritorio y no se publican.
 
 Quedan pendientes otros DPI, otras zonas transparentes, foco durante el gesto, preset de tamaño, Escape, bordes y medición de fluidez. Esta prueba no cierra el conjunto de casos de fase 0.
+
+## Repetición al 150 %
+
+Mismo equipo y procedimiento, con perfil nuevo sobre `bdef77c10608e1692f99cdf3b2a397a010539d49`. Compilación: `cargo build -p boetos --bin boetos --features custom-protocol --locked`. El monitor principal se configuró al 150 % y el HWND del avatar reportó 144 DPI. Al terminar se restauró el 125 % original en Configuración.
+
+| Comprobación | Resultado |
+|---|---|
+| Arranque con el tamaño predeterminado | Área cliente de 192 × 192 px (128 × 128 lógicos, 50 % de la base). |
+| Clic por la esquina superior izquierda | Un `MouseDown` recibido en la ventana inferior. |
+| Arrastre desde el centro | Cursor y ventana se desplazaron −96 px en X y −64 px en Y. Después de soltar, la ventana conservó esa posición, el contador inferior permaneció en 1 y el panel no se abrió. |
+| Composición visual | Revisadas tres capturas sobre fondo uniforme: reposo, agarre y posición final. Se ven completas las antenas, los brazos y los pies, sin marco visible ni recorte en las poses capturadas. |
+
+Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-150-bdef77c.json` y las siguientes capturas en `Docs/assets/evidencia/fase-0/`:
+
+| Captura | SHA-256 |
+|---|---|
+| `2026-12-18-windows-gesto-150-before-bdef77c.png` | `7d3afa43732c25ff9e520fafd683ab83802f47f69214dfb6203302ccd59441b8` |
+| `2026-12-18-windows-gesto-150-held-bdef77c.png` | `17b148c90dc3b44f6c2efde77d9cab9e145cd6d1d9c9bbd2161423f3db2674e7` |
+| `2026-12-18-windows-gesto-150-after-bdef77c.png` | `ed8a259fb78283c1571bd0d74868f244da7eea959c5ec3bf36d367ca7b438058` |
+
+Esta repetición no midió latencia ni verificó la animación completa entre capturas, el foco durante el gesto o el arrastre entre monitores.
