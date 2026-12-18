@@ -108,3 +108,8 @@ Limitaciones conocidas:
   gesto, con una cadencia nominal basada en el monitor y muestras de velocidad
   limitadas a 60/s. La cadencia no está sincronizada con VSync; hay que medir el
   desfase y el consumo según el protocolo antes de aceptar la decisión.
+- **Panel:** sin decoraciones del SO: la cabecera web es la barra de título
+- **Panel:** sin decoraciones del SO ni sombra nativa (`shadow(false)`): con
+  sombra, Tao solo habilita el borde superior para redimensionar ventanas sin
+  decoraciones. La cabecera web es la barra de título (arrastre por
+  `data-tauri-drag-region`) e incluye el control para ocultarlo; el resto de

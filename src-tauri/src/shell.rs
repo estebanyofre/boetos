@@ -253,6 +253,11 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .on_navigation(allow_desktop_navigation)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .title("Boetos")
+        // The web header is the panel's title bar, including its hide control.
+        .decorations(false)
+        // Without the native shadow: with it, tao only resizes undecorated
+        // windows from the top edge, and its insets offset the client rect.
+        .shadow(false)
         .inner_size(820.0, 670.0)
         .min_inner_size(400.0, 420.0)
         .center()
