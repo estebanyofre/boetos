@@ -397,7 +397,7 @@ with sync_playwright() as playwright:
             }"""
         )
 
-    for size in (64, 128, 256):
+    for size in (64, 128, 192, 256):
         avatar.set_viewport_size({"width": size, "height": size})
         expect(avatar.locator("svg")).to_have_attribute("data-pose", "ready")
         assert abs(avatar.evaluate("document.querySelector('svg').getBoundingClientRect().width") - size) < 0.5
@@ -449,7 +449,7 @@ with sync_playwright() as playwright:
     avatar_native.goto(f"{origin}/avatar.html", wait_until="networkidle")
     avatar_native.wait_for_function("hitMasks.length > 0")
     masks = {}
-    for size in (64, 128, 256):
+    for size in (64, 128, 192, 256):
         avatar_native.evaluate("hitMasks.length = 0")
         avatar_native.set_viewport_size({"width": size, "height": size})
         avatar_native.wait_for_function("hitMasks.length > 0")
@@ -480,7 +480,8 @@ with sync_playwright() as playwright:
     # Misma silueta a distinta escala: el ancho relativo al viewport se mantiene.
     head = 2  # la tercera región (cabeza) es la más ancha
     assert abs(masks[64][head]["width"] / 64 - masks[128][head]["width"] / 128) < 0.01
-    assert abs(masks[128][head]["width"] / 128 - masks[256][head]["width"] / 256) < 0.01
+    assert abs(masks[128][head]["width"] / 128 - masks[192][head]["width"] / 192) < 0.01
+    assert abs(masks[192][head]["width"] / 192 - masks[256][head]["width"] / 256) < 0.01
     avatar_native.close()
 
     # --- Panel nativo con IPC simulado ------------------------------------------------------------

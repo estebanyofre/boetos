@@ -259,12 +259,12 @@
 }}/>
 
 <div class="workspace" class:shown={visible} data-motion={!reduced}>
-  <header class="top">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">✦</span>
-      <span>Boetos</span>
+  <header class="top" data-tauri-drag-region={native ? '' : undefined}>
+    <div class="brand" data-tauri-drag-region={native ? '' : undefined}>
+      <span class="brand-mark" aria-hidden="true" data-tauri-drag-region={native ? '' : undefined}>✦</span>
+      <span data-tauri-drag-region={native ? '' : undefined}>Boetos</span>
     </div>
-    <span class="prototype"><span aria-hidden="true"></span> {native ? t('top.native') : t('top.demo')}</span>
+    <span class="prototype" data-tauri-drag-region={native ? '' : undefined}><span aria-hidden="true" data-tauri-drag-region={native ? '' : undefined}></span> {native ? t('top.native') : t('top.demo')}</span>
     {#if native}<button class="icon-button" aria-label={t('top.hide')} onclick={dismiss}>×</button>{/if}
   </header>
 

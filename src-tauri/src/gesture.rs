@@ -32,7 +32,9 @@ const HYSTERESIS_PX: f64 = 4.0;
 pub const AVATAR_SIZES: [u32; 4] = [25, 50, 75, 100];
 pub const DEFAULT_SIZE_PERCENT: u32 = 50;
 
-/// Lado de la ventana en px lógicos para un porcentaje dado.
+/// Convierte `percent`, relativo al tamaño base, al lado de la ventana en
+/// píxeles lógicos. Usar el mismo cálculo al arrancar y al redimensionar
+/// evita que el tamaño elegido cambie tras reiniciar o al cambiar de DPI.
 pub fn size_css(percent: u32) -> f64 {
     shell::AVATAR_SIZE * f64::from(percent) / 100.0
 }
@@ -188,8 +190,12 @@ fn contains(mask: &[HitRegion], point: AvatarPoint) -> bool {
     contains_loose(mask, point, 0.0)
 }
 
-/// ¿Está el cursor (pantalla, píxeles físicos) sobre la silueta? Con
-/// histéresis: una vez dentro, hay que alejarse `HYSTERESIS_PX` para salir.
+/// Decide si el cursor debe interactuar con el avatar sin recortar su dibujo.
+///
+/// `snapshot` aporta el origen, la escala y la máscara de la ventana; `cursor`
+/// está en píxeles físicos de pantalla. `was_over` amplía el margen de salida
+/// para evitar alternar el paso de clics repetidamente en el borde.
+/// Devuelve `false` si el avatar está oculto o la escala no es utilizable.
 pub fn over_silhouette(snapshot: &PointerSnapshot, cursor: Point, was_over: bool) -> bool {
     if !snapshot.visible || snapshot.scale <= 0.0 {
         return false;
@@ -245,6 +251,12 @@ pub fn update_window_metrics(window: &WebviewWindow) -> Result<(), String> {
 /// Cambia el tamaño del avatar desde la bandeja: redimensiona la ventana,
 /// ajusta la posición al monitor, avisa a la interfaz (el arte escala completo)
 /// y persiste la elección en la sección `shell` de las preferencias.
+///
+/// `window` es la ventana del avatar y `percent` debe ser uno de
+/// [`AVATAR_SIZES`]. Cancela el agarre antes de cambiar de tamaño para no
+/// reutilizar un punto de agarre de la escala anterior. Devuelve un error ante
+/// un porcentaje inválido o un fallo al redimensionar o recolocar la ventana;
+/// el guardado es asíncrono y sus fallos se registran por separado.
 pub fn set_avatar_size(window: &WebviewWindow, percent: u32) -> Result<(), String> {
     if !AVATAR_SIZES.contains(&percent) {
         return Err(format!("Tamaño del avatar inválido: {percent}%"));
@@ -301,6 +313,11 @@ fn persist_size(app: &tauri::AppHandle, percent: u32) {
     });
 }
 
+/// Guarda las regiones interactivas del avatar sin aplicarlas al render.
+///
+/// `mask` describe el área de clic en coordenadas lógicas locales de `window`.
+/// Una lista vacía deja pasar los clics fuera de un gesto activo. Devuelve un
+/// error si la geometría no es válida o no se puede actualizar el estado.
 pub fn set_mask(window: &WebviewWindow, mask: Vec<HitRegion>) -> Result<(), String> {
     if mask.len() > 32
         || mask.iter().any(|region| {
@@ -587,32 +604,17 @@ mod tests {
             y: 588.0,
         };
         assert!(over_silhouette(&snapshot, center, false));
-        // Justo al borde: entra sin histéresis, pero dentro no se sale.
-        let edge_x = 1000.0 + 64.0 + 128.0; // borde derecho de la elipse
-        assert!(!over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 1.0,
-                y: 588.0
-            },
-            false
-        ));
-        assert!(over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 2.0,
-                y: 588.0
-            },
-            true
-        ));
-        assert!(!over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 10.0,
-                y: 588.0
-            },
-            true
-        ));
+        // Borde derecho de la elipse, en el eje central (histéresis radial de 4 px).
+        let edge_x = 1000.0 + 64.0 + 128.0;
+        let edge = |offset: f64| Point {
+            x: edge_x + offset,
+            y: 500.0 + 128.0, // eje central de la elipse
+        };
+        assert!(!over_silhouette(&snapshot, edge(1.0), false));
+        // Ya dentro: +2 px fuera del borde no suelta el avatar...
+        assert!(over_silhouette(&snapshot, edge(2.0), true));
+        // ...pero +8 px sí.
+        assert!(!over_silhouette(&snapshot, edge(8.0), true));
         // Oculto nunca recibe; sin escala tampoco.
         assert!(!over_silhouette(
             &PointerSnapshot {

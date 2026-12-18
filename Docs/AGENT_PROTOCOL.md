@@ -15,6 +15,12 @@ El Coordinador es un agente (modelo + perfil). El **servicio de tareas** es el c
 
 Cada perfil declara nombre, propósito, **prompt de sistema**, modelo o adaptador, herramientas permitidas, skills permitidas y límites. Al despachar una subtarea, el runtime fija la versión de esa configuración para que una edición posterior no cambie silenciosamente una ejecución activa.
 
+### Configuración del modelo por perfil
+
+- El Coordinador y los perfiles de subagente, permanentes o temporales, permiten elegir **proveedor**, **modelo** y **nivel de razonamiento**. Cada selector depende del anterior: se muestran los modelos disponibles del proveedor y los niveles que admite el modelo elegido.
+- «Predeterminado del proveedor» conserva el comportamiento del adaptador sin enviar un nivel explícito. Si el modelo no admite configurar el razonamiento, se muestra esa condición y se deshabilita el selector. Al cambiar de proveedor o modelo, se descartan las selecciones incompatibles.
+- El host valida la combinación y guarda identificadores estables del proveedor, modelo y nivel. Al iniciar una ejecución fija los valores efectivos junto con la versión del perfil; si una opción guardada dejó de estar disponible, pide actualizarla antes de ejecutar. No cambia de proveedor, modelo ni modalidad de facturación automáticamente.
+
 El Coordinador decide si reutiliza un perfil, crea uno temporal o guarda uno nuevo como permanente. Guardarlo conserva su configuración entre sesiones; la ejecución sigue iniciándose bajo demanda, con una tarea asignada. Los perfiles creados por el Coordinador aparecen en el catálogo con su origen y pueden editarse, desactivarse o eliminarse. Crear un perfil permanente no concede permisos nuevos ni modifica perfiles existentes; antes de usarlo en otra tarea se vuelve a comprobar el alcance autorizado para esa tarea.
 
 El prompt de sistema se compone de las instrucciones de la aplicación y las instrucciones del perfil. El objetivo de la subtarea y los resultados externos viajan como datos de entrada. El Coordinador puede proponer instrucciones para un perfil temporal, pero el núcleo valida la propuesta y conserva la autoridad sobre el alcance. Una skill puede aportar instrucciones y recursos; el prompt y las skills no conceden permisos.
