@@ -132,4 +132,4 @@ jobs:
         run: cargo run --locked -p boetos-provider --bin real-evals -- --replay
 
       - name: Build release (cargo build)
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace --locked --features boetos/custom-protocol

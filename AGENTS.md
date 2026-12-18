@@ -14,12 +14,12 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` 
 
 - Todo desarrollo (feature, arreglo o refactor) necesita un TK: issue en GitHub creado **antes** de escribir código, con la plantilla [.github/ISSUE_TEMPLATE/tk.md](.github/ISSUE_TEMPLATE/tk.md) (Problema, Reproducción, Criterios de aceptación, Plan, Unit tests con comando exacto, Pruebas manuales por plataforma; los issues en blanco están deshabilitados). Rama `tk/<número>-<resumen>`; cada commit referencia el TK (`(#N)`); «Closes #N» en un commit que llega a `main` lo cierra.
 - Crear un TK **no** implica implementarlo: queda planificado y no se escribe código para ese TK hasta que se pida explícitamente («implementá el TK #N»). Pedir crear TKs no autoriza a empezar ninguna implementación.
-- CI/CD solo en `main` y `develop` (pushes y PRs que las apuntan, más `workflow_dispatch` manual): las ramas `tk/*` no disparan CI; ahí la validación es local, con el espejo de comandos siguiente.
+- CI de GitHub Actions pausado por ahora. Validá localmente con los comandos de abajo. Al rehabilitarlo, `ci.yml` se ejecuta en `main` y `develop` (pushes y PRs que las apuntan) o por `workflow_dispatch`.
 
 ## Comandos (espejo de [.github/workflows/ci.yml](.github/workflows/ci.yml))
 
 - `npm ci` (nunca instalar sin lock); `npm run check` (svelte-check); `npm run build` (check + `vite build` → `dist/`). **El frontend va primero**: `tauri-build` exige que exista `frontendDist` (`../dist`); sin `dist/`, buildeá el frontend antes que Rust.
-- `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --release --workspace --locked`. Los `cargo` que resuelven dependencias llevan `--locked`: un `Cargo.lock` desactualizado debe fallar, no resolverse contra la red.
+- `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --release --workspace --locked --features boetos/custom-protocol` (incluye el frontend empaquetado). Los `cargo` que resuelven dependencias llevan `--locked`: un `Cargo.lock` desactualizado debe fallar, no resolverse contra la red.
 - Un solo paquete/prueba: `cargo test -p boetos-tasks --test migrations --locked`.
 - Bundle por ventana (PERF-02, siempre se informa; solo bloquea si existe `.github/workflows/bundle-budgets.json`, que hoy no existe — no inventar presupuestos): `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel`.
 - E2E de frontend: `npm run test:e2e` — requiere `npm run build` previo y el paquete Python `playwright`; corre Playwright sobre Edge headless con IPC simulado (sin host nativo). Todavía no corre en CI.

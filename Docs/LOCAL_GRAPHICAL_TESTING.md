@@ -42,7 +42,7 @@ Manifiestos actuales (verificados el 2026-12-17): proyecto npm en la raíz con s
 
 1. Dependencias: `npm ci` (hay `package-lock.json`).
 2. Frontend release: `npm run build` (corre `check` —svelte-check— y `vite build`; salida en `dist/`).
-3. App release: `cargo build --release --workspace --locked` en la raíz (el frontend corre antes: `tauri-build` exige que exista `frontendDist`).
+3. App release: `cargo build --release --workspace --locked --features boetos/custom-protocol` en la raíz. `custom-protocol` hace que el ejecutable cargue el frontend empaquetado en lugar de buscar Vite en `localhost:1420`.
 4. Desarrollo con recarga: `npm run dev` (Vite en el puerto 1420, el `devUrl` del shell) y el shell con `cargo run` desde `src-tauri/` (aplica `beforeDevCommand` del `tauri.conf.json`). Para lanzar el ejecutable de depuración sin servidor de desarrollo, compilar con `--features custom-protocol`.
 5. Instalador: `npm run tauri build` (CLI de Tauri 2.13.1) compila en release y genera el instalador NSIS en Windows, o la app y el DMG en macOS.
 
