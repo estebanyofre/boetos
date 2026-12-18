@@ -146,6 +146,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // avatar para que nazca con el tamaño guardado y sin parpadeo de escala.
     let plan_limits = PlanLimits::default();
     let reviews = Arc::new(ReviewExecutor::new(plan_limits));
+    // Review setup reads the credential state immediately, before any window opens.
+    app.manage(DesktopCredentials::native()?);
     let repository = DesktopTasks::setup(app.handle(), Arc::clone(&reviews))?;
     review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))?;
     conversation_ipc::setup(app.handle(), Arc::clone(&repository))?;
@@ -200,7 +202,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         gesture::set_visible(&avatar, true)?;
     }
     build_tray(app.handle())?;
-    app.manage(DesktopCredentials::native()?);
     if !env_flag("BOETOS_LAZY_PANEL") {
         build_panel(app.handle())?;
     }

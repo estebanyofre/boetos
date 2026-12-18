@@ -159,7 +159,12 @@
   h1 { margin: 0; font-size: 1.4rem; letter-spacing: -.02em; }
   h2 { margin: 12px 0 2px; font-size: 1rem; }
   .lead, .help { margin: 0; color: var(--muted); font-size: .82rem; }
-  .disclosure { border: 1px solid #3a5c66; border-radius: 10px; padding: 4px 14px 10px; background: #0f2530; }
+  /* Plano sobre la superficie de la ventana, como el resto de la vista: sin tarjeta encajada. */
+  .disclosure {
+    border: 0; border-inline-start: 3px solid var(--aqua); border-radius: 6px;
+    padding: 6px 12px; background: rgba(120, 200, 190, 0.08);
+  }
+  .disclosure h2 { margin: 2px 0 0; font-size: .92rem; }
   .disclosure p { margin: 4px 0 0; font-size: .84rem; }
   .where { overflow-wrap: anywhere; color: var(--aqua); }
   form { display: grid; gap: 6px; }
