@@ -36,3 +36,19 @@ Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-150-bdef77c
 | `2026-12-18-windows-gesto-150-after-bdef77c.png` | `ed8a259fb78283c1571bd0d74868f244da7eea959c5ec3bf36d367ca7b438058` |
 
 Esta repetición no midió latencia ni verificó la animación completa entre capturas, el foco durante el gesto o el arrastre entre monitores.
+
+## Arrastre entre monitores de distinto DPI
+
+Prueba sobre `ea5795e107f74d918f72bf143ca0f8ba9859a114`, mismo equipo, build debug (`cargo build -p boetos --bin boetos --features custom-protocol --locked`) y perfil aislado. Monitor principal a 120 DPI (125 %) y secundario a su izquierda a 96 DPI (100 %); borde común en X = 0 px físicos. Se situó el avatar cerca del borde y se arrastró desde el centro, manteniendo un solo clic presionado por recorrido. Se muestrearon la posición del cursor, el rectángulo, el DPI y el estado de click-through del HWND en siete puntos de cada recorrido.
+
+| Caso | Ida: 125 → 100 % | Vuelta: 100 → 125 % |
+|---|---|---|
+| Tamaño antes y después | 160 × 160 → 128 × 128 px | 128 × 128 → 160 × 160 px |
+| Captura durante el gesto | No se perdió en ninguna de las 7 muestras; sin clics en la ventana inferior durante el arrastre | Mismo resultado |
+| Posición del cursor respecto al centro al cruzar | A X = −12, la ventana seguía a 120 DPI y el cursor quedó 16 px a la izquierda y 16 px arriba del centro. A X = −60, ya a 96 DPI, volvió al centro. | A X = +12, la ventana seguía a 96 DPI y el cursor quedó 16 px a la derecha y 16 px abajo. A X = +60, ya a 120 DPI, volvió al centro. |
+
+Las capturas al cruzar muestran el avatar completo sobre ambos escritorios, sin marco visible ni recorte. Una vez en reposo, en el monitor de partida y después de cada suelta, el clic en la esquina llegó a la ventana inferior (un `MouseDown` en cada punto de control) y el sondeo desactivó el click-through sobre la cara. El panel quedó cerrado.
+
+**Hallazgo:** el agarre se conserva, pero el ancla se desvía 16 px por eje en el borde. [`gesture.rs`](../../src-tauri/src/gesture.rs) calcula la posición con la escala del monitor del cursor, mientras que el HWND aún puede conservar el DPI del otro monitor. La prueba no acredita alineación exacta durante el cruce; sí acredita el realineamiento cuando cambia el DPI. No se midió la duración de ese desfase.
+
+Evidencia fuera de Git: `%LOCALAPPDATA%\Temp\opencode\boetos-gesture-multidpi-ea5795e.json` y `Docs/assets/evidencia/fase-0/2026-12-18-windows-multidpi-*-ea5795e.png` (reposo, cruce y llegada en ambas direcciones).
