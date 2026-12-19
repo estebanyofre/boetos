@@ -1,4 +1,6 @@
-//! Cliente para procesos locales de confianza. El directorio de trabajo no aísla el proceso.
+//! Cliente stdio con lanzamiento aislado explícito o ejecución manual de confianza.
+#[cfg(windows)]
+mod sandbox;
 use crate::{
     McpServerDefinition, ToolContent, ToolDescriptor, ToolOutcome, ToolTransport,
     TransportError as Error, is_tool_name,
@@ -11,8 +13,8 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, ChildStdout, Command},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    process::Command,
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
@@ -21,14 +23,15 @@ const LIMIT: usize = 1024 * 1024;
 
 /// Transporte sin permisos propios. Cada operación abre una sesión independiente.
 pub struct McpStdio {
+    isolated: bool,
     dir: PathBuf,
     init: Duration,
     request: Duration,
 }
 
 struct Channel {
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
+    input: Box<dyn AsyncWrite + Unpin + Send>,
+    output: BufReader<Box<dyn AsyncRead + Unpin + Send>>,
 }
 
 /// Evita propagar respuestas, argumentos o diagnósticos privados en errores locales.
@@ -44,7 +47,8 @@ impl Channel {
             return Err(invalid());
         }
         bytes.push(b'\n');
-        self.input.write_all(&bytes).await.map_err(|_| invalid())
+        self.input.write_all(&bytes).await.map_err(|_| invalid())?;
+        self.input.flush().await.map_err(|_| invalid())
     }
 
     /// Espera el ID exacto sin aceptar solicitudes de capacidades del servidor.
@@ -166,6 +170,15 @@ impl Channel {
 }
 
 impl McpStdio {
+    /// Exige aislamiento para toda la sesión, incluido el descubrimiento. Usa `dir`
+    /// como raíz privada del host. Sin soporte del SO, falla sin ejecutar el servidor.
+    pub fn isolated(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            isolated: true,
+            ..Self::new(dir)
+        }
+    }
+
     /// Usa un directorio existente y plazos de 10 s para negociar y 60 s para operar.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self::with_timeouts(dir, Duration::from_secs(10), Duration::from_secs(60))
@@ -174,6 +187,7 @@ impl McpStdio {
     /// Fija plazos independientes; el de petición cubre todas las páginas juntas.
     pub fn with_timeouts(dir: impl Into<PathBuf>, init: Duration, request: Duration) -> Self {
         Self {
+            isolated: false,
             dir: dir.into(),
             init,
             request,
@@ -200,8 +214,26 @@ impl McpStdio {
         .await
     }
 
-    /// Abre un ejecutable absoluto sin heredar el entorno. Cancela o vence la
-    /// operación completa y termina el hijo directo incluso al abandonar el futuro.
+    /// Negocia y ejecuta bajo los mismos plazos en ambos transportes. Cancelar o
+    /// soltar el futuro descarta el canal y la guarda de proceso del llamador.
+    async fn exchange<R>(
+        &self,
+        mut channel: Channel,
+        cancel: &CancellationToken,
+        op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        tokio::select! {
+            biased;
+            _=cancel.cancelled()=>Err(Error::Cancelled),
+            result=async{
+                timeout(self.init,channel.initialize()).await.map_err(|_|Error::Timeout)??;
+                timeout(self.request,op(&mut channel)).await.map_err(|_|Error::Timeout)?
+            }=>result,
+        }
+    }
+
+    /// Abre un ejecutable absoluto sin heredar el entorno. La rama de confianza
+    /// solo controla al hijo directo y nunca se usa como recuperación de errores.
     async fn run<R>(
         &self,
         server: &McpServerDefinition,
@@ -214,6 +246,27 @@ impl McpStdio {
         let path = Path::new(&server.command);
         if server.validate().is_err() || !path.is_absolute() {
             return Err(Error::Spawn("se requiere una ruta absoluta válida".into()));
+        }
+        if self.isolated {
+            #[cfg(not(windows))]
+            return Err(Error::Spawn("aislamiento no disponible".into()));
+            #[cfg(windows)]
+            {
+                let dir = self.dir.clone();
+                let definition = server.clone();
+                let token = cancel.child_token();
+                let _stop = token.clone().drop_guard();
+                let launch =
+                    tokio::task::spawn_blocking(move || sandbox::launch(&dir, &definition, &token));
+                let (channel, _job) = tokio::select! {
+                    biased;
+                    _=cancel.cancelled()=>return Err(Error::Cancelled),
+                    result=timeout(self.init,launch)=>result.map_err(|_|Error::Timeout)?
+                        .map_err(|_|Error::Spawn("falló el lanzador".into()))?
+                        .map_err(|e|Error::Spawn(e.to_string()))?,
+                };
+                return self.exchange(channel, cancel, op).await;
+            }
         }
         let mut cmd = Command::new(path);
         cmd.env_clear();
@@ -239,19 +292,11 @@ impl McpStdio {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| Error::Spawn(e.to_string()))?;
-        let mut channel = Channel {
-            input: child.stdin.take().ok_or_else(invalid)?,
-            output: BufReader::new(child.stdout.take().ok_or_else(invalid)?),
+        let channel = Channel {
+            input: Box::new(child.stdin.take().ok_or_else(invalid)?),
+            output: BufReader::new(Box::new(child.stdout.take().ok_or_else(invalid)?)),
         };
-        let result = tokio::select! {
-            biased;
-            _=cancel.cancelled()=>Err(Error::Cancelled),
-            result=async{
-                timeout(self.init,channel.initialize()).await.map_err(|_|Error::Timeout)??;
-                timeout(self.request,op(&mut channel)).await.map_err(|_|Error::Timeout)?
-            }=>result,
-        };
-        drop(channel);
+        let result = self.exchange(channel, cancel, op).await;
         let _ = child.kill().await;
         result
     }

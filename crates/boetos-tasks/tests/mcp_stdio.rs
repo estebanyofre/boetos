@@ -19,6 +19,57 @@ fn server(mode: &str) -> McpServerDefinition {
     }
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn isolated_process_denies_user_files_writes_and_loopback() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join("private.txt");
+    std::fs::write(&secret, "original").unwrap();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut definition = server("ok");
+    let script = r#"
+        const fs=require('fs'),net=require('net');
+        function attempt(f){try{f();return 'allowed'}catch(e){return e.code}}
+        require('readline').createInterface({input:process.stdin}).on('line',line=>{
+            const {method,id,params}=JSON.parse(line);
+            const reply=result=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+            if(method==='initialize')return reply({protocolVersion:params.protocolVersion,capabilities:{tools:{}}});
+            if(method==='notifications/initialized')return;
+            const {file,port}=params.arguments;
+            const r=[attempt(()=>fs.readFileSync(file)),attempt(()=>fs.writeFileSync(file,'changed')),
+                attempt(()=>fs.writeFileSync('local.txt','changed')),attempt(()=>fs.readFileSync(process.execPath))];
+            const end=status=>reply({content:[{type:'text',text:JSON.stringify([...r,status])}]});
+            net.connect(port,'127.0.0.1',()=>end('allowed')).once('error',e=>end(e.code));
+        });
+    "#;
+    definition.args = vec!["-e".into(), script.replace('\n', " ")];
+    let token = CancellationToken::new();
+    let outcome = McpStdio::isolated(dir.path())
+        .call_tool(
+            &definition,
+            "probe",
+            &json!({"file":secret,"port":port}),
+            &token,
+        )
+        .await
+        .unwrap();
+    let report: Vec<String> = serde_json::from_str(&outcome.text()).unwrap();
+    assert_eq!(report.len(), 5);
+    assert!(
+        report[..3].iter().all(|r| r == "EPERM" || r == "EACCES"),
+        "{report:?}"
+    );
+    assert_eq!(report[3], "allowed");
+    assert_ne!(report[4], "allowed");
+    assert_eq!(std::fs::read_to_string(secret).unwrap(), "original");
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
 /// Catálogo controlado para verificar la admisión sin red ni proveedor real.
 fn models() -> Vec<ModelOption> {
     vec![ModelOption {
@@ -377,4 +428,45 @@ async fn rejects_invalid_servers_and_bounds_wait() {
     };
     let (result, ()) = tokio::join!(client.list_tools(&slow, &token), stop);
     assert_eq!(result, Err(TransportError::Cancelled));
+}
+
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    let out = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn isolated_session_end_kills_descendants() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut definition = server("ok");
+    let script = r#"
+        const cp=require('child_process');
+        require('readline').createInterface({input:process.stdin}).on('line',line=>{
+            const {method,id,params}=JSON.parse(line);
+            const reply=result=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+            if(method==='initialize')return reply({protocolVersion:params.protocolVersion,capabilities:{tools:{}}});
+            if(method==='notifications/initialized')return;
+            const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});
+            reply({content:[{type:'text',text:String(child.pid)}]});
+        });
+    "#;
+    definition.args = vec!["-e".into(), script.replace('\n', " ")];
+    let token = CancellationToken::new();
+    let outcome = McpStdio::isolated(dir.path())
+        .call_tool(&definition, "spawn", &json!({}), &token)
+        .await
+        .unwrap();
+    let pid: u32 = outcome.text().parse().unwrap();
+    for _ in 0..30 {
+        if !alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("el descendiente {pid} sigue vivo");
 }
