@@ -26,7 +26,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Semaphore;
 
 use crate::{
-    chat_ipc::{ChatService, failure},
+    chat_ipc::{ChatService, Provider, failure},
     contract::{ORCHESTRA_EVENT, PANEL_LABEL},
     shell,
 };
@@ -54,10 +54,14 @@ de hacerla, proponé una skill o un hook que ayude a no repetir el error. \
 Solo contás con las acciones descriptas: no afirmes haber hecho nada que no hayas ejecutado.";
 
 type Boxed = Pin<Box<dyn Future<Output = ()> + Send>>;
+type ProviderFuture = Pin<Box<dyn Future<Output = Result<Provider, &'static str>> + Send>>;
 
 struct Inner {
     db: Arc<SqliteRepository>,
-    app: AppHandle,
+    /// Avisa al panel que algo cambió.
+    notify: Box<dyn Fn() + Send + Sync>,
+    /// Entrega el proveedor vigente (configuración y clave) en cada llamada.
+    provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
     live: Mutex<HashMap<String, CancellationToken>>,
     cli_live: Mutex<HashMap<String, CancellationToken>>,
     automatic: Mutex<VecDeque<u64>>,
@@ -97,14 +101,20 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         }
         Ok::<_, RepositoryError>(())
     })?;
-    let engine = Orchestrator(Arc::new(Inner {
+    let engine = Orchestrator::build(
         db,
-        app: app.clone(),
-        live: Mutex::default(),
-        cli_live: Mutex::default(),
-        automatic: Mutex::default(),
-        permits: Semaphore::new(CONCURRENT_RUNS),
-    }));
+        {
+            let app = app.clone();
+            Box::new(move || shell::report(app.emit_to(PANEL_LABEL, ORCHESTRA_EVENT, ())))
+        },
+        {
+            let app = app.clone();
+            Box::new(move || {
+                let app = app.clone();
+                Box::pin(async move { app.state::<ChatService>().provider().await })
+            })
+        },
+    );
     app.manage(engine.clone());
     let ticker = engine.clone();
     tauri::async_runtime::spawn(async move {
@@ -120,9 +130,25 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
 }
 
 impl Orchestrator {
+    /// Arma el motor con sus dos puertas al exterior (aviso al panel y proveedor).
+    fn build(
+        db: Arc<SqliteRepository>,
+        notify: Box<dyn Fn() + Send + Sync>,
+        provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
+    ) -> Self {
+        Self(Arc::new(Inner {
+            db,
+            notify,
+            provider,
+            live: Mutex::default(),
+            cli_live: Mutex::default(),
+            automatic: Mutex::default(),
+            permits: Semaphore::new(CONCURRENT_RUNS),
+        }))
+    }
     /// Avisa al panel que algo cambió para que vuelva a pedir la foto.
     fn changed(&self) {
-        shell::report(self.0.app.emit_to(PANEL_LABEL, ORCHESTRA_EVENT, ()));
+        (self.0.notify)();
     }
 
     /// Agente principal.
@@ -671,7 +697,7 @@ impl Orchestrator {
         cancel: &CancellationToken,
         sink: &mut (dyn FnMut(&str) + Send),
     ) -> Result<String, &'static str> {
-        let provider = self.0.app.state::<ChatService>().provider().await?;
+        let provider = (self.0.provider)().await?;
         let model = if agent.model.trim().is_empty() {
             provider.model.clone()
         } else {
@@ -1020,5 +1046,298 @@ impl Orchestrator {
             run.state.as_str(),
             run.steps
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use boetos_provider::ProviderKind;
+    use boetos_tasks::AgentDraft;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    /// Servidor compatible con OpenAI que responde en streaming lo que decida
+    /// `reply(cuerpo de la petición)`; atiende cualquier cantidad de peticiones.
+    async fn fake_model(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let reply = Arc::new(reply);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let reply = Arc::clone(&reply);
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buf = vec![0u8; 16384];
+                    loop {
+                        let n = socket.read(&mut buf).await.unwrap_or(0);
+                        request.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&request).into_owned();
+                        let Some(split) = text.find("\r\n\r\n") else {
+                            if n == 0 { return } else { continue }
+                        };
+                        let length = text[..split]
+                            .to_lowercase()
+                            .lines()
+                            .find_map(|l| {
+                                l.strip_prefix("content-length: ")
+                                    .and_then(|v| v.parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= split + 4 + length || n == 0 {
+                            break;
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
+                    let content = serde_json::to_string(&reply(body)).unwrap();
+                    let sse = format!(
+                        "data: {{\"choices\":[{{\"delta\":{{\"content\":{content}}}}}]}}\n\ndata: [DONE]\n\n"
+                    );
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        sse.len()
+                    );
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(sse.as_bytes()).await;
+                });
+            }
+        });
+        base
+    }
+
+    /// Carpeta temporal que se borra al soltarla.
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn engine(base: String) -> (Orchestrator, Arc<SqliteRepository>, TempDir) {
+        let dir = std::env::temp_dir().join(format!("boetos-orch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TempDir(dir);
+        let db = Arc::new(
+            SqliteRepository::open(dir.0.join("t.sqlite"))
+                .await
+                .unwrap(),
+        );
+        db.ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), 1)
+            .await
+            .unwrap();
+        let engine = Orchestrator::build(
+            Arc::clone(&db),
+            Box::new(|| {}),
+            Box::new(move || {
+                let base = base.clone();
+                Box::pin(async move {
+                    Ok(Provider {
+                        kind: ProviderKind::Compatible,
+                        base: Some(base),
+                        model: "modelo".into(),
+                        secret: None,
+                    })
+                })
+            }),
+        );
+        (engine, db, dir)
+    }
+
+    fn user(text: &str) -> Vec<ChatMessage> {
+        vec![ChatMessage {
+            role: ChatRole::User,
+            content: text.into(),
+        }]
+    }
+
+    async fn wait_for<T>(mut probe: impl AsyncFnMut() -> Option<T>) -> T {
+        for _ in 0..100 {
+            if let Some(found) = probe().await {
+                return found;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("la condición no se cumplió a tiempo");
+    }
+
+    #[tokio::test]
+    async fn the_main_agent_delegates_watches_the_result_and_never_shows_action_blocks() {
+        let base = fake_model(|body| {
+            if body.contains("Resultado de tus acciones") {
+                "Listo: el Investigador encontró tres ideas.".into()
+            } else if body.contains("buscar ideas") && !body.contains("Boetos") {
+                "Encontré tres ideas.".into()
+            } else {
+                "Voy a delegarlo.\n```boetos-action\n{\"action\":\"delegate\",\"agent\":\"investigador\",\"goal\":\"buscar ideas\"}\n```".into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        db.create_agent(
+            AgentDraft {
+                name: "Investigador".into(),
+                system_prompt: "Buscás información.".into(),
+                model: String::new(),
+                max_steps: 3,
+                can_delegate: false,
+            },
+            2,
+        )
+        .await
+        .unwrap();
+        let main = engine.main_agent().await.unwrap();
+        let mut shown = String::new();
+        let text = engine
+            .converse(
+                &main,
+                user("Encargale ideas al investigador"),
+                None,
+                &CancellationToken::new(),
+                &mut |t| shown.push_str(t),
+            )
+            .await
+            .unwrap();
+        assert!(
+            text.contains("Voy a delegarlo.") && text.contains("tres ideas"),
+            "{text}"
+        );
+        assert!(
+            !shown.contains("boetos-action") && !shown.contains("```"),
+            "se filtraron bloques: {shown:?}"
+        );
+        assert!(shown.contains("Voy a delegarlo."), "{shown:?}");
+        let run = wait_for(async || {
+            db.runs(10)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|r| r.state == RunState::Completed)
+        })
+        .await;
+        assert_eq!(
+            (run.agent_name.as_str(), run.result.as_deref()),
+            ("Investigador", Some("Encontré tres ideas."))
+        );
+        assert_eq!(run.source, RunSource::Delegate);
+        assert!(
+            !db.run_steps(run.id).await.unwrap().is_empty(),
+            "el registro de la ejecución quedó vacío"
+        );
+    }
+
+    #[tokio::test]
+    async fn what_an_agent_creates_for_itself_waits_for_the_person() {
+        let base = fake_model(|body| {
+            if body.contains("Resultado de tus acciones") {
+                "Dejé propuestas pendientes.".into()
+            } else {
+                concat!(
+                    "```boetos-action\n{\"action\":\"save_skill\",\"name\":\"Evitar timeouts\",\"instructions\":\"Pedí menos pasos.\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Diario\",\"every_secs\":3600,\"prompt\":\"resumí\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"hook\",\"name\":\"Fallas\",\"event\":\"run_failed\",\"prompt\":\"analizá\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Rápido\",\"every_secs\":5,\"prompt\":\"x\"}\n```"
+                )
+                .into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let main = engine.main_agent().await.unwrap();
+        engine
+            .converse(
+                &main,
+                user("Prepará todo"),
+                None,
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        assert!(db.approved_skills().await.unwrap().is_empty());
+        assert_eq!(db.skills().await.unwrap().len(), 1);
+        let triggers = db.triggers().await.unwrap();
+        assert_eq!(
+            triggers.len(),
+            2,
+            "el schedule de 5 s es inválido: {triggers:?}"
+        );
+        assert!(
+            triggers
+                .iter()
+                .all(|t| !t.approved && t.origin == Origin::Agent)
+        );
+        assert!(
+            db.claim_due_schedules(u64::MAX / 2)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.claim_hooks("run_failed".into(), 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sub_agent_cannot_delegate_and_a_runaway_loop_is_cut() {
+        let base = fake_model(|_| {
+            "```boetos-action\n{\"action\":\"delegate\",\"agent\":\"Boetos\",\"goal\":\"otra\"}\n```".into()
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let sub = db
+            .create_agent(
+                AgentDraft {
+                    name: "Ayudante".into(),
+                    system_prompt: "Ayudás.".into(),
+                    model: String::new(),
+                    max_steps: 3,
+                    can_delegate: false,
+                },
+                2,
+            )
+            .await
+            .unwrap();
+        let outcome = engine
+            .converse(
+                &sub,
+                user("hacé algo"),
+                None,
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await;
+        assert_eq!(outcome.unwrap_err(), "max_steps");
+        assert!(
+            db.runs(10).await.unwrap().is_empty(),
+            "un subagente no pudo crear ejecuciones"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_stops_a_conversation() {
+        let base = fake_model(|_| "hola".into()).await;
+        let (engine, _db, _dir) = engine(base).await;
+        let main = engine.main_agent().await.unwrap();
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let outcome = engine
+            .converse(&main, user("x"), None, &cancel, &mut |_| {})
+            .await;
+        assert_eq!(outcome.unwrap_err(), "cancelled");
+    }
+
+    #[tokio::test]
+    async fn the_automatic_budget_caps_firing_per_hour() {
+        let (engine, _db, _dir) = engine("http://127.0.0.1:9".into()).await;
+        let allowed = (0..AUTOMATIC_PER_HOUR + 5)
+            .filter(|_| engine.allow_automatic())
+            .count();
+        assert_eq!(allowed, AUTOMATIC_PER_HOUR);
     }
 }

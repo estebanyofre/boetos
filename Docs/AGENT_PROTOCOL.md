@@ -61,7 +61,7 @@ Un **trabajo de terminal** lanza dentro de la carpeta de un proyecto una herrami
 - `project_status` es de solo lectura: resume `git status`, los archivos modificados en los últimos 15 minutos (sin recorrer dependencias ni artefactos), los procesos de las herramientas que están corriendo y los trabajos vivos del proyecto.
 - Tras un cierre inesperado, los trabajos en cola o en curso pasan a `failed`; los pendientes siguen esperando a la persona.
 
-El panel administra esto con las acciones `add_project`, `remove_project`, `start_cli`, `approve_cli` y `cancel_cli` del comando de orquestación, y recibe proyectos y los últimos 30 trabajos en la misma vista. Estas herramientas corren con los permisos de la persona y todavía sin aislamiento; ver [Seguridad](SECURITY_MODEL.md#estado-de-la-integracion-de-agentes-externos).
+En **Ajustes → Proyectos** se registra una carpeta (ruta absoluta y nombre, que se sugiere a partir de la ruta) y se quita con confirmación. En la vista de **Actividad** se lanza un trabajo eligiendo proyecto y herramienta, y se aprueba, rechaza o cancela cada uno; el contador del panel suma los trabajos vivos a las ejecuciones vivas. Son las acciones `add_project`, `remove_project`, `start_cli`, `approve_cli` y `cancel_cli` del comando de orquestación, que devuelve los proyectos y los últimos 30 trabajos en la misma vista. Estas herramientas corren con los permisos de la persona y todavía sin aislamiento; ver [Seguridad](SECURITY_MODEL.md#estado-de-la-integracion-de-agentes-externos).
 
 ## Interfaces e implementación
 

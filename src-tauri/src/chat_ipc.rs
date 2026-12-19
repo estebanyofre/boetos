@@ -110,6 +110,7 @@ fn normalize(config: &ChatConfig) -> Option<ChatConfig> {
 }
 
 /// Proveedor listo para llamar: familia, URL, modelo por defecto y clave.
+#[derive(Clone)]
 pub(crate) struct Provider {
     pub kind: ProviderKind,
     pub base: Option<String>,
