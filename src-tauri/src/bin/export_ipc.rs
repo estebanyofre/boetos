@@ -68,6 +68,8 @@ fn main() -> io::Result<()> {
         contract::RunStepView::decl(&config),
         contract::TriggerView::decl(&config),
         contract::CronPreview::decl(&config),
+        contract::OAuthView::decl(&config),
+        contract::OAuthInput::decl(&config),
         contract::ProjectView::decl(&config),
         contract::CliJobView::decl(&config),
         contract::TriggerInput::decl(&config),

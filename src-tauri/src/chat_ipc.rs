@@ -137,6 +137,10 @@ impl ChatService {
 
     /// Lee la clave fuera de los hilos async; `None` si no hay.
     async fn secret(&self) -> Reply<Option<Zeroizing<String>>> {
+        // Con una sesión OAuth iniciada, el token de acceso manda sobre la clave guardada.
+        if let Some(token) = crate::oauth_ipc::access_secret(&self.credentials).await {
+            return Ok(Some(token));
+        }
         let store = Arc::clone(&self.credentials);
         tauri::async_runtime::spawn_blocking(move || {
             store

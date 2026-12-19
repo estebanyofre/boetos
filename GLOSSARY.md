@@ -62,3 +62,4 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Push-to-talk | Atajo global (`BOETOS_TALK_SHORTCUT`, por defecto `Ctrl+Mayús+M`): mantenido, el panel dicta; al soltar, envía lo dicho. |
 | Insignia de micrófono | Círculo rojo con micrófono sobre el avatar mientras el micrófono está abierto. |
 | Sonidos del avatar | Sonidos sintetizados al cambiar de animación o al aparecer/desaparecer; se apagan y regulan en Ajustes › General. |
+| OAuth (inicio de sesión) | Forma de usar un modelo con la cuenta de una plataforma: la persona inicia sesión en su sitio y el token resultante se guarda en el almacén del SO y se envía como Bearer. Usa PKCE y una redirección de loopback. |

@@ -13,6 +13,7 @@ mod gesture;
 mod mcp_ipc;
 mod memory_ipc;
 mod native;
+mod oauth_ipc;
 mod orchestra_ipc;
 mod orchestrator;
 mod placement;

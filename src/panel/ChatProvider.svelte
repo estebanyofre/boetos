@@ -5,6 +5,7 @@
   import type { ChatConfig, ChatConfigView, ChatModelView, ChatProviderKind } from '../shared/ipc.generated';
   import { lookup, t } from '../shared/i18n.svelte';
   import { errorCode } from './task-api';
+  import OAuthAccount from './OAuthAccount.svelte';
 
   const kinds: ChatProviderKind[] = ['open_ai', 'anthropic', 'gemini', 'ollama', 'compatible'];
 
@@ -135,6 +136,7 @@
   {#if error || message}
     <p class={error ? 'host-error inline' : 'ok'} role={error ? 'alert' : 'status'} data-testid="chat-status">{error || message}</p>
   {/if}
+  <OAuthAccount onchange={() => { void invoke<ChatConfigView>('chat_get_config').then(apply).catch(fail); void loadModels(true); }} />
 </section>
 
 <style>

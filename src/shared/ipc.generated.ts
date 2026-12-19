@@ -103,6 +103,24 @@ too_frequent: boolean,
  * Los próximos disparos (segundos Unix, hora local de la máquina); hasta 3.
  */
 next: Array<number>, };
+export type OAuthView = {
+/**
+ * Hay una app registrada (cliente y URLs) guardada.
+ */
+configured: boolean,
+/**
+ * Hay una sesión iniciada (tokens guardados).
+ */
+connected: boolean, client_id: string,
+/**
+ * Se guardó un secreto de cliente (no se devuelve).
+ */
+has_client_secret: boolean, auth_url: string, token_url: string, scopes: Array<string>,
+/**
+ * Cuándo vence el token de acceso (segundos Unix); se renueva solo si hay token de renovación.
+ */
+expires_at: number | null, };
+export type OAuthInput = { client_id: string, client_secret: string | null, auth_url: string, token_url: string, scopes: Array<string>, };
 export type ProjectView = { id: string, name: string, path: string, };
 export type CliJobView = { id: string, project_id: string, project_name: string, tool: string, prompt: string, state: string,
 /**

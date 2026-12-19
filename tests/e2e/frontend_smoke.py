@@ -87,6 +87,7 @@ window.backend = {
   started: {task_id: 't-new', attempt_id: 'a-new'},
   plans: [],
   skills: [],
+  oauth: {configured: false, connected: false, client_id: '', has_client_secret: false, auth_url: '', token_url: '', scopes: [], expires_at: null},
   chat: {config: null, saved: false, hold: false, release: null, models: [{id: 'gemini-2.5-flash', display_name: 'Gemini 2.5 Flash'}, {id: 'gemini-2.5-pro', display_name: null}]},
   conversations: [],
   messages: {},
@@ -419,6 +420,25 @@ window.__TAURI_INTERNALS__ = {
         return args.enabled;
       case 'chat_get_config':
         return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+      case 'oauth_get':
+        return clone(window.backend.oauth);
+      case 'oauth_save': {
+        const o = window.backend.oauth;
+        Object.assign(o, {configured: true, client_id: args.input.client_id, auth_url: args.input.auth_url,
+          token_url: args.input.token_url, scopes: args.input.scopes, has_client_secret: o.has_client_secret || !!args.input.client_secret});
+        return clone(o);
+      }
+      case 'oauth_login':
+        if (!window.backend.oauth.configured) throw 'app_missing';
+        window.backend.oauth.connected = true;
+        window.backend.oauth.expires_at = 1766090000;
+        return clone(window.backend.oauth);
+      case 'oauth_logout':
+        window.backend.oauth.connected = false;
+        window.backend.oauth.expires_at = null;
+        return clone(window.backend.oauth);
+      case 'oauth_cancel':
+        return null;
       case 'chat_set_config':
         window.backend.chat.config = args.config;
         if (args.secret) window.backend.chat.saved = true;
@@ -1288,6 +1308,25 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "chat-provider.png", full_page=True)
     page.get_by_test_id("chat-save").click()
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada")
+    # Cuenta de la plataforma (OAuth): se carga la app, se inicia sesión y se cierra, sin ver secretos.
+    page.get_by_test_id("oauth").locator("summary").click()
+    expect(page.get_by_test_id("oauth-login")).to_be_disabled()
+    page.get_by_test_id("oauth-preset-google").click()
+    expect(page.get_by_test_id("oauth-token-url")).to_have_value("https://oauth2.googleapis.com/token")
+    page.get_by_test_id("oauth-client-id").fill("mi-cliente.apps.example.com")
+    page.get_by_test_id("oauth-client-secret").fill("secreto-de-prueba")
+    page.get_by_test_id("oauth-save").click()
+    expect(page.get_by_test_id("oauth-status")).to_contain_text("App registrada guardada")
+    assert "secreto-de-prueba" not in page.content()
+    expect(page.get_by_test_id("oauth-client-secret")).to_have_value("")
+    saved_oauth = args_of(page, "oauth_save", 0)
+    assert saved_oauth["input"]["client_id"] == "mi-cliente.apps.example.com" and saved_oauth["input"]["scopes"], saved_oauth
+    page.get_by_test_id("oauth-login").click()
+    expect(page.get_by_test_id("oauth-status")).to_contain_text("Sesión iniciada")
+    expect(page.get_by_test_id("oauth").locator("summary")).to_contain_text("sesión iniciada")
+    page.screenshot(path=shots / "oauth.png", full_page=True)
+    page.get_by_test_id("oauth-logout").click()
+    expect(page.get_by_test_id("oauth-login")).to_be_visible()
     assert "clave-de-prueba" not in page.content()
     saved_args = args_of(page, "chat_set_config", 1)
     assert saved_args["config"] == {"kind": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"}, saved_args

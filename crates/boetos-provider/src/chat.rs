@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     CancellationToken, ProviderError, ProviderKind, TokenUsage,
-    models::{ANTHROPIC_VERSION, classify, client, join, sensitive, validate},
+    models::{ANTHROPIC_VERSION, auth_header, classify, client, join, validate},
     sse::SseDecoder,
 };
 
@@ -242,15 +242,11 @@ pub async fn chat(
         .header("accept", "text/event-stream")
         .json(&body);
     if let Some(secret) = credential {
-        builder = if kind == ProviderKind::Gemini {
-            builder.header("x-goog-api-key", sensitive(secret)?)
-        } else if kind == ProviderKind::Anthropic {
-            builder
-                .header("x-api-key", sensitive(secret)?)
-                .header("anthropic-version", ANTHROPIC_VERSION)
-        } else {
-            builder.header("authorization", sensitive(&format!("Bearer {secret}"))?)
-        };
+        let (name, value) = auth_header(kind, secret)?;
+        builder = builder.header(name, value);
+        if kind == ProviderKind::Anthropic {
+            builder = builder.header("anthropic-version", ANTHROPIC_VERSION);
+        }
     }
     let mut response = tokio::select! {
         biased;

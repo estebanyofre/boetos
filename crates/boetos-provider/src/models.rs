@@ -167,6 +167,26 @@ pub(crate) fn join(base: &Url, path: &str) -> Result<Url, ProviderError> {
 /// Versión de la API de Anthropic que se declara en cada petición.
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
+/// Prefijo de una credencial obtenida por OAuth: es un token de acceso y viaja siempre como
+/// `Authorization: Bearer`, sea cual sea la familia del proveedor.
+pub const OAUTH_PREFIX: &str = "oauth:";
+
+/// Encabezado de autenticación de `secret` para `kind`: la clave propia de cada familia
+/// (`x-goog-api-key`, `x-api-key` o Bearer) o, si viene de OAuth, siempre Bearer.
+pub(crate) fn auth_header(
+    kind: ProviderKind,
+    secret: &str,
+) -> Result<(&'static str, HeaderValue), ProviderError> {
+    if let Some(token) = secret.strip_prefix(OAUTH_PREFIX) {
+        return Ok(("authorization", sensitive(&format!("Bearer {token}"))?));
+    }
+    Ok(match kind {
+        ProviderKind::Gemini => ("x-goog-api-key", sensitive(secret)?),
+        ProviderKind::Anthropic => ("x-api-key", sensitive(secret)?),
+        _ => ("authorization", sensitive(&format!("Bearer {secret}"))?),
+    })
+}
+
 pub(crate) fn sensitive(value: &str) -> Result<HeaderValue, ProviderError> {
     let mut header = HeaderValue::from_str(value).map_err(|_| ProviderError::AuthRequired)?;
     header.set_sensitive(true);
@@ -251,7 +271,7 @@ pub async fn list_models(
                     url.query_pairs_mut().append_pair("after_id", id);
                 }
                 let headers = vec![
-                    ("x-api-key", sensitive(key)?),
+                    auth_header(ProviderKind::Anthropic, key)?,
                     (
                         "anthropic-version",
                         HeaderValue::from_static(ANTHROPIC_VERSION),
@@ -290,7 +310,7 @@ pub async fn list_models(
                 let json = fetch(
                     &client,
                     url,
-                    vec![("x-goog-api-key", sensitive(key)?)],
+                    vec![auth_header(ProviderKind::Gemini, key)?],
                     cancel,
                 )
                 .await?;
@@ -562,6 +582,27 @@ mod tests {
             .await
             .unwrap_err(),
             ProviderError::AuthRequired
+        );
+    }
+
+    #[test]
+    fn oauth_credentials_always_travel_as_bearer() {
+        let (name, value) = auth_header(ProviderKind::Gemini, "oauth:tok").unwrap();
+        assert_eq!(
+            (name, value.to_str().unwrap()),
+            ("authorization", "Bearer tok")
+        );
+        assert_eq!(
+            auth_header(ProviderKind::Gemini, "clave").unwrap().0,
+            "x-goog-api-key"
+        );
+        assert_eq!(
+            auth_header(ProviderKind::Anthropic, "clave").unwrap().0,
+            "x-api-key"
+        );
+        assert_eq!(
+            auth_header(ProviderKind::OpenAi, "clave").unwrap().0,
+            "authorization"
         );
     }
 }

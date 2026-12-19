@@ -953,6 +953,34 @@ pub struct CronPreview {
     pub next: Vec<u64>,
 }
 
+/// Resumen del inicio de sesión OAuth: nunca incluye tokens ni el secreto del cliente.
+#[derive(Debug, Serialize, TS)]
+pub struct OAuthView {
+    /// Hay una app registrada (cliente y URLs) guardada.
+    pub configured: bool,
+    /// Hay una sesión iniciada (tokens guardados).
+    pub connected: bool,
+    pub client_id: String,
+    /// Se guardó un secreto de cliente (no se devuelve).
+    pub has_client_secret: bool,
+    pub auth_url: String,
+    pub token_url: String,
+    pub scopes: Vec<String>,
+    /// Cuándo vence el token de acceso (segundos Unix); se renueva solo si hay token de renovación.
+    #[ts(type = "number | null")]
+    pub expires_at: Option<u64>,
+}
+
+/// App registrada en la plataforma; `client_secret` vacío o ausente conserva el guardado.
+#[derive(Debug, Deserialize, TS)]
+pub struct OAuthInput {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    pub auth_url: String,
+    pub token_url: String,
+    pub scopes: Vec<String>,
+}
+
 /// Disparador a crear; `kind` ∈ schedule|hook. Sin `agent_id` despierta al principal.
 #[derive(Debug, Deserialize, TS)]
 pub struct TriggerInput {

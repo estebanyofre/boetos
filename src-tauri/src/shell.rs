@@ -28,7 +28,7 @@ use crate::{
     credential_ipc::{self, DesktopCredentials},
     data_dir, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    log, mcp_ipc, memory_ipc, native, orchestra_ipc, orchestrator,
+    log, mcp_ipc, memory_ipc, native, oauth_ipc, orchestra_ipc, orchestrator,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
@@ -143,6 +143,11 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::chat_list_models,
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
+            oauth_ipc::oauth_get,
+            oauth_ipc::oauth_save,
+            oauth_ipc::oauth_login,
+            oauth_ipc::oauth_cancel,
+            oauth_ipc::oauth_logout,
             skill_ipc::skill_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
@@ -242,6 +247,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         mcp_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     log::stage("chat", || {
+        oauth_ipc::setup(app.handle())?;
         chat_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     voice_ipc::setup(app.handle())?;

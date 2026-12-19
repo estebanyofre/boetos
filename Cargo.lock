@@ -443,15 +443,18 @@ name = "boetos-provider"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "boetos-review",
  "httpdate",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
 ]
 
 [[package]]
