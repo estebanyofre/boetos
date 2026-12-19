@@ -333,6 +333,7 @@ export const en: Record<MessageKey, string> = {
   'chat.lead': 'Who Boetos talks with. The key is stored in the system vault and never returns to this screen.',
   'chat.kind': 'Family',
   'chat.kind.open_ai': 'OpenAI',
+  'chat.kind.anthropic': 'Anthropic (Claude)',
   'chat.kind.gemini': 'Google Gemini',
   'chat.kind.ollama': 'Ollama (local)',
   'chat.kind.compatible': 'OpenAI-compatible',

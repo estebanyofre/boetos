@@ -4,7 +4,7 @@ export const TASK_SCHEMA_VERSION = 1;
 export const TASK_ACTIVITY_EVENT = "task_activity";
 export const TASK_ACTIVITY_RESYNC = "task_activity_resync";
 export const CONVERSATION_MESSAGE_EVENT = "conversation_message";
-export type ChatProviderKind = "open_ai" | "gemini" | "ollama" | "compatible";
+export type ChatProviderKind = "open_ai" | "gemini" | "ollama" | "anthropic" | "compatible";
 export type ChatConfig = { kind: ChatProviderKind,
 /**
  * Vacío usa la URL por defecto de la familia.

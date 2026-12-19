@@ -5,7 +5,7 @@
   import { lookup, t } from '../shared/i18n.svelte';
   import { errorCode } from './task-api';
 
-  const kinds: ChatProviderKind[] = ['open_ai', 'gemini', 'ollama', 'compatible'];
+  const kinds: ChatProviderKind[] = ['open_ai', 'anthropic', 'gemini', 'ollama', 'compatible'];
 
   let kind = $state<ChatProviderKind>('open_ai');
   let baseUrl = $state('');

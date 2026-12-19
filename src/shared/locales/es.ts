@@ -331,6 +331,7 @@ export const es = {
   'chat.lead': 'Con quién conversa Boetos. La clave se guarda en el almacén del sistema y nunca vuelve a esta pantalla.',
   'chat.kind': 'Familia',
   'chat.kind.open_ai': 'OpenAI',
+  'chat.kind.anthropic': 'Anthropic (Claude)',
   'chat.kind.gemini': 'Google Gemini',
   'chat.kind.ollama': 'Ollama (local)',
   'chat.kind.compatible': 'Compatible con OpenAI',

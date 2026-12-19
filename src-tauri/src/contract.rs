@@ -208,6 +208,7 @@ pub enum ChatProviderKind {
     OpenAi,
     Gemini,
     Ollama,
+    Anthropic,
     Compatible,
 }
 

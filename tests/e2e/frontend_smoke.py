@@ -949,6 +949,8 @@ with sync_playwright() as playwright:
     page = native_panel(browser, snapshot_of(1))
     page.get_by_test_id("panel:tab-settings").click()
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
+    page.get_by_test_id("chat-kind").select_option("anthropic")
+    expect(page.get_by_test_id("chat-kind")).to_contain_text("Anthropic (Claude)")
     page.get_by_test_id("chat-kind").select_option("gemini")
     page.get_by_test_id("chat-load-models").click()
     expect(page.get_by_test_id("chat-status")).to_contain_text("clave")  # sin clave: error de autenticación

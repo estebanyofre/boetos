@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     CancellationToken, ProviderError, ProviderKind, TokenUsage,
-    models::{classify, client, join, sensitive, validate},
+    models::{ANTHROPIC_VERSION, classify, client, join, sensitive, validate},
     sse::SseDecoder,
 };
 
@@ -20,6 +20,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_MESSAGES: usize = 200;
 const MAX_INPUT_CHARS: usize = 1_000_000;
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
+/// Tope de salida por respuesta que exige la API de Mensajes.
+const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 const MAX_ERROR_BODY_BYTES: usize = 16 * 1024;
 
 /// Autor de un mensaje de la conversación.
@@ -76,6 +78,24 @@ fn request(
                        "stream_options": {"include_usage": true}}),
             ))
         }
+        ProviderKind::Anthropic => {
+            let system: Vec<&str> = messages
+                .iter()
+                .filter(|m| m.role == ChatRole::System)
+                .map(|m| m.content.as_str())
+                .collect();
+            let turns: Vec<Value> = messages
+                .iter()
+                .filter(|m| m.role != ChatRole::System)
+                .map(|m| json!({"role": m.role, "content": m.content}))
+                .collect();
+            let mut body = json!({"model": model, "max_tokens": ANTHROPIC_MAX_TOKENS,
+                                  "messages": turns, "stream": true});
+            if !system.is_empty() {
+                body["system"] = json!(system.join("\n\n"));
+            }
+            Ok((join(base, "/messages")?, body))
+        }
         ProviderKind::Gemini => {
             if model.contains(['/', '?', '#', ':', '%']) {
                 return Err(ProviderError::InvalidConfiguration);
@@ -115,6 +135,34 @@ fn parse_event(
     data: &[u8],
 ) -> Result<(Option<String>, Option<TokenUsage>), ProviderError> {
     let json: Value = serde_json::from_slice(data).map_err(|_| ProviderError::InvalidOutput)?;
+    if kind == ProviderKind::Anthropic {
+        let number = |v: &Value| v.as_u64().unwrap_or(0);
+        return match json["type"].as_str() {
+            Some("content_block_delta") => Ok((
+                json["delta"]["text"]
+                    .as_str()
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned),
+                None,
+            )),
+            Some("message_start") => Ok((
+                None,
+                Some(TokenUsage {
+                    input_tokens: number(&json["message"]["usage"]["input_tokens"]),
+                    output_tokens: number(&json["message"]["usage"]["output_tokens"]),
+                }),
+            )),
+            Some("message_delta") => Ok((
+                None,
+                Some(TokenUsage {
+                    input_tokens: 0,
+                    output_tokens: number(&json["usage"]["output_tokens"]),
+                }),
+            )),
+            Some("error") => Err(ProviderError::ProviderUnavailable),
+            _ => Ok((None, None)),
+        };
+    }
     if kind == ProviderKind::Gemini {
         let text: String = json["candidates"][0]["content"]["parts"]
             .as_array()
@@ -185,7 +233,7 @@ pub async fn chat(
     let (base, loopback) = validate(base)?;
     let credential = match credential {
         Some(c) if !c.is_empty() && !c.chars().any(char::is_whitespace) => Some(c),
-        None if loopback && kind != ProviderKind::Gemini => None,
+        None if loopback && !matches!(kind, ProviderKind::Gemini | ProviderKind::Anthropic) => None,
         _ => return Err(ProviderError::AuthRequired),
     };
     let (url, body) = request(kind, &base, model, messages)?;
@@ -196,6 +244,10 @@ pub async fn chat(
     if let Some(secret) = credential {
         builder = if kind == ProviderKind::Gemini {
             builder.header("x-goog-api-key", sensitive(secret)?)
+        } else if kind == ProviderKind::Anthropic {
+            builder
+                .header("x-api-key", sensitive(secret)?)
+                .header("anthropic-version", ANTHROPIC_VERSION)
         } else {
             builder.header("authorization", sensitive(&format!("Bearer {secret}"))?)
         };
@@ -220,7 +272,7 @@ pub async fn chat(
         return Err(classify(status, response.headers().get("retry-after")));
     }
     let mut decoder = SseDecoder::new();
-    let (mut text, mut usage, mut done) = (String::new(), None, false);
+    let (mut text, mut usage, mut done) = (String::new(), None::<TokenUsage>, false);
     while !done {
         let chunk = tokio::select! {
             biased;
@@ -239,7 +291,13 @@ pub async fn chat(
                 break;
             }
             let (fragment, counted) = parse_event(kind, &event)?;
-            usage = counted.or(usage);
+            usage = match (usage, counted) {
+                (Some(a), Some(b)) => Some(TokenUsage {
+                    input_tokens: a.input_tokens.max(b.input_tokens),
+                    output_tokens: a.output_tokens.max(b.output_tokens),
+                }),
+                (a, b) => b.or(a),
+            };
             if let Some(fragment) = fragment {
                 if text.len() + fragment.len() > MAX_REPLY_BYTES {
                     return Err(ProviderError::InvalidOutput);
@@ -531,5 +589,48 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error, ProviderError::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn anthropic_streams_text_merges_usage_and_sends_its_headers() {
+        let body = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":11,\"output_tokens\":1}}}\n\n",
+            "event: ping\ndata: {\"type\":\"ping\"}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Ho\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"la\"}}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+        );
+        let (base, seen) = serve(200, body.into()).await;
+        let reply = chat(
+            ProviderKind::Anthropic,
+            Some(&format!("{base}/v1")),
+            Some("sk-ant"),
+            "claude-x",
+            &conversation(),
+            &CancellationToken::new(),
+            &mut |_: &str| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.text, "Hola");
+        assert_eq!(
+            reply.usage,
+            Some(TokenUsage {
+                input_tokens: 11,
+                output_tokens: 5
+            })
+        );
+        let request = seen.lock().unwrap().clone();
+        assert!(request.starts_with("POST /v1/messages "), "{request}");
+        let lower = request.to_lowercase();
+        assert!(
+            lower.contains("x-api-key: sk-ant") && lower.contains("anthropic-version: 2023-06-01")
+        );
+        assert!(!lower.contains("authorization"));
+        assert!(
+            request.contains("\"system\":\"Sé breve.\"") && request.contains("\"max_tokens\":4096")
+        );
+        assert!(!request.contains("\"role\":\"system\""));
     }
 }

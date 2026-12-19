@@ -36,6 +36,8 @@ pub enum ProviderKind {
     Gemini,
     /// Servidor Ollama, local por defecto.
     Ollama,
+    /// Anthropic (API de Mensajes, modelos Claude).
+    Anthropic,
     /// Cualquier servicio con la API de OpenAI (LM Studio, vLLM, OpenRouter…).
     Compatible,
 }
@@ -47,6 +49,7 @@ impl ProviderKind {
             Self::OpenAi => Some("https://api.openai.com/v1"),
             Self::Gemini => Some("https://generativelanguage.googleapis.com/v1beta"),
             Self::Ollama => Some("http://127.0.0.1:11434"),
+            Self::Anthropic => Some("https://api.anthropic.com/v1"),
             Self::Compatible => None,
         }
     }
@@ -129,11 +132,11 @@ pub(crate) fn classify(status: StatusCode, retry: Option<&HeaderValue>) -> Provi
 async fn fetch(
     client: &Client,
     url: Url,
-    header: Option<(&'static str, HeaderValue)>,
+    headers: Vec<(&'static str, HeaderValue)>,
     cancel: &CancellationToken,
 ) -> Result<Value, ProviderError> {
     let mut request = client.get(url).header(ACCEPT, "application/json");
-    if let Some((name, value)) = header {
+    for (name, value) in headers {
         request = request.header(name, value);
     }
     let response = tokio::select! {
@@ -160,6 +163,9 @@ pub(crate) fn join(base: &Url, path: &str) -> Result<Url, ProviderError> {
     Url::parse(&format!("{}{path}", base.as_str().trim_end_matches('/')))
         .map_err(|_| ProviderError::InvalidConfiguration)
 }
+
+/// Versión de la API de Anthropic que se declara en cada petición.
+pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub(crate) fn sensitive(value: &str) -> Result<HeaderValue, ProviderError> {
     let mut header = HeaderValue::from_str(value).map_err(|_| ProviderError::AuthRequired)?;
@@ -204,7 +210,7 @@ pub async fn list_models(
                 .transpose()?;
             let header = header.map(|(_, v)| ("authorization", v));
             let url = join(&base, "/models")?;
-            let json = fetch(&client, url, header, cancel).await?;
+            let json = fetch(&client, url, header.into_iter().collect(), cancel).await?;
             for item in json["data"]
                 .as_array()
                 .ok_or(ProviderError::InvalidOutput)?
@@ -222,7 +228,7 @@ pub async fn list_models(
                 .map(|c| sensitive(&format!("Bearer {c}")).map(|v| ("authorization", v)))
                 .transpose()?;
             let url = join(&base, "/api/tags")?;
-            let json = fetch(&client, url, header, cancel).await?;
+            let json = fetch(&client, url, header.into_iter().collect(), cancel).await?;
             for item in json["models"]
                 .as_array()
                 .ok_or(ProviderError::InvalidOutput)?
@@ -232,6 +238,43 @@ pub async fn list_models(
                         id: id.into(),
                         display_name: None,
                     });
+                }
+            }
+        }
+        ProviderKind::Anthropic => {
+            let key = credential.ok_or(ProviderError::AuthRequired)?;
+            let mut after: Option<String> = None;
+            for _ in 0..MAX_PAGES {
+                let mut url = join(&base, "/models")?;
+                url.query_pairs_mut().append_pair("limit", "1000");
+                if let Some(id) = &after {
+                    url.query_pairs_mut().append_pair("after_id", id);
+                }
+                let headers = vec![
+                    ("x-api-key", sensitive(key)?),
+                    (
+                        "anthropic-version",
+                        HeaderValue::from_static(ANTHROPIC_VERSION),
+                    ),
+                ];
+                let json = fetch(&client, url, headers, cancel).await?;
+                for item in json["data"]
+                    .as_array()
+                    .ok_or(ProviderError::InvalidOutput)?
+                {
+                    if let Some(id) = item["id"].as_str() {
+                        entries.push(ModelEntry {
+                            id: id.into(),
+                            display_name: item["display_name"].as_str().map(str::to_owned),
+                        });
+                    }
+                }
+                after = json["last_id"]
+                    .as_str()
+                    .filter(|_| json["has_more"] == true)
+                    .map(str::to_owned);
+                if after.is_none() {
+                    break;
                 }
             }
         }
@@ -247,7 +290,7 @@ pub async fn list_models(
                 let json = fetch(
                     &client,
                     url,
-                    Some(("x-goog-api-key", sensitive(key)?)),
+                    vec![("x-goog-api-key", sensitive(key)?)],
                     cancel,
                 )
                 .await?;
@@ -482,6 +525,43 @@ mod tests {
                 .await
                 .unwrap_err(),
             ProviderError::Cancelled
+        );
+    }
+
+    #[tokio::test]
+    async fn anthropic_follows_pages_with_key_and_version_headers() {
+        let p1 = r#"{"data":[{"id":"claude-b","display_name":"Claude B"}],"has_more":true,"last_id":"claude-b"}"#;
+        let p2 = r#"{"data":[{"id":"claude-a","display_name":"Claude A"}],"has_more":false,"last_id":"claude-a"}"#;
+        let (base, seen) = serve(vec![(200, p1.into()), (200, p2.into())]).await;
+        let models = list_models(
+            ProviderKind::Anthropic,
+            Some(&format!("{base}/v1")),
+            Some("sk-ant"),
+            &token(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["claude-a", "claude-b"]
+        );
+        let requests = seen.lock().unwrap().clone();
+        assert!(requests[1].contains("after_id=claude-b"));
+        let first = requests[0].to_lowercase();
+        assert!(
+            first.contains("x-api-key: sk-ant") && first.contains("anthropic-version: 2023-06-01")
+        );
+        assert!(!first.contains("authorization"));
+        assert_eq!(
+            list_models(
+                ProviderKind::Anthropic,
+                Some("http://127.0.0.1:1/v1"),
+                None,
+                &token()
+            )
+            .await
+            .unwrap_err(),
+            ProviderError::AuthRequired
         );
     }
 }

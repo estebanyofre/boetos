@@ -78,6 +78,7 @@ fn kind(kind: ChatProviderKind) -> ProviderKind {
         ChatProviderKind::OpenAi => ProviderKind::OpenAi,
         ChatProviderKind::Gemini => ProviderKind::Gemini,
         ChatProviderKind::Ollama => ProviderKind::Ollama,
+        ChatProviderKind::Anthropic => ProviderKind::Anthropic,
         ChatProviderKind::Compatible => ProviderKind::Compatible,
     }
 }
