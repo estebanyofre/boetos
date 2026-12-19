@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-run"
+description = "Enables the mcp_run command without any pre-configured scope."
+commands.allow = ["mcp_run"]
+
+[[permission]]
+identifier = "deny-mcp-run"
+description = "Denies the mcp_run command without any pre-configured scope."
+commands.deny = ["mcp_run"]

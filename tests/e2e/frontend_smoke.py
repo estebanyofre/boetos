@@ -282,6 +282,52 @@ window.__TAURI_INTERNALS__ = {
         state.assignments = state.assignments.filter((a) => a.profile_id !== args.id);
         return null;
       }
+      case 'mcp_manage': {
+        const m = window.backend.mcp ??= {servers: [], audit: []};
+        const request = args.request;
+        const profiles = window.backend.profiles;
+        if (request.action === 'register') {
+          m.servers.push({...request, id:'local-test', tools:[]});
+          profiles.items.push({id:'local-test', name:request.name, version:request.version, kind:'mcp_server', read_only:false});
+        }
+        if (request.action === 'discover') {
+          m.servers[0].tools = [{name:'echo',description:'Devuelve el texto recibido.',schema:'{"type":"object"}',descriptor:'exact',enabled:false}];
+        }
+        if (request.action === 'enable') {
+          if (request.descriptor !== 'exact') throw 'stale';
+          m.servers[0].tools[0].enabled = request.enabled;
+        }
+        if (request.action === 'remove') {
+          m.servers = [];
+          profiles.items = profiles.items.filter(i => i.id !== request.id);
+          profiles.assignments = profiles.assignments.filter(a => a.item_id !== request.id);
+        }
+        return clone(m);
+      }
+      case 'mcp_run': {
+        const m = window.backend.mcp;
+        if (!m.servers[0].tools[0].enabled || !window.backend.profiles.assignments.some(
+          a => a.item_id === args.itemId && a.profile_id === args.profileId)) throw 'denied';
+        const token = crypto.randomUUID();
+        const decision = new Promise(resolve => { window.pendingMcp = {token, resolve}; });
+        args.preview.onmessage({...m.servers[0], token, profile_id:args.profileId, tool:args.tool, arguments:args.arguments});
+        const approved = await decision;
+        if (approved && window.holdMcp) {
+          await new Promise(resolve => {window.releaseMcp = resolve;});
+          m.audit.unshift({id:token,profile_id:args.profileId,item_id:args.itemId,version:'1.0',tool:args.tool,
+            state:'revoked',approved,started_at:window.profilesNow()});
+          throw 'denied';
+        }
+        m.audit.unshift({id:token,profile_id:args.profileId,item_id:args.itemId,version:'1.0',tool:args.tool,
+          state: approved ? 'succeeded' : 'declined',approved,started_at:window.profilesNow()});
+        if (!approved) throw 'declined';
+        return {text:JSON.parse(args.arguments).text,is_error:false};
+      }
+      case 'mcp_respond':
+        if (args.token !== window.pendingMcp?.token) throw 'stale';
+        window.pendingMcp.resolve(args.approve);
+        window.pendingMcp = null;
+        return null;
       case 'list_catalog':
         return clone(window.backend.profiles.items);
       case 'effective_catalog_items': {
@@ -302,6 +348,7 @@ window.__TAURI_INTERNALS__ = {
         return null;
       }
       case 'revoke_catalog_item': {
+        window.releaseMcp?.();
         if (!PID.test(args.profileId) || !window.validItemId(args.itemId)) throw 'invalid_input';
         const state = window.backend.profiles;
         const before = state.assignments.length;
@@ -873,6 +920,69 @@ with sync_playwright() as playwright:
     page.get_by_test_id("panel:catalog-use").click()
     expect(page.locator("#model")).to_have_value("certified-1")
     expect(page.locator("#context")).to_have_value("128000")
+    page.close()
+
+    # La administración local no debe iniciar programas al guardar ni aprobar al cerrar.
+    page = native_panel(browser, snapshot_of(1))
+    page.get_by_test_id("panel:tab-settings").click()
+    page.get_by_test_id("profiles-open").click()
+    page.get_by_test_id("mcp-open").click()
+    page.get_by_test_id("mcp-add").click()
+    page.get_by_test_id("mcp-name").fill("Eco local")
+    page.get_by_test_id("mcp-version").fill("1.0")
+    page.get_by_test_id("mcp-path").fill(r"C:\Program Files\nodejs\node.exe")
+    page.get_by_test_id("mcp-args").fill("C:/Mis herramientas/eco.cjs\n--stdio")
+    page.screenshot(path=shots / "mcp-register.png")
+    page.get_by_test_id("mcp-save").click()
+    expect(page.get_by_test_id("mcp-discover")).to_be_enabled()
+    assert args_of(page, "mcp_manage", 1)["request"]["args"] == ["C:/Mis herramientas/eco.cjs", "--stdio"]
+    assert count(page, "mcp_manage") == 2
+    page.get_by_test_id("mcp-discover").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("node.exe")
+    page.keyboard.press("Escape")
+    expect(dialog).not_to_be_visible()
+    assert count(page, "mcp_manage") == 2
+    assert count(page, "hide_panel") == 0
+    page.get_by_test_id("mcp-discover").click()
+    page.get_by_test_id("mcp-confirm").click()
+    page.get_by_test_id("mcp-enable").click()
+    expect(page.get_by_test_id("mcp-run")).to_have_count(0)
+    page.get_by_test_id("mcp-assign").click()
+    page.get_by_test_id("mcp-input").fill('{"text":"<b>prueba</b>"}')
+    page.get_by_test_id("mcp-run").click()
+    expect(dialog).to_contain_text("<b>prueba</b>")
+    page.screenshot(path=shots / "mcp-review.png")
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("alert")).to_have_text("Rechazada")
+    assert args_of(page, "mcp_respond")["approve"] is False
+    page.get_by_test_id("mcp-run").click()
+    page.get_by_test_id("mcp-confirm").click()
+    expect(page.get_by_test_id("mcp-result")).to_contain_text("<b>prueba</b>")
+    expect(page.get_by_test_id("mcp-result").locator("b")).to_have_count(0)
+    assert args_of(page, "mcp_respond", 1)["token"] != args_of(page, "mcp_respond")["token"]
+    page.get_by_test_id("mcp-audit").locator("summary").click()
+    expect(page.get_by_test_id("mcp-audit")).to_contain_text("Completada")
+    expect(page.get_by_test_id("mcp-audit")).not_to_contain_text("prueba")
+    page.get_by_test_id("mcp-audit").scroll_into_view_if_needed()
+    page.screenshot(path=shots / "mcp-audit.png")
+    page.set_viewport_size({"width": 360, "height": 620})
+    page.locator(".mcp").evaluate("el => el.scrollTop = 0")
+    assert page.locator(".mcp").evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.screenshot(path=shots / "mcp-narrow.png")
+    page.evaluate("window.holdMcp = true")
+    page.get_by_test_id("mcp-run").click()
+    expect(dialog).to_be_visible()
+    page.screenshot(path=shots / "mcp-review-narrow.png")
+    page.get_by_test_id("mcp-confirm").click()
+    page.wait_for_function("!!window.releaseMcp")
+    page.get_by_test_id("mcp-revoke-active").click()
+    expect(page.get_by_test_id("mcp-audit")).to_contain_text("Permiso revocado")
+    expect(page.get_by_test_id("mcp-run")).to_have_count(0)
+    page.get_by_test_id("mcp-remove").click()
+    page.get_by_test_id("mcp-confirm").click()
+    expect(page.get_by_test_id("mcp-discover")).to_have_count(0)
+    expect(page.get_by_test_id("mcp-audit")).to_contain_text("Rechazada")
     page.close()
 
     # 5c. Perfiles y catálogo MCP (sección de Ajustes) contra el mock con las reglas de

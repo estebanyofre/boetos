@@ -1,0 +1,289 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import { Channel, invoke } from '@tauri-apps/api/core';
+  import { locale, lookup, t } from '../shared/i18n.svelte';
+  import type { CatalogItemView, McpAction, McpApproval, McpResult, McpView, ProfileView } from '../shared/ipc.generated';
+
+  let { profiles, initial, back }: {profiles: ProfileView[]; initial: string; back: (id: string) => void} = $props();
+  let profile = $state('');
+  let view = $state<McpView>({servers: [], audit: []});
+  let id = $state('');
+  let server = $derived(view.servers.find(s => s.id === id));
+  let selected = $state('');
+  let tool = $derived(server?.tools.find(d => d.name === selected));
+  let assigned = $state(false);
+  let adding = $state(false);
+  let name = $state(''), version = $state(''), command = $state(''), args = $state('');
+  let input = $state('{}');
+  let busy = $state(false);
+  let revoking = $state(false);
+  let error = $state('');
+  let output = $state<McpResult>();
+  let dialog: HTMLDialogElement;
+  let heading: HTMLHeadingElement;
+  let prompt = $state<'discover'|'remove'|'run'>('discover');
+  let approval = $state<McpApproval>();
+  let disposed = false;
+
+  onMount(() => {
+    profile = initial;
+    heading.focus();
+    void manage();
+    return () => {
+      disposed = true;
+      if (approval) void answer(approval.token, false);
+    };
+  });
+
+  /** Recarga las asignaciones efectivas del perfil actual. Ante un error, bloquea la llamada. */
+  async function permissions() {
+    assigned = false;
+    if (!profile || !id) return;
+    const items = await invoke<CatalogItemView[]>('effective_catalog_items', {profileId: profile});
+    assigned = items.some(i => i.id === id);
+  }
+
+  /** Serializa cambios de selección y de catálogo. Se conservan los campos si el alta falla. */
+  async function manage(request: McpAction = {action:'list'}) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    output = undefined;
+    try {
+      const previous = view.servers;
+      view = await invoke<McpView>('mcp_manage', {request});
+      if (request.action === 'register') {
+        id = view.servers.find(s => !previous.some(old => old.id === s.id))?.id ?? '';
+        adding = false;
+        name = version = command = args = '';
+      }
+      if (request.action === 'register' || request.action === 'remove' || request.action === 'discover') {
+        input = '{}';
+        selected = '';
+      }
+      if (!server) id = view.servers[0]?.id ?? '';
+      if (!tool) selected = server?.tools[0]?.name ?? '';
+      await permissions();
+    } catch (e) {
+      error = lookup(`mcp.${e}`, {}, t('profiles.error'));
+    } finally { busy = false; }
+  }
+
+  /** Cambia el permiso de este perfil; el host lo comprueba de nuevo al ejecutar. */
+  async function assign() {
+    busy = true;
+    output = undefined;
+    error = '';
+    try {
+      await invoke(assigned ? 'revoke_catalog_item' : 'assign_catalog_item', {profileId: profile, itemId: id});
+      await permissions();
+    } catch { error = t('profiles.error'); }
+    finally { busy = false; }
+  }
+
+  /** Revoca durante la ejecución sin liberar la selección hasta recibir el resultado del host. */
+  async function revokeActive() {
+    revoking = true;
+    try {
+      await invoke('revoke_catalog_item', {profileId: profile, itemId: id});
+      assigned = false;
+      input = '{}';
+    } catch { error = t('profiles.error'); }
+    finally { revoking = false; }
+  }
+
+  /** Abre la confirmación con los datos recibidos y sin reutilizar la decisión anterior. */
+  async function ask(kind: typeof prompt) {
+    prompt = kind;
+    await tick();
+    if (disposed || (kind === 'run' && !approval)) return;
+    dialog.returnValue = '';
+    dialog.showModal();
+  }
+
+  /** Envía únicamente la decisión y el identificador efímero emitido por el host. */
+  async function answer(token: string, approve: boolean) {
+    try { await invoke('mcp_respond', {token, approve}); }
+    catch { if (!disposed) error = t('profiles.error'); }
+  }
+
+  /** Escape y los cierres sin valor rechazan la acción. */
+  function closed() {
+    const ok = dialog.returnValue === 'yes';
+    dialog.returnValue = '';
+    if (prompt === 'run') {
+      if (approval) void answer(approval.token, ok);
+    } else if (ok) void manage({action: prompt, id});
+  }
+
+  /** El host prepara la vista, espera la decisión por otro comando y devuelve solo texto. */
+  async function run() {
+    if (busy || !assigned || !tool?.enabled) return;
+    busy = true;
+    output = undefined;
+    error = '';
+    const preview = new Channel<McpApproval>();
+    preview.onmessage = message => {
+      if (disposed) { void answer(message.token, false); return; }
+      approval = message;
+      void ask('run');
+    };
+    try {
+      output = await invoke<McpResult>('mcp_run', {profileId:profile, itemId:id, tool:selected, arguments:input, preview});
+    } catch (e) {
+      error = lookup(`mcp.${e}`, {}, t('profiles.error'));
+    } finally {
+      approval = undefined;
+      if (dialog?.open) dialog.close();
+      try {
+        view = await invoke<McpView>('mcp_manage', {request:{action:'list'}});
+        await permissions();
+      } catch { error ||= t('profiles.error'); }
+      busy = false;
+    }
+  }
+</script>
+
+<section class="settings mcp" aria-labelledby="mcp-title">
+  <button class="link" disabled={busy} onclick={() => back(profile)}>‹ {t('profiles.title')}</button>
+  <div class="row">
+    <h1 tabindex="-1" id="mcp-title" bind:this={heading}>{t('mcp.title')}</h1>
+    {#if !adding}
+      <button class="primary" disabled={busy} data-testid="mcp-add" onclick={() => { adding = true; error = ''; output = undefined; }}>+ {t('mcp.add')}</button>
+    {/if}
+  </div>
+  {#if adding}
+    <form onsubmit={e => {
+      e.preventDefault();
+      void manage({action:'register',name,version,command,args:args ? args.split('\n') : []});
+    }}>
+      <fieldset disabled={busy}>
+        <div class="row">
+          <label>{t('profiles.name')}<input data-testid="mcp-name" required maxlength="100" bind:value={name} /></label>
+          <label>{t('mcp.version')}<input data-testid="mcp-version" required maxlength="50" bind:value={version} /></label>
+        </div>
+        <label>{t('mcp.path')}<input data-testid="mcp-path" required maxlength="500" spellcheck="false" bind:value={command} /></label>
+        <label>{t('mcp.args')}<textarea data-testid="mcp-args" spellcheck="false" rows="3" bind:value={args}></textarea></label>
+        <p>{t('mcp.notice')}</p>
+        <div class="row">
+          <button class="primary" data-testid="mcp-save">{t('mcp.save')}</button>
+          <button class="secondary" type="button" onclick={() => { adding = false; error = ''; }}>{t('profiles.cancel')}</button>
+        </div>
+      </fieldset>
+    </form>
+  {:else if server}
+    <fieldset disabled={busy}>
+      <div class="row">
+        <label>{t('mcp.server')}
+          <select value={id} onchange={e => { id = e.currentTarget.value; selected = ''; input = '{}'; void manage(); }}>
+            {#each view.servers as s (s.id)}<option value={s.id}>{s.name} · {s.version}</option>{/each}
+          </select>
+        </label>
+        <button class="link danger" data-testid="mcp-remove" onclick={() => ask('remove')}>{t('profiles.delete')}</button>
+      </div>
+      <code>{server.command}</code>
+      <div class="row">
+        <button class="secondary" data-testid="mcp-discover" onclick={() => ask('discover')}>{t('mcp.discover')}</button>
+      </div>
+      {#if profiles.length}
+        <div class="row">
+          <label>{t('profiles.select')}
+            <select value={profile} onchange={e => { profile = e.currentTarget.value; input = '{}'; void manage(); }}>
+              {#each profiles as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+            </select>
+          </label>
+          <button class="secondary" data-testid="mcp-assign" onclick={assign}>{t(assigned ? 'profiles.revoke' : 'profiles.assign')}</button>
+        </div>
+      {:else}<p>{t('profiles.none')}</p>{/if}
+      {#if !tool}<p>{t('mcp.none')}</p>
+      {:else}
+        <div class="row">
+          <label>{t('mcp.tool')} ({server.tools.length})
+            <select value={selected} onchange={e => { selected = e.currentTarget.value; input = '{}'; output = undefined; error = ''; }}>
+              {#each server.tools as d (d.name)}<option value={d.name}>{d.enabled ? '✓ ' : ''}{d.name}</option>{/each}
+            </select>
+          </label>
+          <button class="secondary" data-testid="mcp-enable" onclick={() => tool && manage({action:'enable',id,descriptor:tool.descriptor,enabled:!tool.enabled})}>{t(tool.enabled ? 'mcp.disable' : 'mcp.enable')}</button>
+        </div>
+        {#if tool.description}<p>{tool.description}</p>{/if}
+        <details><summary>{t('mcp.schema')}</summary><pre>{tool.schema}</pre></details>
+        {#if assigned && tool.enabled}
+          <label>{t('mcp.input')}<textarea rows="3" data-testid="mcp-input" spellcheck="false" bind:value={input}></textarea></label>
+          <button class="primary" data-testid="mcp-run" onclick={run}>{t('mcp.review')}</button>
+        {:else if !assigned}<p>{t('mcp.assign')}</p>{/if}
+      {/if}
+    </fieldset>
+  {:else if !busy}<p>{t('mcp.empty')}</p>{/if}
+  {#if busy}
+    <div class="row"><p role="status">{t('mcp.wait')}</p>
+      {#if approval}
+        <button class="secondary" onclick={() => approval && answer(approval.token,false)}>{t('profiles.cancel')}</button>
+        <button class="link danger" data-testid="mcp-revoke-active" disabled={revoking || !assigned} onclick={revokeActive}>{t('profiles.revoke')}</button>
+      {/if}
+    </div>
+  {/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  {#if output}
+    <div role="status" data-testid="mcp-result"><strong class:danger={output.is_error}>{t(output.is_error ? 'mcp.tool_error' : 'mcp.succeeded')}</strong>
+      <pre>{output.text || t('mcp.noText')}</pre>
+    </div>
+  {/if}
+  {#if !adding}
+    <details class="audit" data-testid="mcp-audit">
+      <summary>{t('mcp.audit')} ({view.audit.length})</summary>
+      {#each view.audit as entry (entry.id)}
+        <div class="entry">
+          <strong>{view.servers.find(s => s.id === entry.item_id)?.name ?? entry.item_id} · {entry.version} / {entry.tool}</strong>
+          <span class:success={entry.state === 'succeeded'}>{lookup(`mcp.${entry.state}`)}{entry.approved ? ` · ${t('mcp.approved')}` : ''}</span>
+          <small>{profiles.find(p => p.id === entry.profile_id)?.name ?? entry.profile_id} · {new Date(entry.started_at * 1000).toLocaleString(locale.lang)}</small>
+        </div>
+      {:else}<p>{t('mcp.blank')}</p>{/each}
+    </details>
+    <button class="link" disabled={busy} onclick={() => manage()}>{t('profiles.refresh')}</button>
+  {/if}
+</section>
+
+<dialog bind:this={dialog} aria-labelledby="mcp-question" onclose={closed}>
+  <h1 id="mcp-question">{t(prompt === 'run' ? 'mcp.review' : prompt === 'remove' ? 'mcp.remove' : 'mcp.start')}</h1>
+  {#if server}
+    <strong>{approval?.name ?? server.name} · {approval?.version ?? server.version}</strong>
+    <pre>{JSON.stringify([approval?.command ?? server.command, ...(approval?.args ?? server.args)], null, 2)}</pre>
+  {/if}
+  {#if approval}
+    <strong>{profiles.find(p => p.id === approval?.profile_id)?.name ?? approval.profile_id} / {approval.tool}</strong>
+    <pre>{approval.arguments}</pre>
+  {/if}
+  {#if prompt !== 'remove'}<p class="danger">{t('mcp.warning')}</p>{/if}
+  <form method="dialog" class="row">
+    <button class="secondary" value="no">{t('profiles.cancel')}</button>
+    <button class="primary" data-testid="mcp-confirm" value="yes">{t(prompt === 'run' ? 'mcp.approve' : prompt === 'remove' ? 'profiles.delete' : 'mcp.start')}</button>
+  </form>
+</dialog>
+
+<style>
+  .mcp, fieldset { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; align-content:start; }
+  .mcp { padding:20px 24px; width:100%; max-width:640px; overflow-wrap:anywhere; }
+  h1 { font-size:1.4rem; letter-spacing:-.02em; }
+  fieldset { min-width:0; margin:0; padding:0; border:0; }
+  .row { display:flex; align-items:end; gap:10px; flex-wrap:wrap; }
+  .row h1 { flex:1 1 210px; align-self:center; }
+  label { flex:1 1 160px; min-width:0; }
+  p, label, small, code { color:var(--muted); font-size:.88rem; margin:0; }
+  input, select, textarea { display:block; width:100%; margin-top:4px; padding:8px; font:inherit; font-size:1rem; color:var(--ink); background:var(--surface); border:1px solid #3a5c66; border-radius:8px; }
+  textarea, pre, code { font: .86rem/1.5 Consolas, monospace; unicode-bidi:plaintext; }
+  textarea { resize:vertical; }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--base); border-left:2px solid var(--line); padding:10px; max-height:28vh; overflow:auto; }
+  .link, summary { color:var(--aqua); background:none; padding:6px 0; border:0; cursor:pointer; }
+  .link:hover, summary:hover { text-decoration:underline; }
+  button { justify-self:start; }
+  .danger, [role=alert] { color:#ffbbaa; }
+  .audit, .entry { border-top:1px solid var(--line); padding-top:10px; }
+  .entry { display:grid; gap:3px; padding-bottom:10px; }
+  .entry span { color:var(--muted); font-size:.9rem; }
+  .entry span.success { color:var(--aqua); }
+  dialog { width:min(440px,92vw); padding:20px; max-height:90dvh; color:var(--ink); background:var(--surface); border:1px solid #3a5c66; border-radius:12px; overflow-wrap:anywhere; }
+  dialog:modal { overscroll-behavior:contain; }
+  dialog::backdrop { background:#061017cf; overflow:hidden; overscroll-behavior:contain; }
+  dialog h1 { margin-bottom:14px; }
+  dialog form { justify-content:end; margin-top:18px; }
+</style>

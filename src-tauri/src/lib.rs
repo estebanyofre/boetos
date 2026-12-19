@@ -6,6 +6,7 @@ mod data_dir;
 mod export_case_ipc;
 mod feedback_ipc;
 mod gesture;
+mod mcp_ipc;
 mod native;
 mod placement;
 mod profile_ipc;

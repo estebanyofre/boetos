@@ -27,6 +27,10 @@ El prompt de sistema se compone de las instrucciones de la aplicación y las ins
 
 ## Panel de herramientas MCP y skills
 
+En **Ajustes → Perfiles y herramientas → Servidores MCP locales**, ingresá el nombre, la versión, una ruta absoluta al ejecutable (`.exe` en Windows) y un argumento por línea, sin comillas de shell. Guardar no inicia el servidor. Seleccioná **Descubrir herramientas**, verificá la ruta y los argumentos antes de iniciarlo y revisá el esquema de cada herramienta. Habilitarla afecta a los perfiles con acceso al servidor. La asignación al perfil se administra por separado.
+
+**Revisar llamada** envía un objeto JSON al host. `mcp_run` reserva una única llamada y entrega al panel por canal privado la configuración y los argumentos efectivos. `mcp_respond` requiere el identificador de esa solicitud; cerrar sin aprobar o esperar 90 segundos rechaza la llamada. Durante la ejecución se puede cancelar la llamada o revocar la asignación. El historial muestra las últimas 50 decisiones sin entradas ni respuestas. El avatar no tiene permisos para `mcp_manage`, `mcp_run` ni `mcp_respond`.
+
 La pasarela SQLite `ToolGateway` admite acciones manuales sobre servidores locales de confianza. Registrar solo guarda la configuración (ruta absoluta y argumentos sin credenciales, en claro); descubrir ya ejecuta el servidor con los permisos del usuario. El host debe solicitar consentimiento para iniciar ese programa. Para invocar, el host recibe una vista de la acción y confirma una sola vez. La pasarela verifica perfil, modelo, asignación y habilitación, y compara el descriptor en el mismo proceso antes de enviar argumentos. Una revocación invalida la decisión en SQLite; durante la espera se verifica cada 100 ms y antes de entregar el resultado. Terminar el hijo directo no revierte efectos externos ni garantiza terminar descendientes. No se habilita esta vía para agentes con restricciones de archivos o red: requiere aislamiento adicional.
 
 | Sección | Operaciones |

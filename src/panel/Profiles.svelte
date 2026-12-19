@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import Mcp from './Mcp.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { t, locale } from '../shared/i18n.svelte';
   import type { CatalogItemView, ProfilesView, ProfileInput, ProfileView } from '../shared/ipc.generated';
@@ -14,6 +15,7 @@
     o.model === current.model && o.reasoning.includes(current.reasoning)));
   let draft = $state<ProfileInput>();
   let editing = $state(false);
+  let managing = $state(false);
   let index = $state(0);
   let expiry = $state('');
   let busy = $state(false);
@@ -21,11 +23,11 @@
   let invalid = $state(false);
   let saved = $state(false);
   let pending = $state<'delete' | CatalogItemView>();
-  let heading: HTMLHeadingElement;
+  let heading = $state<HTMLHeadingElement>();
   let nameField = $state<HTMLInputElement>();
 
   onMount(() => {
-    heading.focus();
+    heading?.focus();
     void run(() => refresh(''));
   });
 
@@ -121,6 +123,13 @@
   }
 </script>
 
+{#if managing}
+  <Mcp profiles={data.profiles} initial={selected} back={(id) => {
+    managing = false;
+    void run(() => refresh(id));
+    void tick().then(() => heading?.focus());
+  }} />
+{:else}
 <section class="settings profiles" aria-labelledby="profiles-title">
   <button class="link" disabled={busy} onclick={back}>‹ {t('settings.title')}</button>
   <div class="row">
@@ -230,9 +239,13 @@
         </div>
       {/each}
     {/if}
-    <button class="link" disabled={busy} onclick={() => run(() => refresh(selected))}>{t('profiles.refresh')}</button>
+    <div class="row">
+      <button class="secondary" data-testid="mcp-open" disabled={busy} onclick={() => managing = true}>{t('mcp.title')}</button>
+      <button class="link" disabled={busy} onclick={() => run(() => refresh(selected))}>{t('profiles.refresh')}</button>
+    </div>
   {/if}
 </section>
+{/if}
 
 <style>
   .profiles { padding: 20px 24px; width: 100%; max-width: 640px; display: grid; align-content: start; grid-template-columns: minmax(0,1fr); gap: 14px; overflow-wrap: anywhere; }

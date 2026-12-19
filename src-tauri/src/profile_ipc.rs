@@ -365,7 +365,7 @@ fn clean_text(text: String) -> Result<String, ProfileIpcError> {
 /// explícito certificado. Pedir otro nivel se rechaza hasta que el catálogo lo
 /// reconozca. Cualquier modelo de la lista es de una evaluación real
 /// certificada (`load_catalog` es estricta); nada se agrega a mano.
-fn load_model_options(path: &Path) -> Vec<ModelOption> {
+pub(crate) fn load_model_options(path: &Path) -> Vec<ModelOption> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),

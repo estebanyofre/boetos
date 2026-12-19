@@ -286,7 +286,7 @@
 </script>
 
 <svelte:window onkeydown={(event) => {
-  if (native && event.key === 'Escape' && !event.defaultPrevented) void dismiss();
+  if (native && event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog:modal')) void dismiss();
 }}/>
 
 <div class="workspace" class:shown={visible} data-motion={!reduced}>

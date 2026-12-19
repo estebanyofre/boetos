@@ -27,7 +27,7 @@ use crate::{
     credential_ipc::{self, DesktopCredentials},
     export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    native,
+    mcp_ipc, native,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
@@ -108,6 +108,9 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::delete_conversation,
             conversation_ipc::attach_task,
             profile_ipc::list_profiles,
+            mcp_ipc::mcp_manage,
+            mcp_ipc::mcp_run,
+            mcp_ipc::mcp_respond,
             profile_ipc::create_profile,
             profile_ipc::update_profile,
             profile_ipc::delete_profile,
@@ -162,6 +165,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))?;
     conversation_ipc::setup(app.handle(), Arc::clone(&repository))?;
     profile_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    mcp_ipc::setup(app.handle(), Arc::clone(&repository))?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
     let size_percent = {

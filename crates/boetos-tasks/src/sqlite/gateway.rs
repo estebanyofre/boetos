@@ -188,6 +188,25 @@ impl ToolGateway {
             .map_err(Into::into)
     }
 
+    /// Lee las configuraciones locales sin iniciar procesos. Solo para el panel de administración.
+    pub async fn servers(
+        &self,
+    ) -> Result<Vec<(CatalogItem, McpServerDefinition)>, RepositoryError> {
+        self.db
+            .read(|db| {
+                db.prepare(
+                    "SELECT id,name,kind,version,read_only,definition FROM catalog_item
+                        JOIN mcp_server ON item_id=id ORDER BY name,id",
+                )
+                .map_err(storage)?
+                .query_map([], |r| Ok((read_catalog_item(r)?, read_json(r, 5)?)))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+            })
+            .await
+    }
+
     /// Lista el último descubrimiento persistido sin iniciar procesos. Falla si el servidor se eliminó.
     pub async fn tools(&self, id: String) -> Result<Vec<(ToolDescriptor, bool)>, RepositoryError> {
         self.db

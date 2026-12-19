@@ -66,6 +66,11 @@
 //! revocación siguen disponibles aunque el modelo del perfil se retire.
 //! Ningún comando de este grupo acepta ni devuelve secretos: las claves viven
 //! en el almacén del SO y siguen sin cruzar hacia la UI.
+//! MCP local (solo panel): `mcp_manage({ request })` → McpView,
+//! `mcp_run({ profileId, itemId, tool, arguments, preview })` → McpResult.
+//! El canal `preview` recibe McpApproval. `mcp_respond({ token, approve })`
+//! consume la decisión; después de aprobar solo admite cancelar. La configuración
+//! de inicio se almacena en claro y debe estar libre de credenciales.
 //! Eventos dirigidos: `window_visibility` (WindowVisibility),
 //! `demo_activity` (DemoActivity), `avatar_scale` (AvatarScaleEvent) y
 //! `gesture_click`, `gesture_drag_started`,
@@ -536,8 +541,89 @@ pub struct ProfilesView {
     pub options: Vec<ProfileModelOptionView>,
 }
 
-/// Un ítem registrado del catálogo MCP/skills. El panel solo lo lista y lo
-/// asigna: el registro de ítems nuevos es operación del host (fase 7).
+/// Operaciones administrativas del panel. Registrar no inicia el ejecutable.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum McpAction {
+    List,
+    Register {
+        name: String,
+        version: String,
+        command: String,
+        args: Vec<String>,
+    },
+    Discover {
+        id: String,
+    },
+    Enable {
+        id: String,
+        descriptor: String,
+        enabled: bool,
+    },
+    Remove {
+        id: String,
+    },
+}
+
+/// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
+#[derive(Serialize, TS)]
+pub struct McpToolView {
+    pub name: String,
+    pub description: String,
+    pub schema: String,
+    pub descriptor: String,
+    pub enabled: bool,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpServerView {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub tools: Vec<McpToolView>,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpAuditView {
+    pub id: String,
+    pub profile_id: String,
+    pub item_id: String,
+    pub version: String,
+    pub tool: String,
+    pub state: String,
+    pub approved: bool,
+    #[ts(type = "number")]
+    pub started_at: u64,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpView {
+    pub servers: Vec<McpServerView>,
+    pub audit: Vec<McpAuditView>,
+}
+
+/// Desafío de una sola llamada, enviado únicamente por el canal solicitante.
+#[derive(Serialize, TS)]
+pub struct McpApproval {
+    pub token: String,
+    pub profile_id: String,
+    pub name: String,
+    pub version: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub tool: String,
+    pub arguments: String,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpResult {
+    pub text: String,
+    pub is_error: bool,
+}
+
+/// Un ítem registrado del catálogo MCP/skills.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct CatalogItemView {
     pub id: String,

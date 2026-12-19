@@ -46,6 +46,13 @@ fn main() -> io::Result<()> {
     })?;
     let config = Config::default();
     let declarations = [
+        contract::McpAction::decl(&config),
+        contract::McpToolView::decl(&config),
+        contract::McpServerView::decl(&config),
+        contract::McpAuditView::decl(&config),
+        contract::McpView::decl(&config),
+        contract::McpApproval::decl(&config),
+        contract::McpResult::decl(&config),
         DemoState::decl(&config),
         DemoStage::decl(&config),
         DemoActivity::decl(&config),
