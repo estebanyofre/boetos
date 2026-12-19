@@ -154,7 +154,8 @@ function Find-AvatarWindow($Windows, [int] $AvatarSize = 128) {
 # Identifica el panel incluso oculto o redimensionado, excluyendo las ventanas
 # auxiliares de WebView2. Devuelve $null mientras el panel diferido no exista.
 function Find-PanelWindow($Windows) {
-    return ($Windows | Where-Object Title -CEQ 'Boetos' | Select-Object -First 1)
+    # La pantalla de bienvenida (448x328) también se titula «Boetos»: no es el panel.
+    return ($Windows | Where-Object { $_.Title -ceq 'Boetos' -and -not ([Math]::Abs($_.ClientWidth - 448) -le 8 -and [Math]::Abs($_.ClientHeight - 328) -le 8) } | Select-Object -First 1)
 }
 
 function New-WindowBitmap($window) {
