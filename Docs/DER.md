@@ -6,6 +6,8 @@ La migración 0004 guarda perfiles personalizados (`profile`), servidores MCP y 
 
 La migración 0005 permite `planning`, `delegating` y `consolidating` en `attempt.stage`. Reconstruye la tabla conservando las referencias de eventos, resultados y valoraciones. El escritor suspende las claves foráneas en su conexión durante esa migración, comprueba la integridad antes de confirmar y vuelve a activarlas antes de aceptar tareas. Las revisiones divididas guardan el resumen y las referencias por subtarea en `task_result.validation_json`.
 
+La migración 0006 vincula `mcp_server` a `catalog_item` y guarda en `mcp_tool` el descriptor y la habilitación por servidor y nombre. Las asignaciones previas se conservan sin convertir ítems antiguos en ejecutables. `tool_call` guarda identificadores, versión, aprobación, estado y tiempos Unix; sobrevive a la baja del servidor. No guarda argumentos ni respuestas. Al revocar una asignación, editar un perfil o deshabilitar o borrar una herramienta, los disparadores invalidan las llamadas pendientes y en curso en la misma transacción. Al abrir la base, el host de instancia única marca como interrumpidas las llamadas inconclusas sin repetirlas.
+
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context

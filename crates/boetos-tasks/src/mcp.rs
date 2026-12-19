@@ -139,7 +139,7 @@ impl Channel {
     /// Preserva bloques desconocidos como datos; rechaza textos y estados mal formados.
     async fn call(&mut self, name: &str, args: &Value) -> Result<ToolOutcome, Error> {
         let result = self
-            .rpc(2, "tools/call", json!({"name":name,"arguments":args}))
+            .rpc(18, "tools/call", json!({"name":name,"arguments":args}))
             .await?;
         let is_error = match result.get("isError") {
             None => false,
@@ -178,6 +178,26 @@ impl McpStdio {
             init,
             request,
         }
+    }
+
+    /// Comprueba el descriptor en el mismo proceso que recibe los argumentos.
+    /// El host revalida el permiso tras negociar. Si falla, no envía tools/call.
+    pub(crate) async fn checked_call(
+        &self,
+        server: &McpServerDefinition,
+        expected: &ToolDescriptor,
+        args: &Value,
+        cancel: &CancellationToken,
+        authorize: impl AsyncFnOnce(bool) -> bool,
+    ) -> Result<ToolOutcome, Error> {
+        self.run(server, cancel, async |channel| {
+            let matches = channel.list().await?.iter().any(|item| item == expected);
+            if !authorize(matches).await || !matches || cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            channel.call(&expected.name, args).await
+        })
+        .await
     }
 
     /// Abre un ejecutable absoluto sin heredar el entorno. Cancela o vence la

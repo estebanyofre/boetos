@@ -32,4 +32,5 @@ pub use profiles::*;
 pub use repository::*;
 pub use service::*;
 pub use sqlite::SqliteRepository;
+pub use sqlite::gateway::*;
 pub use tools::*;

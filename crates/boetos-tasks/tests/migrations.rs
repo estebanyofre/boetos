@@ -5,6 +5,59 @@ use boetos_tasks::{
 use rusqlite::Connection;
 
 #[tokio::test]
+async fn v5_catalog_survives_without_becoming_executable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    {
+        let db = Connection::open(&path).unwrap();
+        for sql in [
+            include_str!("../migrations/0001_tasks.sql"),
+            include_str!("../migrations/0002_metadata_preferences_messages.sql"),
+            include_str!("../migrations/0003_feedback.sql"),
+            include_str!("../migrations/0004_profiles_catalog.sql"),
+            include_str!("../migrations/0005_delegation_stages.sql"),
+        ] {
+            db.execute_batch(sql).unwrap()
+        }
+        db.execute_batch("PRAGMA user_version=5;
+            INSERT INTO profile VALUES('p','Perfil','temporary','local','modelo','medium','instrucciones',500,'2026');
+            INSERT INTO catalog_item VALUES('s','Servidor','mcp_server','2.1',1);
+            INSERT INTO catalog_assignment VALUES('p','s');").unwrap();
+    }
+    let _repo = SqliteRepository::open(&path).await.unwrap();
+    let db = Connection::open(&path).unwrap();
+    let row = db
+        .query_row(
+            "SELECT prompt,expires_at,version,read_only FROM catalog_assignment a
+        JOIN profile p ON a.profile_id=p.id JOIN catalog_item i ON a.item_id=i.id
+        WHERE p.id='p' AND i.id='s'",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(row, ("instrucciones".into(), 500, "2.1".into(), true));
+    assert!(
+        !db.prepare("SELECT 1 FROM mcp_server")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    assert!(
+        !db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn opening_a_database_with_a_newer_schema_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tasks.sqlite");
@@ -96,7 +149,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[tokio::test]
@@ -135,7 +188,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[tokio::test]
@@ -175,7 +228,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[tokio::test]
@@ -274,7 +327,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

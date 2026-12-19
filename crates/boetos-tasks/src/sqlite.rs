@@ -25,12 +25,14 @@ use crate::{
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
 };
 
+pub mod gateway;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_tasks.sql"),
     include_str!("../migrations/0002_metadata_preferences_messages.sql"),
     include_str!("../migrations/0003_feedback.sql"),
     include_str!("../migrations/0004_profiles_catalog.sql"),
     include_str!("../migrations/0005_delegation_stages.sql"),
+    include_str!("../migrations/0006_mcp.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -71,6 +73,14 @@ impl SqliteRepository {
                 .pragma_update(None, "synchronous", "NORMAL")
                 .map_err(storage)?;
             migrate(&mut connection)?;
+            // El host de instancia única nunca reanuda una acción de resultado incierto.
+            connection
+                .execute(
+                    "UPDATE tool_call SET state='interrupted',finished_at=unixepoch()
+                 WHERE state IN ('pending','running')",
+                    [],
+                )
+                .map_err(storage)?;
             Ok(connection)
         })
         .await

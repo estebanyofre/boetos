@@ -27,6 +27,8 @@ El prompt de sistema se compone de las instrucciones de la aplicación y las ins
 
 ## Panel de herramientas MCP y skills
 
+La pasarela SQLite `ToolGateway` admite acciones manuales sobre servidores locales de confianza. Registrar solo guarda la configuración (ruta absoluta y argumentos sin credenciales, en claro); descubrir ya ejecuta el servidor con los permisos del usuario. El host debe solicitar consentimiento para iniciar ese programa. Para invocar, el host recibe una vista de la acción y confirma una sola vez. La pasarela verifica perfil, modelo, asignación y habilitación, y compara el descriptor en el mismo proceso antes de enviar argumentos. Una revocación invalida la decisión en SQLite; durante la espera se verifica cada 100 ms y antes de entregar el resultado. Terminar el hijo directo no revierte efectos externos ni garantiza terminar descendientes. No se habilita esta vía para agentes con restricciones de archivos o red: requiere aislamiento adicional.
+
 | Sección | Operaciones |
 |---|---|
 | Herramientas MCP | Agregar y configurar servidores, comprobar la conexión, ver qué herramientas ofrecen, habilitar herramientas individuales, desactivar y eliminar. La vista muestra si el servidor es local o remoto y permite revisar cambios en su catálogo. |

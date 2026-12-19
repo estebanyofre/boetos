@@ -14,8 +14,13 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
   if (mode === 'wrong_id') return console.log('{"jsonrpc":"2.0","id":0,"result":{"tools":[]}}');
   if (method === 'tools/list') {
     const second = params.cursor === 'next';
-    return reply({tools:[{name:second && mode !== 'duplicate' ? 'fail':'echo',inputSchema:{type:'object'}}],
+    const description = require('node:fs').existsSync('changed') ? 'changed' : '';
+    return reply({tools:[{name:second && mode !== 'duplicate' ? 'fail':'echo',description,inputSchema:{type:'object'}}],
       nextCursor:second ? undefined : 'next'});
+  }
+  if (mode === 'watch') {
+    require('node:fs').writeFileSync('called', 'yes');
+    return;
   }
   reply({isError:params.name === 'fail', content:[{type:'text',text:params.arguments.text}]});
 });
