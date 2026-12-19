@@ -23,46 +23,48 @@ flowchart LR
 La raíz del repo es a la vez el proyecto npm y el workspace Cargo; no hay un paquete `apps/desktop` ni un crate único de dominio.
 
 ```text
-Cargo.toml, Cargo.lock          # Workspace en la raíz y perfil release (LTO, un solo codegen)
-package.json, vite.config.ts    # Proyecto npm en la raíz: dos entradas, avatar.html y panel.html
+Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y tres crates) y perfil release (LTO, un solo codegen)
+rust-toolchain.toml, .node-version  # Toolchains fijados: Rust 1.100.0 con clippy y rustfmt; Node 24.21.0
+package.json, vite.config.ts        # Proyecto npm en la raíz: dos entradas, avatar.html y panel.html
 src/
-  avatar/                       # Arranque de la ventana del avatar
-  panel/                        # Chat, actividad, revisión, ajustes por pestañas y galería del prototipo
-  shared/                       # Lo que comparten ambas ventanas
-    avatar/                     # Robot por capas en SVG, catálogo de animaciones y proyección de estados
-    task-ipc/, ipc.generated.ts # Tipos generados desde Rust (no editar a mano)
-    locales/                    # Textos en español (es) e inglés (en)
-                                 # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
-src-tauri/                      # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
-  src/native/                   # Adaptadores por SO (windows.rs, macos.rs)
-  src/bin/export_ipc.rs         # Genera el contrato TypeScript
-  capabilities/                 # Permisos de cada ventana (avatar, panel)
+  avatar/                           # Ventana del avatar: máscara de impacto, gesto y hover
+  panel/                            # Ventana del panel: conversación, actividad y ajustes por pestañas (con la galería)
+  shared/
+    avatar/                         # Robot por capas en SVG, catálogo de animaciones y proyección de estados
+    task-ipc/, ipc.generated.ts     # Tipos generados desde Rust (no editar a mano)
+    locales/                        # Textos en español (es) e inglés (en)
+                                    # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
+src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
+  src/native/                       # Adaptadores por SO (windows.rs, macos.rs)
+  src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
+  capabilities/                     # Permisos de cada ventana (avatar, panel)
 crates/
-  boetos-tasks/                 # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
-    migrations/                 # Migraciones SQLite versionadas
-    src/sqlite/                 # Adaptador SQLite (escritor único)
-    src/mcp/                    # Transporte stdio y aislamiento de servidores MCP
-  boetos-review/                # Calidad: preparación del diff, prompts, validación, evals y benches
-  boetos-provider/              # Proveedores de modelos, streaming, respuestas grabadas, juez y evaluaciones
-tests/e2e/                      # Humo de frontend (Edge headless) y flujo nativo
-scripts/                        # Medición y pruebas locales por script
-Docs/                           # Especificación, ADR, registros y evidencia
+  boetos-tasks/                     # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
+    migrations/                     # Migraciones SQLite versionadas
+    src/sqlite/                     # Adaptador SQLite (escritor único)
+    src/mcp/                        # Transporte stdio y aislamiento de servidores MCP
+    src/projects.rs, cli_runner.rs, project_watch.rs   # Proyectos y herramientas externas en su carpeta
+    src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
+  boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
+  boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones
+tests/e2e/                          # Humo de frontend (Edge headless) y flujo nativo
+scripts/                            # Medición y pruebas locales por script
+Docs/                               # Especificación, ADR y registros de medición (la evidencia gráfica es local)
+.agents/skills/, skills-lock.json   # Skills para agentes de código: no son código del producto
 ```
 
-Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos, sin acceso genérico a terminal, archivos ni red desde el WebView. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
+Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. La ejecución de procesos se limita a lanzar una herramienta externa de una lista cerrada dentro de la carpeta de un proyecto registrado, sin shell y con argumentos fijos ([protocolo](AGENT_PROTOCOL.md#proyectos-y-trabajos-de-terminal)); MCP corre sus servidores con su propio aislamiento. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
 
 ## Piezas intercambiables
 
 | Puerto | Adaptadores iniciales o previstos | Contrato que deben respetar |
 |---|---|---|
-| `TaskRepository` | SQLite; memoria para pruebas | Cargar tarea e intentos, deduplicar creación, validar transiciones concurrentes y guardar estado, evento y resultado atómicamente. |
-| `ActivityReader` | Consultas SQLite; memoria para pruebas | Leer proyección y cursor consistentes. Ambos adaptadores de persistencia de cada perfil comparten el mismo almacén. |
-| `ConversationRepository` | SQLite; memoria para pruebas | Orden estable de mensajes; borrado según [DER](DER.md). Cuando borrar abarca conversaciones y tareas, usar una operación transaccional compartida. |
-| `PreferencesRepository` | SQLite; memoria para pruebas | Leer y guardar preferencias y conservar valores predeterminados compatibles con datos antiguos. |
-| `TaskExecutor` | Simulador; flujo con modelo; agentes externos más adelante | Declarar capacidades, informar etapas observables y distinguir resultado, error clasificado, pérdida de sesión y cancelación confirmada. |
-| `ModelProvider` | Proveedor cloud; reproductor de respuestas grabadas para pruebas; Ollama más adelante | Declarar capacidades (salida estructurada, streaming, contexto máximo), destino local/remoto, uso de tokens y errores clasificados. La aplicación decide si puede enviar datos y qué proveedor asigna. |
-| `CredentialStore` | Credential Manager, Keychain; almacén efímero para pruebas | Guardar, renovar o eliminar credenciales por referencia opaca; sin secretos en UI ni en repositorios. Las sesiones oficiales de agentes se gestionan en el agente. |
-| `ActivityPublisher` | Canal local hacia Tauri; colector para pruebas | Publicar después de confirmar persistencia. El snapshot permite recuperar eventos omitidos. |
+| `TaskRepository` y `ActivityReader` (el servicio los consume juntos como `TaskStore`) | SQLite; memoria para pruebas | Cargar tarea e intentos, deduplicar creación, validar transiciones concurrentes y guardar estado, evento y resultado atómicamente; leer proyección y cursor consistentes. |
+| `ConversationRepository`, `PreferencesRepository`, `FeedbackRepository` | SQLite; memoria para pruebas | Orden estable de mensajes y borrado según [DER](DER.md); preferencias con valores predeterminados compatibles con datos antiguos; una valoración por intento. Cuando borrar abarca conversaciones y tareas, usar una operación transaccional compartida. |
+| `ProfileRepository`, `CatalogRepository` | SQLite; memoria para pruebas | Perfiles permanentes y temporales; ítems del catálogo y sus asignaciones por perfil, con revocación inmediata. |
+| `TaskExecutor` | Simulador; flujo con modelo (revisión directa o dividida) | Declarar capacidades, informar etapas observables y distinguir resultado, error clasificado, pérdida de sesión y cancelación confirmada. |
+| `ModelProvider` | Revisión: cliente compatible con OpenAI (cubre OpenAI, compatibles y Ollama local) y reproductor de respuestas grabadas para pruebas. El chat del panel habla además con Gemini y Anthropic. | Declarar capacidades (salida estructurada, streaming, contexto máximo), destino local/remoto, uso de tokens y errores clasificados. La aplicación decide si puede enviar datos y qué proveedor asigna. |
+| `CredentialStore` (estructura del shell, no un `trait`) | Credential Manager, Keychain; almacén efímero para pruebas | Guardar, renovar o eliminar credenciales por referencia opaca; sin secretos en UI ni en repositorios. Las sesiones oficiales de agentes se gestionan en el agente. |
 | Puertos de voz y escritorio | Adaptadores nativos, locales o cloud cuando corresponda | Mantener contratos separados para captura, transcripción, síntesis, notificaciones y demás capacidades al incorporarlas. |
 
 Los repositorios se definen por operaciones del dominio, no por tablas ni por un CRUD genérico: la aplicación pide una transición o un snapshot; no arma consultas SQL ni separa escrituras que deban ser atómicas. El [DER](DER.md) describe el adaptador SQLite, no la interfaz que deben copiar otros almacenes.
@@ -95,13 +97,13 @@ flowchart LR
 
 ## Etapas
 
-El estado del intento rige las transiciones; la **etapa** describe qué ocurre dentro de `running` y alimenta al avatar y al panel. Etapas del MVP: `preparing_input`, `sending`, `streaming`, `verifying`, `repairing`. Solo el servicio de tareas emite etapas, a partir de hechos observados. Un cambio de etapa se persiste como evento con su mensaje localizable; no admite porcentajes. Las etapas futuras (`planning`, `delegating`, `waiting_for_tool`, `waiting_for_approval`, `consolidating`) se añaden al contrato con una nueva versión.
+El estado del intento rige las transiciones; la **etapa** describe qué ocurre dentro de `running` y alimenta al avatar y al panel. El contrato define ocho etapas: `preparing_input`, `sending`, `streaming`, `verifying` y `repairing` en el recorrido directo, y `planning`, `delegating` y `consolidating` en la revisión dividida ([UML](UML.md#etapas-dentro-de-running)). Solo el servicio de tareas emite etapas, a partir de hechos observados. Un cambio de etapa se persiste como evento con su mensaje localizable; no admite porcentajes. `waiting_for_tool` y `waiting_for_approval` todavía no existen en el contrato: la orquestación registra esos momentos como pasos de ejecución, no como etapas ([Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md)).
 
 ## Ejecución, cancelación y recuperación
 
 - El MVP ejecuta una tarea a la vez con un flujo fijo. `start_task(request_id, input)` registra tarea e intento atómicamente, devuelve sus IDs y ejecuta en segundo plano. Un mismo `request_id` con la misma entrada devuelve la tarea existente; con otra entrada se rechaza.
-- Comandos iniciales: `start_task`, `cancel_task`, `get_activity`, `get_task`, `subscribe_stream`. Cerrar ventanas no cancela el trabajo. Salir de la app inicia el apagado del runtime.
-- Una transición o cambio de etapa persistido genera un evento con secuencia global, versión de contrato, `task_id`, `attempt_id`, estado y etapa. Estado y evento se escriben en una transacción; se publica después del commit. El flujo parcial de texto es efímero y no es un resultado final.
+- Comandos de tareas: `start_task`, `retry_task`, `cancel_task`, `get_task`, `get_activity`, `subscribe_stream`, `unsubscribe_stream`; la lista completa de comandos y eventos del host está en [src-tauri/README.md](../src-tauri/README.md). Cerrar ventanas no cancela el trabajo. Salir de la app inicia el apagado del runtime.
+- Una transición o cambio de etapa persistido genera un evento con secuencia global, versión de contrato, `task_id`, `attempt_id`, estado y etapa. Estado y evento se escriben en una transacción; se publica después del commit. El flujo parcial de texto es efímero y no es un resultado final. Borrar o purgar una tarea publica `task_deleted`, una lápida por tarea.
 - El cliente se suscribe antes de pedir un snapshot. Guarda los eventos recibidos mientras carga; aplica los posteriores al cursor del snapshot en orden y solicita otro snapshot si detecta un salto. SQLite es la fuente de verdad.
 - Cancelar mueve el intento a `cancelling` y solicita detener la ejecución. Solo una confirmación permite `cancelled`; si no llega dentro del límite de cancelación, queda `interrupted`. Una actualización condicionada al estado vigente resuelve la carrera entre resultado y cancelación: gana la primera transición válida persistida; si ganó `cancelling`, no se admite `completed`.
 - El host es de instancia única. Al arrancar, marca los intentos activos de la sesión anterior como `interrupted`. Reintentar requiere una acción explícita y crea un intento distinto; un adaptador solo puede entregar resultados para el intento que inició.
@@ -134,10 +136,10 @@ Ningún error dispara reintentos automáticos de efectos externos; el MVP solo r
 
 Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
-- **Contrato tipado:** los comandos, eventos y DTO se definen en Rust, en `src-tauri/src/contract.rs`, y sus tipos TypeScript se generan con `ts-rs` a `src/shared/ipc.generated.ts` (cómo regenerarlo y verificar el drift: [AGENTS.md](../AGENTS.md)). Un cambio de contrato incrementa `schema_version`.
+- **Contrato tipado:** los comandos, eventos y DTO se definen en Rust, en `src-tauri/src/contract.rs`, y sus tipos TypeScript se generan con `ts-rs` a `src/shared/ipc.generated.ts` (cómo regenerarlo y verificar el drift: [AGENTS.md](../AGENTS.md)). Los cambios aditivos hasta hoy no incrementaron `schema_version`, que sigue en 1 tanto en el shell como en tareas; un cambio incompatible para un cliente viejo debe incrementarla en ambos.
 - **Streaming:** usar `tauri::ipc::Channel` por suscripción para el texto parcial, con fragmentos agrupados cada 16–50 ms. Los eventos de estado y etapa siguen el canal de actividad persistida.
 - **Ventanas:** cada ventana tiene su propio bundle (Vite multi-page). El avatar no carga chat, markdown ni ajustes; las secciones secundarias del panel se cargan de forma diferida. Medir panel precreado oculto frente a creación bajo demanda para la latencia del atajo.
-- **Foco y clics:** el avatar no se activa al mostrarse ni al pulsarlo (ventana no activable en Windows; `NSPanel` no activante en macOS, evaluando el plugin comunitario `tauri-nspanel`). Las zonas transparentes dejan pasar los clics alternando `set_ignore_cursor_events` según una máscara de impacto. La transparencia en macOS requiere `macOSPrivateApi`, lo que excluye la Mac App Store (ver [ADR-0001](adr/0001-shell-de-escritorio.md)).
+- **Foco y clics:** el avatar no se activa al mostrarse ni al pulsarlo (ventana no activable en Windows; `NSPanel` no activante en macOS, con una subclase propia en `src-tauri/src/native/macos.rs`). Las zonas transparentes dejan pasar los clics alternando `set_ignore_cursor_events` según una máscara de impacto: en Windows lo decide un sondeo del puntero a 30 Hz y en macOS se delega al compositor. La transparencia en macOS requiere `macOSPrivateApi`, lo que excluye la Mac App Store (ver [ADR-0001](adr/0001-shell-de-escritorio.md)).
 - **Controlador de gesto del avatar:** el avatar envía `begin_gesture(punto_de_agarre)` al pulsar sobre la silueta. Desde ese momento el host, en un adaptador nativo por SO:
   - desactiva el click-through;
   - sigue la posición global del cursor sincronizado con el refresco del monitor y mueve la ventana;
@@ -146,10 +148,10 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
   - emite `gesture_click`, `gesture_drag_started`, `gesture_hang_started`, `gesture_released` y `gesture_cancelled`;
   - envía al avatar, por un `Channel` abierto solo durante el gesto, la velocidad del cursor (máximo 60 muestras/s) para el balanceo de `held`, la inclinación de `dragged` y la detección de `dizzy` ([Catálogo de animaciones](ANIMATION_CATALOG.md#animaciones-de-interacción-tomar-y-soltar)).
 
-  Al soltar, ajusta la posición al área útil del monitor y la guarda por monitor. El seguimiento solo corre durante el gesto; en reposo no hay hooks ni temporizadores. No se usa `startDragging()` porque cede el movimiento al SO y el WebView deja de recibir la suelta. Reglas del gesto en [Movimiento](MOTION.md#interacción-directa).
+  Al soltar, ajusta la posición al área útil del monitor y la guarda por monitor. El seguimiento solo corre durante el gesto; en reposo no hay hooks globales. La única actividad periódica es el sondeo de puntero de Windows, a 30 Hz mientras la app está abierta. No se usa `startDragging()` porque cede el movimiento al SO y el WebView deja de recibir la suelta. Reglas del gesto en [Movimiento](MOTION.md#interacción-directa).
 - **Animación:** el host envía una señal explícita de visibilidad a cada ventana para pausar o reanudar; no depender solo de `visibilitychange`. Motor del avatar según [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
 - **Persistencia:** SQLite en modo WAL con un único hilo escritor que serializa transacciones y conexiones de lectura separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)).
-- **Arranque:** proveedores, credenciales y secciones secundarias se inicializan bajo demanda. Sin polling: bandeja, avatar y panel reaccionan a eventos.
+- **Arranque:** proveedores, credenciales y secciones secundarias se inicializan bajo demanda. Sin polling: bandeja, avatar y panel reaccionan a eventos, salvo el sondeo de puntero del avatar en Windows.
 
 ## Evolución
 
@@ -157,7 +159,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
 Mantener dos modos explícitos: **API con clave propia** para proveedores de modelos, y **cuenta personal a través de un agente instalado** para Codex o Claude Code. La segunda opción aprovecha únicamente las capacidades que la herramienta oficial habilite para esa cuenta; no transforma la suscripción en un endpoint de chat genérico.
 
-El adaptador inicia o comprueba el inicio de sesión usando la interfaz oficial de la herramienta; la herramienta mantiene su sesión. Boetos modela estados como `disconnected`, `connected`, `auth_required` y `usage_limited`, sin leer tokens de otras aplicaciones ni copiarlos a SQLite. Antes de habilitar cada adaptador, verificar que la versión, el plan y las condiciones vigentes permiten el flujo programático y su distribución desde una aplicación de terceros. Una integración por CLI o App Server puede tener condiciones distintas de un SDK embebido.
+El adaptador inicia o comprueba el inicio de sesión usando la interfaz oficial de la herramienta; la herramienta mantiene su sesión. Boetos modela estados como `disconnected`, `connected`, `auth_required` y `usage_limited`, sin leer tokens de otras aplicaciones ni copiarlos a SQLite. Antes de habilitar cada adaptador, verificar que la versión, el plan y las condiciones vigentes permiten el flujo programático y su distribución desde una aplicación de terceros. Una integración por CLI o App Server puede tener condiciones distintas de un SDK embebido. Primer paso implementado: los [trabajos de terminal](AGENT_PROTOCOL.md#proyectos-y-trabajos-de-terminal) lanzan Codex, Claude Code u OpenCode por su CLI dentro de la carpeta de un proyecto, con el inicio de sesión de la propia herramienta; los estados de sesión del adaptador quedan pendientes.
 
 ### Incorporación de módulos
 

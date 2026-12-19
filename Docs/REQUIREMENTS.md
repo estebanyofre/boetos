@@ -2,7 +2,9 @@
 
 **Usuario inicial:** persona que trabaja en el escritorio y quiere delegar una tarea corta sin mantener abierto el chat. **Flujo de referencia:** seleccionar un diff de trabajo, revisar los datos a compartir, pedir un resumen con referencias a archivos, ocultar el panel y recibir el resultado o cancelar desde la bandeja.
 
-**Alcance:** este documento prevalece sobre el alcance de MVP de la [investigación original](proyecto_brujula_investigacion_y_base_de_diseno.md#19-primer-mvp-alcance-recomendado). Voz, Ollama y un segundo proveedor pasan a ampliación para validar primero la experiencia de escritorio, la calidad de respuesta y una tarea supervisable.
+**Alcance:** este documento prevalece sobre el alcance de MVP de la investigación original (documento externo al repo, §19 «Primer MVP: alcance recomendado»). Voz, Ollama y un segundo proveedor pasan a ampliación para validar primero la experiencia de escritorio, la calidad de respuesta y una tarea supervisable.
+
+La columna **Entrega** refleja el plan original, no lo implementado: ya hay código para varios requisitos marcados como ampliación. Qué existe hoy, y dónde la implementación difiere de un requisito, se consulta en [Estado de la implementación](IMPLEMENTATION_STATUS.md).
 
 ## Experiencia y rendimiento
 

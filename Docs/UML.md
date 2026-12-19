@@ -86,18 +86,26 @@ stateDiagram-v2
   interrupted --> [*]
 ```
 
+Al reiniciar la app, todo intento activo (`queued`, `running` o `cancelling`) pasa a `interrupted`; no se repite solo.
+
 ## Etapas dentro de `running`
 
-Las etapas no alteran las transiciones de estado; se persisten como eventos `stage_changed`.
+Las etapas no alteran las transiciones de estado; se persisten como eventos `stage_changed`. El contrato define ocho etapas: las cinco del recorrido directo y las tres de la revisión dividida.
 
 ```mermaid
 stateDiagram-v2
   [*] --> preparing_input
-  preparing_input --> sending
+  preparing_input --> sending: Revisión directa
+  preparing_input --> planning: Revisión dividida
   sending --> streaming: Primer fragmento
-  streaming --> verifying: Fin del stream
-  verifying --> repairing: Validación fallida (1 vez)
-  repairing --> verifying
+  planning --> delegating: Un grupo por llamada
+  delegating --> streaming: Primer fragmento
+  streaming --> verifying: Fin de la llamada
+  verifying --> repairing: Validación fallida (1 vez por intento)
+  repairing --> streaming: Respuesta reparada
+  verifying --> delegating: Quedan grupos
+  verifying --> consolidating: Reducción de parciales
+  consolidating --> streaming: Primer fragmento
   verifying --> [*]: Válido → completed / inválido → failed o advertencias
 ```
 

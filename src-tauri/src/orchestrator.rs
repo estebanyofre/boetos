@@ -23,6 +23,7 @@ use boetos_tasks::{
     run_process, running_tools,
 };
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Semaphore;
 
 use crate::{
@@ -53,6 +54,8 @@ reaccionar a eventos (hooks) y guardar skills. Si una tarea falla o descubrís u
 de hacerla, proponé una skill o un hook que ayude a no repetir el error. \
 Solo contás con las acciones descriptas: no afirmes haber hecho nada que no hayas ejecutado.";
 
+/// Aviso del sistema operativo: título y texto.
+type AlertFn = Box<dyn Fn(&str, &str) + Send + Sync>;
 type Boxed = Pin<Box<dyn Future<Output = ()> + Send>>;
 type ProviderFuture = Pin<Box<dyn Future<Output = Result<Provider, &'static str>> + Send>>;
 
@@ -60,6 +63,8 @@ struct Inner {
     db: Arc<SqliteRepository>,
     /// Avisa al panel que algo cambió.
     notify: Box<dyn Fn() + Send + Sync>,
+    /// Aviso del sistema operativo (título, texto) para lo que necesita atención.
+    alert: AlertFn,
     /// Entrega el proveedor vigente (configuración y clave) en cada llamada.
     provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
     live: Mutex<HashMap<String, CancellationToken>>,
@@ -109,6 +114,14 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         },
         {
             let app = app.clone();
+            Box::new(move |title: &str, body: &str| {
+                if let Err(error) = app.notification().builder().title(title).body(body).show() {
+                    log_warn!("no se pudo mostrar el aviso del sistema: {error}");
+                }
+            })
+        },
+        {
+            let app = app.clone();
             Box::new(move || {
                 let app = app.clone();
                 Box::pin(async move { app.state::<ChatService>().provider().await })
@@ -134,11 +147,13 @@ impl Orchestrator {
     fn build(
         db: Arc<SqliteRepository>,
         notify: Box<dyn Fn() + Send + Sync>,
+        alert: AlertFn,
         provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
     ) -> Self {
         Self(Arc::new(Inner {
             db,
             notify,
+            alert,
             provider,
             live: Mutex::default(),
             cli_live: Mutex::default(),
@@ -205,6 +220,15 @@ impl Orchestrator {
             })?;
         if job.state == CliState::Queued {
             self.spawn_cli(job.id.clone());
+        } else {
+            (self.0.alert)(
+                "Boetos pide permiso",
+                &format!(
+                    "Propone lanzar {} en «{}»; aprobalo en Actividad.",
+                    job.tool.as_str(),
+                    job.project_name
+                ),
+            );
         }
         self.changed();
         Ok(job)
@@ -329,6 +353,16 @@ impl Orchestrator {
             } else {
                 "cli_failed"
             };
+            if state == CliState::Failed {
+                (self.0.alert)(
+                    "Una herramienta falló",
+                    &format!(
+                        "{} en «{}» terminó con error.",
+                        done.tool.as_str(),
+                        done.project_name
+                    ),
+                );
+            }
             self.fire_event(event, &Self::describe_cli(&done)).await;
         }
     }
@@ -434,6 +468,15 @@ impl Orchestrator {
                     log_warn!(
                         "cli: el trabajo {} lleva {CLI_STALL_SECS} s sin salida",
                         job.id
+                    );
+                    (self.0.alert)(
+                        "Una herramienta parece trabada",
+                        &format!(
+                            "{} en «{}» no da señales hace {} min.",
+                            job.tool.as_str(),
+                            job.project_name,
+                            CLI_STALL_SECS / 60
+                        ),
                     );
                     self.fire_event("cli_stalled", &Self::describe_cli(&job))
                         .await;
@@ -602,6 +645,12 @@ impl Orchestrator {
             } else {
                 "run_failed"
             };
+            if state == RunState::Failed {
+                (self.0.alert)(
+                    "Un agente falló",
+                    &format!("{}: {}", run.agent_name, clip(&run.goal, 80)),
+                );
+            }
             let outcome = run.result.as_deref().or(run.error.as_deref()).unwrap_or("");
             let detail = format!(
                 "Agente «{}», objetivo: {}\nResultado: {}",
@@ -1131,6 +1180,7 @@ mod tests {
         let engine = Orchestrator::build(
             Arc::clone(&db),
             Box::new(|| {}),
+            Box::new(|_, _| {}),
             Box::new(move || {
                 let base = base.clone();
                 Box::pin(async move {

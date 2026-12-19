@@ -5,7 +5,8 @@
 `Ctrl+Mayús+Espacio` en Windows y `⌘+Mayús+Espacio` en macOS. La bandeja
 también abre el panel y permite mover el avatar. `BOETOS_PANEL_SHORTCUT` y
 `BOETOS_MOVE_SHORTCUT` aceptan las combinaciones de Tauri; la segunda centra el
-avatar en el monitor activo.
+avatar en el monitor activo y por defecto es `Ctrl+Mayús+Alt+Espacio` en Windows
+y `⌘+Mayús+Alt+Espacio` en macOS.
 
 Para comparar los escenarios del prototipo: `BOETOS_LAZY_PANEL=1` difiere la
 creación del panel al primer uso y `BOETOS_TRAY_ONLY=1` arranca con el avatar
@@ -16,14 +17,46 @@ de datos del sistema. Las credenciales siguen en el almacén del sistema
 operativo y no se ven afectadas. Ejecutar la medición completa según
 [Rendimiento](../Docs/PERFORMANCE.md).
 
+Registro: `BOETOS_LOG=error|warn|info|debug` fija el nivel (por defecto `info`).
+El archivo es `<datos>\logs\boetos.log`, con rotación de 5 × 2 MiB; recibe los
+tiempos de arranque y de carga de páginas, los pánicos y los errores del
+frontend (`client_log`, con tope de 60 entradas por minuto). Nunca registra
+contenido de personas ni secretos. `BOETOS_DATA_DIR` también redirige el registro.
+
 ## Revisión con modelo y conversaciones: flujo del host
 
-Comandos solo del panel (contrato en `src/contract.rs`, tipos en
-`src/shared/ipc.generated.ts`): `get_settings`, `set_settings`, `prepare_review`,
-`discard_review_plan`, `list_conversations`, `get_messages`, `create_conversation`,
-`append_message`, `delete_conversation`, `attach_task`, `save_feedback`,
-`get_feedback`, `preview_export_case`, `export_case`, además de `start_task` y
-`retry_task`.
+El host registra 51 comandos (contrato en `src/contract.rs`, tipos en
+`src/shared/ipc.generated.ts`). Solo el avatar: `set_avatar_hit_mask`,
+`begin_gesture`, `show_avatar_menu`. Compartidos por ambas ventanas:
+`get_shell_snapshot` y `client_log`. El resto es solo del panel:
+
+- Shell y tareas: `set_demo_activity`, `hide_panel`, `start_task`, `retry_task`,
+  `cancel_task`, `get_task`, `get_activity`, `subscribe_stream`,
+  `unsubscribe_stream`.
+- Revisión y credenciales: `get_settings`, `set_settings`, `prepare_review`,
+  `discard_review_plan`, `credential_status`, `save_credential`,
+  `delete_credential`.
+- Conversaciones y valoraciones: `list_conversations`, `get_messages`,
+  `create_conversation`, `append_message`, `delete_conversation`, `attach_task`,
+  `save_feedback`, `get_feedback`, `preview_export_case`, `export_case`.
+- Chat: `chat_get_config`, `chat_set_config`, `chat_list_models`, `chat_reply`,
+  `chat_cancel`.
+- Orquestación: `orchestra_manage`, `orchestra_run_steps`.
+- MCP y skills: `mcp_manage`, `mcp_run`, `mcp_respond`, `skill_manage`.
+- Perfiles y catálogo: `list_profiles`, `create_profile`, `update_profile`,
+  `delete_profile`, `list_catalog`, `effective_catalog_items`,
+  `assign_catalog_item`, `revoke_catalog_item`, `revoke_catalog_item_everywhere`.
+
+Eventos del host: al panel, `task_activity`, `task_activity_resync`,
+`conversation_message` y `orchestra_changed`; a ambas ventanas, `demo_activity` y
+`window_visibility`; al avatar, `avatar_scale` y los cinco `gesture_*`
+(`gesture_click`, `gesture_drag_started`, `gesture_hang_started`,
+`gesture_released`, `gesture_cancelled`).
+
+`orchestra_manage` y `orchestra_run_steps` llegaron sin permiso y el panel nativo
+no podía usarlos; la corrección (`build.rs`, capability del panel y permisos
+generados) está en el árbol de trabajo y falta repetir la prueba nativa (ver
+[Estado de la implementación](../Docs/IMPLEMENTATION_STATUS.md)).
 
 1. `set_settings` valida y guarda proveedor, endpoint, modelo, contexto, modo de
    salida, tope de completado e idioma en las preferencias del mismo

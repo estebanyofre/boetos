@@ -81,6 +81,7 @@ pub fn run() -> tauri::Result<()> {
             report(open_panel(app));
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(Shell::default())
         .invoke_handler(tauri::generate_handler![
             get_shell_snapshot,

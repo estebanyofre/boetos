@@ -26,6 +26,6 @@ Usar Tauri 2 + Svelte para el prototipo y validar con las mediciones de [Rendimi
 
 ## Consecuencias
 
-- Mantener una capa nativa pequeña por SO en `src-tauri`: ventana no activable en Windows; `NSPanel` en macOS, evaluando el plugin comunitario `tauri-nspanel`; y el controlador de gesto del avatar (seguimiento global del cursor, detección de suelta y Escape, movimiento de ventana) descrito en [Arquitectura](../ARCHITECTURE.md#ipc-ventanas-y-rendimiento).
+- Mantener una capa nativa pequeña por SO en `src-tauri`: ventana no activable en Windows; `NSPanel` en macOS, con una subclase propia sobre `objc2-app-kit` (no se usó el plugin comunitario `tauri-nspanel`); y el controlador de gesto del avatar (seguimiento global del cursor, detección de suelta y Escape, movimiento de ventana) descrito en [Arquitectura](../ARCHITECTURE.md#ipc-ventanas-y-rendimiento).
 - Si el controlador de gesto no puede seguir al cursor sin retraso visible en alguna plataforma, eso cuenta como incumplimiento de UX-05 en la evaluación de esta decisión.
 - La exclusión de la Mac App Store se documenta en los requisitos de publicación.

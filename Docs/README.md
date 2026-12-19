@@ -2,7 +2,7 @@
 
 **Eslogan:** «Dejá, yo me encargo».
 
-La [investigación y visión original](proyecto_brujula_investigacion_y_base_de_diseno.md) describe el producto completo. Esta especificación propone cómo construirlo y reordena la entrega para validar primero la experiencia de escritorio, la calidad de respuesta y una tarea supervisable. Donde difieran, prevalecen los documentos de esta tabla.
+La [investigación y visión original](proyecto_brujula_investigacion_y_base_de_diseno.md) (no incluida en el repo) describe el producto completo. Esta especificación propone cómo construirlo y reordena la entrega para validar primero la experiencia de escritorio, la calidad de respuesta y una tarea supervisable. Donde difieran, prevalecen los documentos de esta tabla.
 
 | Documento | Contenido |
 |---|---|
