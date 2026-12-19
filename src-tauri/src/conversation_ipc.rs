@@ -77,7 +77,7 @@ pub async fn catch_up(app: &AppHandle) {
     if let Some(service) = app.try_state::<ConversationService>()
         && let Err(error) = service.catch_up().await
     {
-        eprintln!("Boetos: no se pudo completar la conversación al resincronizar: {error:?}");
+        log_warn!("no se pudo completar la conversación al resincronizar: {error:?}");
     }
 }
 
@@ -92,7 +92,7 @@ pub async fn announce_terminal(app: &AppHandle, task_id: &str, attempt_id: &str)
         }
         Ok(None) => (),
         Err(error) => {
-            eprintln!("Boetos: no se pudo registrar el resultado en la conversación: {error:?}")
+            log_warn!("no se pudo registrar el resultado en la conversación: {error:?}")
         }
     }
 }

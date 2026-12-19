@@ -51,6 +51,8 @@ fn main() -> io::Result<()> {
         contract::ChatConfigView::decl(&config),
         contract::ChatModelView::decl(&config),
         contract::ChatFragment::decl(&config),
+        contract::SkillAction::decl(&config),
+        contract::SkillView::decl(&config),
         contract::McpAction::decl(&config),
         contract::McpToolView::decl(&config),
         contract::McpServerView::decl(&config),

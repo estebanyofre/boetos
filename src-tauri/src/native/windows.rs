@@ -158,7 +158,7 @@ pub fn spawn_pointer_poll(window: WebviewWindow) {
             }
         });
     if let Err(error) = spawned {
-        eprintln!("Boetos: no se pudo vigilar el puntero del avatar: {error}");
+        log_warn!("no se pudo vigilar el puntero del avatar: {error}");
     }
 }
 

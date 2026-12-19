@@ -268,8 +268,8 @@ fn load_catalog_view(path: &Path) -> Vec<crate::contract::CatalogEntryView> {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
-            eprintln!(
-                "Boetos: no se pudo leer el catálogo de modelos ({}): {error}",
+            log_warn!(
+                "no se pudo leer el catálogo de modelos ({}): {error}",
                 path.display()
             );
             return Vec::new();
@@ -278,8 +278,8 @@ fn load_catalog_view(path: &Path) -> Vec<crate::contract::CatalogEntryView> {
     match load_catalog(&bytes) {
         Ok(catalog) => catalog.entries.into_iter().map(Into::into).collect(),
         Err(error) => {
-            eprintln!(
-                "Boetos: catálogo de modelos inválido ({}), se ignora: {error}",
+            log_warn!(
+                "catálogo de modelos inválido ({}), se ignora: {error}",
                 path.display()
             );
             Vec::new()

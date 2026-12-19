@@ -26,15 +26,14 @@ use crate::{
     },
     conversation_ipc,
     credential_ipc::{self, DesktopCredentials},
-    export_case_ipc, feedback_ipc,
+    data_dir, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    mcp_ipc, native,
+    log, mcp_ipc, native,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
-    review_ipc,
+    review_ipc, skill_ipc,
     task_ipc::{self, DesktopTasks},
-    trace,
 };
 
 pub const AVATAR_SIZE: f64 = 256.0;
@@ -76,7 +75,7 @@ struct AvatarSizeMenu {
 }
 
 pub fn run() -> tauri::Result<()> {
-    trace::init();
+    log::init();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             report(open_panel(app));
@@ -116,6 +115,8 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::chat_list_models,
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
+            skill_ipc::skill_manage,
+            log::client_log,
             mcp_ipc::mcp_manage,
             mcp_ipc::mcp_run,
             mcp_ipc::mcp_respond,
@@ -147,7 +148,9 @@ pub fn run() -> tauri::Result<()> {
                 if !state.shutting_down.swap(true, Ordering::AcqRel) {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        log_info!("cierre solicitado");
                         report(app.state::<DesktopTasks>().shutdown().await);
+                        log_info!("cierre completo");
                         app.state::<Shell>()
                             .shutdown_complete
                             .store(true, Ordering::Release);
@@ -168,29 +171,33 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let plan_limits = PlanLimits::default();
     let reviews = Arc::new(ReviewExecutor::new(plan_limits));
     // Review setup reads the credential state immediately, before any window opens.
-    trace::mark("setup: inicio");
-    app.manage(trace::stage("credenciales", DesktopCredentials::native)?);
-    let repository = trace::stage("base de tareas", || {
+    if let Err(error) = data_dir::resolve(app).map(|dir| log::attach(&dir)) {
+        log_warn!("no se pudo resolver el directorio de registro: {error}");
+    }
+    log_info!("setup: inicio");
+    app.manage(log::stage("credenciales", DesktopCredentials::native)?);
+    let repository = log::stage("base de tareas", || {
         DesktopTasks::setup(app.handle(), Arc::clone(&reviews))
     })?;
-    trace::stage("revisión", || {
+    log::stage("revisión", || {
         review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))
     })?;
-    trace::stage("conversaciones", || {
+    log::stage("conversaciones", || {
         conversation_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
-    trace::stage("perfiles", || {
+    log::stage("perfiles", || {
         profile_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
-    trace::stage("mcp", || {
+    log::stage("mcp", || {
         mcp_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
-    trace::stage("chat", || {
+    log::stage("chat", || {
         chat_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
+    skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
-    trace::mark("setup: módulos listos, creando ventanas");
+    log_info!("setup: módulos listos, creando ventanas");
     let size_percent = {
         let preferences = app.state::<DesktopTasks>().preferences();
         let stored = tauri::async_runtime::block_on(preferences.load())?;
@@ -280,7 +287,7 @@ fn env_flag(name: &str) -> bool {
 
 pub fn report(result: Result<(), impl std::fmt::Display>) {
     if let Err(error) = result {
-        eprintln!("Boetos: {error}");
+        log_error!("{error}");
     }
 }
 
@@ -292,14 +299,14 @@ fn allow_desktop_navigation(url: &tauri::Url) -> bool {
         && (url.scheme(), url.host_str(), url.port()) == ("http", Some("localhost"), Some(1420)))
 }
 
-/// Anota el inicio y el fin de la carga de cada página (traza de arranque).
+/// Anota el inicio y el fin de la carga de cada página; permite ver demoras de WebView2.
 fn trace_page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
-    trace::mark(&format!(
+    log_info!(
         "{}: página {:?} {}",
         window.label(),
         payload.event(),
         payload.url()
-    ));
+    );
 }
 
 fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {

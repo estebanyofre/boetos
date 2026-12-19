@@ -13,6 +13,8 @@ base_url: string, model: string, };
 export type ChatConfigView = { config: ChatConfig | null, credential_saved: boolean, };
 export type ChatModelView = { id: string, display_name: string | null, };
 export type ChatFragment = { text: string, };
+export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "remove", id: string, };
+export type SkillView = { id: string, name: string, instructions: string, };
 export type McpAction = { "action": "list" } | { "action": "register", name: string, version: string, command: string, args: Array<string>, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
 export type McpToolView = { name: string, description: string, schema: string, descriptor: string, enabled: boolean, };
 export type McpServerView = { id: string, name: string, version: string, command: string, args: Array<string>, tools: Array<McpToolView>, };

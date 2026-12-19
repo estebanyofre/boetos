@@ -1,0 +1,117 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { lookup, t } from '../shared/i18n.svelte';
+  import type { SkillAction, SkillView } from '../shared/ipc.generated';
+
+  /** Tope que valida el host (`MAX_SKILL_CHARS`); aquí solo informa al escribir. */
+  const MAX_CHARS = 20000;
+
+  let { back }: { back: () => void } = $props();
+  let skills = $state<SkillView[]>([]);
+  let adding = $state(false);
+  let name = $state('');
+  let instructions = $state('');
+  let removing = $state<SkillView>();
+  let busy = $state(false);
+  let error = $state('');
+  let heading: HTMLHeadingElement;
+
+  onMount(() => {
+    heading.focus();
+    void manage({ action: 'list' });
+  });
+
+  /** Una operación a la vez; si el alta falla se conservan los campos escritos. */
+  async function manage(request: SkillAction) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    try {
+      skills = await invoke<SkillView[]>('skill_manage', { request });
+      if (request.action === 'install') {
+        adding = false;
+        name = instructions = '';
+      }
+      removing = undefined;
+    } catch (failure) {
+      error = lookup(`skills.${failure}`, {}, t('profiles.error'));
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<section class="settings skills" aria-labelledby="skills-title">
+  <button class="link" disabled={busy} onclick={back}>&lt; {t('profiles.title')}</button>
+  <div class="row">
+    <h1 tabindex="-1" id="skills-title" bind:this={heading}>{t('skills.title')}</h1>
+    {#if !adding}
+      <button class="primary" disabled={busy} data-testid="skill-add" onclick={() => { adding = true; error = ''; }}>+ {t('skills.add')}</button>
+    {/if}
+  </div>
+  <p>{t('skills.lead')}</p>
+  {#if error}<p role="alert" data-testid="skill-error">{error}</p>{/if}
+
+  {#if adding}
+    <form onsubmit={(e) => { e.preventDefault(); void manage({ action: 'install', name, instructions }); }}>
+      <label>{t('profiles.name')}
+        <input data-testid="skill-name" required maxlength="100" bind:value={name} />
+      </label>
+      <label>{t('skills.instructions')}
+        <textarea data-testid="skill-text" required rows="8" maxlength={MAX_CHARS} bind:value={instructions}></textarea>
+      </label>
+      <small>{instructions.length} / {MAX_CHARS}</small>
+      <div class="row">
+        <button class="primary" disabled={busy || !name.trim() || !instructions.trim()} data-testid="skill-save">{t('skills.save')}</button>
+        <button type="button" class="secondary" disabled={busy} onclick={() => adding = false}>{t('profiles.cancel')}</button>
+      </div>
+    </form>
+  {/if}
+
+  {#if skills.length}
+    <ul class="list" data-testid="skill-list">
+      {#each skills as skill (skill.id)}
+        <li>
+          <div class="head">
+            <strong>{skill.name}</strong>
+            <button class="link danger" disabled={busy} data-testid="skill-remove" onclick={() => removing = skill}>{t('profiles.delete')}</button>
+          </div>
+          <pre>{skill.instructions}</pre>
+          {#if removing?.id === skill.id}
+            <div class="confirm" role="group" aria-label={t('skills.removeAsk')}>
+              <p>{t('skills.removeAsk')}</p>
+              <div class="row">
+                <button class="secondary" disabled={busy} data-testid="skill-remove-yes" onclick={() => manage({ action: 'remove', id: skill.id })}>{t('profiles.delete')}</button>
+                <button class="secondary" disabled={busy} onclick={() => removing = undefined}>{t('profiles.cancel')}</button>
+              </div>
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {:else if !adding}
+    <p data-testid="skill-empty">{t('skills.empty')}</p>
+  {/if}
+</section>
+
+<style>
+  .skills { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; padding: 20px 24px; width: 100%; max-width: 640px; overflow-wrap: anywhere; }
+  h1 { font-size: 1.4rem; letter-spacing: -.02em; margin: 0; }
+  form { display: grid; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .row h1 { flex: 1 1 210px; }
+  label { display: grid; gap: 4px; font-size: .86rem; }
+  p, small { color: var(--muted); font-size: .88rem; margin: 0; }
+  input, textarea { width: 100%; padding: 8px; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  textarea { resize: vertical; }
+  button { justify-self: start; }
+  .link { color: var(--aqua); background: none; padding: 6px 0; border: 0; cursor: pointer; }
+  .link:hover { text-decoration: underline; }
+  .danger, [role=alert] { color: #ffbbaa; }
+  .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .list li { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  pre { white-space: pre-wrap; margin: 0; font: .86rem/1.5 Consolas, monospace; background: var(--base); border-left: 2px solid var(--line); padding: 10px; max-height: 22vh; overflow: auto; }
+  .confirm { display: grid; gap: 6px; }
+</style>

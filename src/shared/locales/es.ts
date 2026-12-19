@@ -347,6 +347,15 @@ export const es = {
   'chat.pick': 'Elegí un modelo…',
   'chat.save': 'Guardar proveedor',
   'chat.saved': 'Proveedor guardado.',
+  'skills.title': 'Skills',
+  'skills.lead': 'Una skill es texto que se suma a las instrucciones del perfil al que la asignes. No ejecuta nada ni da permisos.',
+  'skills.add': 'Agregar skill',
+  'skills.instructions': 'Instrucciones',
+  'skills.save': 'Guardar skill',
+  'skills.empty': 'Todavía no hay skills. Agregá una y asignala a un perfil.',
+  'skills.removeAsk': '¿Eliminar esta skill? También se quita de los perfiles que la usan.',
+  'skills.invalid': 'El nombre o las instrucciones no son válidos (hasta 20 000 caracteres).',
+  'skills.not_found': 'La skill ya no existe.',
 } as const;
 
 export type MessageKey = keyof typeof es;

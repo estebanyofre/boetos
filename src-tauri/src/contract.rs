@@ -604,6 +604,22 @@ pub enum McpAction {
     },
 }
 
+/// Operaciones sobre skills de solo instrucciones; instalar no ejecuta nada.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum SkillAction {
+    List,
+    Install { name: String, instructions: String },
+    Remove { id: String },
+}
+
+/// Skill instalada con su texto.
+#[derive(Debug, Serialize, TS)]
+pub struct SkillView {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+}
 /// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
 #[derive(Serialize, TS)]
 pub struct McpToolView {

@@ -40,6 +40,8 @@
     "allow-chat-list-models",
     "allow-chat-reply",
     "allow-chat-cancel",
+    "allow-skill-manage",
+    "allow-client-log",
     "allow-mcp-manage",
     "allow-mcp-run",
     "allow-mcp-respond",

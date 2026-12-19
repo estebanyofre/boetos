@@ -36,6 +36,8 @@ fn main() {
         "chat_list_models",
         "chat_reply",
         "chat_cancel",
+        "skill_manage",
+        "client_log",
         "mcp_manage",
         "mcp_run",
         "mcp_respond",

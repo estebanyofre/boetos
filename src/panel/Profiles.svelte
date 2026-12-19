@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Mcp from './Mcp.svelte';
+  import Skills from './Skills.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { t, locale } from '../shared/i18n.svelte';
   import type { CatalogItemView, ProfilesView, ProfileInput, ProfileView } from '../shared/ipc.generated';
@@ -16,6 +17,7 @@
   let draft = $state<ProfileInput>();
   let editing = $state(false);
   let managing = $state(false);
+  let skilling = $state(false);
   let index = $state(0);
   let expiry = $state('');
   let busy = $state(false);
@@ -123,7 +125,13 @@
   }
 </script>
 
-{#if managing}
+{#if skilling}
+  <Skills back={() => {
+    skilling = false;
+    void run(() => refresh(selected));
+    void tick().then(() => heading?.focus());
+  }} />
+{:else if managing}
   <Mcp profiles={data.profiles} initial={selected} back={(id) => {
     managing = false;
     void run(() => refresh(id));
@@ -240,6 +248,7 @@
       {/each}
     {/if}
     <div class="row">
+      <button class="secondary" data-testid="skills-open" disabled={busy} onclick={() => skilling = true}>{t('skills.title')}</button>
       <button class="secondary" data-testid="mcp-open" disabled={busy} onclick={() => managing = true}>{t('mcp.title')}</button>
       <button class="link" disabled={busy} onclick={() => run(() => refresh(selected))}>{t('profiles.refresh')}</button>
     </div>

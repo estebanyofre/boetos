@@ -74,6 +74,7 @@ window.backend = {
   release: null,
   started: {task_id: 't-new', attempt_id: 'a-new'},
   plans: [],
+  skills: [],
   chat: {config: null, saved: false, hold: false, release: null, models: [{id: 'gemini-2.5-flash', display_name: 'Gemini 2.5 Flash'}, {id: 'gemini-2.5-pro', display_name: null}]},
   conversations: [],
   messages: {},
@@ -237,6 +238,20 @@ window.__TAURI_INTERNALS__ = {
         list.push(message);
         return clone(message);
       }
+      case 'skill_manage': {
+        const skills = window.backend.skills;
+        if (args.request.action === 'install') {
+          if (!args.request.instructions.trim()) throw 'invalid';
+          skills.push({id: 'skill-' + (skills.length + 1), name: args.request.name.trim(), instructions: args.request.instructions});
+        } else if (args.request.action === 'remove') {
+          const at = skills.findIndex((s) => s.id === args.request.id);
+          if (at < 0) throw 'not_found';
+          skills.splice(at, 1);
+        }
+        return clone(skills);
+      }
+      case 'client_log':
+        return null;
       case 'chat_get_config':
         return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
       case 'chat_set_config':
@@ -986,6 +1001,27 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hola, soy Boetos.")
     assert count(page, "chat_reply") == 1
     page.screenshot(path=shots / "chat-reply.png")
+    page.close()
+
+    # Skills: se instalan como texto, se listan y se eliminan con confirmación.
+    page = native_panel(browser, snapshot_of(1))
+    page.get_by_test_id("panel:tab-settings").click()
+    page.get_by_test_id("profiles-open").click()
+    page.get_by_test_id("skills-open").click()
+    expect(page.get_by_test_id("skill-empty")).to_be_visible()
+    page.get_by_test_id("skill-add").click()
+    page.get_by_test_id("skill-name").fill("Estilo rioplatense")
+    page.get_by_test_id("skill-text").fill("Respondé en español rioplatense, con voseo y sin vueltas.")
+    page.screenshot(path=shots / "skills-form.png")
+    page.get_by_test_id("skill-save").click()
+    expect(page.get_by_test_id("skill-list")).to_contain_text("Estilo rioplatense")
+    expect(page.get_by_test_id("skill-list")).to_contain_text("voseo")
+    assert args_of(page, "skill_manage", 1)["request"]["action"] == "install"
+    page.screenshot(path=shots / "skills-list.png")
+    page.get_by_test_id("skill-remove").click()
+    expect(page.get_by_test_id("skill-remove-yes")).to_be_visible()
+    page.get_by_test_id("skill-remove-yes").click()
+    expect(page.get_by_test_id("skill-empty")).to_be_visible()
     page.close()
 
     # La administración local no debe iniciar programas al guardar ni aprobar al cerrar.

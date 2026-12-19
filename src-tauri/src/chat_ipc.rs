@@ -171,7 +171,13 @@ impl ChatService {
             &CancellationToken::new(),
         )
         .await
-        .map_err(failure)?;
+        .map_err(|error| {
+            log_warn!(
+                "chat: listado de modelos falló ({:?}): {error:?}",
+                config.kind
+            );
+            failure(error)
+        })?;
         Ok(models
             .into_iter()
             .map(|m| ChatModelView {
@@ -309,7 +315,19 @@ pub async fn chat_reply(
         },
     )
     .await
-    .map_err(failure)?;
+    .map_err(|error| {
+        log_warn!(
+            "chat: respuesta falló ({:?}, modelo {}): {error:?}",
+            config.kind,
+            config.model
+        );
+        failure(error)
+    })?;
+    log_info!(
+        "chat: respuesta de {} caracteres, uso {:?}",
+        reply.text.chars().count(),
+        reply.usage
+    );
     let message = service
         .db
         .append_message(&conversation_id, MessageRole::Assistant, &reply.text)

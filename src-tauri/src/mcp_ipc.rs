@@ -75,6 +75,7 @@ fn panel(label: &str) -> Reply<()> {
 
 /// Proyecta errores estables sin copiar rutas, argumentos ni mensajes remotos.
 fn failure(error: GatewayError) -> &'static str {
+    log_warn!("mcp: operación rechazada o fallida: {error:?}");
     match error {
         GatewayError::Denied => "denied",
         GatewayError::Declined => "declined",

@@ -1,3 +1,5 @@
+#[macro_use]
+mod log;
 mod chat_ipc;
 mod contract;
 mod conversation_ipc;
@@ -15,8 +17,8 @@ pub mod review_executor;
 mod review_ipc;
 mod settings;
 mod shell;
+mod skill_ipc;
 mod task_ipc;
-mod trace;
 
 pub fn run() -> tauri::Result<()> {
     shell::run()

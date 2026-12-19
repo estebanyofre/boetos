@@ -370,8 +370,8 @@ pub(crate) fn load_model_options(path: &Path) -> Vec<ModelOption> {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         Err(error) => {
-            eprintln!(
-                "Boetos: no se pudo leer el catálogo de modelos ({}): {error}",
+            log_warn!(
+                "no se pudo leer el catálogo de modelos ({}): {error}",
                 path.display()
             );
             return Vec::new();
@@ -388,8 +388,8 @@ pub(crate) fn load_model_options(path: &Path) -> Vec<ModelOption> {
             })
             .collect(),
         Err(error) => {
-            eprintln!(
-                "Boetos: catálogo de modelos inválido ({}), se ignora: {error}",
+            log_warn!(
+                "catálogo de modelos inválido ({}), se ignora: {error}",
                 path.display()
             );
             Vec::new()

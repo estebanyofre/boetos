@@ -283,7 +283,7 @@ pub fn set_avatar_size(window: &WebviewWindow, percent: u32) -> Result<(), Strin
     native::move_window(window, placement::constrain(&display, position))?;
     update_window_metrics(window)?;
     if let Err(error) = window.emit(AVATAR_SCALE_EVENT, AvatarScaleEvent { percent, size }) {
-        eprintln!("Boetos: evento {AVATAR_SCALE_EVENT}: {error}");
+        log_warn!("evento {AVATAR_SCALE_EVENT}: {error}");
     }
     persist_size(window.app_handle(), percent);
     shell::sync_avatar_size_menu(window.app_handle(), percent);
@@ -313,7 +313,7 @@ fn persist_size(app: &tauri::AppHandle, percent: u32) {
             .update(&patch)
             .await
         {
-            eprintln!("Boetos: no se pudo guardar el tamaño del avatar: {error}");
+            log_warn!("no se pudo guardar el tamaño del avatar: {error}");
         }
     });
 }
@@ -504,7 +504,7 @@ fn tick(window: &WebviewWindow) {
     } else if let Some(point) = point
         && let Err(error) = native::move_window(window, point)
     {
-        eprintln!("Boetos: movimiento del avatar: {error}");
+        log_warn!("movimiento del avatar: {error}");
         cancel(window);
     }
 }
@@ -529,7 +529,7 @@ fn finish(window: &WebviewWindow, release: Option<Point>) {
         event = GESTURE_CLICK;
     } else if gesture.phase != Phase::Pressed {
         if let Err(error) = native::move_window(window, gesture.last_valid) {
-            eprintln!("Boetos: posición final del avatar: {error}");
+            log_warn!("posición final del avatar: {error}");
         } else if let Some(cursor) = release
             && let Some(display) = placement::display_at(&gesture.displays, cursor)
         {
@@ -537,7 +537,7 @@ fn finish(window: &WebviewWindow, release: Option<Point>) {
             if let Ok(mut positions) = avatar.positions.lock()
                 && let Err(error) = positions.save(display, gesture.last_valid)
             {
-                eprintln!("Boetos: no se guardó la posición del avatar: {error}");
+                log_warn!("no se guardó la posición del avatar: {error}");
             }
         }
     }
@@ -546,13 +546,13 @@ fn finish(window: &WebviewWindow, release: Option<Point>) {
     if event == GESTURE_CLICK
         && let Err(error) = shell::open_panel(window.app_handle())
     {
-        eprintln!("Boetos: no se pudo abrir el panel: {error}");
+        log_warn!("no se pudo abrir el panel: {error}");
     }
 }
 
 fn send_event(window: &WebviewWindow, event: &str, grip: AvatarPoint) {
     if let Err(error) = window.emit_to(window.label(), event, GestureEvent { grip }) {
-        eprintln!("Boetos: evento {event}: {error}");
+        log_warn!("evento {event}: {error}");
     }
 }
 

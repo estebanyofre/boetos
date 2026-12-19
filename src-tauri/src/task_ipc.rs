@@ -223,7 +223,7 @@ async fn forward_events(app: AppHandle, mut events: broadcast::Receiver<Activity
                 match refresh_projection(&app).await {
                     Ok(new_cursor) => cursor = new_cursor,
                     Err(error) => {
-                        eprintln!("Boetos: no se pudo resincronizar la actividad: {error}")
+                        log_warn!("no se pudo resincronizar la actividad: {error}")
                     }
                 }
                 // Un salto de secuencia pudo esconder un cierre de tarea: completar conversaciones.

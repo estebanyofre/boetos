@@ -26,7 +26,7 @@ impl Positions {
             .join("avatar-positions-v1.json");
         let saved = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-                eprintln!("Boetos: posiciones del avatar inválidas: {error}");
+                log_warn!("posiciones del avatar inválidas: {error}");
                 BTreeMap::new()
             }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),

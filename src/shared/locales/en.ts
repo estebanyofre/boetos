@@ -349,4 +349,13 @@ export const en: Record<MessageKey, string> = {
   'chat.pick': 'Choose a model…',
   'chat.save': 'Save provider',
   'chat.saved': 'Provider saved.',
+  'skills.title': 'Skills',
+  'skills.lead': 'A skill is text added to the instructions of the profile you assign it to. It runs nothing and grants no permissions.',
+  'skills.add': 'Add skill',
+  'skills.instructions': 'Instructions',
+  'skills.save': 'Save skill',
+  'skills.empty': 'There are no skills yet. Add one and assign it to a profile.',
+  'skills.removeAsk': 'Delete this skill? It is also removed from the profiles that use it.',
+  'skills.invalid': 'The name or the instructions are not valid (up to 20,000 characters).',
+  'skills.not_found': 'The skill no longer exists.',
 };
