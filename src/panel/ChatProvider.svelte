@@ -53,10 +53,15 @@
   }
 
   onMount(() => {
-    void invoke<ChatConfigView>('chat_get_config').then(apply).catch(fail);
+    void invoke<ChatConfigView>('chat_get_config').then((view) => {
+      apply(view);
+      // Con un proveedor ya guardado, la lista de modelos se pide sola.
+      if (view.config && (view.credential_saved || view.config.kind === 'ollama')) void loadModels(true);
+    }).catch(fail);
   });
 
-  async function loadModels() {
+  /** Pide los modelos al proveedor. quiet (carga automática) no muestra error si falla. */
+  async function loadModels(quiet = false) {
     if (busy) return;
     busy = true;
     error = message = '';
@@ -64,9 +69,9 @@
       // Si hay una clave nueva sin guardar, se guarda antes: el listado usa la del almacén.
       if (secret) await save(false);
       models = await invoke<ChatModelView[]>('chat_list_models', { config: config() });
-      message = t('chat.modelsLoaded', { n: models.length });
+      if (!quiet) message = t('chat.modelsLoaded', { n: models.length });
     } catch (failure) {
-      fail(failure);
+      if (!quiet) fail(failure);
     } finally {
       busy = false;
     }
@@ -123,7 +128,7 @@
       {/if}
     </label>
     <div class="actions">
-      <Btn icon="refresh" label={t('chat.models')} variant="outline" type="button" data-testid="chat-load-models" disabled={busy} onclick={loadModels} />
+      <Btn icon="refresh" label={t('chat.models')} variant="outline" type="button" data-testid="chat-load-models" disabled={busy} onclick={() => loadModels()} />
       <Btn icon="save" label={t('chat.save')} variant="solid" data-testid="chat-save" disabled={busy || !model.trim()} />
     </div>
   </form>

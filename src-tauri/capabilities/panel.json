@@ -33,6 +33,7 @@
     "allow-create-conversation",
     "allow-append-message",
     "allow-delete-conversation",
+    "allow-set-conversation-pinned",
     "allow-attach-task",
     "allow-list-profiles",
     "allow-chat-get-config",

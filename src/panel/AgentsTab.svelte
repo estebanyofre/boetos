@@ -3,6 +3,8 @@
   import Btn from '../shared/Btn.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
   import type { AgentInput, AgentView } from '../shared/ipc.generated';
+  import type { ChatModelView } from '../shared/ipc.generated';
+  import { savedChatModels } from './chat-models';
   import { act, orchestra, startOrchestra } from './orchestra.svelte';
 
   let draft = $state<AgentInput>();
@@ -12,7 +14,13 @@
 
   const agents = $derived(orchestra.view?.agents ?? []);
 
-  onMount(startOrchestra);
+  /** Modelos del proveedor del chat; vacío si no hay proveedor o no respondió. */
+  let models = $state<ChatModelView[]>([]);
+
+  onMount(() => {
+    startOrchestra();
+    void savedChatModels().then((list) => { models = list; });
+  });
 
   function edit(agent: AgentView) {
     main = agent.role === 'main';
@@ -83,7 +91,15 @@
         <textarea rows="9" maxlength="20000" bind:value={draft.system_prompt} data-testid="agent-prompt"></textarea>
       </label>
       <label>{t('agents.model')}
-        <input maxlength="200" bind:value={draft.model} placeholder={t('agents.modelHint')} data-testid="agent-model" />
+        {#if models.length}
+          <select bind:value={draft.model} data-testid="agent-model">
+            <option value="">{t('agents.modelHint')}</option>
+            {#if draft.model && !models.some((entry) => entry.id === draft?.model)}<option value={draft.model}>{draft.model}</option>{/if}
+            {#each models as entry (entry.id)}<option value={entry.id}>{entry.display_name ?? entry.id}</option>{/each}
+          </select>
+        {:else}
+          <input maxlength="200" bind:value={draft.model} placeholder={t('agents.modelHint')} data-testid="agent-model" />
+        {/if}
       </label>
       <label>{t('agents.steps')}
         <input type="number" min="1" max="20" bind:value={draft.max_steps} data-testid="agent-steps" />

@@ -85,6 +85,14 @@
             <label>{t('voice.modelFile')}
               <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder="C:\whisper\ggml-base.bin" autocomplete="off" spellcheck="false" />
             </label>
+          {:else if cfg.engine === 'faster-whisper'}
+            <p class="help">{t('voice.fasterHelp')}</p>
+            <label>{t('voice.python')}
+              <input data-testid="voice-stt-executable" bind:value={cfg.executable} placeholder="python" autocomplete="off" spellcheck="false" />
+            </label>
+            <label>{t('voice.model')}
+              <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder="base" autocomplete="off" spellcheck="false" />
+            </label>
           {:else}
             <label>{t('voice.model')}
               <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder={info?.default_model || ''} autocomplete="off" spellcheck="false" />

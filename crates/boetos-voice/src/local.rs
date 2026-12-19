@@ -30,6 +30,17 @@ pub(crate) const STT_INFO: EngineInfo = EngineInfo {
     default_voice: "",
 };
 
+/// Identificador del motor basado en faster-whisper (Python). Habla el mismo protocolo.
+pub const FASTER_ID: &str = "faster-whisper";
+
+pub(crate) const FASTER_INFO: EngineInfo = EngineInfo {
+    id: FASTER_ID,
+    label: "faster-whisper local (Python)",
+    needs_credential: false,
+    default_model: "base",
+    default_voice: "",
+};
+
 struct LocalWhisper {
     http: Client,
     base: String,

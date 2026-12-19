@@ -466,6 +466,7 @@ impl ConversationRepository for MemoryRepository {
             id: uuid::Uuid::new_v4().to_string(),
             title: validate_title(title)?,
             created_at: utc_now(),
+            pinned: false,
         };
         let mut data = self.data.lock().map_err(storage)?;
         data.conversations.push(conversation.clone());
@@ -474,7 +475,24 @@ impl ConversationRepository for MemoryRepository {
 
     async fn list_conversations(&self) -> Result<Vec<Conversation>, RepositoryError> {
         let data = self.data.lock().map_err(storage)?;
-        Ok(data.conversations.iter().rev().cloned().collect())
+        let mut all: Vec<Conversation> = data.conversations.iter().rev().cloned().collect();
+        all.sort_by_key(|c| !c.pinned); // estable: fijadas primero, el resto sigue de nuevas a viejas
+        Ok(all)
+    }
+
+    async fn set_conversation_pinned(
+        &self,
+        conversation_id: &str,
+        pinned: bool,
+    ) -> Result<Conversation, RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        let found = data
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == conversation_id)
+            .ok_or(RepositoryError::NotFound)?;
+        found.pinned = pinned;
+        Ok(found.clone())
     }
 
     async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError> {

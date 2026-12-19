@@ -51,7 +51,7 @@
     if (wasReplying && !replying && voice.view?.config.speak_replies) {
       void tick().then(() => {
         const last = conversations?.messages.at(-1);
-        if (last?.role === 'assistant') void voice.speak(last.content);
+        if (last?.role === 'assistant') void voice.speak(last.content, last.id);
       });
     }
     wasReplying = replying;
@@ -199,6 +199,10 @@
     chatField?.focus();
   }
 
+  async function togglePin(id: string, pinned: boolean) {
+    convFailure = (await conversations?.pin(id, pinned)) ?? '';
+  }
+
   async function removeConversation(id: string) {
     convFailure = '';
     const failure = await conversations?.remove(id, false);
@@ -305,6 +309,9 @@
                   aria-label={t('conv.open', { title: conversation.title })} onclick={() => pickConversation(conversation.id)}>
                   <span class="history-title">{conversation.title}</span>
                 </button>
+                <button type="button" class="icon-btn pin" title={conversation.pinned ? t('conv.unpin') : t('conv.pin')}
+                  aria-label={conversation.pinned ? t('conv.unpin') : t('conv.pin')} aria-pressed={conversation.pinned}
+                  data-testid="panel:conversation-pin" onclick={() => togglePin(conversation.id, !conversation.pinned)}><Icon name="pin" size={16} /></button>
                 <button type="button" class="icon-btn" title={t('conv.delete')} aria-label={t('conv.delete')}
                   data-testid="panel:conversation-delete" onclick={() => confirming = conversation.id}><Icon name="trash" size={16} /></button>
               {/if}
@@ -328,6 +335,17 @@
                 <li data-role={message.role}>
                   {#if message.role === 'assistant'}
                     <div class="content md"><Markdown source={message.content}/></div>
+                    {#if native && voice.view}
+                      <div class="bubble-tools">
+                        <button type="button" class="icon-btn mini" data-testid="panel:message-play"
+                          title={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
+                          aria-label={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
+                          aria-pressed={voice.speakingId === message.id}
+                          onclick={() => voice.speakingId === message.id ? voice.stopSpeaking() : voice.speak(message.content, message.id)}>
+                          <Icon name={voice.speakingId === message.id ? 'stop' : 'play'} size={14} />
+                        </button>
+                      </div>
+                    {/if}
                   {:else}
                     <p class="content">{message.content}</p>
                   {/if}

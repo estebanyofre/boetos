@@ -41,6 +41,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_orchestration.sql"),
     include_str!("../migrations/0009_projects.sql"),
     include_str!("../migrations/0010_memory.sql"),
+    include_str!("../migrations/0011_conversation_pinned.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -781,6 +782,7 @@ impl ConversationRepository for SqliteRepository {
             id: uuid::Uuid::new_v4().to_string(),
             title: validate_title(title)?,
             created_at: utc_now(),
+            pinned: false,
         };
         let stored = conversation.clone();
         self.write(move |connection| {
@@ -799,14 +801,45 @@ impl ConversationRepository for SqliteRepository {
         self.read(|connection| {
             connection
                 .prepare_cached(
-                    "SELECT id, title, created_at FROM conversation ORDER BY created_at DESC, id DESC",
+                    "SELECT id, title, created_at, pinned FROM conversation ORDER BY pinned DESC, created_at DESC, id DESC",
                 )
                 .map_err(storage)?
                 .query_map([], |row| {
-                    Ok(Conversation { id: row.get(0)?, title: row.get(1)?, created_at: row.get(2)? })
+                    Ok(Conversation { id: row.get(0)?, title: row.get(1)?, created_at: row.get(2)?, pinned: row.get(3)? })
                 })
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    async fn set_conversation_pinned(
+        &self,
+        conversation_id: &str,
+        pinned: bool,
+    ) -> Result<Conversation, RepositoryError> {
+        let id = conversation_id.to_owned();
+        self.write(move |connection| {
+            require_conversation(connection, &id)?;
+            connection
+                .prepare_cached("UPDATE conversation SET pinned = ? WHERE id = ?")
+                .map_err(storage)?
+                .execute(params![pinned, id])
+                .map_err(storage)?;
+            connection
+                .prepare_cached(
+                    "SELECT id, title, created_at, pinned FROM conversation WHERE id = ?",
+                )
+                .map_err(storage)?
+                .query_row([&id], |row| {
+                    Ok(Conversation {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        created_at: row.get(2)?,
+                        pinned: row.get(3)?,
+                    })
+                })
                 .map_err(storage)
         })
         .await

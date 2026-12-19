@@ -87,9 +87,13 @@ h1:focus { outline: none; }
   white-space: pre-wrap; overflow-wrap: anywhere; max-width: min(85%, 60ch);
   background: #1b3f49; border-radius: 14px 14px 4px 14px; padding: 8px 12px;
 }
-.messages > li[data-role='assistant'] { padding-right: 12%; }
+.messages > li[data-role='assistant'] { padding-right: 12%; flex-direction: column; align-items: flex-start; }
 .messages > li[data-role='assistant'] .content { background: #102934; border-radius: 14px 14px 14px 4px; max-width: 100%; }
 .reply-draft .content { opacity: .9; }
+.bubble-tools { display: flex; gap: 2px; margin: 2px 0 0 4px; }
+.icon-btn.mini { width: 26px; height: 26px; border-radius: 6px; }
+.conv-list .pin[aria-pressed='true'] { color: var(--aqua); }
+.conv-list .pin[aria-pressed='false'] { opacity: .55; }
 .empty-chat { display: grid; place-items: center; height: 100%; opacity: .5; }
 .empty-chat > * { max-width: 110px; }
 
@@ -158,7 +162,7 @@ select {
 .draft[data-kind='cancelled'] { border-left-color: #7d98a3; }
 .attempts { margin: 8px 0 0; padding-left: 18px; font-size: .8rem; color: var(--muted); }
 .actions { margin-top: 10px; }
-.host-error.inline { margin: 0 0 12px; }
+.host-error.inline { margin: 0 16px 10px; overflow-wrap: anywhere; }
 .new-task { width: 100%; margin-bottom: 10px; font-size: .83rem; }
 .history { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 4px; }
 .history button { width: 100%; text-align: left; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; }

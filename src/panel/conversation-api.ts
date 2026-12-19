@@ -10,6 +10,8 @@ export interface ConversationApi {
   append(conversationId: string, content: string): Promise<Message>;
   remove(conversationId: string, deleteTasks: boolean): Promise<void>;
   attach(conversationId: string, taskId: string): Promise<void>;
+  /** Fija o desfija una conversaci�n; devuelve la conversaci�n actualizada. */
+  pin(conversationId: string, pinned: boolean): Promise<Conversation>;
   /** Pide la respuesta del proveedor; los fragmentos son efímeros y el host guarda el mensaje final. Ausente en la demo. */
   reply?(conversationId: string, onFragment: (text: string) => void): Promise<Message>;
   /** Cancela la respuesta en curso. */
@@ -27,6 +29,7 @@ export const nativeConversationApi: ConversationApi = {
   append: (conversationId, content) => invoke('append_message', { conversationId, content }),
   remove: (conversationId, deleteTasks) => invoke('delete_conversation', { conversationId, deleteTasks }),
   attach: (conversationId, taskId) => invoke('attach_task', { conversationId, taskId }),
+  pin: (conversationId, pinned) => invoke('set_conversation_pinned', { conversationId, pinned }),
   reply(conversationId, onFragment) {
     const fragments = new Channel<ChatFragment>();
     fragments.onmessage = ({ text }) => onFragment(text);

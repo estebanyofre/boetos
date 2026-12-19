@@ -368,7 +368,12 @@ async fn an_engine_is_swapped_by_registering_another_under_the_same_id() {
         .collect();
     assert_eq!(
         labels,
-        ["Gemini", "Reemplazo", "Whisper local (whisper.cpp)"]
+        [
+            "Gemini",
+            "Reemplazo",
+            "Whisper local (whisper.cpp)",
+            "faster-whisper local (Python)"
+        ]
     );
 }
 

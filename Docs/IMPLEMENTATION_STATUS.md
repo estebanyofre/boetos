@@ -116,3 +116,11 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - Reconocimiento local (ADR-0005): motor `whisper-local` con `whisper-server` de whisper.cpp lanzado por la app en loopback. Verificado con el binario oficial y `ggml-tiny` (prueba `--ignored` de `voice_ipc`). Las grabaciones del panel viajan como WAV mono 16 kHz. Falta descarga guiada del binario y modelo.
 - Avatar: se quitaron los hologramas de «analizando» y «ejecutando» (el panel que aparecía debajo del avatar).
 
+## faster-whisper, chats fijados, audio por mensaje y listas de modelos (#1)
+
+- Motor `faster-whisper` (Python, CPU): la app copia `faster_whisper_server.py` a `<datos>/voice/` y lo lanza en loopback con el mismo protocolo que whisper.cpp; el modelo (`tiny`, `base`…) se descarga solo la primera vez. Requiere `pip install faster-whisper`. Verificado con `tiny` (prueba `--ignored` `faster_whisper_server_transcribes_a_real_recording`: «Hello, Boettos. Please remember that I like short answers.»). Detalle: ADR-0005 (alternativa ahora implementada).
+- Chats fijados: migración 0011 (`conversation.pinned`), comando `set_conversation_pinned`, botón de chinche en el historial; las fijadas van arriba. Pruebas de contrato en memoria y SQLite.
+- Cada respuesta del asistente tiene un botón para escucharla las veces que se quiera (con el motor de síntesis configurado); el mismo botón la detiene.
+- Modelos: la pestaña de agentes ofrece una lista con los modelos que devuelve el proveedor del chat, y la del proveedor los carga sola si ya hay clave. Sin proveedor o sin respuesta cae al campo de texto.
+- Los errores de voz del chat ahora tienen margen lateral y ya no se pegan al borde del panel; el de configuración inválida indica dónde corregirla.
+

@@ -77,7 +77,9 @@ export class ConversationSync {
   async create(title?: string): Promise<Conversation | undefined> {
     try {
       const created = await this.#api.create(title?.trim() || t('conv.untitled'));
-      this.items = [created, ...this.items];
+      const firstUnpinned = this.items.findIndex((item) => !item.pinned);
+      const at = firstUnpinned < 0 ? this.items.length : firstUnpinned;
+      this.items = [...this.items.slice(0, at), created, ...this.items.slice(at)];
       this.selected = created.id;
       this.messages = [];
       this.error = undefined;
@@ -85,6 +87,20 @@ export class ConversationSync {
     } catch (failure) {
       this.error = errorCode(failure) ?? 'storage';
       return undefined;
+    }
+  }
+
+  /** Fija o desfija una conversación y reordena el listado: las fijadas van arriba. Devuelve el código de error, si falló. */
+  async pin(conversationId: string, pinned: boolean): Promise<string | undefined> {
+    try {
+      const updated = await this.#api.pin(conversationId, pinned);
+      const items = this.items.map((item) => item.id === conversationId ? updated : item);
+      // Fijadas primero; dentro de cada grupo, la más nueva arriba (igual que el host).
+      this.items = [...items].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)
+        || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+      return undefined;
+    } catch (failure) {
+      return errorCode(failure) ?? 'storage';
     }
   }
 

@@ -46,6 +46,7 @@ impl VoiceRegistry {
         registry.register_stt(gemini::STT_INFO, gemini::stt);
         registry.register_tts(gemini::TTS_INFO, gemini::tts);
         registry.register_stt(local::STT_INFO, local::stt);
+        registry.register_stt(local::FASTER_INFO, local::stt);
         registry
     }
 

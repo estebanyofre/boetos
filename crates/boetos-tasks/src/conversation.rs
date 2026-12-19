@@ -9,6 +9,9 @@ pub struct Conversation {
     pub id: String,
     pub title: String,
     pub created_at: String,
+    /// Fijada por la persona: el listado la muestra antes que las demás.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -52,8 +55,14 @@ pub struct ConversationDeletion {
 #[async_trait]
 pub trait ConversationRepository: Send + Sync {
     async fn create_conversation(&self, title: &str) -> Result<Conversation, RepositoryError>;
-    /// Newest first.
+    /// Pinned first, then newest first.
     async fn list_conversations(&self) -> Result<Vec<Conversation>, RepositoryError>;
+    /// Pins or unpins a conversation and returns it; NotFound if it does not exist.
+    async fn set_conversation_pinned(
+        &self,
+        conversation_id: &str,
+        pinned: bool,
+    ) -> Result<Conversation, RepositoryError>;
     /// Messages by ascending ordinal; `NotFound` if the conversation does not exist.
     async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError>;
     /// Assigns the next ordinal atomically.

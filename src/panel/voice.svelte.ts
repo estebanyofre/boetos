@@ -31,6 +31,8 @@ export class VoiceController {
   recording = $state(false);
   transcribing = $state(false);
   speaking = $state(false);
+  /** Mensaje que se est� leyendo en voz alta (para marcar su bot�n), si lo hay. */
+  speakingId = $state<string>();
   /** Código de error estable (`mic_denied`, `auth_required`…) o vacío. */
   error = $state('');
 
@@ -92,12 +94,13 @@ export class VoiceController {
   }
 
   /** Dice `text` en voz alta; un pedido nuevo corta el anterior. */
-  async speak(text: string) {
+  async speak(text: string, id?: string) {
     const clean = speakable(text);
     if (!clean) return;
     this.error = '';
     this.stopSpeaking();
     this.speaking = true;
+    this.speakingId = id;
     try {
       const speech = await invoke<VoiceSpeech>('voice_speak', { text: clean });
       if (speech.kind === 'audio') {
@@ -109,7 +112,7 @@ export class VoiceController {
         await audio.play();
       } else {
         // La voz del sistema habla sola; se considera activa hasta que se la corte.
-        setTimeout(() => { this.speaking = false; }, Math.min(60_000, 400 + clean.length * 70));
+        setTimeout(() => { this.speaking = false; this.speakingId = undefined; }, Math.min(60_000, 400 + clean.length * 70));
       }
     } catch (code) {
       this.error = typeof code === 'string' ? code : 'unavailable';
@@ -129,5 +132,6 @@ export class VoiceController {
     if (this.#url) URL.revokeObjectURL(this.#url);
     this.#url = undefined;
     this.speaking = false;
+    this.speakingId = undefined;
   }
 }

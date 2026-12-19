@@ -13,8 +13,8 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boetos_voice::{
-    AudioClip, CancellationToken, Credential, EngineInfo, EngineSettings, LOCAL_WHISPER, Speech,
-    SttRequest, TtsRequest, VoiceError, VoiceRegistry,
+    AudioClip, CancellationToken, Credential, EngineInfo, EngineSettings, FASTER_WHISPER,
+    LOCAL_WHISPER, Speech, SttRequest, TtsRequest, VoiceError, VoiceRegistry,
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -48,7 +48,7 @@ pub struct VoiceService {
 /// `whisper-server` en marcha en esta máquina. Se mata al soltarlo.
 struct LocalServer {
     /// Programa y modelo con los que se lanzó: si cambian, se relanza.
-    key: (String, String),
+    key: (String, String, bool),
     port: u16,
     child: std::process::Child,
 }
@@ -62,20 +62,50 @@ impl Drop for LocalServer {
 
 /// Cuánto se espera a que el servidor local cargue el modelo y acepte conexiones.
 const LOCAL_READY_SECS: u64 = 90;
+/// faster-whisper puede descargar el modelo la primera vez: se le da más margen.
+const FASTER_READY_SECS: u64 = 900;
+/// Servidor de faster-whisper que se copia a la carpeta de datos al lanzarlo.
+const FASTER_SCRIPT: &str = include_str!("../resources/faster_whisper_server.py");
 
 /// Lanza `whisper-server` en un puerto libre de loopback y espera a que responda.
 ///
 /// # Errores
 /// `invalid_configuration` si el programa o el modelo no existen, `unavailable`
 /// si no arranca o no responde a tiempo.
-async fn start_local(executable: String, model: String) -> Reply<LocalServer> {
+async fn start_local(
+    executable: String,
+    model: String,
+    script: Option<PathBuf>,
+) -> Reply<LocalServer> {
     use std::{
         net::{Ipv4Addr, TcpListener, TcpStream},
         path::Path,
         process::{Command, Stdio},
         time::{Duration, Instant},
     };
-    if !Path::new(&executable).is_file() || !Path::new(&model).is_file() {
+    let fast = script.is_some();
+    // whisper.cpp necesita programa y modelo en disco; faster-whisper usa `python` del
+    // PATH por defecto y un nombre de modelo (se descarga solo la primera vez).
+    let (executable, model) = if fast {
+        (
+            if executable.is_empty() {
+                "python".to_owned()
+            } else {
+                executable
+            },
+            if model.is_empty() {
+                "base".to_owned()
+            } else {
+                model
+            },
+        )
+    } else {
+        (executable, model)
+    };
+    if !fast && (!Path::new(&executable).is_file() || !Path::new(&model).is_file()) {
+        return Err("invalid_configuration");
+    }
+    if fast && (model.len() > 200 || model.chars().any(|c| c.is_control() || c == '"')) {
         return Err("invalid_configuration");
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -84,18 +114,30 @@ async fn start_local(executable: String, model: String) -> Reply<LocalServer> {
             .map_err(|_| "unavailable")?
             .port();
         let mut command = Command::new(&executable);
-        command
-            .args([
+        if let Some(script) = &script {
+            command.args([
+                &script.to_string_lossy(),
+                "--model",
+                &model,
+                "--port",
+                &port.to_string(),
+            ]);
+        } else {
+            command.args([
                 "-m",
                 &model,
                 "--host",
                 "127.0.0.1",
                 "--port",
                 &port.to_string(),
-            ])
+            ]);
+        }
+        command
             .current_dir(
-                Path::new(&executable)
-                    .parent()
+                script
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .or_else(|| Path::new(&executable).parent())
                     .unwrap_or_else(|| Path::new(".")),
             )
             .stdin(Stdio::null())
@@ -110,7 +152,12 @@ async fn start_local(executable: String, model: String) -> Reply<LocalServer> {
             log_warn!("whisper local: no se pudo lanzar: {error}");
             "unavailable"
         })?;
-        let deadline = Instant::now() + Duration::from_secs(LOCAL_READY_SECS);
+        let deadline = Instant::now()
+            + Duration::from_secs(if fast {
+                FASTER_READY_SECS
+            } else {
+                LOCAL_READY_SECS
+            });
         loop {
             if matches!(child.try_wait(), Ok(Some(_))) {
                 log_warn!("whisper local: el servidor terminó antes de estar listo");
@@ -124,7 +171,7 @@ async fn start_local(executable: String, model: String) -> Reply<LocalServer> {
             {
                 log_info!("whisper local: servidor listo en el puerto {port}");
                 return Ok(LocalServer {
-                    key: (executable, model),
+                    key: (executable, model, fast),
                     port,
                     child,
                 });
@@ -348,20 +395,36 @@ impl VoiceService {
     /// URL del servidor local de whisper.cpp, lanzándolo (o relanzándolo si
     /// cambió su configuración o murió) cuando hace falta.
     async fn local_url(&self, side: &VoiceSideConfig) -> Reply<String> {
+        let fast = side.engine == FASTER_WHISPER;
         let key = (
             side.executable.trim().to_owned(),
             side.model.trim().to_owned(),
+            fast,
         );
+        let script = if fast {
+            Some(self.write_faster_script()?)
+        } else {
+            None
+        };
         let mut slot = self.local.lock().await;
         let alive = slot
             .as_mut()
             .is_some_and(|s| s.key == key && matches!(s.child.try_wait(), Ok(None)));
         if !alive {
             *slot = None;
-            *slot = Some(start_local(key.0, key.1).await?);
+            *slot = Some(start_local(key.0, key.1, script).await?);
         }
         let port = slot.as_ref().map_or(0, |s| s.port);
         Ok(format!("http://127.0.0.1:{port}"))
+    }
+
+    /// Deja el servidor de faster-whisper en la carpeta de datos (siempre la versión de esta app).
+    fn write_faster_script(&self) -> Reply<PathBuf> {
+        let dir = self.file.parent().ok_or("unavailable")?.join("voice");
+        std::fs::create_dir_all(&dir).map_err(|_| "unavailable")?;
+        let path = dir.join("faster_whisper_server.py");
+        std::fs::write(&path, FASTER_SCRIPT).map_err(|_| "unavailable")?;
+        Ok(path)
     }
 
     /// Detiene el servidor local, si hay uno. Se llama al cerrar la app.
@@ -372,7 +435,7 @@ impl VoiceService {
     async fn transcribe(&self, clip: AudioClip) -> Reply<String> {
         let config = self.current()?;
         let mut settings = self.settings(&config.stt).await?;
-        if config.stt.engine == LOCAL_WHISPER {
+        if config.stt.engine == LOCAL_WHISPER || config.stt.engine == FASTER_WHISPER {
             settings.base_url = Some(self.local_url(&config.stt).await?);
         }
         let engine = self
@@ -563,7 +626,7 @@ mod tests {
         ) else {
             panic!("faltan WHISPER_SERVER, WHISPER_MODEL o WHISPER_WAV");
         };
-        let server = start_local(exe, model).await.unwrap();
+        let server = start_local(exe, model, None).await.unwrap();
         let settings = EngineSettings {
             base_url: Some(format!("http://127.0.0.1:{}", server.port)),
             ..EngineSettings::default()
@@ -587,9 +650,47 @@ mod tests {
         assert!(out.text.to_lowercase().contains("remember"), "{}", out.text);
     }
 
+    /// Prueba real contra faster-whisper: `FASTER_PYTHON` (python con faster-whisper
+    /// instalado), `FASTER_MODEL` (p. ej. `tiny`) y `WHISPER_WAV`.
+    #[tokio::test]
+    #[ignore = "necesita python con faster-whisper, descarga un modelo y un WAV con voz"]
+    async fn faster_whisper_server_transcribes_a_real_recording() {
+        let (Ok(python), Ok(model), Ok(wav)) = (
+            std::env::var("FASTER_PYTHON"),
+            std::env::var("FASTER_MODEL"),
+            std::env::var("WHISPER_WAV"),
+        ) else {
+            panic!("faltan FASTER_PYTHON, FASTER_MODEL o WHISPER_WAV");
+        };
+        let script = std::env::temp_dir().join("boetos_faster_whisper_server_test.py");
+        std::fs::write(&script, FASTER_SCRIPT).unwrap();
+        let server = start_local(python, model, Some(script)).await.unwrap();
+        let settings = EngineSettings {
+            base_url: Some(format!("http://127.0.0.1:{}", server.port)),
+            ..EngineSettings::default()
+        };
+        let stt = registry().build_stt(FASTER_WHISPER, &settings).unwrap();
+        let clip = AudioClip {
+            mime: "audio/wav".into(),
+            bytes: std::fs::read(wav).unwrap(),
+        };
+        let out = stt
+            .transcribe(
+                SttRequest {
+                    clip,
+                    language: Some("en".into()),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        println!("transcripción: {}", out.text);
+        assert!(out.text.to_lowercase().contains("remember"), "{}", out.text);
+    }
+
     #[tokio::test]
     async fn a_missing_program_or_model_is_a_configuration_error() {
-        let result = start_local("no-existe.exe".into(), "no-existe.bin".into()).await;
+        let result = start_local("no-existe.exe".into(), "no-existe.bin".into(), None).await;
         assert_eq!(result.err(), Some("invalid_configuration"));
     }
 }

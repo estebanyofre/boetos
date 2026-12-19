@@ -29,6 +29,7 @@ fn main() {
         "create_conversation",
         "append_message",
         "delete_conversation",
+        "set_conversation_pinned",
         "attach_task",
         "list_profiles",
         "chat_get_config",

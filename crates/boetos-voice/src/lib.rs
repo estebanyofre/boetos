@@ -23,7 +23,7 @@ mod wav;
 use async_trait::async_trait;
 pub use tokio_util::sync::CancellationToken;
 
-pub use local::ID as LOCAL_WHISPER;
+pub use local::{FASTER_ID as FASTER_WHISPER, ID as LOCAL_WHISPER};
 pub use registry::{EngineInfo, SttFactory, TtsFactory, VoiceRegistry};
 pub use wav::pcm16_to_wav;
 

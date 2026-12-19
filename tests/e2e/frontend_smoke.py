@@ -417,6 +417,11 @@ window.__TAURI_INTERNALS__ = {
         list.push(message);
         return clone(message);
       }
+      case 'set_conversation_pinned': {
+        const found = window.backend.conversations.find((c) => c.id === args.conversationId);
+        found.pinned = args.pinned;
+        return clone(found);
+      }
       case 'delete_conversation':
         if (window.backend.busyDelete) throw 'busy';
         window.backend.conversations = window.backend.conversations.filter((c) => c.id !== args.conversationId);
@@ -672,6 +677,22 @@ with sync_playwright() as playwright:
     page.get_by_test_id("panel:history-toggle").click()
     expect(page.get_by_test_id("panel:conversation-list")).to_contain_text("Ideas para el avatar")
     page.screenshot(path=shots / "history.png")
+    # Fijar un chat lo sube al principio del listado; desfijarlo lo devuelve a su lugar.
+    rows = page.get_by_test_id("panel:conversation-list").locator("li")
+    expect(rows.first).to_contain_text("Plan de la semana")
+    rows.nth(1).get_by_test_id("panel:conversation-pin").click()
+    expect(rows.first).to_contain_text("Ideas para el avatar")
+    assert args_of(page, "set_conversation_pinned", 0) == {"conversationId": "c2", "pinned": True}
+    page.screenshot(path=shots / "history-pinned.png")
+    rows.first.get_by_test_id("panel:conversation-pin").click()
+    expect(rows.first).to_contain_text("Plan de la semana")
+    # El audio de una respuesta se puede reproducir las veces que se quiera.
+    plays = page.get_by_test_id("panel:message-play")
+    expect(plays).to_have_count(1)
+    plays.first.click()
+    plays.first.click()
+    assert len([i for i in page.evaluate("invocations") if i["command"] == "voice_speak"]) >= 1
+    page.screenshot(path=shots / "chat-play.png")
     page.keyboard.press("Escape")
     expect(page.get_by_test_id("panel:conversation-list")).to_have_count(0)
     page.get_by_test_id("panel:tab-settings").click()

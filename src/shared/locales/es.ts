@@ -486,7 +486,7 @@ export const es = {
 'voice.err.provider_timeout': 'El proveedor de voz tardó demasiado.',
 'voice.err.provider_unavailable': 'El proveedor de voz no respondió.',
 'voice.err.invalid_input': 'El audio o el texto no sirven para el motor.',
-'voice.err.invalid_configuration': 'La configuración de voz no es válida.',
+'voice.err.invalid_configuration': 'La configuración de voz no es válida. Revisá el motor, el programa y el modelo en Ajustes › Voz.',
 'voice.err.unsupported': 'Este motor no está disponible en este sistema.',
 'voice.err.unknown': 'No se pudo completar la operación de voz.',
 'tab.memory': 'Memoria',
@@ -528,6 +528,11 @@ export const es = {
 'memory.err.denied': 'Operación no permitida desde esta ventana.','voice.localHelp': 'Reconoce la voz en esta computadora con whisper.cpp: el audio no sale del equipo. Descargá whisper-server (github.com/ggml-org/whisper.cpp, release con binarios para Windows) y un modelo ggml (tiny es rápido; base o small entienden mejor). Boetos lo lanza y lo detiene solo.',
 'voice.executable': 'Programa whisper-server',
 'voice.modelFile': 'Archivo del modelo (ggml-*.bin)',
+'conv.pin': 'Fijar arriba',
+'conv.unpin': 'Quitar de fijados',
+'voice.play': 'Escuchar',
+'voice.fasterHelp': 'Reconoce la voz en esta computadora con faster-whisper (Python). Instalalo una vez con: pip install faster-whisper. Boetos lanza su propio servidor local; el modelo (tiny, base, small…) se descarga solo la primera vez, así que ese primer uso tarda.',
+'voice.python': 'Programa de Python (vacío usa «python»)',
 } as const;
 
 export type MessageKey = keyof typeof es;

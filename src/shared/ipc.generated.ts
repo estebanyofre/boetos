@@ -241,7 +241,11 @@ estimated_tokens: number,
  */
 task_input: StartTaskInput, };
 export type ReviewIpcError = "invalid_patch" | "invalid_objective" | "invalid_settings" | "settings_incomplete" | "auth_required" | "context_exceeded" | "plans_full" | "too_many_groups" | "internal";
-export type Conversation = { id: string, title: string, created_at: string, };
+export type Conversation = { id: string, title: string, created_at: string,
+/**
+ * Fijada por la persona: el listado la muestra antes que las demás.
+ */
+pinned: boolean, };
 export type MessageRole = "user" | "assistant" | "system";
 export type Message = { id: string, conversation_id: string,
 /**
