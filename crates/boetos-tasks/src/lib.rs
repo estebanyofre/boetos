@@ -33,4 +33,5 @@ pub use repository::*;
 pub use service::*;
 pub use sqlite::SqliteRepository;
 pub use sqlite::gateway::*;
+pub use sqlite::skills::*;
 pub use tools::*;
