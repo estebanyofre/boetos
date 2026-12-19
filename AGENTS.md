@@ -36,7 +36,7 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` 
 
 - Dev con recarga: `npm run dev` (Vite fijo en el puerto 1420, `strictPort`) + `cargo run` desde `src-tauri/`.
 - El shell es de instancia única (`tauri-plugin-single-instance`): cerrá instancias previas antes de cada prueba manual.
-- Variables de escenario (ver `src-tauri/README.md`): `BOETOS_PANEL_SHORTCUT` / `BOETOS_MOVE_SHORTCUT` (atajos; por defecto `Ctrl+Mayús+Espacio` / `⌘+Mayús+Espacio`), `BOETOS_LAZY_PANEL=1` (panel diferido), `BOETOS_TRAY_ONLY=1` (avatar oculto) y `BOETOS_DATA_DIR=<ruta>` (redirige base, ajustes, catálogo y posiciones a esa ruta —creándola— sin tocar el almacén de credenciales del SO; usarla para pruebas aisladas).
+- Variables de escenario (ver `src-tauri/README.md`): `BOETOS_PANEL_SHORTCUT` / `BOETOS_MOVE_SHORTCUT` (atajos; por defecto `Ctrl+Mayús+Espacio` / `⌘+Mayús+Espacio`), `BOETOS_LAZY_PANEL=1` (panel diferido), `BOETOS_TRAY_ONLY=1` (avatar oculto), `BOETOS_TRACE_STARTUP=1` (escribe tiempos de arranque y de carga de páginas en `%TEMP%\boetos-startup.log`) y `BOETOS_DATA_DIR=<ruta>` (redirige base, ajustes, catálogo y posiciones a esa ruta —creándola— sin tocar el almacén de credenciales del SO; usarla para pruebas aisladas).
 - Las pruebas visuales, de foco y de gesto son manuales por plataforma (el CI no tiene sesión gráfica): procedimiento y política de evidencia en [Docs/LOCAL_GRAPHICAL_TESTING.md](Docs/LOCAL_GRAPHICAL_TESTING.md); medición PERF-01 en [Docs/LOCAL_MEASUREMENT_PHASE_0.md](Docs/LOCAL_MEASUREMENT_PHASE_0.md) con `scripts/summarize-latency.ps1`.
 
 ## Arquitectura que no se deduce de los archivos

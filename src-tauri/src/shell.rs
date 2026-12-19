@@ -34,6 +34,7 @@ use crate::{
     review_executor::{PlanLimits, ReviewExecutor},
     review_ipc,
     task_ipc::{self, DesktopTasks},
+    trace,
 };
 
 pub const AVATAR_SIZE: f64 = 256.0;
@@ -75,6 +76,7 @@ struct AvatarSizeMenu {
 }
 
 pub fn run() -> tauri::Result<()> {
+    trace::init();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             report(open_panel(app));
@@ -166,15 +168,29 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let plan_limits = PlanLimits::default();
     let reviews = Arc::new(ReviewExecutor::new(plan_limits));
     // Review setup reads the credential state immediately, before any window opens.
-    app.manage(DesktopCredentials::native()?);
-    let repository = DesktopTasks::setup(app.handle(), Arc::clone(&reviews))?;
-    review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))?;
-    conversation_ipc::setup(app.handle(), Arc::clone(&repository))?;
-    profile_ipc::setup(app.handle(), Arc::clone(&repository))?;
-    mcp_ipc::setup(app.handle(), Arc::clone(&repository))?;
-    chat_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    trace::mark("setup: inicio");
+    app.manage(trace::stage("credenciales", DesktopCredentials::native)?);
+    let repository = trace::stage("base de tareas", || {
+        DesktopTasks::setup(app.handle(), Arc::clone(&reviews))
+    })?;
+    trace::stage("revisión", || {
+        review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))
+    })?;
+    trace::stage("conversaciones", || {
+        conversation_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
+    trace::stage("perfiles", || {
+        profile_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
+    trace::stage("mcp", || {
+        mcp_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
+    trace::stage("chat", || {
+        chat_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
+    trace::mark("setup: módulos listos, creando ventanas");
     let size_percent = {
         let preferences = app.state::<DesktopTasks>().preferences();
         let stored = tauri::async_runtime::block_on(preferences.load())?;
@@ -184,6 +200,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     let avatar =
         WebviewWindowBuilder::new(app, AVATAR_LABEL, WebviewUrl::App("avatar.html".into()))
+            .on_page_load(trace_page_load)
             .on_navigation(allow_desktop_navigation)
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
             .title("Boetos · Avatar")
@@ -275,9 +292,20 @@ fn allow_desktop_navigation(url: &tauri::Url) -> bool {
         && (url.scheme(), url.host_str(), url.port()) == ("http", Some("localhost"), Some(1420)))
 }
 
+/// Anota el inicio y el fin de la carga de cada página (traza de arranque).
+fn trace_page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
+    trace::mark(&format!(
+        "{}: página {:?} {}",
+        window.label(),
+        payload.event(),
+        payload.url()
+    ));
+}
+
 fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let panel = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel.html".into()))
         .on_navigation(allow_desktop_navigation)
+        .on_page_load(trace_page_load)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .title("Boetos")
         // The web header is the panel's title bar, including its hide control.

@@ -16,6 +16,7 @@ mod review_ipc;
 mod settings;
 mod shell;
 mod task_ipc;
+mod trace;
 
 pub fn run() -> tauri::Result<()> {
     shell::run()
