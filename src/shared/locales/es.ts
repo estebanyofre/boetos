@@ -544,6 +544,11 @@ export const es = {
 'voice.silence': 'Enviar solo tras estos segundos de silencio (0 = no enviar solo)',
 'voice.wake': 'Frase de escucha activa (vacía = sin escucha activa)',
 'voice.listenHelp': 'Con la escucha activa encendida, Boetos oye de forma continua y solo abre un mensaje cuando reconoce la frase. Con un motor de nube, todo lo que hables mientras esté encendida se envía a ese motor: conviene un motor local. Se apaga sola al ocultar el panel.',
+'voice.recognizer': 'Quién reconoce lo que digo al dictar y escuchar',
+'voice.recognizer.host': 'El motor elegido arriba (recomendado)',
+'voice.recognizer.browser': 'El navegador (Web Speech API)',
+'voice.recognizer.browserHelp': 'Es más rápido y no instala nada, pero el audio lo procesa el servicio de voz del navegador (Microsoft o Google) y puede no estar disponible en esta ventana. Si falla, se avisa.',
+'voice.err.speech_unavailable': 'El reconocimiento del navegador no está disponible acá. Elegí «El motor elegido arriba» en Ajustes › Voz.',
 } as const;
 
 export type MessageKey = keyof typeof es;

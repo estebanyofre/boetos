@@ -1300,6 +1300,27 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "true")
     page.get_by_test_id("panel:chat-listen").click()
     expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "false")
+    # Web Speech API: con un reconocedor del navegador falso, la frase abre el mensaje y el silencio lo envía.
+    settings_tab(page, "voice")
+    page.get_by_test_id("voice-recognizer").select_option("browser")
+    page.get_by_test_id("voice-wake").fill("hola boetos")
+    page.get_by_test_id("voice-wake").dispatch_event("change")
+    page.evaluate("""() => { window.SpeechRecognition = window.webkitSpeechRecognition = class {
+      start() { this.t = setTimeout(() => this.onresult && this.onresult({results: [[{transcript: 'hola boetos mandame un saludo'}]]}), 400); }
+      stop() {} abort() { clearTimeout(this.t); } }; }""")
+    chat_view(page)
+    before = len([i for i in page.evaluate("invocations") if i["command"] == "append_message"])
+    page.get_by_test_id("panel:chat-listen").click()
+    page.wait_for_function(
+        "(n) => invocations.filter((i) => i.command === 'append_message').length > n", arg=before, timeout=20000)
+    sent = [i for i in page.evaluate("invocations") if i["command"] == "append_message"][-1]["args"]["content"]
+    assert sent == "mandame un saludo", sent
+    page.get_by_test_id("panel:chat-listen").click()
+    page.evaluate("window.SpeechRecognition = window.webkitSpeechRecognition = undefined")
+    page.get_by_test_id("panel:chat-listen").click()
+    expect(page.get_by_test_id("panel:voice-error")).to_contain_text("no está disponible")
+    settings_tab(page, "voice")
+    page.get_by_test_id("voice-recognizer").select_option("host")
     settings_tab(page, "voice")
     page.get_by_test_id("voice-stt-engine").select_option("whisper-local")
     expect(page.get_by_test_id("voice-stt-key")).to_have_count(0)

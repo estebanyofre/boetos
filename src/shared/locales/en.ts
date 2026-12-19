@@ -546,4 +546,9 @@ export const en: Record<MessageKey, string> = {
 'voice.silence': 'Send automatically after this many seconds of silence (0 = never)',
 'voice.wake': 'Active-listening phrase (empty = no active listening)',
 'voice.listenHelp': 'With active listening on, Boetos listens continuously and only opens a message when it recognizes the phrase. With a cloud engine, everything you say while it is on is sent to that engine: a local engine is recommended. It turns itself off when the panel is hidden.',
+'voice.recognizer': 'Who recognizes what I say when dictating and listening',
+'voice.recognizer.host': 'The engine chosen above (recommended)',
+'voice.recognizer.browser': 'The browser (Web Speech API)',
+'voice.recognizer.browserHelp': 'It is faster and installs nothing, but the audio is processed by the browser voice service (Microsoft or Google) and it may not be available in this window. If it fails you are told.',
+'voice.err.speech_unavailable': 'Browser speech recognition is not available here. Choose "The engine chosen above" in Settings › Voice.',
 };

@@ -73,6 +73,7 @@
     },
     error(code) { voice.error = code; },
     busy: () => voice.speaking || (conversations?.replying ?? false),
+    language: () => (voice.view?.config.language === 'en' ? 'en-US' : 'es-AR'),
   };
 
   /** Micrófono: empieza a dictar; con el dictado en curso, lo termina y deja el texto listo en el campo. */

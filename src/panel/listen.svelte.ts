@@ -10,6 +10,8 @@ export const listenPrefs = $state({
   silenceSeconds: 3,
   /** Frase que, en escucha activa, abre un mensaje nuevo. Vacía desactiva la escucha activa. */
   wakePhrase: 'hola boetos',
+  /** Quién reconoce la voz: el motor de Ajustes › Voz (`host`) o la Web Speech API del navegador (`browser`). */
+  engine: 'host' as 'host' | 'browser',
 });
 
 const STORAGE_KEY = 'boetos.listen';
@@ -19,6 +21,7 @@ try {
   if (typeof stored.live === 'boolean') listenPrefs.live = stored.live;
   if (typeof stored.silenceSeconds === 'number') listenPrefs.silenceSeconds = Math.min(30, Math.max(0, stored.silenceSeconds));
   if (typeof stored.wakePhrase === 'string') listenPrefs.wakePhrase = stored.wakePhrase.slice(0, 60);
+  if (stored.engine === 'host' || stored.engine === 'browser') listenPrefs.engine = stored.engine;
 } catch {
   /* sin preferencias guardadas o ilegibles: valores por defecto */
 }
@@ -76,6 +79,24 @@ export function afterWakePhrase(text: string, phrase: string): string | null {
   return null;
 }
 
+/** Lo mínimo que se usa de `SpeechRecognition` (Web Speech API; en algunos navegadores con prefijo). */
+interface Recognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+
+function recognitionConstructor(): (new () => Recognition) | undefined {
+  const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition;
+}
+
 export type ListenMode = 'off' | 'dictate' | 'wake';
 
 /** Lo que el panel le entrega a la escucha para conectarla con el chat. */
@@ -90,6 +111,8 @@ export interface ListenHooks {
   error(code: string): void;
   /** `true` mientras la app habla o responde: no se escucha para no oírse a sí misma. */
   busy(): boolean;
+  /** Idioma BCP 47 para la Web Speech API (por ejemplo `es-AR`). */
+  language?(): string;
 }
 
 const LEVEL = 0.02;
@@ -127,6 +150,12 @@ export class Listener {
   #fromWake = false;
   #busy = false;
   #generation = 0;
+  /** Reconocimiento del navegador (Web Speech API) en lugar del motor del host. */
+  #browser = false;
+  #rec?: Recognition;
+  #sessionText = '';
+  /** Si el dictado empezó con la frase, se la quita del texto de la sesión actual. */
+  #strip = false;
 
   /** `true` si hay algo escuchando (en cualquier modo). */
   get active() {
@@ -138,6 +167,11 @@ export class Listener {
     if (this.mode === 'dictate') return;
     if (this.mode === 'wake') {
       this.#beginDictation('', true);
+      if (this.#browser) {
+        // Se dicta ya, sin frase: sesión nueva y sin recortar nada del texto.
+        this.#strip = false;
+        this.#startRecognition();
+      }
       return;
     }
     if (!(await this.#open(hooks))) return;
@@ -168,11 +202,13 @@ export class Listener {
       recorder.onstop = null;
       try { recorder.stop(); } catch { /* ya detenido */ }
     }
+    this.#stopRecognition();
     this.#stream?.getTracks().forEach((track) => track.stop());
     void this.#context?.close().catch(() => {});
     this.#stream = this.#context = this.#analyser = undefined;
     this.#chunks = [];
     this.#base = '';
+    this.#sessionText = '';
     this.#busy = false;
     this.mode = 'off';
     this.status = 'off';
@@ -180,6 +216,15 @@ export class Listener {
 
   async #open(hooks: ListenHooks): Promise<boolean> {
     this.#hooks = hooks;
+    this.#browser = listenPrefs.engine === 'browser';
+    if (this.#browser) {
+      if (!this.#startRecognition()) {
+        hooks.error('speech_unavailable');
+        return false;
+      }
+      this.#timer = setInterval(() => void this.#tick(), POLL_MS);
+      return true;
+    }
     try {
       this.#stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       this.#context = new AudioContext();
@@ -204,6 +249,7 @@ export class Listener {
 
   #beginDictation(initial: string, fromWake: boolean) {
     this.#fromWake = fromWake;
+    this.#strip = fromWake && this.#browser;
     this.#hooks?.begin();
     this.mode = 'dictate';
     this.status = 'dictating';
@@ -213,6 +259,11 @@ export class Listener {
   }
 
   #newSegment() {
+    if (this.#browser) {
+      this.#segmentStart = this.#lastVoice = Date.now();
+      this.#heard = false;
+      return;
+    }
     const stream = this.#stream;
     if (!stream) return;
     const previous = this.#recorder;
@@ -257,6 +308,7 @@ export class Listener {
   async #tick() {
     if (this.mode === 'off' || this.#busy) return;
     const now = Date.now();
+    if (this.#browser) return this.#tickBrowser(now);
     if (this.#hooks?.busy()) {
       // La app habla o responde: lo que suene es ella. Se descarta y se sigue esperando.
       if (this.mode === 'wake') this.#newSegment();
@@ -327,8 +379,103 @@ export class Listener {
     }
   }
 
+  // ---- Web Speech API ---------------------------------------------------------------------
+
+  /** Texto del mensaje en curso según la sesión de reconocimiento actual. */
+  #spoken(): string {
+    if (!this.#strip) return this.#sessionText.trim();
+    return afterWakePhrase(this.#sessionText, listenPrefs.wakePhrase) ?? '';
+  }
+
+  /** Arranca (o rearranca) el reconocimiento del navegador. `false` si no existe en esta ventana. */
+  #startRecognition(): boolean {
+    const Ctor = recognitionConstructor();
+    if (!Ctor) return false;
+    this.#stopRecognition();
+    const rec = new Ctor();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = this.#hooks?.language?.() || navigator.language || 'es-AR';
+    this.#sessionText = '';
+    rec.onresult = (event) => {
+      if (this.#rec !== rec || this.#hooks?.busy()) return;
+      this.#sessionText = Array.from(event.results, (result) => result[0]?.transcript ?? '').join(' ').replace(/\s+/g, ' ').trim();
+      this.#lastVoice = Date.now();
+      this.#heard = true;
+      if (this.mode === 'wake') {
+        this.status = 'hearing';
+        if (afterWakePhrase(this.#sessionText, listenPrefs.wakePhrase) !== null) this.#beginDictation('', true);
+      }
+      if (this.mode === 'dictate' && listenPrefs.live) this.#hooks?.text(join(this.#base, this.#spoken()));
+    };
+    rec.onerror = (event) => {
+      if (event.error === 'no-speech' || event.error === 'aborted') return;
+      this.#fail(event.error === 'not-allowed' ? 'mic_denied' : 'speech_unavailable', this.#generation);
+    };
+    rec.onend = () => {
+      // El navegador corta la sesión cada tanto: lo dictado se guarda y se vuelve a abrir.
+      if (this.#rec !== rec || this.mode === 'off') return;
+      if (this.mode === 'dictate') {
+        this.#base = join(this.#base, this.#spoken());
+        this.#strip = false;
+      }
+      this.#sessionText = '';
+      try { rec.start(); } catch { this.#fail('speech_unavailable', this.#generation); }
+    };
+    this.#rec = rec;
+    try {
+      rec.start();
+    } catch {
+      this.#rec = undefined;
+      return false;
+    }
+    return true;
+  }
+
+  #stopRecognition() {
+    const rec = this.#rec;
+    this.#rec = undefined;
+    if (!rec) return;
+    rec.onresult = rec.onerror = rec.onend = null;
+    try { rec.abort(); } catch { /* ya detenido */ }
+  }
+
+  async #tickBrowser(now: number) {
+    if (this.#hooks?.busy()) {
+      if (this.mode === 'wake') this.#sessionText = '';
+      return;
+    }
+    if (this.mode !== 'dictate') return;
+    const silence = listenPrefs.silenceSeconds * 1000;
+    const hasText = this.#base !== '' || this.#spoken() !== '';
+    if (silence > 0 && hasText && now - this.#lastVoice > silence) {
+      this.#finishBrowser(true);
+    } else if (this.#fromWake && !hasText && now - this.#segmentStart > DICTATE_IDLE_MS) {
+      this.#startRecognition();
+      this.#enterWake();
+    }
+  }
+
+  /** Cierra el mensaje dictado con el reconocimiento del navegador. */
+  #finishBrowser(send: boolean) {
+    const full = join(this.#base, this.#spoken());
+    this.#hooks?.text(full);
+    if (send && full.trim()) this.#hooks?.send(full);
+    if (this.#fromWake) {
+      // Sesión nueva: lo dicho hasta acá no debe volver a disparar la frase.
+      this.#startRecognition();
+      this.#enterWake();
+    } else {
+      this.stop();
+    }
+  }
+
   /** Cierra el mensaje: transcribe el tramo final, lo deja en el campo y, si `send`, lo envía. */
   async #finish(send: boolean) {
+    if (this.#browser) {
+      if (this.mode === 'dictate') this.#finishBrowser(send);
+      return;
+    }
     if (this.#busy && !send) {
       // Un parcial en curso: se espera a que termine para no pisarlo.
       while (this.#busy) await new Promise((resolve) => setTimeout(resolve, 50));
