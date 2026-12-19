@@ -533,6 +533,17 @@ export const es = {
 'voice.play': 'Escuchar',
 'voice.fasterHelp': 'Reconoce la voz en esta computadora con faster-whisper (Python). Instalalo una vez con: pip install faster-whisper. Boetos lanza su propio servidor local; el modelo (tiny, base, small…) se descarga solo la primera vez, así que ese primer uso tarda.',
 'voice.python': 'Programa de Python (vacío usa «python»)',
+'voice.listenOn': 'Escucha activa: decí «{phrase}» para empezar un mensaje',
+'voice.listenOff': 'Apagar la escucha activa',
+'voice.status.wake': 'Escuchando… decí «{phrase}»',
+'voice.status.hearing': 'Te oigo…',
+'voice.status.dictating': 'Dictando… se envía solo tras unos segundos de silencio',
+'voice.status.transcribing': 'Transcribiendo…',
+'voice.liveHeader': 'Escucha',
+'voice.live': 'Escribir en el campo lo que voy diciendo',
+'voice.silence': 'Enviar solo tras estos segundos de silencio (0 = no enviar solo)',
+'voice.wake': 'Frase de escucha activa (vacía = sin escucha activa)',
+'voice.listenHelp': 'Con la escucha activa encendida, Boetos oye de forma continua y solo abre un mensaje cuando reconoce la frase. Con un motor de nube, todo lo que hables mientras esté encendida se envía a ese motor: conviene un motor local. Se apaga sola al ocultar el panel.',
 } as const;
 
 export type MessageKey = keyof typeof es;

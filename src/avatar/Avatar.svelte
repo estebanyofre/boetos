@@ -5,7 +5,7 @@
   import { avatarProjection, ready } from '../shared/avatar/projection';
   import { spring } from '../shared/motion';
   import {
-    beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchReducedMotion, watchShell, type Point,
+    beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchShell, type Point,
   } from '../shared/visual-host';
 
   // Silueta para la región nativa de la ventana: en Windows `SetWindowRgn` recorta TODO
@@ -123,6 +123,8 @@
       if (value) void pendulum.set(0, { instant: true });
       projection.reduced(value);
     });
+    const stopChat = watchChatPhase((value) => projection.chat(value));
+    const stopListening = watchListening((value) => projection.listening(value));
     const stopFragments = watchDemoFragments((value) => {
       if (visible && value !== fragment) beat += 1;
       fragment = value;
@@ -134,6 +136,8 @@
       resize.disconnect();
       void stopScale.then((stop) => stop());
       stopMotion();
+      stopListening();
+      stopChat();
       stopFragments();
       projection.dispose();
       dispose();

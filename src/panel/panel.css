@@ -59,6 +59,8 @@ p { max-width: 65ch; }
 .icon-btn.icon-btn.recording, .icon-btn.recording[aria-pressed='true'] { color: #fff; background: #b4232c; animation: rec 1.2s ease-in-out infinite; }
 @keyframes rec { 50% { opacity: .65; } }
 @media (prefers-reduced-motion: reduce) { .icon-btn.icon-btn.recording { animation: none; } }
+.icon-btn.listening, .icon-btn.listening[aria-pressed='true'] { color: #0f3440; background: var(--aqua); }
+.listen-status { margin: 0 16px 6px; font-size: .78rem; color: var(--aqua); }
 .icon-btn.solid { color: #0f3440; background: var(--aqua); }
 .icon-btn.solid:not(:disabled):hover { background: #c3ffed; color: #0f3440; }
 

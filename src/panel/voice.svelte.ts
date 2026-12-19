@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { VoiceConfigView, VoiceSpeech } from '../shared/ipc.generated';
-import { toWav16k } from './wav';
 
 /** Quita lo que no se lee bien en voz alta: bloques de código, enlaces y marcas de Markdown. */
 export function speakable(markdown: string): string {
@@ -14,7 +13,7 @@ export function speakable(markdown: string): string {
 }
 
 /** Convierte bytes a base64 por tramos, para no reventar la pila con audios largos. */
-async function toBase64(blob: Blob): Promise<string> {
+export async function toBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -28,16 +27,12 @@ async function toBase64(blob: Blob): Promise<string> {
  */
 export class VoiceController {
   view = $state<VoiceConfigView>();
-  recording = $state(false);
-  transcribing = $state(false);
   speaking = $state(false);
   /** Mensaje que se est� leyendo en voz alta (para marcar su bot�n), si lo hay. */
   speakingId = $state<string>();
   /** Código de error estable (`mic_denied`, `auth_required`…) o vacío. */
   error = $state('');
 
-  #recorder?: MediaRecorder;
-  #chunks: Blob[] = [];
   #audio?: HTMLAudioElement;
   #url?: string;
 
@@ -47,49 +42,6 @@ export class VoiceController {
       this.view = await invoke<VoiceConfigView>('voice_get_config');
     } catch (code) {
       this.error = String(code);
-    }
-  }
-
-  /** Empieza a grabar. Falla con `mic_denied` si no hay permiso o micrófono. */
-  async startRecording() {
-    if (this.recording || this.transcribing) return;
-    this.error = '';
-    this.stopSpeaking();
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      this.#chunks = [];
-      const recorder = new MediaRecorder(stream);
-      recorder.ondataavailable = (event) => { if (event.data.size) this.#chunks.push(event.data); };
-      recorder.start();
-      this.#recorder = recorder;
-      this.recording = true;
-    } catch {
-      this.error = 'mic_denied';
-    }
-  }
-
-  /** Termina la grabación y devuelve el texto reconocido (vacío si no se entendió nada). */
-  async stopRecording(): Promise<string> {
-    const recorder = this.#recorder;
-    if (!recorder || !this.recording) return '';
-    this.recording = false;
-    this.transcribing = true;
-    try {
-      const stopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); });
-      recorder.stop();
-      recorder.stream.getTracks().forEach((track) => track.stop());
-      await stopped;
-      const recording = new Blob(this.#chunks, { type: recorder.mimeType || 'audio/webm' });
-      if (!recording.size) return '';
-      // WAV mono de 16 kHz: lo entienden todos los motores, incluido whisper.cpp local.
-      const wav = await toWav16k(recording);
-      return await invoke<string>('voice_transcribe', { mime: wav.type, data: await toBase64(wav) });
-    } catch (code) {
-      this.error = typeof code === 'string' ? code : 'unavailable';
-      return '';
-    } finally {
-      this.transcribing = false;
-      this.#recorder = undefined;
     }
   }
 

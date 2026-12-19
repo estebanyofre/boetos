@@ -27,6 +27,23 @@
       <text x="172" y="31" font-size="18">z</text>
       <text x="183" y="20" font-size="21">z</text>
     </g>
+  {:else if pose === 'tooling'}
+    <g transform="translate(166 40)">
+      <path d="M-9 14 4 1a8 8 0 0 1 11-9l-5 5 2 4 4 2 5-5a8 8 0 0 1-9 11L-3 21a3 3 0 0 1-6-7Z" fill="#183c59"/>
+    </g>
+    <g transform="translate(179 70)">
+      <g class="gear">
+        <path d="m-2-10 4 0 1 3 3 1 3-1 2 4-3 2v3l2 2-2 4-3-1-2 1-1 3h-4l-1-3-3-1-3 1-2-4 3-2v-3l-2-2 2-4 3 1 2-1Z" fill="#183c59"/>
+        <circle r="3"/>
+      </g>
+    </g>
+  {:else if pose === 'listening'}
+    <g class="waves">
+      <path d="M170 62q10 14 0 28"/>
+      <path d="M180 54q16 22 0 44" opacity=".65"/>
+      <path d="M30 62q-10 14 0 28"/>
+      <path d="M20 54q-16 22 0 44" opacity=".65"/>
+    </g>
   {:else if pose === 'stopping'}
     <g class="clock">
       <circle cx="169" cy="53" r="12" fill="#183c59"/>

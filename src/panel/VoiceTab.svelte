@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import Btn from '../shared/Btn.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
+  import { listenPrefs, saveListenPrefs } from './listen.svelte';
   import type { VoiceConfig, VoiceConfigView, VoiceEngineView } from '../shared/ipc.generated';
 
   let view = $state<VoiceConfigView>();
@@ -114,6 +115,21 @@
           {/if}
         </fieldset>
       {/each}
+
+      <fieldset>
+        <legend>{t('voice.liveHeader')}</legend>
+        <p class="help">{t('voice.listenHelp')}</p>
+        <label class="check">
+          <input type="checkbox" data-testid="voice-live" bind:checked={listenPrefs.live} onchange={saveListenPrefs} />
+          {t('voice.live')}
+        </label>
+        <label>{t('voice.silence')}
+          <input type="number" min="0" max="30" step="1" data-testid="voice-silence" bind:value={listenPrefs.silenceSeconds} onchange={saveListenPrefs} />
+        </label>
+        <label>{t('voice.wake')}
+          <input data-testid="voice-wake" maxlength="60" bind:value={listenPrefs.wakePhrase} onchange={saveListenPrefs} autocomplete="off" spellcheck="false" />
+        </label>
+      </fieldset>
 
       <label class="check">
         <input type="checkbox" data-testid="voice-speak-replies" bind:checked={config.speak_replies} />

@@ -7,7 +7,7 @@
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
   import type { AppSettingsView } from '../shared/ipc.generated';
   import { duration, ease } from '../shared/motion';
-  import { hidePanel, idle, native, watchReducedMotion, watchShell } from '../shared/visual-host';
+  import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, watchReducedMotion, watchShell } from '../shared/visual-host';
   import { nativeConversationApi, type ConversationApi } from './conversation-api';
   import { ConversationSync } from './conversations.svelte';
   import Activity from './Activity.svelte';
@@ -16,6 +16,7 @@
   import { nativeReviewApi, type ReviewApi } from './review-api';
   import { nativeTaskApi, type TaskApi } from './task-api';
   import { TaskSync } from './task-sync.svelte';
+  import { Listener, listenPrefs, type ListenHooks } from './listen.svelte';
   import { VoiceController } from './voice.svelte';
 
   type View = 'chat' | 'settings' | 'activity';
@@ -57,17 +58,44 @@
     wasReplying = replying;
   });
 
-  /** Un toque empieza a grabar; el siguiente transcribe y deja el texto listo para enviar. */
+  const listener = new Listener();
+  /** Lo que había escrito en el campo cuando empezó el mensaje dictado; lo dictado se agrega detrás. */
+  let dictationBase = '';
+
+  /** Conecta la escucha con el campo de texto y el envío del chat. */
+  const hooks: ListenHooks = {
+    begin() { dictationBase = chat.trim(); },
+    text(value) { chat = [dictationBase, value].filter(Boolean).join(' '); },
+    send(value) {
+      chat = [dictationBase, value].filter(Boolean).join(' ');
+      dictationBase = '';
+      void sendMessage();
+    },
+    error(code) { voice.error = code; },
+    busy: () => voice.speaking || (conversations?.replying ?? false),
+  };
+
+  /** Micrófono: empieza a dictar; con el dictado en curso, lo termina y deja el texto listo en el campo. */
   async function toggleMic() {
-    if (!voice.recording) return voice.startRecording();
-    const text = await voice.stopRecording();
-    if (text) {
-      chat = chat.trim() ? `${chat.trim()} ${text}` : text;
-      await tick();
-      chatField?.focus();
+    voice.error = '';
+    if (listener.mode === 'dictate') {
+      await listener.finishDictation();
+      if (!listener.active) {
+        await tick();
+        chatField?.focus();
+      }
+      return;
     }
+    voice.stopSpeaking();
+    await listener.dictate(hooks);
   }
 
+  /** Escucha activa: espera la frase configurada y entonces abre un mensaje. */
+  async function toggleListening() {
+    voice.error = '';
+    if (listener.active) return listener.stop();
+    await listener.listen(hooks);
+  }
   const syncError = (code: string) => lookup(`error.${code}`, undefined, t('error.unknown'));
 
   onMount(() => {
@@ -103,6 +131,7 @@
     const stopShell = watchShell('panel', {
       activity() { /* el panel proyecta tareas persistidas; el avatar recibe su estado del host */ },
       visibility(value) {
+        if (!value) listener.stop();
         const reopened = value && !visible;
         visible = value;
         if (reopened) {
@@ -117,12 +146,24 @@
     const stopMotion = watchReducedMotion((value) => reduced = value);
     return () => {
       closed = true;
+      listener.stop();
       current?.stop();
       currentChats?.stop();
       stopShell();
       stopMotion();
     };
   });
+
+  /** El avatar refleja la respuesta: razonando, escribiendo o usando una herramienta. */
+  $effect(() => {
+    if (!native) return;
+    setChatPhase(conversations?.replying ? chatPhaseOf(conversations.draft) : 'idle');
+  });
+  /** Cada fragmento nuevo hace «teclear» al avatar mientras escribe. */
+  $effect(() => { if (native && conversations?.draft) publishDemoFragment(); });
+
+  /** El avatar cambia a «escuchando» mientras el micrófono esté abierto. */
+  $effect(() => { if (native) setListening(listener.active); });
 
   /** Mantiene visible lo último de la conversación al llegar mensajes o fragmentos. */
   $effect(() => {
@@ -368,15 +409,28 @@
         {#if voice.error}
           <p class="host-error inline" role="alert" data-testid="panel:voice-error">{lookup(`voice.err.${voice.error}`, undefined, t('voice.err.unknown'))}</p>
         {/if}
+        {#if listener.active}
+          <p class="listen-status" role="status" data-testid="panel:listen-status" data-status={listener.status}>
+            {listener.status === 'wake' ? t('voice.status.wake', { phrase: listenPrefs.wakePhrase })
+              : listener.status === 'transcribing' ? t('voice.status.transcribing')
+              : listener.status === 'hearing' ? t('voice.status.hearing') : t('voice.status.dictating')}
+          </p>
+        {/if}
         <form class="composer" onsubmit={sendMessage}>
           <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
           <textarea id="chat-input" bind:this={chatField} bind:value={chat} rows="1"
             placeholder={t('conv.placeholder')} onkeydown={composerKey}></textarea>
           {#if native}
-            <button type="button" class="icon-btn" class:recording={voice.recording} data-testid="panel:chat-mic"
-              title={voice.recording ? t('voice.stopRecording') : t('voice.record')}
-              aria-label={voice.recording ? t('voice.stopRecording') : t('voice.record')} aria-pressed={voice.recording}
-              disabled={voice.transcribing} onclick={toggleMic}><Icon name={voice.transcribing ? 'clock' : 'mic'} /></button>
+            {#if listenPrefs.wakePhrase.trim()}
+              <button type="button" class="icon-btn" class:listening={listener.mode === 'wake'} data-testid="panel:chat-listen"
+                title={listener.mode === 'wake' ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
+                aria-label={listener.mode === 'wake' ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
+                aria-pressed={listener.mode === 'wake'} onclick={toggleListening}><Icon name="listen" /></button>
+            {/if}
+            <button type="button" class="icon-btn" class:recording={listener.mode === 'dictate'} data-testid="panel:chat-mic"
+              title={listener.mode === 'dictate' ? t('voice.stopRecording') : t('voice.record')}
+              aria-label={listener.mode === 'dictate' ? t('voice.stopRecording') : t('voice.record')} aria-pressed={listener.mode === 'dictate'}
+              disabled={listener.status === 'transcribing' && listener.mode !== 'dictate'} onclick={toggleMic}><Icon name={listener.status === 'transcribing' ? 'clock' : 'mic'} /></button>
           {/if}
           {#if voice.speaking}
             <button type="button" class="icon-btn" title={t('voice.stopSpeaking')} aria-label={t('voice.stopSpeaking')}

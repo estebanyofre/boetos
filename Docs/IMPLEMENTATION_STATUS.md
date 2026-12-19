@@ -124,3 +124,10 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - Modelos: la pestaña de agentes ofrece una lista con los modelos que devuelve el proveedor del chat, y la del proveedor los carga sola si ya hay clave. Sin proveedor o sin respuesta cae al campo de texto.
 - Los errores de voz del chat ahora tienen margen lateral y ya no se pegan al borde del panel; el de configuración inválida indica dónde corregirla.
 
+## Escucha en vivo, escucha activa y avatar reactivo (#17)
+
+- `Listener` (`src/panel/listen.svelte.ts`): detecta voz por volumen y parte el audio en tramos; mientras se dicta, cada 2,5 s transcribe lo grabado y reemplaza el texto del campo (parciales con el motor configurado). Tras `silenceSeconds` de silencio (por defecto 3; 0 = no) envía el mensaje solo. Preferencias (live, silencio, frase) en `localStorage` de la ventana del panel, editables en Ajustes › Voz.
+- Escucha activa: botón de auriculares; oye de forma continua y abre un mensaje al reconocer la frase (por defecto «hola boetos», tolerante a errores del reconocedor); no escucha mientras la app habla o responde y se apaga al ocultar el panel. Con un motor de nube, todo lo hablado mientras está encendida va a ese motor: se recomienda un motor local.
+- Avatar: nueva pose `listening` (ondas) con el micrófono abierto; `tooling` (llave y engranaje) cuando el agente ejecuta una acción; el chat dicta «pensando» (borrador vacío) y «escribiendo» (llega texto, con teclado). Las señales viajan panel → avatar por `localStorage` (`boetos:listening`, `boetos:chat-phase`). Falta verlo en la app nativa.
+- Prueba e2e con un micrófono falso determinista (tono de 0,8 s y silencio). Sin verificar con micrófono real ni con la escucha continua en uso prolongado.
+

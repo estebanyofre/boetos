@@ -646,8 +646,25 @@ def plan(plan_id, kind="local", endpoint="http://127.0.0.1:11434/v1/chat/complet
 LOCK = {"path": "Cargo.lock", "reason": "lockfile", "reference": None}
 SECRET = "sk-secret-123"
 
+def fake_microphone(path: Path) -> Path:
+    """Micrófono de prueba determinista: 0,8 s de tono y 6 s de silencio, en bucle."""
+    import math, struct, wave
+    rate = 16000
+    frames = b"".join(
+        struct.pack("<h", int(12000 * math.sin(2 * math.pi * 440 * i / rate)) if i < 0.8 * rate else 0)
+        for i in range(int(6.8 * rate)))
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(frames)
+    return path
+
+
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(channel="msedge", headless=True, args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"])
+    mic_file = fake_microphone(Path(tempfile.mkdtemp(prefix="boetos-mic-")) / "voice.wav")
+    browser = playwright.chromium.launch(channel="msedge", headless=True, args=[
+        "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", f"--use-file-for-fake-audio-capture={mic_file}"])
 
     # --- Rediseño: chat limpio, historial emergente y Ajustes con pestañas -------------------------
     convs = [
@@ -1218,7 +1235,10 @@ with sync_playwright() as playwright:
     page.get_by_role("button", name="Enviar").click()
     expect(page.get_by_test_id("panel:chat-draft")).to_contain_text("Hola, soy Boetos.")
     page.screenshot(path=shots / "chat-streaming.png")
+    # El avatar refleja la respuesta: escribiendo mientras llega texto.
+    assert page.evaluate("localStorage.getItem('boetos:chat-phase')") == "writing"
     page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
+    page.wait_for_function("localStorage.getItem('boetos:chat-phase') === 'idle'")
     expect(page.get_by_test_id("panel:chat-draft")).to_have_count(0)
     expect(page.get_by_test_id("panel:message-list").locator("li")).to_have_count(2)
     expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hola, soy Boetos.")
@@ -1236,6 +1256,8 @@ with sync_playwright() as playwright:
     page.get_by_test_id("voice-tts-key").fill("clave-de-prueba")
     page.get_by_test_id("voice-stt-engine").select_option("gemini")
     page.get_by_test_id("voice-speak-replies").check()
+    page.get_by_test_id("voice-silence").fill("0")
+    page.get_by_test_id("voice-silence").dispatch_event("change")
     page.screenshot(path=shots / "voice-tab.png")
     page.get_by_test_id("voice-save").click()
     expect(page.get_by_test_id("voice-tts-forget")).to_be_visible()
@@ -1247,13 +1269,37 @@ with sync_playwright() as playwright:
     mic = page.get_by_test_id("panel:chat-mic")
     mic.click()
     expect(mic).to_have_attribute("aria-pressed", "true")
+    # Transcripción en vivo: sin cortar la grabación, el campo se va llenando.
+    expect(page.locator("#chat-input")).to_have_value("hola desde el micrófono", timeout=15000)
+    expect(page.get_by_test_id("panel:listen-status")).to_be_visible()
+    assert page.evaluate("localStorage.getItem('boetos:listening')") == "true", "el avatar debe enterarse de que se escucha"
     page.screenshot(path=shots / "voice-recording.png")
-    page.wait_for_timeout(500)
+    page.locator("#chat-input").fill("")
     mic.click()
     expect(page.locator("#chat-input")).to_have_value("hola desde el micrófono")
     expect(mic).to_have_attribute("aria-pressed", "false")
     sent = page.evaluate("window.lastTranscribe")
     assert sent["mime"] == "audio/wav" and sent["data"].startswith("UklGR"), "la grabación debe viajar como WAV (RIFF)"
+    page.wait_for_timeout(300)
+    assert page.evaluate("localStorage.getItem('boetos:listening')") == "false"
+    # Escucha activa: al oír la frase abre un mensaje y, tras el silencio, lo envía solo.
+    settings_tab(page, "voice")
+    page.get_by_test_id("voice-wake").fill("hola")
+    page.get_by_test_id("voice-wake").dispatch_event("change")
+    page.get_by_test_id("voice-silence").fill("1")
+    page.get_by_test_id("voice-silence").dispatch_event("change")
+    chat_view(page)
+    before = len([i for i in page.evaluate("invocations") if i["command"] == "append_message"])
+    page.get_by_test_id("panel:chat-listen").click()
+    expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "true")
+    page.screenshot(path=shots / "voice-listening.png")
+    page.wait_for_function(
+        "(n) => invocations.filter((i) => i.command === 'append_message').length > n", arg=before, timeout=40000)
+    sent = [i for i in page.evaluate("invocations") if i["command"] == "append_message"][-1]["args"]["content"]
+    assert "desde el micrófono" in sent, sent
+    expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "true")
+    page.get_by_test_id("panel:chat-listen").click()
+    expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "false")
     settings_tab(page, "voice")
     page.get_by_test_id("voice-stt-engine").select_option("whisper-local")
     expect(page.get_by_test_id("voice-stt-key")).to_have_count(0)
