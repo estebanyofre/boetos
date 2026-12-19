@@ -282,7 +282,30 @@ window.__TAURI_INTERNALS__ = {
              state: 'failed', result: null, error: 'timeout', steps: 1, created_at: 1765980000, started_at: 1765980001, finished_at: 1765980009},
           ],
         });
+        o.projects ??= [{id: 'p-1', name: 'Boetos', path: 'D:/PROYECTOS/Agente'}];
+        o.cli_jobs ??= [
+          {id: 'j-1', project_id: 'p-1', project_name: 'Boetos', tool: 'claude', prompt: 'Arreglá el test que falla', state: 'running', origin: 'user',
+           exit_code: null, output: 'Leyendo el proyecto…\\nEditando src/lib.rs\\n', stalled: true, created_at: 1766000000, started_at: 1766000001, last_output_at: 1766000010, finished_at: null},
+          {id: 'j-2', project_id: 'p-1', project_name: 'Boetos', tool: 'codex', prompt: 'Actualizá la documentación', state: 'pending', origin: 'agent',
+           exit_code: null, output: '', stalled: false, created_at: 1766000050, started_at: null, last_output_at: null, finished_at: null},
+          {id: 'j-3', project_id: 'p-1', project_name: 'Boetos', tool: 'opencode', prompt: 'Corré las pruebas', state: 'completed', origin: 'user',
+           exit_code: 0, output: 'ok\\n', stalled: false, created_at: 1765990000, started_at: 1765990001, last_output_at: 1765990005, finished_at: 1765990006},
+        ];
         const r = args.request;
+        if (r.action === 'add_project') {
+          if (!(r.path.startsWith('/') || r.path[1] === ':')) throw 'invalid_path';
+          o.projects.push({id: 'p-' + (o.projects.length + 1), name: r.name.trim(), path: r.path.trim()});
+        } else if (r.action === 'remove_project') {
+          o.projects = o.projects.filter((x) => x.id !== r.id);
+        } else if (r.action === 'start_cli') {
+          const pr = o.projects.find((x) => x.id === r.project_id);
+          o.cli_jobs.unshift({id: 'j-' + (o.cli_jobs.length + 1), project_id: pr.id, project_name: pr.name, tool: r.tool, prompt: r.prompt, state: 'running', origin: 'user',
+            exit_code: null, output: '', stalled: false, created_at: 1766000100, started_at: 1766000101, last_output_at: 1766000101, finished_at: null});
+        } else if (r.action === 'approve_cli') {
+          o.cli_jobs.find((x) => x.id === r.id).state = 'running';
+        } else if (r.action === 'cancel_cli') {
+          o.cli_jobs.find((x) => x.id === r.id).state = 'cancelled';
+        }
         if (r.action === 'save_agent') {
           const a = r.agent;
           if (!a.name.trim()) throw 'invalid';
@@ -306,7 +329,7 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
-        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs});
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs});
       }      case 'client_log':
         return null;
       case 'chat_get_config':
@@ -589,7 +612,7 @@ with sync_playwright() as playwright:
     page.keyboard.press("Escape")
     expect(page.get_by_test_id("panel:conversation-list")).to_have_count(0)
     page.get_by_test_id("panel:tab-settings").click()
-    for tab in ("provider", "agents", "triggers", "skills", "mcp", "avatar", "review", "profiles"):
+    for tab in ("provider", "agents", "projects", "triggers", "skills", "mcp", "avatar", "review", "profiles"):
         page.get_by_test_id(f"settings-tab-{tab}").click()
         page.wait_for_timeout(120)
         page.screenshot(path=shots / f"settings-{tab}.png")
@@ -1141,7 +1164,7 @@ with sync_playwright() as playwright:
     # Orquestación: actividad de subagentes, agente principal configurable, automatizaciones y skills propuestas.
     page = native_panel(browser, snapshot_of(1), view=None)
     page.get_by_test_id("panel:activity").click()
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("3")
     expect(page.get_by_test_id("activity-live")).to_contain_text("Buscar tres ideas para el avatar")
     page.get_by_test_id("activity-live").locator(".line").first.click()
     expect(page.locator(".detail ol")).to_contain_text("Voy a buscar la información.")
@@ -1151,9 +1174,25 @@ with sync_playwright() as playwright:
     page.get_by_test_id("activity-goal").fill("Resumí las novedades")
     page.get_by_test_id("activity-start").click()
     assert args_of(page, "orchestra_manage", 1)["request"] == {"action": "start_run", "agent_id": "a-main", "goal": "Resumí las novedades"}
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("2")
-    page.get_by_test_id("activity-cancel").first.click()
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("4")
+    page.get_by_test_id("activity-live").get_by_test_id("activity-cancel").first.click()
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("3")
+    # Terminales: un trabajo propuesto por un agente se aprueba, uno en curso se vigila y se detiene.
+    expect(page.get_by_test_id("cli-pending")).to_contain_text("no se lanza hasta que lo apruebes")
+    expect(page.get_by_test_id("activity-cli-live")).to_contain_text("sin salida hace rato")
+    page.get_by_test_id("activity-cli-live").locator(".line").first.click()
+    expect(page.get_by_test_id("cli-output")).to_contain_text("Editando src/lib.rs")
+    page.wait_for_timeout(300)
+    page.screenshot(path=shots / "activity-cli.png")
+    page.get_by_test_id("cli-approve").click()
+    expect(page.get_by_test_id("cli-pending")).to_have_count(0)
+    page.get_by_test_id("cli-cancel").first.click()
+    page.get_by_test_id("activity-mode-cli").click()
+    page.get_by_test_id("activity-tool").select_option("opencode")
+    page.get_by_test_id("activity-goal").fill("Corré el linter")
+    page.get_by_test_id("activity-start").click()
+    last = args_of(page, "orchestra_manage", 5)["request"]
+    assert last["action"] == "start_cli" and last["tool"] == "opencode" and last["prompt"] == "Corré el linter", last
     page.get_by_test_id("panel:activity").click()
     expect(page.locator("#chat-input")).to_be_visible()
 
@@ -1164,7 +1203,7 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-prompt").fill("Sos Boetos. Respondé siempre con voseo.")
     page.get_by_test_id("agent-model").fill("modelo-especial")
     page.get_by_test_id("agent-save").click()
-    saved = args_of(page, "orchestra_manage", 1 + 1 + 1)["request"]
+    saved = args_of(page, "orchestra_manage", 6)["request"]
     assert saved["action"] == "save_agent" and saved["agent"]["model"] == "modelo-especial", saved
     expect(page.get_by_test_id("agent-list")).to_contain_text("voseo")
     page.get_by_test_id("agent-new").click()
@@ -1177,6 +1216,20 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-delete-yes").click()
     expect(page.get_by_test_id("agent-list")).not_to_contain_text("Revisor")
 
+    settings_tab(page, "projects")
+    expect(page.get_by_test_id("project-list")).to_contain_text("D:/PROYECTOS/Agente")
+    page.get_by_test_id("project-add").click()
+    page.get_by_test_id("project-path").fill("carpeta/relativa")
+    page.get_by_test_id("project-name").fill("Relativa")
+    page.get_by_test_id("project-save").click()
+    expect(page.get_by_test_id("project-error")).to_contain_text("ruta no es completa")
+    page.get_by_test_id("project-path").fill("D:/trabajo/mi-app")
+    page.screenshot(path=shots / "project-form.png")
+    page.get_by_test_id("project-save").click()
+    expect(page.get_by_test_id("project-list")).to_contain_text("D:/trabajo/mi-app")
+    page.get_by_test_id("project-remove").last.click()
+    page.get_by_test_id("project-remove-yes").click()
+    expect(page.get_by_test_id("project-list")).not_to_contain_text("mi-app")
     settings_tab(page, "triggers")
     expect(page.get_by_test_id("trigger-pending")).to_contain_text("no se ejecuta hasta que lo apruebes")
     page.get_by_test_id("trigger-approve").click()

@@ -1,6 +1,6 @@
 # Movimiento y animación
 
-Objetivo: que Brújula se sienta vivo y pulido sin distraer ni consumir recursos en reposo. Cada animación proyecta un hecho real del núcleo. Cubre UX-02, UX-03 y UX-04 de [Requisitos](REQUIREMENTS.md); la dirección visual general está en [Experiencia visual y voz](VOICE_AND_AVATAR.md) y el motor del avatar en [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
+Objetivo: que Boetos se sienta vivo y pulido sin distraer ni consumir recursos en reposo. Cada animación proyecta un hecho real del núcleo. Cubre UX-02, UX-03 y UX-04 de [Requisitos](REQUIREMENTS.md); la dirección visual general está en [Experiencia visual y voz](VOICE_AND_AVATAR.md) y el motor del avatar en [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
 
 ## Principios
 
@@ -12,7 +12,7 @@ Objetivo: que Brújula se sienta vivo y pulido sin distraer ni consumir recursos
 
 ## Tokens de movimiento
 
-Definidos una vez en `apps/desktop/src/shared/motion` y usados por avatar y panel. Valores iniciales, a ajustar en la revisión estética de la fase 0.
+Definidos una vez en `src/shared/motion.ts` y usados por avatar y panel. Valores iniciales, a ajustar en la revisión estética de la fase 0.
 
 | Token | Valor | Uso |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Rendimiento
 
-Brújula debe poder quedar abierto todo el día sin notarse, responder al instante al atajo y animar con fluidez. Este documento fija **hipótesis iniciales** que la fase 0 debe medir; no son compromisos hasta que se acuerden con datos (PERF-01). PERF-02 convierte los presupuestos acordados en controles de CI.
+Boetos debe poder quedar abierto todo el día sin notarse, responder al instante al atajo y animar con fluidez. Este documento fija **hipótesis iniciales** que la fase 0 debe medir; no son compromisos hasta que se acuerden con datos (PERF-01). PERF-02 convierte los presupuestos acordados en controles de CI.
 
 ## Hipótesis iniciales
 

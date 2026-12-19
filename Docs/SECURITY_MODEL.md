@@ -23,3 +23,15 @@ En el MVP, el host Rust media toda operación sensible. El modelo recibe únicam
 - Auditar decisión, alcance y resultado con datos redactados. Revocar permisos impide acciones futuras; verificar qué ocurre con ejecuciones ya iniciadas y con procesos descendientes.
 - Para comunicaciones externas, empezar con lectura o borradores; mostrar destinatarios y contenido exacto antes de permitir un envío. Evitar reintentos automáticos de efectos externos si su resultado es desconocido.
 - Cuando existan acciones con efectos, limitar el atajo de "límite de tiempo → `failed`" del MVP: el intento debe detener o confirmar el efecto antes de pasar a un estado terminal.
+
+## Estado de la integración de agentes externos
+
+Qué controles están aplicados hoy, para que la tabla anterior no se lea como si todo existiera:
+
+| Integración | Aislamiento efectivo |
+|---|---|
+| Servidores MCP en ejecución autónoma | `McpStdio::isolated`: AppContainer sin capacidades dentro de un Job Object ([detalle](AGENT_PROTOCOL.md#panel-de-herramientas-mcp-y-skills)). |
+| Servidores MCP desde el panel | Modo de confianza: corren con los permisos de la persona tras su consentimiento explícito. |
+| Herramientas de terminal (Codex, Claude Code, OpenCode) | Ninguno: corren con los permisos de la persona dentro de la carpeta de un proyecto registrado ([protocolo](AGENT_PROTOCOL.md#proyectos-y-trabajos-de-terminal)). |
+
+Sobre las herramientas de terminal, los controles que sí existen son la lista cerrada de herramientas, la ausencia de intérprete de comandos, el pedido como argumento único, la aprobación de la persona cuando lo propone un agente, la cancelación del árbol de procesos y la cola de salida acotada. Falta el permiso mínimo y el aislamiento que exige la sección anterior: la carpeta de trabajo es fija, pero un directorio de trabajo no limita lo que el proceso puede alcanzar. Hasta contar con ese aislamiento, cada lanzamiento queda en decisión de la persona.

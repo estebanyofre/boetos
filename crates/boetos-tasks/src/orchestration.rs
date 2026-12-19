@@ -23,6 +23,9 @@ pub const HOOK_EVENTS: &[&str] = &[
     "run_completed",
     "run_failed",
     "conversation_message",
+    "cli_finished",
+    "cli_failed",
+    "cli_stalled",
 ];
 
 /// Rol de un agente: hay exactamente uno principal.
@@ -356,6 +359,20 @@ pub enum Action {
         #[serde(default)]
         agent: Option<String>,
     },
+    /// Lista los proyectos registrados.
+    ListProjects,
+    /// Estado de un proyecto: git, archivos tocados hace poco, procesos de herramientas y trabajos.
+    ProjectStatus { project: String },
+    /// Propone lanzar una herramienta (codex, claude u opencode) en la carpeta de un proyecto; espera aprobación.
+    RunCli {
+        project: String,
+        tool: String,
+        prompt: String,
+    },
+    /// Estado y salida reciente de un trabajo de terminal.
+    CliStatus { id: String },
+    /// Cancela un trabajo de terminal.
+    CancelCli { id: String },
     /// Propone una skill (instrucciones reutilizables); espera aprobación.
     SaveSkill { name: String, instructions: String },
 }
@@ -413,7 +430,7 @@ El sistema ejecuta el bloque y te contesta con el resultado; recién entonces re
 Nunca afirmes haber hecho algo sin haber recibido el resultado.\n\
 Acciones:\n\
 - list_runs · run_status {\"id\"} · list_agents\n\
-- save_skill {\"name\",\"instructions\"}: guardá instrucciones reutilizables cuando falles o descubras una forma mejor de hacer algo; esperan aprobación.\n\
+- list_projects · project_status {\"project\"}: mirá la carpeta de un proyecto (git, archivos tocados hace poco, herramientas corriendo) para saber si pasa algo.\n- run_cli {\"project\",\"tool\":\"codex|claude|opencode\",\"prompt\"}: proponé encargarle trabajo a una herramienta de terminal dentro de la carpeta del proyecto; espera aprobación. Seguila con cli_status {\"id\"} y cancelala con cancel_cli {\"id\"}.\n- save_skill {\"name\",\"instructions\"}: guardá instrucciones reutilizables cuando falles o descubras una forma mejor de hacer algo; esperan aprobación.\n\
 - schedule {\"name\",\"every_secs\" (>=60),\"prompt\",\"agent\"?}: repetí algo cada tanto; espera aprobación.\n\
 - hook {\"name\",\"event\",\"prompt\",\"agent\"?}: reaccioná a un evento (app_started, run_completed, run_failed, conversation_message); espera aprobación.\n",
     );

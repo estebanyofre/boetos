@@ -18,26 +18,38 @@ flowchart LR
   Shell --> Panel
 ```
 
-## Estructura a crear
+## Estructura
+
+La raíz del repo es a la vez el proyecto npm y el workspace Cargo; no hay un paquete `apps/desktop` ni un crate único de dominio.
 
 ```text
-Cargo.toml                      # Workspace y perfil release
-apps/desktop/                   # Svelte, TypeScript y tests de presentación
-  src/avatar/                   # Entrada mínima de la ventana del avatar
-  src/panel/                    # Entrada del panel (chat, actividad, ajustes diferidos)
-  src/shared/                   # Tokens de diseño y movimiento, tipos IPC generados
-  src-tauri/                    # Composición, IPC, ventanas y funciones del SO
-crates/brujula-core/
-  src/domain/                   # Tarea, intento, etapa y transiciones
-  src/application/              # Servicio de tareas e interfaces
-  src/quality/                  # Preparación del diff, prompts versionados y validación
-  src/adapters/                 # SQLite, proveedor simulado y real
-evals/                          # Golden set, respuestas grabadas y runner
-Docs/
-  adr/                          # Decisiones registradas
+Cargo.toml, Cargo.lock          # Workspace en la raíz y perfil release (LTO, un solo codegen)
+package.json, vite.config.ts    # Proyecto npm en la raíz: dos entradas, avatar.html y panel.html
+src/
+  avatar/                       # Arranque de la ventana del avatar
+  panel/                        # Chat, actividad, revisión, ajustes por pestañas y galería del prototipo
+  shared/                       # Lo que comparten ambas ventanas
+    avatar/                     # Robot por capas en SVG, catálogo de animaciones y proyección de estados
+    task-ipc/, ipc.generated.ts # Tipos generados desde Rust (no editar a mano)
+    locales/                    # Textos en español (es) e inglés (en)
+                                 # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
+src-tauri/                      # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
+  src/native/                   # Adaptadores por SO (windows.rs, macos.rs)
+  src/bin/export_ipc.rs         # Genera el contrato TypeScript
+  capabilities/                 # Permisos de cada ventana (avatar, panel)
+crates/
+  boetos-tasks/                 # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
+    migrations/                 # Migraciones SQLite versionadas
+    src/sqlite/                 # Adaptador SQLite (escritor único)
+    src/mcp/                    # Transporte stdio y aislamiento de servidores MCP
+  boetos-review/                # Calidad: preparación del diff, prompts, validación, evals y benches
+  boetos-provider/              # Proveedores de modelos, streaming, respuestas grabadas, juez y evaluaciones
+tests/e2e/                      # Humo de frontend (Edge headless) y flujo nativo
+scripts/                        # Medición y pruebas locales por script
+Docs/                           # Especificación, ADR, registros y evidencia
 ```
 
-El dominio no importa Tauri, Tokio ni SQLite. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos, sin acceso genérico a terminal, archivos ni red desde el WebView. El módulo `quality` es código puro y determinista: se prueba sin red ni proveedor.
+Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos, sin acceso genérico a terminal, archivos ni red desde el WebView. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
 
 ## Piezas intercambiables
 
@@ -122,7 +134,7 @@ Ningún error dispara reintentos automáticos de efectos externos; el MVP solo r
 
 Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
-- **Contrato tipado:** los comandos, eventos y DTO se definen en Rust y sus tipos TypeScript se generan (`tauri-specta` o `ts-rs`, a decidir en el scaffold). Un cambio de contrato incrementa `schema_version`.
+- **Contrato tipado:** los comandos, eventos y DTO se definen en Rust, en `src-tauri/src/contract.rs`, y sus tipos TypeScript se generan con `ts-rs` a `src/shared/ipc.generated.ts` (cómo regenerarlo y verificar el drift: [AGENTS.md](../AGENTS.md)). Un cambio de contrato incrementa `schema_version`.
 - **Streaming:** usar `tauri::ipc::Channel` por suscripción para el texto parcial, con fragmentos agrupados cada 16–50 ms. Los eventos de estado y etapa siguen el canal de actividad persistida.
 - **Ventanas:** cada ventana tiene su propio bundle (Vite multi-page). El avatar no carga chat, markdown ni ajustes; las secciones secundarias del panel se cargan de forma diferida. Medir panel precreado oculto frente a creación bajo demanda para la latencia del atajo.
 - **Foco y clics:** el avatar no se activa al mostrarse ni al pulsarlo (ventana no activable en Windows; `NSPanel` no activante en macOS, evaluando el plugin comunitario `tauri-nspanel`). Las zonas transparentes dejan pasar los clics alternando `set_ignore_cursor_events` según una máscara de impacto. La transparencia en macOS requiere `macOSPrivateApi`, lo que excluye la Mac App Store (ver [ADR-0001](adr/0001-shell-de-escritorio.md)).
@@ -145,7 +157,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
 Mantener dos modos explícitos: **API con clave propia** para proveedores de modelos, y **cuenta personal a través de un agente instalado** para Codex o Claude Code. La segunda opción aprovecha únicamente las capacidades que la herramienta oficial habilite para esa cuenta; no transforma la suscripción en un endpoint de chat genérico.
 
-El adaptador inicia o comprueba el inicio de sesión usando la interfaz oficial de la herramienta; la herramienta mantiene su sesión. Brújula modela estados como `disconnected`, `connected`, `auth_required` y `usage_limited`, sin leer tokens de otras aplicaciones ni copiarlos a SQLite. Antes de habilitar cada adaptador, verificar que la versión, el plan y las condiciones vigentes permiten el flujo programático y su distribución desde una aplicación de terceros. Una integración por CLI o App Server puede tener condiciones distintas de un SDK embebido.
+El adaptador inicia o comprueba el inicio de sesión usando la interfaz oficial de la herramienta; la herramienta mantiene su sesión. Boetos modela estados como `disconnected`, `connected`, `auth_required` y `usage_limited`, sin leer tokens de otras aplicaciones ni copiarlos a SQLite. Antes de habilitar cada adaptador, verificar que la versión, el plan y las condiciones vigentes permiten el flujo programático y su distribución desde una aplicación de terceros. Una integración por CLI o App Server puede tener condiciones distintas de un SDK embebido.
 
 ### Incorporación de módulos
 

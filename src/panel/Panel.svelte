@@ -18,7 +18,7 @@
   import { TaskSync } from './task-sync.svelte';
 
   type View = 'chat' | 'settings' | 'activity';
-  type SettingsTab = 'provider' | 'agents' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  type SettingsTab = 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
   let currentView = $state<View>('chat');
   let settingsTab = $state<SettingsTab>();
@@ -107,7 +107,9 @@
   });
 
   if (native) startOrchestra();
-  const liveRuns = $derived((orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length);
+  const liveRuns = $derived(
+    (orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length
+    + (orchestra.view?.cli_jobs ?? []).filter((job) => job.state === 'queued' || job.state === 'running' || job.state === 'pending').length);
 
   /** Actividad: el mismo bot�n entra y sale de la vista de subagentes y tareas. */
   function toggleActivity() {

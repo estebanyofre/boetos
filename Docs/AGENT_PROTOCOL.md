@@ -1,6 +1,6 @@
 # Coordinador, subagentes y catálogo
 
-Brújula presenta **un único agente principal**, el Coordinador. Todas las solicitudes del usuario entran por él. El Coordinador puede resolver una tarea directamente o repartir subtareas entre varios subagentes; consolida los resultados y comunica el progreso. En la primera versión de delegación los subagentes no crean otros subagentes.
+Boetos presenta **un único agente principal**, el Coordinador. Todas las solicitudes del usuario entran por él. El Coordinador puede resolver una tarea directamente o repartir subtareas entre varios subagentes; consolida los resultados y comunica el progreso. En la primera versión de delegación los subagentes no crean otros subagentes.
 
 El Coordinador es un agente (modelo + perfil). El **servicio de tareas** es el código Rust que lo ejecuta, valida sus propuestas, persiste estados y emite eventos; ver [Glosario](../GLOSSARY.md) y [UML](UML.md).
 
@@ -42,6 +42,26 @@ La pasarela SQLite `ToolGateway` admite acciones manuales sobre servidores local
 | Perfiles | Editar el Coordinador y los perfiles permanentes, incluyendo prompt, origen y asignaciones. Ver la configuración efectiva de los subagentes temporales en el centro de actividad. |
 
 Instalar, habilitar y asignar son acciones distintas. Incluso con una asignación vigente, cada llamada se valida contra las políticas de la app y los permisos del usuario. Los subagentes reciben solo las capacidades necesarias para la subtarea, dentro del alcance autorizado para la tarea principal y para la delegación. Los perfiles temporales no instalan conectores, no agregan permisos y no eligen herramientas ajenas al catálogo elegible. Si cambia la definición de una herramienta, revisar el cambio antes de volver a autorizarla. Revocar o desactivar bloquea nuevas llamadas, incluso en ejecuciones ya iniciadas.
+
+## Proyectos y trabajos de terminal
+
+La persona registra **proyectos**: carpetas de trabajo con nombre único (sin distinguir mayúsculas, de hasta 60 caracteres) y ruta absoluta canónica que debe existir. Quitar un proyecto borra sus trabajos; la carpeta no se toca. El orquestador recibe la lista de proyectos en su prompt.
+
+Un **trabajo de terminal** lanza dentro de la carpeta de un proyecto una herramienta externa de una lista cerrada, en su modo no interactivo: Codex (`exec`), Claude Code (`-p`) u OpenCode (`run`). El ejecutable se busca en el `PATH` y se lanza directo, sin intérprete de comandos: el pedido viaja como un único argumento y nunca lo interpreta una shell. La salida combinada se guarda a medida que llega, pero solo la cola (20 000 caracteres).
+
+| Quién lo inicia | Qué ocurre |
+|---|---|
+| La persona (`start_cli`) | Pasa a la cola y arranca sin aprobación previa. |
+| Un agente (`run_cli`) | Queda pendiente hasta que la persona lo aprueba (`approve_cli`); sin aprobar no arranca. |
+
+- Estados: `pending`, `queued`, `running`, `completed`, `failed` y `cancelled`. Termina en `completed` solo con código de salida 0; si el ejecutable no está en el `PATH` o no se puede lanzar, falla con una nota en la salida.
+- Límites: 6 trabajos vivos a la vez y pedidos de hasta 8 000 caracteres. Un trabajo en curso que lleva 300 segundos sin salida se marca una sola vez como detenido (`stalled`); la salida nueva levanta el aviso.
+- `cancel_cli` detiene un trabajo en curso y mata también a sus procesos hijos; sobre uno pendiente equivale a rechazarlo.
+- Al cerrar sin cancelarse dispara el hook `cli_finished` o `cli_failed`, con el pedido y la cola de la salida; el aviso de inactividad dispara `cli_stalled`.
+- `project_status` es de solo lectura: resume `git status`, los archivos modificados en los últimos 15 minutos (sin recorrer dependencias ni artefactos), los procesos de las herramientas que están corriendo y los trabajos vivos del proyecto.
+- Tras un cierre inesperado, los trabajos en cola o en curso pasan a `failed`; los pendientes siguen esperando a la persona.
+
+El panel administra esto con las acciones `add_project`, `remove_project`, `start_cli`, `approve_cli` y `cancel_cli` del comando de orquestación, y recibe proyectos y los últimos 30 trabajos en la misma vista. Estas herramientas corren con los permisos de la persona y todavía sin aislamiento; ver [Seguridad](SECURITY_MODEL.md#estado-de-la-integracion-de-agentes-externos).
 
 ## Interfaces e implementación
 

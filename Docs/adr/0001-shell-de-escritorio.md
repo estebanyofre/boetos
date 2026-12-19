@@ -4,7 +4,7 @@
 
 ## Contexto
 
-Brújula necesita bandeja, atajo global, una ventana de avatar transparente, siempre visible y no activable, y un panel con texto enriquecido y animaciones. Debe permanecer abierto todo el día con bajo consumo en Windows y macOS.
+Boetos necesita bandeja, atajo global, una ventana de avatar transparente, siempre visible y no activable, y un panel con texto enriquecido y animaciones. Debe permanecer abierto todo el día con bajo consumo en Windows y macOS.
 
 ## Opciones
 

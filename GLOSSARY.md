@@ -1,8 +1,8 @@
-# Glosario de Brújula
+# Glosario de Boetos
 
 | Término | Significado |
 |---|---|
-| Conversación | Intercambio de mensajes entre el usuario y Brújula. Puede originar varias tareas. |
+| Conversación | Intercambio de mensajes entre el usuario y Boetos. Puede originar varias tareas. |
 | Tarea | Pedido con un objetivo, un estado observable y, si termina correctamente, un resultado. Puede existir sin conversación. |
 | Intento | Una ejecución concreta de una tarea. Reintentar crea un nuevo intento y conserva lo ocurrido en el anterior. |
 | Estado | Situación del ciclo de vida de un intento (`queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`, `interrupted`). Determina qué transiciones son válidas. |
@@ -21,7 +21,13 @@
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Catálogo | Conjunto de servidores MCP, herramientas y skills instalados, con su estado de habilitación y versión. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
-| Herramienta | Operación concreta que un agente puede solicitar. |
+| Agente principal | El agente configurable (Boetos) con el que habla el chat. Coordina subagentes, programa schedules y hooks y propone skills; solo dispone de las acciones internas del protocolo `boetos-action`. |
+| Ejecución | Trabajo de un agente sobre un objetivo, con estado (`queued`, `running`, `completed`, `failed`, `cancelled`) y un registro paso a paso observable. No es una tarea del servicio de tareas. |
+| Acción | Pedido de un modelo al anfitrión escrito como bloque `boetos-action`; el anfitrión decide si lo permite. |
+| Schedule | Disparador periódico (mínimo 60 s) que despierta a un agente con un prompt. |
+| Hook | Disparador que despierta a un agente cuando ocurre un evento interno (arranque, ejecución terminada o fallida, mensaje, trabajo de terminal terminado, fallido o sin salida). |
+| Proyecto | Carpeta de trabajo registrada por la persona; las herramientas de terminal se lanzan dentro de ella. |
+| Trabajo de terminal | Ejecución de `claude`, `codex` u `opencode` en la carpeta de un proyecto, con su salida vigilada. Los propuestos por un agente esperan aprobación. || Herramienta | Operación concreta que un agente puede solicitar. |
 | Permiso | Autorización delimitada para una operación, un recurso y una vigencia. |
 | Aprobación | Decisión del usuario sobre una solicitud concreta. |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |

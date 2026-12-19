@@ -1,4 +1,4 @@
-# Plan para construir Brújula
+# Plan para construir Boetos
 
 Seguimiento: [issue #1 de Boetos](https://github.com/estebanyofre/boetos/issues/1). Al verificar un entregable, marcá su casilla y registrá la evidencia y lo que falta para cerrar la fase.
 

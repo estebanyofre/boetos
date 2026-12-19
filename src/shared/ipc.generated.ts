@@ -32,9 +32,23 @@ export type RunView = { id: string, agent_id: string, agent_name: string, parent
 source: string, goal: string, state: string, result: string | null, error: string | null, steps: number, created_at: number, started_at: number | null, finished_at: number | null, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string, interval_secs: number | null, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
+export type ProjectView = { id: string, name: string, path: string, };
+export type CliJobView = { id: string, project_id: string, project_name: string, tool: string, prompt: string, state: string,
+/**
+ * user|agent.
+ */
+origin: string, exit_code: number | null,
+/**
+ * Cola de la salida combinada.
+ */
+output: string,
+/**
+ * Sin salida durante el plazo de vigilancia.
+ */
+stalled: boolean, created_at: number, started_at: number | null, last_output_at: number | null, finished_at: number | null, };
 export type TriggerInput = { kind: string, name: string, agent_id: string | null, prompt: string, interval_secs: number | null, event: string | null, };
-export type OrchestraAction = { "action": "list" } | { "action": "save_agent", agent: AgentInput, } | { "action": "delete_agent", id: string, } | { "action": "create_trigger", trigger: TriggerInput, } | { "action": "set_trigger", id: string, enabled: boolean, approve: boolean, } | { "action": "delete_trigger", id: string, } | { "action": "start_run", agent_id: string, goal: string, } | { "action": "cancel_run", id: string, };
-export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerView>, runs: Array<RunView>, };
+export type OrchestraAction = { "action": "list" } | { "action": "save_agent", agent: AgentInput, } | { "action": "delete_agent", id: string, } | { "action": "create_trigger", trigger: TriggerInput, } | { "action": "set_trigger", id: string, enabled: boolean, approve: boolean, } | { "action": "delete_trigger", id: string, } | { "action": "start_run", agent_id: string, goal: string, } | { "action": "cancel_run", id: string, } | { "action": "add_project", name: string, path: string, } | { "action": "remove_project", id: string, } | { "action": "start_cli", project_id: string, tool: string, prompt: string, } | { "action": "approve_cli", id: string, } | { "action": "cancel_cli", id: string, };
+export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerView>, runs: Array<RunView>, projects: Array<ProjectView>, cli_jobs: Array<CliJobView>, };
 export type McpAction = { "action": "list" } | { "action": "register", name: string, version: string, command: string, args: Array<string>, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
 export type McpToolView = { name: string, description: string, schema: string, descriptor: string, enabled: boolean, };
 export type McpServerView = { id: string, name: string, version: string, command: string, args: Array<string>, tools: Array<McpToolView>, };

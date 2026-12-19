@@ -1,8 +1,8 @@
 # Boetos
 
-Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (todavía aparece en títulos de docs y del glosario).
+Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (queda en el nombre de la investigación original, `proyecto_brujula_investigacion_y_base_de_diseno.md`).
 
-La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en tres crates (`boetos-tasks`, `boetos-review`, `boetos-provider`). No existe el árbol «a crear» de [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md) (`apps/desktop`, `crates/brujula-core`).
+La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en tres crates (`boetos-tasks`, `boetos-review`, `boetos-provider`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
 
 ## Fuentes de verdad
 
@@ -32,6 +32,15 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` 
 - Tipos de tareas: `cargo run --locked -p boetos-tasks --bin export-types -- src/shared/task-ipc` (directorio exclusivo de generados, incluida su subcarpeta `serde_json/`); drift: `cargo run --locked -p boetos-tasks --bin export-types -- --check src/shared/task-ipc`.
 - Protocolo de eventos: suscribirse a `task_activity` y `task_activity_resync` **antes** de pedir el snapshot (`get_activity`); ante un salto de secuencia, pedir el snapshot de nuevo. Los fragmentos de `stream` son efímeros.
 
+## Skills del agente de código
+
+No son las skills del producto (ver [GLOSSARY.md](GLOSSARY.md)): son instrucciones para quien programa en este repo.
+
+- Viven en `.agents/skills/` y se versionan con el repo; `skills-lock.json` fija fuente, commit y hash de cada una. Son copias de terceros: no editarlas a mano ni agregar dependencias por su causa.
+- Siempre a nivel proyecto: `npx skills add <owner/repo> --skill <nombre> -y --no-gitignore`, `npx skills update` o `npx skills remove <nombre>`; nunca `-g`.
+- Antes de agregar una: leer su contenido (tiene que funcionar como `SKILL.md` suelto, sin plugins, scripts ni subagentes de otro harness), licencia explícita, auditorías de skills.sh sin alertas críticas y que no repita una existente.
+- Orientan, no mandan: si una skill propone valores o una librería (duraciones, curvas, un motor de animación), prevalecen los docs. `rive` es del proveedor y empuja hacia su motor, y [ADR-0002](Docs/adr/README.md) sigue en propuesta; `better-icons` se usa con `npx` y prefijo `lucide:`, el set de `src/shared/Icon.svelte`.
+
 ## Desarrollo local
 
 - Dev con recarga: `npm run dev` (Vite fijo en el puerto 1420, `strictPort`) + `cargo run` desde `src-tauri/`.
@@ -41,7 +50,7 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` 
 
 ## Arquitectura que no se deduce de los archivos
 
-- Dominio/calidad sin Tauri, Tokio ni SQLite; dominio y adaptadores conviven por módulos dentro de cada crate (p. ej. `boetos-tasks`: `domain.rs`, `sqlite.rs`, `service.rs`) y `src-tauri` compone e inyecta al arrancar. Perfiles explícitos: producción (SQLite + credenciales del SO), demo (ejecutor simulado), pruebas (memoria + respuestas grabadas). Las credenciales viven en el almacén del SO por referencia de proveedor y nunca vuelven a la UI ni a SQLite.
+- Las reglas de dominio (`domain.rs`, `repository.rs`) y el crate de calidad no importan Tauri, Tokio ni SQLite; dominio y adaptadores conviven por módulos dentro de cada crate (p. ej. `boetos-tasks`: `domain.rs`, `service.rs` —async sobre Tokio—, `sqlite.rs`, `mcp.rs`) y `src-tauri` compone e inyecta al arrancar. Perfiles explícitos: producción (SQLite + credenciales del SO), demo (ejecutor simulado), pruebas (memoria + respuestas grabadas). Las credenciales viven en el almacén del SO por referencia de proveedor y nunca vuelven a la UI ni a SQLite.
 - Migraciones SQLite en `crates/boetos-tasks/migrations/`, verificadas por separado; cada prueba usa una base temporal.
 - Las ventanas las crea el shell (`windows: []` en `tauri.conf.json`): avatar no activable y click-through. El gesto del avatar pertenece al host (`gesture.rs`, `src-tauri/src/native/`); la UI proyecta la actividad persistida sin controlar el ciclo de vida de las tareas. Detalle por SO de hit-test, foco y tamaños: [src-tauri/README.md](src-tauri/README.md).
 

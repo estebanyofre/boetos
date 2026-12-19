@@ -1,6 +1,7 @@
 //! Task lifecycle and persistence, independent of the desktop host.
 
 mod catalog;
+mod cli_runner;
 mod connectors;
 mod conversation;
 mod delegation;
@@ -13,12 +14,15 @@ mod orchestration;
 mod packages;
 mod preferences;
 mod profiles;
+mod project_watch;
+mod projects;
 mod repository;
 mod service;
 mod sqlite;
 mod tools;
 
 pub use catalog::*;
+pub use cli_runner::*;
 pub use connectors::*;
 pub use conversation::*;
 pub use delegation::*;
@@ -31,6 +35,8 @@ pub use orchestration::*;
 pub use packages::*;
 pub use preferences::*;
 pub use profiles::*;
+pub use project_watch::*;
+pub use projects::*;
 pub use repository::*;
 pub use service::*;
 pub use sqlite::SqliteRepository;

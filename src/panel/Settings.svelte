@@ -9,13 +9,14 @@
   import ChatProvider from './ChatProvider.svelte';
   import Gallery from './Gallery.svelte';
   import McpTab from './McpTab.svelte';
+  import ProjectsTab from './ProjectsTab.svelte';
   import Profiles from './Profiles.svelte';
   import type { ReviewApi } from './review-api';
   import ReviewSettings from './ReviewSettings.svelte';
   import Skills from './Skills.svelte';
   import TriggersTab from './TriggersTab.svelte';
 
-  export type Tab = 'provider' | 'agents' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  export type Tab = 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
   let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool }: {
     review: ReviewApi;
@@ -33,6 +34,7 @@
   const all: TabInfo[] = [
     { id: 'provider', icon: 'cloud', native: true },
     { id: 'agents', icon: 'bot', native: true },
+    { id: 'projects', icon: 'folder', native: true },
     { id: 'triggers', icon: 'clock', native: true },
     { id: 'skills', icon: 'book', native: true },
     { id: 'mcp', icon: 'plug', native: true },
@@ -116,6 +118,8 @@
       <Gallery {visible} {reduced} />
     {:else if tab === 'agents'}
       <AgentsTab />
+    {:else if tab === 'projects'}
+      <ProjectsTab />
     {:else if tab === 'triggers'}
       <TriggersTab />
     {:else if tab === 'profiles'}

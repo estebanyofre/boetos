@@ -17,9 +17,10 @@ use std::{
 
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
 use boetos_tasks::{
-    Action, Agent, AgentDraft, FenceFilter, MAX_GOAL_CHARS, Origin, RepositoryError, Run,
-    RunSource, RunState, SqliteRepository, StepKind, TriggerDraft, TriggerKind, action_help,
-    parse_reply,
+    Action, Agent, AgentDraft, CliJob, CliState, CliTool, Exit, FenceFilter, MAX_GOAL_CHARS,
+    Origin, Project, RepositoryError, Run, RunSource, RunState, SqliteRepository, StepKind,
+    TriggerDraft, TriggerKind, action_help, find_program, git_status, parse_reply, recent_files,
+    run_process, running_tools,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Semaphore;
@@ -38,6 +39,10 @@ const MAX_LIVE_RUNS: usize = 12;
 const AUTOMATIC_PER_HOUR: usize = 30;
 /// Segundos entre revisiones de schedules.
 const TICK_SECS: u64 = 30;
+/// Segundos sin salida tras los cuales un trabajo de terminal se considera detenido.
+const CLI_STALL_SECS: u64 = 300;
+/// Trabajos de terminal vivos que se admiten a la vez.
+const MAX_LIVE_CLI: usize = 6;
 /// Tope de caracteres de un resultado de acción devuelto al modelo.
 const MAX_RESULT_CHARS: usize = 3_000;
 const MAIN_NAME: &str = "Boetos";
@@ -54,6 +59,7 @@ struct Inner {
     db: Arc<SqliteRepository>,
     app: AppHandle,
     live: Mutex<HashMap<String, CancellationToken>>,
+    cli_live: Mutex<HashMap<String, CancellationToken>>,
     automatic: Mutex<VecDeque<u64>>,
     permits: Semaphore,
 }
@@ -83,6 +89,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         db.ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), now())
             .await?;
         let stale = db.fail_interrupted_runs(now()).await?;
+        db.fail_interrupted_cli_jobs(now()).await?;
         if stale > 0 {
             log_warn!(
                 "orquestación: {stale} ejecución(es) quedaron a medias y se marcaron fallidas"
@@ -94,6 +101,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         db,
         app: app.clone(),
         live: Mutex::default(),
+        cli_live: Mutex::default(),
         automatic: Mutex::default(),
         permits: Semaphore::new(CONCURRENT_RUNS),
     }));
@@ -142,8 +150,271 @@ impl Orchestrator {
         true
     }
 
+    /// Crea un trabajo de terminal en un proyecto. Los de la persona arrancan
+    /// ya; los de un agente quedan pendientes de aprobación.
+    ///
+    /// # Errores
+    /// `busy` por exceso de trabajos vivos, `invalid_input` por pedido inválido
+    /// y `not_found` si el proyecto no existe.
+    pub async fn start_cli(
+        &self,
+        project_id: String,
+        tool: CliTool,
+        prompt: String,
+        origin: Origin,
+    ) -> Result<CliJob, &'static str> {
+        let jobs = self.0.db.cli_jobs(100).await.map_err(|_| "storage")?;
+        if jobs.iter().filter(|j| !j.state.is_terminal()).count() >= MAX_LIVE_CLI {
+            return Err("busy");
+        }
+        let job = self
+            .0
+            .db
+            .create_cli_job(project_id, tool, prompt, origin, now())
+            .await
+            .map_err(|e| match e {
+                RepositoryError::InvalidInput => "invalid_input",
+                RepositoryError::NotFound => "not_found",
+                _ => "storage",
+            })?;
+        if job.state == CliState::Queued {
+            self.spawn_cli(job.id.clone());
+        }
+        self.changed();
+        Ok(job)
+    }
+
+    /// Aprueba un trabajo propuesto por un agente y lo pone a correr.
+    pub async fn approve_cli(&self, id: &str) -> Result<(), &'static str> {
+        self.0
+            .db
+            .approve_cli_job(id.to_owned())
+            .await
+            .map_err(|_| "not_found")?;
+        self.spawn_cli(id.to_owned());
+        self.changed();
+        Ok(())
+    }
+
+    /// Detiene un trabajo en curso o rechaza uno pendiente.
+    pub async fn cancel_cli(&self, id: &str) -> Result<(), &'static str> {
+        let token = self
+            .0
+            .cli_live
+            .lock()
+            .map_err(|_| "unavailable")?
+            .get(id)
+            .cloned();
+        if let Some(token) = token {
+            token.cancel();
+            return Ok(());
+        }
+        let closed = self
+            .0
+            .db
+            .finish_cli_job(id.to_owned(), CliState::Cancelled, None, now())
+            .await
+            .map_err(|_| "not_found")?;
+        self.changed();
+        closed.map(|_| ()).ok_or("not_found")
+    }
+
+    fn spawn_cli(&self, id: String) {
+        let me = self.clone();
+        let fut: Boxed = Box::pin(async move { me.execute_cli(id).await });
+        tauri::async_runtime::spawn(fut);
+    }
+
+    /// Corre la herramienta en la carpeta del proyecto, guarda su salida a
+    /// medida que llega y avisa a los hooks al terminar.
+    async fn execute_cli(&self, id: String) {
+        let db = &self.0.db;
+        if !db.start_cli_job(id.clone(), now()).await.unwrap_or(false) {
+            return;
+        }
+        self.changed();
+        let Ok(job) = db.cli_job(id.clone()).await else {
+            return;
+        };
+        let token = CancellationToken::new();
+        if let Ok(mut live) = self.0.cli_live.lock() {
+            live.insert(id.clone(), token.clone());
+        }
+        let (state, code) = match find_program(job.tool.program()) {
+            None => {
+                let note = format!("No se encontró «{}» en el PATH.\n", job.tool.program());
+                db.append_cli_output(id.clone(), note, now()).await.ok();
+                (CliState::Failed, None)
+            }
+            Some(program) => {
+                let args = job.tool.args(&job.prompt);
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+                let cwd = std::path::PathBuf::from(&job.project_path);
+                let cancel = token.clone();
+                let runner = async move {
+                    let mut send = |text: &str| {
+                        let _ = tx.send(text.to_owned());
+                    };
+                    run_process(&program, &args, &cwd, &cancel, &mut send).await
+                };
+                let drain = async {
+                    while let Some(mut chunk) = rx.recv().await {
+                        while let Ok(more) = rx.try_recv() {
+                            chunk.push_str(&more);
+                        }
+                        db.append_cli_output(id.clone(), chunk, now()).await.ok();
+                        self.changed();
+                    }
+                };
+                let (exit, ()) = tokio::join!(runner, drain);
+                match exit {
+                    Ok(Exit::Cancelled) => (CliState::Cancelled, None),
+                    Ok(Exit::Code(Some(0))) => (CliState::Completed, Some(0)),
+                    Ok(Exit::Code(code)) => (CliState::Failed, code),
+                    Err(error) => {
+                        log_warn!("cli: no se pudo lanzar {}: {error}", job.tool.program());
+                        db.append_cli_output(
+                            id.clone(),
+                            format!("No se pudo lanzar: {error}\n"),
+                            now(),
+                        )
+                        .await
+                        .ok();
+                        (CliState::Failed, None)
+                    }
+                }
+            }
+        };
+        if let Ok(mut live) = self.0.cli_live.lock() {
+            live.remove(&id);
+        }
+        log_info!(
+            "cli: trabajo {id} ({}) terminó como {}",
+            job.tool.as_str(),
+            state.as_str()
+        );
+        let closed = db.finish_cli_job(id, state, code, now()).await;
+        self.changed();
+        if let Ok(Some(done)) = closed
+            && state != CliState::Cancelled
+        {
+            let event = if state == CliState::Completed {
+                "cli_finished"
+            } else {
+                "cli_failed"
+            };
+            self.fire_event(event, &Self::describe_cli(&done)).await;
+        }
+    }
+
+    fn describe_cli(job: &CliJob) -> String {
+        let tail: String = job
+            .output
+            .chars()
+            .rev()
+            .take(600)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        format!(
+            "Trabajo {} ({}) en el proyecto «{}» [{}]{}\nPedido: {}\nSalida reciente:\n{}",
+            job.id,
+            job.tool.as_str(),
+            job.project_name,
+            job.state.as_str(),
+            job.exit_code
+                .map(|c| format!(", código {c}"))
+                .unwrap_or_default(),
+            clip(&job.prompt, 300),
+            tail
+        )
+    }
+
+    /// Busca un proyecto por nombre, sin distinguir mayúsculas.
+    async fn find_project(&self, name: &str) -> Option<Project> {
+        let needle = name.trim().to_lowercase();
+        self.0
+            .db
+            .projects()
+            .await
+            .ok()?
+            .into_iter()
+            .find(|p| p.name.to_lowercase() == needle)
+    }
+
+    /// Informe de solo lectura de un proyecto: git, archivos tocados hace
+    /// poco, herramientas corriendo y trabajos de terminal.
+    async fn project_report(&self, project: &Project) -> String {
+        let root = std::path::PathBuf::from(&project.path);
+        if !root.is_dir() {
+            return format!("La carpeta {} ya no existe.", project.path);
+        }
+        let mut report = format!("Proyecto «{}» en {}\n", project.name, project.path);
+        match git_status(&root, 15).await {
+            Some(status) => report.push_str(&format!("git:\n{status}\n")),
+            None => report.push_str("git: no es un repositorio o no está disponible.\n"),
+        }
+        let walk_root = root.clone();
+        let recent =
+            tauri::async_runtime::spawn_blocking(move || recent_files(&walk_root, 900, 10))
+                .await
+                .unwrap_or_default();
+        if recent.is_empty() {
+            report.push_str("Archivos: ninguno modificado en los últimos 15 min.\n");
+        } else {
+            let at = now();
+            report.push_str("Archivos modificados en los últimos 15 min:\n");
+            for (path, mtime) in recent {
+                report.push_str(&format!("- {path} (hace {} s)\n", at.saturating_sub(mtime)));
+            }
+        }
+        let tools = running_tools(&["codex", "claude", "opencode"]).await;
+        if tools.is_empty() {
+            report.push_str("Procesos de herramientas: ninguno.\n");
+        } else {
+            let list: Vec<String> = tools
+                .iter()
+                .map(|(n, pid)| format!("{n} (pid {pid})"))
+                .collect();
+            report.push_str(&format!("Procesos de herramientas: {}.\n", list.join(", ")));
+        }
+        if let Ok(jobs) = self.0.db.cli_jobs(20).await {
+            for job in jobs
+                .iter()
+                .filter(|j| j.project_id == project.id && !j.state.is_terminal())
+            {
+                report.push_str(&format!(
+                    "Trabajo {} ({}) [{}]{}\n",
+                    job.id,
+                    job.tool.as_str(),
+                    job.state.as_str(),
+                    if job.stalled {
+                        " sin salida hace rato"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+        report
+    }
     /// Revisa los schedules vencidos y los pone a correr.
     async fn tick(&self) {
+        match self.0.db.mark_stalled_cli_jobs(CLI_STALL_SECS, now()).await {
+            Ok(stalled) if !stalled.is_empty() => {
+                self.changed();
+                for job in stalled {
+                    log_warn!(
+                        "cli: el trabajo {} lleva {CLI_STALL_SECS} s sin salida",
+                        job.id
+                    );
+                    self.fire_event("cli_stalled", &Self::describe_cli(&job))
+                        .await;
+                }
+            }
+            _ => {}
+        }
         let due = match self.0.db.claim_due_schedules(now()).await {
             Ok(due) => due,
             Err(error) => {
@@ -355,6 +626,14 @@ impl Orchestrator {
             for sub in agents.iter().filter(|a| a.id != agent.id) {
                 let line = sub.system_prompt.lines().next().unwrap_or("");
                 prompt.push_str(&format!("- {}: {}\n", sub.name, clip(line, 100)));
+            }
+        }
+        if let Ok(projects) = self.0.db.projects().await
+            && !projects.is_empty()
+        {
+            prompt.push_str("\n## Proyectos (cada uno trabaja solo dentro de su carpeta)\n");
+            for p in projects {
+                prompt.push_str(&format!("- {}: {}\n", p.name, p.path));
             }
         }
         if let Ok(skills) = self.0.db.approved_skills().await {
@@ -637,6 +916,47 @@ impl Orchestrator {
                 self.propose(TriggerKind::Hook, name, None, Some(event), prompt, agent)
                     .await
             }
+            Action::ListProjects => match db.projects().await {
+                Ok(list) if list.is_empty() => "No hay proyectos registrados.".into(),
+                Ok(list) => list
+                    .iter()
+                    .map(|p| format!("{} → {}", p.name, p.path))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Err(_) => "Error de almacenamiento.".into(),
+            },
+            Action::ProjectStatus { project } => match self.find_project(&project).await {
+                Some(found) => self.project_report(&found).await,
+                None => format!("No existe el proyecto «{project}»; usá list_projects."),
+            },
+            Action::RunCli {
+                project,
+                tool,
+                prompt,
+            } => {
+                let Some(found) = self.find_project(&project).await else {
+                    return format!("No existe el proyecto «{project}»; usá list_projects.");
+                };
+                let Some(tool) = CliTool::parse(&tool) else {
+                    return "Herramienta desconocida: usá codex, claude u opencode.".into();
+                };
+                match self.start_cli(found.id, tool, prompt, Origin::Agent).await {
+                    Ok(job) => format!(
+                        "Trabajo {} propuesto; empezará cuando la persona lo apruebe.",
+                        job.id
+                    ),
+                    Err("busy") => "Hay demasiados trabajos de terminal en curso.".into(),
+                    Err(code) => format!("No se pudo proponer ({code})."),
+                }
+            }
+            Action::CliStatus { id } => match db.cli_job(id).await {
+                Ok(job) => Self::describe_cli(&job),
+                Err(_) => "No existe ese trabajo.".into(),
+            },
+            Action::CancelCli { id } => match self.cancel_cli(&id).await {
+                Ok(()) => format!("Trabajo {id} cancelado."),
+                Err(_) => "No se pudo cancelar: no existe o ya terminó.".into(),
+            },
             Action::SaveSkill { name, instructions } => {
                 match db
                     .propose_skill(name, instructions, Origin::Agent, now())
