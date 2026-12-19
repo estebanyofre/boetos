@@ -26,6 +26,7 @@ use crate::{
 };
 
 pub mod gateway;
+pub mod memories;
 pub mod orchestration;
 pub mod projects;
 pub mod skills;
@@ -39,6 +40,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_skills.sql"),
     include_str!("../migrations/0008_orchestration.sql"),
     include_str!("../migrations/0009_projects.sql"),
+    include_str!("../migrations/0010_memory.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
