@@ -923,8 +923,8 @@ pub struct TriggerView {
     pub agent_id: String,
     pub agent_name: String,
     pub prompt: String,
-    #[ts(type = "number | null")]
-    pub interval_secs: Option<u64>,
+    /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
+    pub cron: Option<String>,
     pub event: Option<String>,
     pub enabled: bool,
     pub approved: bool,
@@ -935,6 +935,18 @@ pub struct TriggerView {
     pub last_run_at: Option<u64>,
 }
 
+/// Resultado de revisar una expresión cron: si sirve y cuándo dispararía.
+#[derive(Debug, Serialize, TS)]
+pub struct CronPreview {
+    /// Se pudo leer (5 o 6 campos válidos).
+    pub valid: bool,
+    /// Es válida pero dispara más seguido que cada 60 s, así que no se acepta.
+    pub too_frequent: bool,
+    /// Los próximos disparos (segundos Unix, hora local de la máquina); hasta 3.
+    #[ts(type = "Array<number>")]
+    pub next: Vec<u64>,
+}
+
 /// Disparador a crear; `kind` ∈ schedule|hook. Sin `agent_id` despierta al principal.
 #[derive(Debug, Deserialize, TS)]
 pub struct TriggerInput {
@@ -942,8 +954,8 @@ pub struct TriggerInput {
     pub name: String,
     pub agent_id: Option<String>,
     pub prompt: String,
-    #[ts(type = "number | null")]
-    pub interval_secs: Option<u64>,
+    /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
+    pub cron: Option<String>,
     pub event: Option<String>,
 }
 

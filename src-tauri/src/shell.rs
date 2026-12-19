@@ -134,6 +134,7 @@ pub fn run() -> tauri::Result<()> {
             voice_ipc::voice_stop,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
+            orchestra_ipc::cron_preview,
             log::client_log,
             mcp_ipc::mcp_manage,
             mcp_ipc::mcp_run,

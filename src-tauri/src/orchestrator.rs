@@ -1044,19 +1044,12 @@ impl Orchestrator {
             }
             Action::Schedule {
                 name,
-                every_secs,
+                cron,
                 prompt,
                 agent,
             } => {
-                self.propose(
-                    TriggerKind::Schedule,
-                    name,
-                    Some(every_secs),
-                    None,
-                    prompt,
-                    agent,
-                )
-                .await
+                self.propose(TriggerKind::Schedule, name, Some(cron), None, prompt, agent)
+                    .await
             }
             Action::Hook {
                 name,
@@ -1209,7 +1202,7 @@ impl Orchestrator {
         &self,
         kind: TriggerKind,
         name: String,
-        interval_secs: Option<u64>,
+        cron: Option<String>,
         event: Option<String>,
         prompt: String,
         agent: Option<String>,
@@ -1226,7 +1219,7 @@ impl Orchestrator {
             name,
             agent_id,
             prompt,
-            interval_secs,
+            cron,
             event,
         };
         match self.0.db.create_trigger(draft, Origin::Agent, now()).await {
@@ -1490,9 +1483,9 @@ mod tests {
             } else {
                 concat!(
                     "```boetos-action\n{\"action\":\"save_skill\",\"name\":\"Evitar timeouts\",\"instructions\":\"Pedí menos pasos.\"}\n```\n",
-                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Diario\",\"every_secs\":3600,\"prompt\":\"resumí\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Diario\",\"cron\":\"0 9 * * *\",\"prompt\":\"resumí\"}\n```\n",
                     "```boetos-action\n{\"action\":\"hook\",\"name\":\"Fallas\",\"event\":\"run_failed\",\"prompt\":\"analizá\"}\n```\n",
-                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Rápido\",\"every_secs\":5,\"prompt\":\"x\"}\n```"
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Rápido\",\"cron\":\"*/5 * * * * *\",\"prompt\":\"x\"}\n```"
                 )
                 .into()
             }
@@ -1546,9 +1539,9 @@ mod tests {
             } else {
                 concat!(
                     "```boetos-action\n{\"action\":\"save_skill\",\"name\":\"Evitar timeouts\",\"instructions\":\"Pedí menos pasos.\"}\n```\n",
-                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Diario\",\"every_secs\":3600,\"prompt\":\"resumí\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Diario\",\"cron\":\"0 9 * * *\",\"prompt\":\"resumí\"}\n```\n",
                     "```boetos-action\n{\"action\":\"hook\",\"name\":\"Fallas\",\"event\":\"run_failed\",\"prompt\":\"analizá\"}\n```\n",
-                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Rápido\",\"every_secs\":5,\"prompt\":\"x\"}\n```"
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Rápido\",\"cron\":\"*/5 * * * * *\",\"prompt\":\"x\"}\n```"
                 )
                 .into()
             }

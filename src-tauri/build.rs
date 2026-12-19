@@ -49,6 +49,7 @@ fn main() {
         "voice_stop",
         "orchestra_manage",
         "orchestra_run_steps",
+        "cron_preview",
         "client_log",
         "mcp_manage",
         "mcp_run",

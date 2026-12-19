@@ -44,6 +44,13 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|listen':
         listeners[args.event] = args.handler;
         return args.handler;
+      case 'cron_preview': {
+        // Mínima validación de prueba: 5 o 6 campos; «*/N * * * * *» dispara demasiado seguido.
+        const fields = args.expression.trim().split(/\\s+/);
+        if (![5, 6].includes(fields.length) || fields.some((f) => !/^[\\d*,\\/\\-a-z]+$/i.test(f))) return {valid: false, too_frequent: false, next: []};
+        if (fields.length === 6 && fields[0].includes('*')) return {valid: true, too_frequent: true, next: []};
+        return {valid: true, too_frequent: false, next: [1766090000, 1766176400, 1766262800]};
+      }
       case 'plugin:window|set_size':
       case 'plugin:window|start_resize_dragging':
         return null;
@@ -195,6 +202,13 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|listen':
         listeners[args.event] = args.handler;
         return args.handler;
+      case 'cron_preview': {
+        // Mínima validación de prueba: 5 o 6 campos; «*/N * * * * *» dispara demasiado seguido.
+        const fields = args.expression.trim().split(/\\s+/);
+        if (![5, 6].includes(fields.length) || fields.some((f) => !/^[\\d*,\\/\\-a-z]+$/i.test(f))) return {valid: false, too_frequent: false, next: []};
+        if (fields.length === 6 && fields[0].includes('*')) return {valid: true, too_frequent: true, next: []};
+        return {valid: true, too_frequent: false, next: [1766090000, 1766176400, 1766262800]};
+      }
       case 'plugin:window|set_size':
       case 'plugin:window|start_resize_dragging':
         return null;
@@ -276,9 +290,9 @@ window.__TAURI_INTERNALS__ = {
           ],
           triggers: [
             {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
-             interval_secs: null, event: 'run_failed', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
+             cron: null, event: 'run_failed', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
             {id: 't-2', kind: 'schedule', name: 'Resumen diario', agent_id: 'a-inv', agent_name: 'Investigador', prompt: 'Resumí las novedades.',
-             interval_secs: 86400, event: null, enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
+             cron: '0 9 * * *', event: null, enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
           ],
           runs: [
             {id: 'r-1', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'delegate', goal: 'Buscar tres ideas para el avatar',
@@ -1503,11 +1517,28 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("trigger-pending")).to_have_count(0)
     page.get_by_test_id("trigger-new").click()
     page.get_by_test_id("trigger-name").fill("Chequeo horario")
-    page.get_by_test_id("trigger-minutes").fill("30")
+    # Escritor de cron: la frecuencia arma la expresión y se ve cuándo dispararía.
+    page.get_by_test_id("cron-mode").select_option("minutes")
+    page.get_by_test_id("cron-every").fill("30")
+    expect(page.get_by_test_id("cron-expression")).to_have_value("*/30 * * * *")
+    expect(page.get_by_test_id("cron-next").locator("li")).to_have_count(3)
+    page.get_by_test_id("cron-mode").select_option("weekdays")
+    page.get_by_test_id("cron-time").fill("08:15")
+    expect(page.get_by_test_id("cron-expression")).to_have_value("15 8 * * 1-5")
+    page.get_by_test_id("cron-expression").fill("*/5 * * * * *")
+    expect(page.get_by_test_id("cron-too-frequent")).to_be_visible()
+    expect(page.get_by_test_id("trigger-save")).to_be_disabled()
+    page.get_by_test_id("cron-expression").fill("esto no es cron")
+    expect(page.get_by_test_id("cron-invalid")).to_be_visible()
+    expect(page.get_by_test_id("cron-mode")).to_have_value("custom")
+    page.get_by_test_id("cron-expression").fill("1 0 1 * * *")
+    expect(page.get_by_test_id("cron-next")).to_be_visible()
     page.get_by_test_id("trigger-prompt").fill("Revisá si hay algo pendiente.")
     page.screenshot(path=shots / "trigger-form.png")
     page.get_by_test_id("trigger-save").click()
-    expect(page.get_by_test_id("trigger-list")).to_contain_text("cada 30 min")
+    expect(page.get_by_test_id("trigger-list")).to_contain_text("Cron 1 0 1 * * *")
+    saved = args_of(page, "orchestra_manage", page.evaluate("invocations.filter((i) => i.command === 'orchestra_manage').length") - 1)
+    assert saved["request"]["trigger"]["cron"] == "1 0 1 * * *", saved
     page.get_by_test_id("trigger-toggle").first.click()
     page.get_by_test_id("trigger-delete").last.click()
     expect(page.get_by_test_id("trigger-list")).not_to_contain_text("Chequeo horario")

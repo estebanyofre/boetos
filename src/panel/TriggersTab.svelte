@@ -4,6 +4,7 @@
   import Icon from '../shared/Icon.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
   import type { TriggerInput, TriggerView } from '../shared/ipc.generated';
+  import CronEditor from './CronEditor.svelte';
   import { act, clock, orchestra, startOrchestra } from './orchestra.svelte';
 
   /** Eventos que el host sabe emitir; coincide con `HOOK_EVENTS`. */
@@ -13,7 +14,8 @@
   let kind = $state<'schedule' | 'hook'>('schedule');
   let name = $state('');
   let prompt = $state('');
-  let minutes = $state(60);
+  let cron = $state('0 9 * * *');
+  let cronOk = $state(false);
   let event = $state(EVENTS[2]);
   let agentId = $state('');
   let busy = $state(false);
@@ -23,17 +25,14 @@
 
   onMount(startOrchestra);
 
-  const every = (secs: number) => secs % 3600 === 0 ? t('triggers.hours', { n: secs / 3600 })
-    : t('triggers.minutes', { n: Math.round(secs / 60) });
-
   const when = (trigger: TriggerView) => trigger.kind === 'schedule'
-    ? t('triggers.every', { every: every(trigger.interval_secs ?? 0) })
+    ? t('triggers.cron', { cron: trigger.cron ?? '' })
     : t('triggers.on', { event: lookup(`event.${trigger.event}`, {}, trigger.event ?? "") });
 
   async function create() {
     const input: TriggerInput = {
       kind, name, prompt, agent_id: agentId || null,
-      interval_secs: kind === 'schedule' ? Math.round(minutes * 60) : null,
+      cron: kind === 'schedule' ? cron.trim() : null,
       event: kind === 'hook' ? event : null,
     };
     busy = true;
@@ -83,7 +82,7 @@
       </div>
       <label>{t('profiles.name')}<input required maxlength="80" bind:value={name} data-testid="trigger-name" /></label>
       {#if kind === 'schedule'}
-        <label>{t('triggers.minutesLabel')}<input type="number" min="1" bind:value={minutes} data-testid="trigger-minutes" /></label>
+        <CronEditor bind:value={cron} bind:ok={cronOk} />
       {:else}
         <label>{t('triggers.event')}
           <select bind:value={event} data-testid="trigger-event">
@@ -99,7 +98,7 @@
       </label>
       <label>{t('triggers.prompt')}<textarea required rows="5" maxlength="8000" bind:value={prompt} data-testid="trigger-prompt"></textarea></label>
       <div class="row">
-        <Btn icon="save" label={t('skills.save')} variant="solid" disabled={busy || !name.trim() || !prompt.trim()} data-testid="trigger-save" />
+        <Btn icon="save" label={t('skills.save')} variant="solid" disabled={busy || !name.trim() || !prompt.trim() || (kind === 'schedule' && !cronOk)} data-testid="trigger-save" />
         <Btn icon="close" label={t('profiles.cancel')} variant="outline" type="button" onclick={() => adding = false} />
       </div>
     </form>

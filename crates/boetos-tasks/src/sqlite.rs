@@ -42,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0009_projects.sql"),
     include_str!("../migrations/0010_memory.sql"),
     include_str!("../migrations/0011_conversation_pinned.sql"),
+    include_str!("../migrations/0012_trigger_cron.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "

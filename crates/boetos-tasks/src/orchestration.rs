@@ -15,8 +15,10 @@ pub const MAX_PROMPT_CHARS: usize = 20_000;
 pub const MAX_GOAL_CHARS: usize = 8_000;
 /// Tope de acciones atendidas por respuesta del modelo.
 pub const MAX_ACTIONS_PER_REPLY: usize = 4;
-/// Intervalo mínimo de un schedule, en segundos.
+/// Separación mínima entre dos disparos de un schedule, en segundos.
 pub const MIN_INTERVAL_SECS: u64 = 60;
+/// Cuántos disparos futuros se revisan para comprobar esa separación.
+const GAP_SAMPLES: usize = 64;
 /// Eventos que un hook puede escuchar.
 pub const HOOK_EVENTS: &[&str] = &[
     "app_started",
@@ -267,7 +269,8 @@ pub struct Trigger {
     pub agent_name: String,
     /// Texto que recibe el agente al dispararse; los hooks le agregan el evento.
     pub prompt: String,
-    pub interval_secs: Option<u64>,
+    /// Expresión cron de un schedule (5 campos, o 6 con segundos primero); `None` en los hooks.
+    pub cron: Option<String>,
     pub event: Option<String>,
     pub enabled: bool,
     /// Sin aprobar no se dispara: lo creado por un agente espera a la persona.
@@ -285,13 +288,15 @@ pub struct TriggerDraft {
     /// Agente a despertar; `None` usa el principal.
     pub agent_id: Option<String>,
     pub prompt: String,
-    pub interval_secs: Option<u64>,
+    /// Expresión cron de un schedule (5 campos, o 6 con segundos primero); `None` en los hooks.
+    pub cron: Option<String>,
     pub event: Option<String>,
 }
 
 impl TriggerDraft {
-    /// Valida forma y límites: el schedule necesita intervalo, el hook un
-    /// evento conocido, y ninguno puede traer el campo del otro.
+    /// Valida forma y límites: el schedule necesita una expresión cron válida que no dispare
+    /// más seguido que cada `MIN_INTERVAL_SECS`, el hook un evento conocido, y ninguno puede
+    /// traer el campo del otro.
     pub fn is_valid(&self) -> bool {
         let name = self.name.trim();
         let basics = !name.is_empty()
@@ -302,10 +307,10 @@ impl TriggerDraft {
             && !self.prompt.contains('\0');
         let shape = match self.kind {
             TriggerKind::Schedule => {
-                self.event.is_none() && self.interval_secs.is_some_and(|s| s >= MIN_INTERVAL_SECS)
+                self.event.is_none() && self.cron.as_deref().is_some_and(cron_is_acceptable)
             }
             TriggerKind::Hook => {
-                self.interval_secs.is_none()
+                self.cron.is_none()
                     && self
                         .event
                         .as_deref()
@@ -314,6 +319,17 @@ impl TriggerDraft {
         };
         basics && shape
     }
+}
+
+/// `true` si `expr` es un cron válido que no dispara más seguido que `MIN_INTERVAL_SECS`.
+pub fn cron_is_acceptable(expr: &str) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    expr.parse::<crate::CronSchedule>()
+        .ok()
+        .and_then(|c| c.min_gap_secs(now, GAP_SAMPLES))
+        .is_some_and(|gap| gap >= MIN_INTERVAL_SECS)
 }
 
 /// Acciones que un modelo puede pedir. Ninguna sale del proceso.
@@ -346,7 +362,8 @@ pub enum Action {
     /// Propone un schedule; espera aprobación.
     Schedule {
         name: String,
-        every_secs: u64,
+        /// Expresión cron: `"0 9 * * mon-fri"`, o con segundos primero `"1 0 1 * * *"`.
+        cron: String,
         prompt: String,
         #[serde(default)]
         agent: Option<String>,
@@ -469,7 +486,7 @@ Nunca afirmes haber hecho algo sin haber recibido el resultado.\n\
 Acciones:\n\
 - list_runs · run_status {\"id\"} · list_agents\n\
 - list_projects · project_status {\"project\"}: mirá la carpeta de un proyecto (git, archivos tocados hace poco, herramientas corriendo) para saber si pasa algo.\n- run_cli {\"project\",\"tool\":\"codex|claude|opencode\",\"prompt\"}: proponé encargarle trabajo a una herramienta de terminal dentro de la carpeta del proyecto; espera aprobación. Seguila con cli_status {\"id\"} y cancelala con cancel_cli {\"id\"}.\n- remember {\"category\":\"preference|fact|person|project|decision|procedure|other\",\"title\",\"content\",\"keep_days\"?(>=30; sin él es para siempre),\"related\"?:[{\"id\",\"relation\"}]}: guardá en la memoria persistente lo que valga la pena recordar entre conversaciones (gustos, datos, decisiones). recall {\"query\"?,\"category\"?}: buscá antes de preguntar algo que ya pudiste aprender. forget {\"id\"}: borrá una memoria vieja (solo con 30 días o más). link_memories {\"from\",\"to\",\"relation\"}: relacioná dos memorias. memory_source {\"id\"}: mirá la conversación de la que salió una memoria para ver su contexto.\n- save_skill {\"name\",\"instructions\"}: guardá instrucciones reutilizables cuando falles o descubras una forma mejor de hacer algo; esperan aprobación.\n\
-- schedule {\"name\",\"every_secs\" (>=60),\"prompt\",\"agent\"?}: repetí algo cada tanto; espera aprobación.\n\
+- schedule {\"name\",\"cron\",\"prompt\",\"agent\"?}: repetí algo según una expresión cron local de 5 campos (min hora día mes díaSemana, p. ej. \"0 9 * * mon-fri\") o de 6 con segundos primero; no se acepta más seguido que cada 60 s; espera aprobación.\n\
 - hook {\"name\",\"event\",\"prompt\",\"agent\"?}: reaccioná a un evento (app_started, run_completed, run_failed, conversation_message); espera aprobación.\n",
     );
     if can_delegate {
@@ -577,13 +594,13 @@ mod tests {
             name: "diario".into(),
             agent_id: None,
             prompt: "resumí".into(),
-            interval_secs: Some(3600),
+            cron: Some("0 9 * * mon-fri".into()),
             event: None,
         };
         assert!(schedule.is_valid());
         assert!(
             !TriggerDraft {
-                interval_secs: Some(10),
+                cron: Some("*/10 * * * * *".into()),
                 ..schedule.clone()
             }
             .is_valid()
@@ -597,7 +614,7 @@ mod tests {
         );
         let hook = TriggerDraft {
             kind: TriggerKind::Hook,
-            interval_secs: None,
+            cron: None,
             event: Some("run_failed".into()),
             ..schedule.clone()
         };

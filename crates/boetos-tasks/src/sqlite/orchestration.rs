@@ -1,10 +1,16 @@
 //! Persistencia de la orquestación: agentes, ejecuciones, disparadores y
 //! skills propuestas por agentes.
 use super::*;
+use crate::CronSchedule;
 use crate::{
     Agent, AgentDraft, AgentRole, MAX_GOAL_CHARS, Origin, Run, RunSource, RunState, RunStep,
     SkillContext, StepKind, Trigger, TriggerDraft, TriggerKind,
 };
+
+/// Próximo disparo de un cron después de `after`; `None` si no se puede leer o no hay ninguno.
+fn next_run(cron: Option<&str>, after: u64) -> Option<u64> {
+    cron?.parse::<CronSchedule>().ok()?.next_after(after)
+}
 
 /// Tope de caracteres de un paso del registro (el resto se corta).
 const MAX_STEP_CHARS: usize = 6_000;
@@ -12,7 +18,7 @@ const MAX_STEP_CHARS: usize = 6_000;
 const AGENT_COLUMNS: &str = "id,name,role,system_prompt,model,max_steps,can_delegate";
 const RUN_SELECT: &str = "SELECT r.id,r.agent_id,a.name,r.parent_run_id,r.source,r.goal,r.state,r.result,\
     r.error,r.steps,r.created_at,r.started_at,r.finished_at FROM agent_run r JOIN agent a ON a.id=r.agent_id";
-const TRIGGER_SELECT: &str = "SELECT t.id,t.kind,t.name,t.agent_id,a.name,t.prompt,t.interval_secs,t.event,\
+const TRIGGER_SELECT: &str = "SELECT t.id,t.kind,t.name,t.agent_id,a.name,t.prompt,t.cron,t.event,\
     t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
 
 fn agent_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Agent> {
@@ -57,7 +63,7 @@ fn trigger_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Trigger> {
         agent_id: r.get(3)?,
         agent_name: r.get(4)?,
         prompt: r.get(5)?,
-        interval_secs: r.get(6)?,
+        cron: r.get(6)?,
         event: r.get(7)?,
         enabled: r.get::<_, i64>(8)? != 0,
         approved: r.get::<_, i64>(9)? != 0,
@@ -383,7 +389,8 @@ impl SqliteRepository {
     }
 
     /// Crea un disparador. Lo creado por la persona queda aprobado; lo creado
-    /// por un agente, no. Un schedule parte con su primer disparo a `now + intervalo`.
+    /// por un agente, no. Un schedule parte con su primer disparo en el próximo
+    /// instante que cumple su cron después de `now`.
     /// `InvalidInput` si el borrador no es válido; `NotFound` si el agente no existe.
     pub async fn create_trigger(
         &self,
@@ -403,11 +410,11 @@ impl SqliteRepository {
             };
             let id = uuid::Uuid::new_v4().to_string();
             let kind = if draft.kind == TriggerKind::Hook { "hook" } else { "schedule" };
-            let next = draft.interval_secs.map(|s| now + s);
+            let next = next_run(draft.cron.as_deref(), now);
             db.execute(
-                "INSERT INTO agent_trigger(id,kind,name,agent_id,prompt,interval_secs,event,enabled,approved,origin,next_run_at,created_at)
+                "INSERT INTO agent_trigger(id,kind,name,agent_id,prompt,cron,event,enabled,approved,origin,next_run_at,created_at)
                  VALUES(?,?,?,?,?,?,?,1,?,?,?,?)",
-                params![id, kind, draft.name.trim(), agent_id, draft.prompt, draft.interval_secs, draft.event,
+                params![id, kind, draft.name.trim(), agent_id, draft.prompt, draft.cron, draft.event,
                     origin == Origin::User, origin.as_str(), next, now],
             )
             .map_err(|_| RepositoryError::NotFound)?;
@@ -432,7 +439,7 @@ impl SqliteRepository {
     }
 
     /// Activa o pausa un disparador y, si `approve`, lo aprueba. Un schedule
-    /// que se reactiva o aprueba reinicia su próximo disparo a `now + intervalo`.
+    /// que se reactiva o aprueba recalcula su próximo disparo desde `now`.
     pub async fn set_trigger(
         &self,
         id: String,
@@ -441,14 +448,15 @@ impl SqliteRepository {
         now: u64,
     ) -> Result<(), RepositoryError> {
         self.write(move |db| {
-            let changed = db
-                .execute(
-                    "UPDATE agent_trigger SET enabled=?,approved=approved OR ?,
-                     next_run_at=CASE WHEN kind='schedule' THEN ?+interval_secs ELSE NULL END WHERE id=?",
-                    params![enabled, approve, now, id],
-                )
-                .map_err(storage)?;
-            if changed == 0 { Err(RepositoryError::NotFound) } else { Ok(()) }
+            let cron: Option<String> = db
+                .query_row("SELECT cron FROM agent_trigger WHERE id=?", [&id], |r| r.get(0))
+                .map_err(|_| RepositoryError::NotFound)?;
+            db.execute(
+                "UPDATE agent_trigger SET enabled=?,approved=approved OR ?,next_run_at=? WHERE id=?",
+                params![enabled, approve, next_run(cron.as_deref(), now), id],
+            )
+            .map_err(storage)?;
+            Ok(())
         })
         .await
     }
@@ -470,7 +478,7 @@ impl SqliteRepository {
     }
 
     /// Reclama los schedules vencidos (activos, aprobados, `next_run_at <= now`)
-    /// y adelanta cada uno a `now + intervalo` en la misma transacción, de modo
+    /// y adelanta cada uno a su próximo instante de cron en la misma transacción, de modo
     /// que dos ticks no disparan el mismo schedule dos veces.
     pub async fn claim_due_schedules(&self, now: u64) -> Result<Vec<Trigger>, RepositoryError> {
         self.write(move |db| {
@@ -485,8 +493,8 @@ impl SqliteRepository {
                 .map_err(storage)?;
             for t in &due {
                 db.execute(
-                    "UPDATE agent_trigger SET last_run_at=?,next_run_at=?+interval_secs WHERE id=?",
-                    params![now, now, t.id],
+                    "UPDATE agent_trigger SET last_run_at=?,next_run_at=? WHERE id=?",
+                    params![now, next_run(t.cron.as_deref(), now), t.id],
                 )
                 .map_err(storage)?;
             }

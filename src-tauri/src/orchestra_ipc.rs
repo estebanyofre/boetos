@@ -107,7 +107,7 @@ fn trigger_view(t: Trigger) -> TriggerView {
         agent_id: t.agent_id,
         agent_name: t.agent_name,
         prompt: t.prompt,
-        interval_secs: t.interval_secs,
+        cron: t.cron,
         event: t.event,
         enabled: t.enabled,
         approved: t.approved,
@@ -165,7 +165,7 @@ fn trigger_draft(input: TriggerInput) -> Reply<TriggerDraft> {
         name: input.name,
         agent_id: input.agent_id,
         prompt: input.prompt,
-        interval_secs: input.interval_secs,
+        cron: input.cron,
         event: input.event,
     })
 }
@@ -291,6 +291,43 @@ impl OrchestraService {
 }
 
 /// Lista o modifica agentes, disparadores y ejecuciones y devuelve la foto vigente.
+/// Revisa una expresión cron sin guardar nada: dice si es válida, si dispara demasiado seguido
+/// y cuáles serían los próximos tres disparos. Solo el panel puede pedirlo.
+#[tauri::command]
+pub fn cron_preview(
+    window: WebviewWindow,
+    expression: String,
+) -> Reply<crate::contract::CronPreview> {
+    panel(window.label())?;
+    let Ok(schedule) = expression.parse::<boetos_tasks::CronSchedule>() else {
+        return Ok(crate::contract::CronPreview {
+            valid: false,
+            too_frequent: false,
+            next: Vec::new(),
+        });
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let too_frequent = schedule
+        .min_gap_secs(now, 64)
+        .is_some_and(|gap| gap < boetos_tasks::MIN_INTERVAL_SECS);
+    let mut next = Vec::new();
+    let mut from = now;
+    while next.len() < 3 {
+        let Some(at) = schedule.next_after(from) else {
+            break;
+        };
+        next.push(at);
+        from = at;
+    }
+    Ok(crate::contract::CronPreview {
+        valid: true,
+        too_frequent,
+        next,
+    })
+}
+
 #[tauri::command]
 pub async fn orchestra_manage(
     window: WebviewWindow,
@@ -339,7 +376,7 @@ mod tests {
             name: "n".into(),
             agent_id: None,
             prompt: "p".into(),
-            interval_secs: Some(60),
+            cron: Some("0 9 * * mon-fri".into()),
             event: None,
         };
         assert!(trigger_draft(input("schedule")).is_ok());

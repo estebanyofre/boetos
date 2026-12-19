@@ -55,6 +55,7 @@
     "allow-voice-stop",
     "allow-orchestra-manage",
     "allow-orchestra-run-steps",
+    "allow-cron-preview",
     "allow-client-log",
     "allow-mcp-manage",
     "allow-mcp-run",

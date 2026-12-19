@@ -200,47 +200,48 @@ async fn live_runs_are_failed_after_a_restart_and_listed_first() {
     ));
 }
 
-fn schedule(name: &str, secs: u64) -> TriggerDraft {
+fn schedule(name: &str, cron: &str) -> TriggerDraft {
     TriggerDraft {
         kind: TriggerKind::Schedule,
         name: name.into(),
         agent_id: None,
         prompt: "resumí".into(),
-        interval_secs: Some(secs),
+        cron: Some(cron.into()),
         event: None,
     }
 }
 
 #[tokio::test]
-async fn agent_triggers_wait_for_approval_and_schedules_fire_once_per_interval() {
+async fn agent_triggers_wait_for_approval_and_schedules_fire_once_per_cron_tick() {
     let (repo, _d) = repo().await;
     repo.ensure_main_agent("Boetos".into(), "p".into(), 1)
         .await
         .unwrap();
     let mine = repo
-        .create_trigger(schedule("mío", 60), Origin::User, 100)
+        .create_trigger(schedule("mío", "* * * * *"), Origin::User, 100)
         .await
         .unwrap();
     let theirs = repo
-        .create_trigger(schedule("suyo", 60), Origin::Agent, 100)
+        .create_trigger(schedule("suyo", "* * * * *"), Origin::Agent, 100)
         .await
         .unwrap();
     assert!(mine.approved && !theirs.approved);
-    assert_eq!(mine.next_run_at, Some(160));
-    assert!(repo.claim_due_schedules(159).await.unwrap().is_empty());
-    let due = repo.claim_due_schedules(160).await.unwrap();
+    // Cada minuto en punto: desde el segundo 100 el próximo es el 120.
+    assert_eq!(mine.next_run_at, Some(120));
+    assert!(repo.claim_due_schedules(119).await.unwrap().is_empty());
+    let due = repo.claim_due_schedules(120).await.unwrap();
     assert_eq!(
         due.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["mío"]
     );
     assert!(
-        repo.claim_due_schedules(161).await.unwrap().is_empty(),
+        repo.claim_due_schedules(121).await.unwrap().is_empty(),
         "no se dispara dos veces"
     );
     repo.set_trigger(theirs.id.clone(), true, true, 200)
         .await
         .unwrap();
-    assert_eq!(repo.claim_due_schedules(260).await.unwrap().len(), 2);
+    assert_eq!(repo.claim_due_schedules(240).await.unwrap().len(), 2);
     repo.set_trigger(theirs.id, false, false, 300)
         .await
         .unwrap();
@@ -252,10 +253,20 @@ async fn agent_triggers_wait_for_approval_and_schedules_fire_once_per_interval()
             .all(|t| t.name == "mío")
     );
     assert!(matches!(
-        repo.create_trigger(schedule("rápido", 5), Origin::User, 1)
+        repo.create_trigger(schedule("rápido", "*/5 * * * * *"), Origin::User, 1)
             .await,
         Err(RepositoryError::InvalidInput)
     ));
+    for bad in ["", "no es cron", "61 * * * *", "* * * *"] {
+        assert!(
+            matches!(
+                repo.create_trigger(schedule("malo", bad), Origin::User, 1)
+                    .await,
+                Err(RepositoryError::InvalidInput)
+            ),
+            "{bad}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -269,7 +280,7 @@ async fn hooks_only_fire_for_their_event_when_approved() {
         name: name.into(),
         agent_id: None,
         prompt: "analizá".into(),
-        interval_secs: None,
+        cron: None,
         event: Some(event.into()),
     };
     repo.create_trigger(hook("falla", "run_failed"), Origin::User, 1)
