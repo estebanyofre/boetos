@@ -28,7 +28,7 @@ use crate::{
     credential_ipc::{self, DesktopCredentials},
     data_dir, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    log, mcp_ipc, native, orchestra_ipc, orchestrator,
+    log, mcp_ipc, memory_ipc, native, orchestra_ipc, orchestrator,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
@@ -124,6 +124,7 @@ pub fn run() -> tauri::Result<()> {
             skill_ipc::skill_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
+            memory_ipc::memory_manage,
             voice_ipc::voice_get_config,
             voice_ipc::voice_set_config,
             voice_ipc::voice_delete_credential,
@@ -211,6 +212,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         chat_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     voice_ipc::setup(app.handle())?;
+    memory_ipc::setup(app.handle(), Arc::clone(&repository))?;
     skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
     log::stage("orquestaci�n", || {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;

@@ -43,6 +43,26 @@ export type VoiceSpeech = { "kind": "audio", mime: string, data: string, } | { "
 export type ChatModelView = { id: string, display_name: string | null, };
 export type ChatFragment = { text: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
+export type MemoryView = { id: string,
+/**
+ * `preference`, `fact`, `person`, `project`, `decision`, `procedure` u `other`.
+ */
+category: string, title: string, content: string,
+/**
+ * `user` o `agent`.
+ */
+origin: string,
+/**
+ * Conversación de la que salió, si todavía existe en el historial.
+ */
+source_conversation_id: string | null, created_at: number,
+/**
+ * Segundos Unix de vencimiento; `null` es para siempre.
+ */
+expires_at: number | null, };
+export type MemoryLinkView = { from_id: string, to_id: string, relation: string, };
+export type MemoryBoard = { items: Array<MemoryView>, links: Array<MemoryLinkView>, };
+export type MemoryAction = { "action": "list" } | { "action": "add", category: string, title: string, content: string, keep_days: number | null, } | { "action": "set_keep", id: string, keep_days: number | null, } | { "action": "remove", id: string, } | { "action": "link", from_id: string, to_id: string, relation: string, } | { "action": "unlink", from_id: string, to_id: string, relation: string, };
 export type SkillView = { id: string, name: string, instructions: string,
 /**
  * "user" o "agent".

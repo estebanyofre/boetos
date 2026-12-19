@@ -39,6 +39,7 @@ fn main() {
         "skill_manage",
         "get_autostart",
         "set_autostart",
+        "memory_manage",
         "voice_get_config",
         "voice_set_config",
         "voice_delete_credential",

@@ -11,6 +11,7 @@ mod export_case_ipc;
 mod feedback_ipc;
 mod gesture;
 mod mcp_ipc;
+mod memory_ipc;
 mod native;
 mod orchestra_ipc;
 mod orchestrator;

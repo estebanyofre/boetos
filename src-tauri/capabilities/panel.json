@@ -43,6 +43,7 @@
     "allow-skill-manage",
     "allow-get-autostart",
     "allow-set-autostart",
+    "allow-memory-manage",
     "allow-voice-get-config",
     "allow-voice-set-config",
     "allow-voice-delete-credential",

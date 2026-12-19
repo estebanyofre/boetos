@@ -654,6 +654,72 @@ pub enum McpAction {
     },
 }
 
+/// Una memoria persistente tal como la ve el panel.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct MemoryView {
+    pub id: String,
+    /// `preference`, `fact`, `person`, `project`, `decision`, `procedure` u `other`.
+    pub category: String,
+    pub title: String,
+    pub content: String,
+    /// `user` o `agent`.
+    pub origin: String,
+    /// Conversación de la que salió, si todavía existe en el historial.
+    pub source_conversation_id: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: u64,
+    /// Segundos Unix de vencimiento; `null` es para siempre.
+    #[ts(type = "number | null")]
+    pub expires_at: Option<u64>,
+}
+
+/// Relación entre dos memorias.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct MemoryLinkView {
+    pub from_id: String,
+    pub to_id: String,
+    pub relation: String,
+}
+
+/// Memorias vigentes y sus relaciones (el grafo).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct MemoryBoard {
+    pub items: Vec<MemoryView>,
+    pub links: Vec<MemoryLinkView>,
+}
+
+/// Operaciones del panel sobre la memoria.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum MemoryAction {
+    List,
+    /// Agrega una a mano; `keep_days` (mínimo 30) ausente es para siempre.
+    Add {
+        category: String,
+        title: String,
+        content: String,
+        keep_days: Option<u32>,
+    },
+    /// Cambia cuánto vive; `null` la hace permanente.
+    SetKeep {
+        id: String,
+        keep_days: Option<u32>,
+    },
+    Remove {
+        id: String,
+    },
+    Link {
+        from_id: String,
+        to_id: String,
+        relation: String,
+    },
+    Unlink {
+        from_id: String,
+        to_id: String,
+        relation: String,
+    },
+}
+
 /// Operaciones sobre skills de solo instrucciones; instalar no ejecuta nada.
 #[derive(Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]

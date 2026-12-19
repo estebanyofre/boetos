@@ -22,10 +22,11 @@ use std::{
 
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
 use boetos_tasks::{
-    Action, Agent, AgentDraft, CliJob, CliState, CliTool, Exit, FenceFilter, MAX_GOAL_CHARS,
-    Origin, Project, RepositoryError, Run, RunSource, RunState, SqliteRepository, StepKind,
-    TriggerDraft, TriggerKind, action_help, find_program, git_status, parse_reply, recent_files,
-    run_process, running_tools,
+    Action, Agent, AgentDraft, CliJob, CliState, CliTool, ConversationRepository, DAY_SECS, Exit,
+    FenceFilter, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, Origin,
+    Project, RepositoryError, Run, RunSource, RunState, SqliteRepository, StepKind, TriggerDraft,
+    TriggerKind, action_help, find_program, git_status, parse_reply, recent_files, run_process,
+    running_tools,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -107,6 +108,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         db.ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), now())
             .await?;
         let stale = db.fail_interrupted_runs(now()).await?;
+        db.purge_expired_memories(now()).await?;
         db.fail_interrupted_cli_jobs(now()).await?;
         if stale > 0 {
             log_warn!(
@@ -766,6 +768,19 @@ impl Orchestrator {
                 ));
             }
         }
+        if let Ok(memories) = self.0.db.memories(None, None, 25, now()).await
+            && !memories.is_empty()
+        {
+            prompt.push_str("\n## Memoria (lo más reciente; usá recall para buscar más)\n");
+            for memory in &memories {
+                prompt.push_str(&format!(
+                    "- [{}] ({}) {}\n",
+                    memory.id,
+                    memory.category.as_str(),
+                    clip(&memory.title, 100)
+                ));
+            }
+        }
         prompt.push_str(&format!("\nHora actual (segundos Unix UTC): {}\n", now()));
         prompt
     }
@@ -783,8 +798,24 @@ impl Orchestrator {
     pub async fn converse(
         &self,
         agent: &Agent,
+        messages: Vec<ChatMessage>,
+        run_id: Option<&str>,
+        cancel: &CancellationToken,
+        sink: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<String, &'static str> {
+        self.converse_in(agent, messages, run_id, None, cancel, sink)
+            .await
+    }
+
+    /// Igual que [`converse`](Self::converse) pero dentro de una conversación del
+    /// chat: las memorias que el agente guarde quedan ligadas a ella, para poder
+    /// volver a ver de dónde salieron.
+    pub async fn converse_in(
+        &self,
+        agent: &Agent,
         mut messages: Vec<ChatMessage>,
         run_id: Option<&str>,
+        conversation: Option<&str>,
         cancel: &CancellationToken,
         sink: &mut (dyn FnMut(&str) + Send),
     ) -> Result<String, &'static str> {
@@ -861,7 +892,9 @@ impl Orchestrator {
                 let note = format!("\n\n> ⚙ {}\n\n", clip(&label, 120));
                 sink(&note);
                 visible.push(note.trim().to_owned());
-                let outcome = self.perform(action, agent, run_id, cancel).await;
+                let outcome = self
+                    .perform(action, agent, run_id, conversation, cancel)
+                    .await;
                 self.record(run_id, StepKind::Result, &outcome).await;
                 report.push_str(&format!("- {}\n", clip(&outcome, MAX_RESULT_CHARS)));
             }
@@ -903,6 +936,7 @@ impl Orchestrator {
         action: Action,
         caller: &Agent,
         run_id: Option<&str>,
+        conversation: Option<&str>,
         cancel: &CancellationToken,
     ) -> String {
         let db = &self.0.db;
@@ -1075,6 +1109,82 @@ impl Orchestrator {
                 Ok(()) => format!("Trabajo {id} cancelado."),
                 Err(_) => "No se pudo cancelar: no existe o ya terminó.".into(),
             },
+            Action::Remember {
+                category,
+                title,
+                content,
+                keep_days,
+                related,
+            } => {
+                let Some(category) = MemoryCategory::parse(&category) else {
+                    return "Categoría desconocida: usá preference, fact, person, project, decision, procedure u other.".into();
+                };
+                let draft = MemoryDraft {
+                    category,
+                    title,
+                    content,
+                    keep_days,
+                    source_conversation_id: conversation.map(str::to_owned),
+                };
+                match db.create_memory(draft, Origin::Agent, now()).await {
+                    Ok(memory) => {
+                        let mut linked = 0;
+                        for other in related {
+                            if db
+                                .link_memories(memory.id.clone(), other.id, other.relation, now())
+                                .await
+                                .is_ok()
+                            {
+                                linked += 1;
+                            }
+                        }
+                        self.changed();
+                        format!(
+                            "Memoria {} guardada ({}), {} relación(es).",
+                            memory.id,
+                            category.as_str(),
+                            linked
+                        )
+                    }
+                    Err(_) => format!(
+                        "Memoria inválida (título y texto no vacíos y acotados; keep_days mínimo {MIN_KEEP_DAYS})."
+                    ),
+                }
+            }
+            Action::Recall { query, category } => {
+                let category = category.as_deref().and_then(MemoryCategory::parse);
+                match db.memories(category, query, 15, now()).await {
+                    Ok(found) if found.is_empty() => "No hay memorias que coincidan.".into(),
+                    Ok(found) => found
+                        .iter()
+                        .map(Self::describe_memory)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    Err(_) => "Error de almacenamiento.".into(),
+                }
+            }
+            Action::Forget { id } => match db.delete_memory(id, Origin::Agent, now()).await {
+                Ok(()) => {
+                    self.changed();
+                    "Memoria borrada.".into()
+                }
+                Err(RepositoryError::InvalidInput) => format!(
+                    "No se puede olvidar todavía: una memoria vive al menos {MIN_KEEP_DAYS} días."
+                ),
+                Err(_) => "No existe esa memoria.".into(),
+            },
+            Action::LinkMemories { from, to, relation } => {
+                match db.link_memories(from, to, relation, now()).await {
+                    Ok(()) => {
+                        self.changed();
+                        "Relación guardada.".into()
+                    }
+                    Err(_) => {
+                        "No se pudo relacionar: revisá los ids y el nombre de la relación.".into()
+                    }
+                }
+            }
+            Action::MemorySource { id } => self.memory_source(&id).await,
             Action::SaveSkill { name, instructions } => {
                 match db
                     .propose_skill(name, instructions, Origin::Agent, now())
@@ -1132,6 +1242,47 @@ impl Orchestrator {
             Err(_) => {
                 "Datos inválidos (intervalo mínimo 60 s, evento conocido, texto no vacío).".into()
             }
+        }
+    }
+
+    /// Una línea por memoria para el modelo: id, categoría, texto, vida y origen.
+    fn describe_memory(memory: &Memory) -> String {
+        let life = match memory.expires_at {
+            None => "para siempre".to_owned(),
+            Some(at) => format!("vence en {} días", at.saturating_sub(now()) / DAY_SECS),
+        };
+        let source = memory
+            .source_conversation_id
+            .as_deref()
+            .map_or(String::new(), |c| format!(", chat {c}"));
+        format!(
+            "[{}] ({}) {}: {} ({life}{source})",
+            memory.id,
+            memory.category.as_str(),
+            memory.title,
+            clip(&memory.content, 300)
+        )
+    }
+
+    /// Los últimos mensajes de la conversación de la que salió una memoria.
+    async fn memory_source(&self, id: &str) -> String {
+        let Ok(memory) = self.0.db.memory(id.to_owned(), now()).await else {
+            return "No existe esa memoria.".into();
+        };
+        let Some(chat) = memory.source_conversation_id else {
+            return "Esa memoria no está ligada a ninguna conversación.".into();
+        };
+        match self.0.db.messages(&chat).await {
+            Ok(messages) if !messages.is_empty() => {
+                let skip = messages.len().saturating_sub(20);
+                messages
+                    .iter()
+                    .skip(skip)
+                    .map(|m| format!("{:?}: {}", m.role, clip(&m.content, 400)))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+            _ => "La conversación de origen ya no existe.".into(),
         }
     }
 
@@ -1485,5 +1636,83 @@ mod tests {
             .filter(|_| engine.allow_automatic())
             .count();
         assert_eq!(allowed, AUTOMATIC_PER_HOUR);
+    }
+
+    #[tokio::test]
+    async fn the_agent_remembers_in_a_chat_and_can_review_where_it_came_from() {
+        use boetos_tasks::{ConversationRepository, MessageRole};
+        let seen = Arc::new(Mutex::new(String::new()));
+        let log = Arc::clone(&seen);
+        let base = fake_model(move |body| {
+            if body.contains("Resultado de tus acciones") {
+                *log.lock().unwrap() = body.to_owned();
+                "Listo.".into()
+            } else if body.contains("revisá la memoria") {
+                concat!(
+                    "```boetos-action\n{\"action\":\"recall\",\"query\":\"voseo\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"forget\",\"id\":\"${ID}\"}\n```"
+                )
+                .replace("${ID}", &log.lock().unwrap().clone())
+            } else {
+                "```boetos-action\n{\"action\":\"remember\",\"category\":\"preference\",\"title\":\"Usa voseo\",\"content\":\"Prefiere que le hablen con voseo\",\"keep_days\":45}\n```\n```boetos-action\n{\"action\":\"remember\",\"category\":\"nope\",\"title\":\"x\",\"content\":\"y\"}\n```".into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let chat = db.create_conversation("Charla").await.unwrap();
+        db.append_message(&chat.id, MessageRole::User, "Hablame con voseo, por favor")
+            .await
+            .unwrap();
+        let main = engine.main_agent().await.unwrap();
+        engine
+            .converse_in(
+                &main,
+                user("recordá mi preferencia"),
+                None,
+                Some(&chat.id),
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        let memories = db.memories(None, None, 10, now()).await.unwrap();
+        assert_eq!(memories.len(), 1, "la categoría inválida no guarda nada");
+        let memory = &memories[0];
+        assert_eq!(
+            memory.source_conversation_id.as_deref(),
+            Some(chat.id.as_str())
+        );
+        assert_eq!(
+            memory
+                .expires_at
+                .map(|e| (e - memory.created_at) / DAY_SECS),
+            Some(45)
+        );
+        assert!(seen.lock().unwrap().contains("Categoría desconocida"));
+        // El id real vuelve al modelo en el prompt de sistema; el modelo falso lo toma del registro.
+        *seen.lock().unwrap() = memory.id.clone();
+        engine
+            .converse_in(
+                &main,
+                user("revisá la memoria"),
+                None,
+                None,
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        let report = seen.lock().unwrap().clone();
+        assert!(
+            report.contains("Usa voseo") && report.contains(&chat.id),
+            "{report}"
+        );
+        assert!(
+            report.contains("al menos 30"),
+            "un agente no puede olvidar una memoria joven: {report}"
+        );
+        assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
+        let source = engine.memory_source(&memory.id).await;
+        assert!(source.contains("Hablame con voseo"), "{source}");
     }
 }

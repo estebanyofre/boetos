@@ -305,11 +305,18 @@ pub async fn chat_reply(
     let notifier = orchestrator.inner().clone();
     tauri::async_runtime::spawn(async move { notifier.notify_message(&content).await });
     let text = orchestrator
-        .converse(&agent, messages, None, &cancel, &mut |text: &str| {
-            shell::report(fragments.send(ChatFragment {
-                text: text.to_owned(),
-            }));
-        })
+        .converse_in(
+            &agent,
+            messages,
+            None,
+            Some(&conversation_id),
+            &cancel,
+            &mut |text: &str| {
+                shell::report(fragments.send(ChatFragment {
+                    text: text.to_owned(),
+                }));
+            },
+        )
         .await?;
     log_info!("chat: respuesta de {} caracteres", text.chars().count());
     let message = service
