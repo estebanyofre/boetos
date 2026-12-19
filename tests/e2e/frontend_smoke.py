@@ -432,10 +432,11 @@ window.__TAURI_INTERNALS__ = {
         if (!window.backend.chat.config) throw 'not_configured';
         callbacks[args.fragments.id]({index: 0, message: {text: 'Hola, '}});
         callbacks[args.fragments.id]({index: 1, message: {text: 'soy Boetos.'}});
+        callbacks[args.fragments.id]({index: 2, message: {text: '\\n\\n> \\u2699 Listar agentes\\n\\n'}});
         if (window.backend.chat.hold) await new Promise((resolve) => { window.backend.chat.release = resolve; });
         const list = window.backend.messages[args.conversationId];
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
-          ordinal: list.length + 1, role: 'assistant', content: 'Hola, soy Boetos.'};
+          ordinal: list.length + 1, role: 'assistant', content: 'Hola, soy Boetos.\\n\\n> \\u2699 Listar agentes\\n\\nListo.'};
         list.push(message);
         return clone(message);
       }
@@ -1263,14 +1264,19 @@ with sync_playwright() as playwright:
     page.locator("#chat-input").fill("Hola")
     page.get_by_role("button", name="Enviar").click()
     expect(page.get_by_test_id("panel:chat-draft")).to_contain_text("Hola, soy Boetos.")
+    # La herramienta se dibuja como nota aparte, no como parte del texto del agente.
+    expect(page.get_by_test_id("panel:chat-draft").get_by_test_id("tool-note")).to_have_text("Listar agentes")
+    assert "\u2699" not in page.get_by_test_id("panel:chat-draft").locator(".md p").all_inner_texts().__str__()
+    assert page.evaluate("localStorage.getItem('boetos:chat-phase')") == "tool"
     page.screenshot(path=shots / "chat-streaming.png")
     # El avatar refleja la respuesta: escribiendo mientras llega texto.
-    assert page.evaluate("localStorage.getItem('boetos:chat-phase')") == "writing"
     page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
     page.wait_for_function("localStorage.getItem('boetos:chat-phase') === 'idle'")
     expect(page.get_by_test_id("panel:chat-draft")).to_have_count(0)
     expect(page.get_by_test_id("panel:message-list").locator("li")).to_have_count(2)
     expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hola, soy Boetos.")
+    expect(page.get_by_test_id("panel:message-list").locator("li").last.get_by_test_id("tool-note")).to_have_text("Listar agentes")
+    page.screenshot(path=shots / "chat-tool-note.png")
     assert count(page, "chat_reply") == 1
     page.screenshot(path=shots / "chat-reply.png")
     page.close()

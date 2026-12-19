@@ -137,3 +137,5 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 
 - Automatizaciones con cron (5 o 6 campos, hora local, mínimo 60 s entre disparos; migración 0012, escritor de cron en el panel) (#18).
 - Avatar: insignia roja de micrófono activo, aviso sonoro y reacción al oír la frase de activación (#19).
+
+- Las herramientas que usa el agente se muestran como notas aparte (chip), con descripción legible, fuera del texto y sin lectura en voz alta (#20).

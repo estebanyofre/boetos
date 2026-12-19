@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Icon from '../shared/Icon.svelte';
-  import Markdown from '../shared/Markdown.svelte';
+  import RichContent from './RichContent.svelte';
   import Robot from '../shared/avatar/Robot.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
@@ -391,7 +391,7 @@
               {#each conversations?.messages ?? [] as message (message.id)}
                 <li data-role={message.role}>
                   {#if message.role === 'assistant'}
-                    <div class="content md"><Markdown source={message.content}/></div>
+                    <div class="content md"><RichContent source={message.content}/></div>
                     {#if native && voice.view}
                       <div class="bubble-tools">
                         <button type="button" class="icon-btn mini" data-testid="panel:message-play"
@@ -410,7 +410,11 @@
               {/each}
               {#if conversations?.replying}
                 <li data-role="assistant" class="reply-draft" role="status" aria-live="polite" data-testid="panel:chat-draft">
-                  <p class="content">{conversations.draft || t('conv.thinking')}</p>
+                  {#if conversations.draft}
+                    <div class="content md"><RichContent source={conversations.draft} running/></div>
+                  {:else}
+                    <p class="content">{t('conv.thinking')}</p>
+                  {/if}
                 </li>
               {/if}
             </ul>

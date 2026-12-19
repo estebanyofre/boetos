@@ -155,7 +155,7 @@ export type ChatPhase = 'idle' | 'thinking' | 'writing' | 'tool';
 export function chatPhaseOf(draft: string): Exclude<ChatPhase, 'idle'> {
   const text = draft.trimEnd();
   if (!text) return 'thinking';
-  return text.slice(text.lastIndexOf('\n') + 1).startsWith('> ?') ? 'tool' : 'writing';
+  return text.slice(text.lastIndexOf('\n') + 1).startsWith('> \u2699') ? 'tool' : 'writing';
 }
 
 /** El panel avisa en qué fase está la respuesta del chat: el avatar la refleja. */

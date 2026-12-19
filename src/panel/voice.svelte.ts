@@ -4,6 +4,8 @@ import type { VoiceConfigView, VoiceSpeech } from '../shared/ipc.generated';
 /** Quita lo que no se lee bien en voz alta: bloques de código, enlaces y marcas de Markdown. */
 export function speakable(markdown: string): string {
   return markdown
+    // Las notas de herramientas («> ⚙ …») no son parte de lo que dice el agente.
+    .replace(/^> \u2699.*$/gm, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')

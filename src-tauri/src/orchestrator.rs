@@ -889,7 +889,7 @@ impl Orchestrator {
                 }
                 let label = format!("{action:?}");
                 self.record(run_id, StepKind::Action, &label).await;
-                let note = format!("\n\n> ⚙ {}\n\n", clip(&label, 120));
+                let note = format!("\n\n> \u{2699} {}\n\n", clip(&action_label(&action), 120));
                 sink(&note);
                 visible.push(note.trim().to_owned());
                 let outcome = self
@@ -1292,6 +1292,36 @@ impl Orchestrator {
             run.state.as_str(),
             run.steps
         )
+    }
+}
+
+/// Descripción corta y legible de una acción para mostrarla en el chat (no es parte de lo que
+/// dice el agente: el panel la dibuja como una nota de herramienta y no se lee en voz alta).
+fn action_label(action: &Action) -> String {
+    match action {
+        Action::Delegate { agent, goal } => format!("Delegar a {agent}: {}", clip(goal, 60)),
+        Action::ListAgents => "Listar agentes".into(),
+        Action::ListRuns => "Listar ejecuciones".into(),
+        Action::RunStatus { .. } => "Consultar una ejecución".into(),
+        Action::WaitRun { .. } => "Esperar una ejecución".into(),
+        Action::CancelRun { .. } => "Cancelar una ejecución".into(),
+        Action::CreateAgent { name, .. } => format!("Crear agente {name}"),
+        Action::Schedule { name, cron, .. } => format!("Programar «{name}» ({cron})"),
+        Action::Hook { name, event, .. } => format!("Crear hook «{name}» ({event})"),
+        Action::ListProjects => "Listar proyectos".into(),
+        Action::ProjectStatus { project } => format!("Estado del proyecto {project}"),
+        Action::RunCli { project, tool, .. } => format!("Ejecutar {tool} en {project}"),
+        Action::CliStatus { .. } => "Consultar una tarea de terminal".into(),
+        Action::CancelCli { .. } => "Cancelar una tarea de terminal".into(),
+        Action::SaveSkill { name, .. } => format!("Guardar skill {name}"),
+        Action::Remember { title, .. } => format!("Recordar: {}", clip(title, 60)),
+        Action::Recall { query, .. } => match query {
+            Some(q) if !q.trim().is_empty() => format!("Buscar en la memoria: {}", clip(q, 60)),
+            _ => "Buscar en la memoria".into(),
+        },
+        Action::Forget { .. } => "Olvidar un recuerdo".into(),
+        Action::LinkMemories { .. } => "Relacionar recuerdos".into(),
+        Action::MemorySource { .. } => "Ver el origen de un recuerdo".into(),
     }
 }
 
