@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { lookup, t } from '../shared/i18n.svelte';
+  import { loadSfx, playPoseSound, saveSfx } from '../shared/avatar/sfx';
   import { setPanelSize, sizePresets, type SizePreset } from './window-size';
 
   let enabled = $state(false);
@@ -17,6 +18,12 @@
   });
 
   let sizeError = $state(false);
+  let sfx = $state(loadSfx());
+  /** Guarda el cambio de sonidos; al subir el volumen se oye una muestra. */
+  function changeSfx(sample = false) {
+    saveSfx({ on: sfx.on, volume: sfx.volume });
+    if (sample && sfx.on) playPoseSound('success_soft');
+  }
 
   /** Deja el panel en uno de los tamaños predefinidos. */
   async function resize(preset: SizePreset) {
@@ -49,6 +56,16 @@
     {t('system.autostart')}
   </label>
   <p class="help">{t('system.autostartHelp')}</p>
+  <h3 class="size-title">{t('system.sounds')}</h3>
+  <label class="check-label" for="sfx-on">
+    <input id="sfx-on" type="checkbox" data-testid="sfx-on" bind:checked={sfx.on} onchange={() => changeSfx(true)} />
+    {t('system.soundsOn')}
+  </label>
+  <label class="volume" for="sfx-volume">{t('system.soundsVolume')}
+    <input id="sfx-volume" type="range" min="0" max="1" step="0.05" disabled={!sfx.on} data-testid="sfx-volume"
+      bind:value={sfx.volume} onchange={() => changeSfx(true)} />
+  </label>
+  <p class="help">{t('system.soundsHelp')}</p>
   <h3 class="size-title">{t('system.size')}</h3>
   <p class="help">{t('system.sizeHelp')}</p>
   <div class="sizes">
@@ -63,6 +80,7 @@
 <style>
   .system { display: grid; gap: 2px; max-width: 640px; }
   .size-title { margin: 18px 0 0; font-size: .95rem; }
+  .volume { display: grid; gap: 4px; margin-top: 8px; max-width: 320px; font-size: .86rem; }
   .sizes { display: flex; gap: 8px; margin-top: 8px; }
   .help { margin: 4px 0 0; color: var(--muted); font-size: .8rem; }
 </style>

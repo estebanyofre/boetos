@@ -3,6 +3,7 @@
   import { Spring } from 'svelte/motion';
   import Robot from '../shared/avatar/Robot.svelte';
   import { avatarProjection, ready } from '../shared/avatar/projection';
+  import { playPoseSound } from '../shared/avatar/sfx';
   import { spring } from '../shared/motion';
   import {
     beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchWake, watchShell, type Point,
@@ -24,6 +25,7 @@
   let visual = $state(ready);
   let visible = $state(false);
   let mic = $state(false);
+  let stopSounds: (() => void) | undefined;
   let reduced = $state(false);
   let grip = $state<Point>();
   let gaze = $state({ x: 0, y: 0 });
@@ -127,6 +129,15 @@
     const stopChat = watchChatPhase((value) => projection.chat(value));
     const stopListening = watchListening((value) => { mic = value; projection.listening(value); });
     const stopWake = watchWake(() => projection.wake());
+    let lastPose: string | undefined;
+    stopSounds = $effect.root(() => {
+      $effect(() => {
+        const pose = visual.pose;
+        if (pose === lastPose) return;
+        lastPose = pose;
+        if (visible) playPoseSound(pose);
+      });
+    });
     const stopFragments = watchDemoFragments((value) => {
       if (visible && value !== fragment) beat += 1;
       fragment = value;
@@ -140,6 +151,7 @@
       stopMotion();
       stopListening();
       stopWake();
+      stopSounds?.();
       stopChat();
       stopFragments();
       projection.dispose();

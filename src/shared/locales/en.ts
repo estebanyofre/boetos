@@ -582,4 +582,9 @@ export const en: Record<MessageKey, string> = {
 'cron.day.thu': 'Thursday',
 'cron.day.fri': 'Friday',
 'cron.day.sat': 'Saturday',
+'system.sounds': 'Sounds',
+'system.soundsOn': 'Avatar sounds and listening alerts',
+'system.soundsVolume': 'Volume',
+'system.soundsHelp': 'Small sounds when Boetos changes animation (listening, thinking, done, failed) or hears the wake phrase. Turn them off if they bother you.',
+'voice.ack': 'Say "I\'m listening to you" when the wake phrase is heard',
 };

@@ -128,6 +128,10 @@
         <label>{t('voice.silence')}
           <input type="number" min="0" max="30" step="1" data-testid="voice-silence" bind:value={listenPrefs.silenceSeconds} onchange={saveListenPrefs} />
         </label>
+        <label class="check">
+          <input type="checkbox" data-testid="voice-ack" bind:checked={listenPrefs.ack} onchange={saveListenPrefs} />
+          {t('voice.ack')}
+        </label>
         <label>{t('voice.wake')}
           <input data-testid="voice-wake" maxlength="60" bind:value={listenPrefs.wakePhrase} onchange={saveListenPrefs} autocomplete="off" spellcheck="false" />
         </label>

@@ -39,6 +39,25 @@ use crate::{
 
 pub const AVATAR_SIZE: f64 = 256.0;
 const TRAY_ID: &str = "boetos";
+
+/// Permite sonar sin un gesto previo en la página: la ventana del avatar no recibe clics (es
+/// transparente a ellos), así que sin esto el navegador embebido le bloquearía sus sonidos.
+/// WebView2 exige los mismos argumentos en todas las ventanas que comparten datos, por eso
+/// se aplica a las tres. Son los argumentos por defecto de Tauri más la política de audio.
+pub(crate) fn with_audio_policy<'a, R: tauri::Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    #[cfg(windows)]
+    {
+        builder.additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required",
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        builder
+    }
+}
 const PANEL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
 const MOVE_SHORTCUT: &str = "CommandOrControl+Shift+Alt+Space";
 pub const PLACES: [(&str, &str); 6] = [
@@ -236,26 +255,29 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     };
     let avatar_size = gesture::size_css(size_percent);
 
-    let avatar =
-        WebviewWindowBuilder::new(app, AVATAR_LABEL, WebviewUrl::App("avatar.html".into()))
-            .on_page_load(trace_page_load)
-            .on_navigation(allow_desktop_navigation)
-            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-            .title("Boetos · Avatar")
-            .inner_size(avatar_size, avatar_size)
-            .decorations(false)
-            .shadow(false)
-            .visible(false)
-            .focused(false)
-            .focusable(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .maximizable(false)
-            .minimizable(false)
-            .accept_first_mouse(true)
-            .transparent(true)
-            .build()?;
+    let avatar = with_audio_policy(WebviewWindowBuilder::new(
+        app,
+        AVATAR_LABEL,
+        WebviewUrl::App("avatar.html".into()),
+    ))
+    .on_page_load(trace_page_load)
+    .on_navigation(allow_desktop_navigation)
+    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    .title("Boetos · Avatar")
+    .inner_size(avatar_size, avatar_size)
+    .decorations(false)
+    .shadow(false)
+    .visible(false)
+    .focused(false)
+    .focusable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .accept_first_mouse(true)
+    .transparent(true)
+    .build()?;
     // Win32 puede ensanchar el HWND al crearlo hasta el mínimo del sistema.
     // Reaplicar el tamaño cliente con la ventana oculta, antes de medirla.
     #[cfg(target_os = "windows")]
@@ -344,24 +366,28 @@ fn trace_page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPaylo
 }
 
 fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let panel = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel.html".into()))
-        .on_navigation(allow_desktop_navigation)
-        .on_page_load(trace_page_load)
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .title("Boetos")
-        // The web header is the panel's title bar, including its hide control.
-        .decorations(false)
-        // Without the native shadow: with it, tao only resizes undecorated
-        // windows from the top edge, and its insets offset the client rect.
-        .shadow(false)
-        // 14 px de margen por lado alojan la sombra de la tarjeta (CSS); la ventana es transparente.
-        .transparent(true)
-        .inner_size(848.0, 698.0)
-        .min_inner_size(428.0, 448.0)
-        .center()
-        .visible(false)
-        .focused(false)
-        .build()?;
+    let panel = with_audio_policy(WebviewWindowBuilder::new(
+        app,
+        PANEL_LABEL,
+        WebviewUrl::App("panel.html".into()),
+    ))
+    .on_navigation(allow_desktop_navigation)
+    .on_page_load(trace_page_load)
+    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    .title("Boetos")
+    // The web header is the panel's title bar, including its hide control.
+    .decorations(false)
+    // Without the native shadow: with it, tao only resizes undecorated
+    // windows from the top edge, and its insets offset the client rect.
+    .shadow(false)
+    // 14 px de margen por lado alojan la sombra de la tarjeta (CSS); la ventana es transparente.
+    .transparent(true)
+    .inner_size(848.0, 698.0)
+    .min_inner_size(428.0, 448.0)
+    .center()
+    .visible(false)
+    .focused(false)
+    .build()?;
     let window = panel.clone();
     panel.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {

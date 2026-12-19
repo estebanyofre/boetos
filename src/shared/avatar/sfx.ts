@@ -1,0 +1,99 @@
+import type { AnimationId } from './catalog';
+
+/**
+ * Sonidos del avatar: se sintetizan con Web Audio (sin archivos) y acompañan los cambios de
+ * animación y las reacciones. La persona los enciende, apaga y regula en Ajustes › General; la
+ * elección vive en `localStorage` (`boetos.sfx`), que comparten el panel y el avatar.
+ */
+
+const KEY = 'boetos.sfx';
+
+export interface SfxPrefs {
+  /** Interruptor general: apagado, no suena nada. */
+  on: boolean;
+  /** Volumen general, de 0 a 1. */
+  volume: number;
+}
+
+const DEFAULTS: SfxPrefs = { on: true, volume: 0.5 };
+
+/** Lee la preferencia guardada; un valor ilegible deja los valores por defecto. */
+export function loadSfx(): SfxPrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<SfxPrefs> | null;
+    return {
+      on: raw?.on ?? DEFAULTS.on,
+      volume: Math.min(1, Math.max(0, Number(raw?.volume ?? DEFAULTS.volume))),
+    };
+  } catch {
+    return { ...DEFAULTS };
+  }
+}
+
+/** Guarda la preferencia; el avatar la relee al sonar, sin reiniciar. */
+export function saveSfx(prefs: SfxPrefs) {
+  localStorage.setItem(KEY, JSON.stringify(prefs));
+}
+
+/** Una nota: frecuencia (Hz), cuándo empieza (s), cuánto dura (s) y forma de onda. */
+type Note = [hz: number, at: number, length: number, wave?: OscillatorType];
+
+/** Cada animación con sonido, y su melodía corta. Lo que no figura aquí es silencioso. */
+const SOUNDS: Partial<Record<AnimationId, Note[]>> = {
+  listening: [[784, 0, 0.1], [1047, 0.09, 0.14]],
+  thinking: [[392, 0, 0.12, 'triangle'], [440, 0.14, 0.12, 'triangle']],
+  tooling: [[220, 0, 0.05, 'square'], [330, 0.07, 0.05, 'square']],
+  success: [[523, 0, 0.1], [659, 0.09, 0.1], [784, 0.18, 0.18]],
+  success_soft: [[659, 0, 0.1], [880, 0.1, 0.16]],
+  error: [[196, 0, 0.18, 'sawtooth'], [147, 0.16, 0.26, 'sawtooth']],
+  warning: [[587, 0, 0.1, 'square'], [587, 0.16, 0.1, 'square']],
+  tap: [[880, 0, 0.06], [1175, 0.05, 0.08]],
+  grabbed: [[330, 0, 0.07, 'triangle']],
+  landing: [[110, 0, 0.12, 'sine']],
+  standby: [[523, 0, 0.12, 'triangle'], [392, 0.14, 0.12, 'triangle'], [294, 0.28, 0.2, 'triangle']],
+};
+
+/** Mínimo entre dos sonidos, para que un cambio rápido de pose no sea una ráfaga. */
+const GAP_MS = 350;
+
+let context: AudioContext | undefined;
+let lastAt = 0;
+
+/** `true` si esa animación tiene un sonido asociado. */
+export function hasSound(pose: AnimationId): boolean {
+  return pose in SOUNDS;
+}
+
+/**
+ * Suena el sonido de una animación si los sonidos están encendidos. Nunca lanza: sin audio
+ * disponible o con la política del navegador en contra simplemente no suena.
+ */
+export function playPoseSound(pose: AnimationId) {
+  const notes = SOUNDS[pose];
+  if (!notes) return;
+  const prefs = loadSfx();
+  const nowMs = performance.now();
+  if (!prefs.on || prefs.volume <= 0 || nowMs - lastAt < GAP_MS) return;
+  lastAt = nowMs;
+  try {
+    context ??= new AudioContext();
+    if (context.state === 'suspended') void context.resume();
+    const base = context.currentTime;
+    const peak = 0.22 * prefs.volume;
+    for (const [hz, at, length, wave = 'sine'] of notes) {
+      const osc = context.createOscillator();
+      const gain = context.createGain();
+      osc.type = wave;
+      osc.frequency.value = hz;
+      const start = base + at;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      osc.connect(gain).connect(context.destination);
+      osc.start(start);
+      osc.stop(start + length + 0.02);
+    }
+  } catch {
+    /* sin audio: no pasa nada */
+  }
+}

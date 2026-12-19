@@ -580,6 +580,11 @@ export const es = {
 'cron.day.thu': 'Jueves',
 'cron.day.fri': 'Viernes',
 'cron.day.sat': 'Sábado',
+'system.sounds': 'Sonidos',
+'system.soundsOn': 'Sonidos del avatar y avisos de escucha',
+'system.soundsVolume': 'Volumen',
+'system.soundsHelp': 'Pequeños sonidos cuando Boetos cambia de animación (escucha, piensa, termina, falla) o oye la frase de activación. Desactivalos si te molestan.',
+'voice.ack': 'Decir «te estoy escuchando» al oír la frase de activación',
 } as const;
 
 export type MessageKey = keyof typeof es;

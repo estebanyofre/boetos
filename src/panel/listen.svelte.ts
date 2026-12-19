@@ -8,7 +8,14 @@ export const listenPrefs = $state({
   silenceSeconds: 3,
   /** Frase que, en escucha activa, abre un mensaje nuevo. Vacía desactiva la escucha activa. */
   wakePhrase: 'hola boetos',
+  /** Al oír la frase de activación, la app dice «te estoy escuchando» en el idioma de la voz. */
+  ack: true,
 });
+
+/** Confirmación hablada de que se oyó la frase de activación, por idioma de la voz. */
+export function ackPhrase(language: string): string {
+  return language === 'en' ? "I'm listening to you" : 'Te estoy escuchando';
+}
 
 const STORAGE_KEY = 'boetos.listen';
 
@@ -16,6 +23,7 @@ try {
   const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<typeof listenPrefs>;
   if (typeof stored.live === 'boolean') listenPrefs.live = stored.live;
   if (typeof stored.silenceSeconds === 'number') listenPrefs.silenceSeconds = Math.min(30, Math.max(0, stored.silenceSeconds));
+  if (typeof stored.ack === 'boolean') listenPrefs.ack = stored.ack;
   if (typeof stored.wakePhrase === 'string') listenPrefs.wakePhrase = stored.wakePhrase.slice(0, 60);
 } catch {
   /* sin preferencias guardadas o ilegibles: valores por defecto */
@@ -78,6 +86,8 @@ export type ListenMode = 'off' | 'dictate' | 'wake';
 
 /** Lo que el panel le entrega a la escucha para conectarla con el chat. */
 export interface ListenHooks {
+  /** Frase que la app dice en este momento (la confirmación), para no dictarla si el micrófono la capta. */
+  echo?(): string | undefined;
   /** Se oyó la frase de activación (opcional): el panel suena un aviso y el avatar reacciona. */
   wake?(): void;
   /** Empieza un mensaje dictado: el panel recuerda lo que ya hubiera escrito. */
@@ -222,7 +232,16 @@ export class Listener {
 
   /** Texto del mensaje según la sesión actual (sin la frase de activación). */
   #spoken(session = this.#session): string {
-    return this.#strip ? (afterWakePhrase(session, listenPrefs.wakePhrase) ?? '') : session.trim();
+    const text = this.#strip ? (afterWakePhrase(session, listenPrefs.wakePhrase) ?? '') : session.trim();
+    return this.#withoutEcho(text);
+  }
+
+  /** Quita del dictado la confirmación hablada de la app si el micrófono la volvió a captar. */
+  #withoutEcho(text: string): string {
+    const phrase = this.#hooks?.echo?.();
+    if (!phrase) return text;
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return text.replace(new RegExp(escaped, 'gi'), ' ').replace(/\s+/g, ' ').trim();
   }
 
   #showText() {

@@ -966,6 +966,18 @@ with sync_playwright() as playwright:
             assert region["x"] + region["width"] <= size + 1, (size, region)
             assert region["y"] + region["height"] <= size + 1, (size, region)
         masks[size] = mask
+    # Sonidos: al cambiar de animación suena algo; con el interruptor apagado, nada.
+    avatar_native.evaluate("mockEvent('window_visibility', {visible: true})")
+    avatar_native.evaluate("""(() => {
+      window.__osc = 0;
+      const node = () => ({connect() { return node(); }});
+      window.AudioContext = class {
+        constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
+        createOscillator() { window.__osc++; return {frequency: {}, connect() { return node(); }, start() {}, stop() {}}; }
+        createGain() { return {gain: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() { return node(); }}; }
+        resume() {}
+      };
+    })()""")
     # Micrófono abierto: aparece la insignia roja y se ve a simple vista; al cerrarlo, desaparece.
     avatar_native.set_viewport_size({"width": 256, "height": 256})
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
@@ -973,6 +985,15 @@ with sync_playwright() as playwright:
     avatar_native.screenshot(path=shots / "avatar-mic.png")
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
     expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
+    avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
+    avatar_native.wait_for_function("window.__osc > 0")
+    avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
+    avatar_native.evaluate("localStorage.setItem('boetos.sfx', JSON.stringify({on: false, volume: 0.5})); window.__osc = 0")
+    avatar_native.wait_for_timeout(500)
+    avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
+    avatar_native.wait_for_timeout(300)
+    assert avatar_native.evaluate("window.__osc") == 0, "con los sonidos apagados no debe sonar nada"
+    avatar_native.evaluate("localStorage.removeItem('boetos.sfx')")
     # Los puntos extremos del dibujo (unidades del viewBox 200) caen dentro de alguna elipse:
     # sin estos, `SetWindowRgn` recortaría antenas, orejas, manos o pies en la ventana real.
     extremities = [
@@ -1357,6 +1378,9 @@ with sync_playwright() as playwright:
         "(n) => invocations.filter((i) => i.command === 'append_message').length > n", arg=before, timeout=20000)
     sent = [i for i in page.evaluate("invocations") if i["command"] == "append_message"][-1]["args"]["content"]
     assert sent == "mandame un saludo", sent
+    # Al oír la frase, la app lo confirma de viva voz en el idioma de la voz.
+    spoken = [i["args"]["text"] for i in page.evaluate("invocations") if i["command"] == "voice_speak"]
+    assert "Te estoy escuchando" in spoken, spoken
     page.get_by_test_id("panel:chat-listen").click()
     page.evaluate("window.SpeechRecognition = window.webkitSpeechRecognition = undefined")
     page.get_by_test_id("panel:chat-listen").click()

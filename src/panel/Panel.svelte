@@ -19,7 +19,7 @@
   import { nativeReviewApi, type ReviewApi } from './review-api';
   import { nativeTaskApi, type TaskApi } from './task-api';
   import { TaskSync } from './task-sync.svelte';
-  import { Listener, listenPrefs, type ListenHooks } from './listen.svelte';
+  import { Listener, ackPhrase, listenPrefs, type ListenHooks } from './listen.svelte';
   import { VoiceController } from './voice.svelte';
   import { restorePanelSize, watchPanelSize } from './window-size';
 
@@ -62,13 +62,21 @@
     wasReplying = replying;
   });
 
+  /** Identificador de la confirmación hablada de la escucha activa. */
+  const ACK_ID = 'listen-ack';
   const listener = new Listener();
   /** Lo que había escrito en el campo cuando empezó el mensaje dictado; lo dictado se agrega detrás. */
   let dictationBase = '';
 
   /** Conecta la escucha con el campo de texto y el envío del chat. */
   const hooks: ListenHooks = {
-    wake() { playChime(); if (native) signalWake(); },
+    echo: () => (voice.speaking && voice.speakingId === ACK_ID && voice.view ? ackPhrase(voice.view.config.language) : undefined),
+    wake() {
+      playChime();
+      if (native) signalWake();
+      // «Te estoy escuchando» en el idioma de la voz, salvo que se haya apagado.
+      if (listenPrefs.ack && voice.view) void voice.speak(ackPhrase(voice.view.config.language), ACK_ID);
+    },
     begin() { dictationBase = chat.trim(); },
     text(value) { chat = [dictationBase, value].filter(Boolean).join(' '); },
     send(value) {
@@ -77,7 +85,8 @@
       void sendMessage();
     },
     error(code) { voice.error = code; },
-    busy: () => voice.speaking || (conversations?.replying ?? false),
+    // La confirmación («te estoy escuchando») no cuenta como ocupada: no hay que perder lo que se dice enseguida.
+    busy: () => (voice.speaking && voice.speakingId !== ACK_ID) || (conversations?.replying ?? false),
     engine: () => voice.view?.config.stt.engine ?? 'openai',
     language: () => (voice.view?.config.language === 'en' ? 'en-US' : 'es-AR'),
   };

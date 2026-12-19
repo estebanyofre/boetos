@@ -31,23 +31,26 @@ pub fn show(app: &AppHandle, panel: bool) -> tauri::Result<()> {
         expected.insert(PANEL_LABEL);
     }
     app.manage(Pending(Mutex::new(expected)));
-    let splash =
-        WebviewWindowBuilder::new(app, SPLASH_LABEL, WebviewUrl::App("splash.html".into()))
-            .title("Boetos")
-            .inner_size(448.0, 328.0)
-            .center()
-            .decorations(false)
-            .shadow(false)
-            .transparent(true)
-            .resizable(false)
-            .maximizable(false)
-            .minimizable(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .focused(false)
-            .on_navigation(|_| true)
-            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-            .build()?;
+    let splash = crate::shell::with_audio_policy(WebviewWindowBuilder::new(
+        app,
+        SPLASH_LABEL,
+        WebviewUrl::App("splash.html".into()),
+    ))
+    .title("Boetos")
+    .inner_size(448.0, 328.0)
+    .center()
+    .decorations(false)
+    .shadow(false)
+    .transparent(true)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .on_navigation(|_| true)
+    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    .build()?;
     log_info!("splash: visible");
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
