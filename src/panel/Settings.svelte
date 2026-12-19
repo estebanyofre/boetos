@@ -9,6 +9,7 @@
   import ChatProvider from './ChatProvider.svelte';
   import Gallery from './Gallery.svelte';
   import McpTab from './McpTab.svelte';
+  import MemoryTab from './MemoryTab.svelte';
   import ProjectsTab from './ProjectsTab.svelte';
   import Profiles from './Profiles.svelte';
   import type { ReviewApi } from './review-api';
@@ -18,9 +19,9 @@
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
 
-  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
-  let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool }: {
+  let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool, openConversation = undefined }: {
     review: ReviewApi;
     view: AppSettingsView | undefined;
     onchange: (view: AppSettingsView) => void;
@@ -29,6 +30,8 @@
     initialTab?: Tab;
     /** Herramienta de revisión de diffs, que vive en el host del panel. */
     reviewTool: Snippet;
+    /** Abre una conversación en el chat (para ver de dónde salió una memoria). */
+    openConversation?: (id: string) => void;
   } = $props();
 
   type TabInfo = { id: Tab; icon: IconName; native: boolean };
@@ -38,6 +41,7 @@
     { id: 'voice', icon: 'mic', native: true },
     { id: 'provider', icon: 'cloud', native: true },
     { id: 'agents', icon: 'bot', native: true },
+    { id: 'memory', icon: 'memory', native: true },
     { id: 'projects', icon: 'folder', native: true },
     { id: 'triggers', icon: 'clock', native: true },
     { id: 'skills', icon: 'book', native: true },
@@ -126,6 +130,8 @@
       <Gallery {visible} {reduced} />
     {:else if tab === 'agents'}
       <AgentsTab />
+    {:else if tab === 'memory'}
+      <MemoryTab {openConversation} />
     {:else if tab === 'projects'}
       <ProjectsTab />
     {:else if tab === 'triggers'}

@@ -19,7 +19,7 @@
   import { VoiceController } from './voice.svelte';
 
   type View = 'chat' | 'settings' | 'activity';
-  type SettingsTab = 'system' | 'voice' | 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  type SettingsTab = 'system' | 'voice' | 'memory' | 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
   let currentView = $state<View>('chat');
   let settingsTab = $state<SettingsTab>();
@@ -384,7 +384,7 @@
         {:then module}
           {#if module && review}
             <module.default {review} view={settings} onchange={(view) => settings = view}
-              {visible} {reduced} initialTab={settingsTab}>
+              {visible} {reduced} initialTab={settingsTab} openConversation={pickConversation}>
               {#snippet reviewTool()}
                 <ReviewPane {review} {sync} {settings} {conversations} onsettings={() => openSettingsTab('review')}/>
               {/snippet}

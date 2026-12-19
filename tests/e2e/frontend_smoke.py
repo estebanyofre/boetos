@@ -333,6 +333,33 @@ window.__TAURI_INTERNALS__ = {
         return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs, autonomous: o.autonomous !== false});
       }      case 'client_log':
         return null;
+      case 'memory_manage': {
+        const m = (window.backend.memory ??= {
+          items: [
+            {id: 'm1', category: 'preference', title: 'Prefiere voseo', content: 'Hablarle con voseo rioplatense y sin vueltas.', origin: 'agent', source_conversation_id: 'c1', created_at: 1766000000, expires_at: null},
+            {id: 'm2', category: 'project', title: 'Boetos usa Tauri', content: 'El shell es Tauri 2 con frontend Svelte.', origin: 'agent', source_conversation_id: null, created_at: 1766000000, expires_at: 1768592000},
+            {id: 'm3', category: 'decision', title: 'Sin CI por ahora', content: 'Se valida en local hasta rehabilitar GitHub Actions.', origin: 'user', source_conversation_id: null, created_at: 1766000000, expires_at: null},
+          ],
+          links: [{from_id: 'm2', to_id: 'm3', relation: 'explica'}],
+        });
+        const r = args.request;
+        if (r.action === 'add') {
+          if (r.keep_days !== null && r.keep_days < 30) throw 'invalid';
+          m.items.unshift({id: 'm' + (m.items.length + 1), category: r.category, title: r.title, content: r.content, origin: 'user', source_conversation_id: null,
+                           created_at: 1766000100, expires_at: r.keep_days === null ? null : 1766000100 + r.keep_days * 86400});
+        } else if (r.action === 'remove') {
+          m.items = m.items.filter((x) => x.id !== r.id);
+          m.links = m.links.filter((l) => l.from_id !== r.id && l.to_id !== r.id);
+        } else if (r.action === 'set_keep') {
+          const x = m.items.find((i) => i.id === r.id);
+          x.expires_at = r.keep_days === null ? null : x.created_at + r.keep_days * 86400;
+        } else if (r.action === 'link') {
+          m.links.push({from_id: r.from_id, to_id: r.to_id, relation: r.relation});
+        } else if (r.action === 'unlink') {
+          m.links = m.links.filter((l) => !(l.from_id === r.from_id && l.to_id === r.to_id && l.relation === r.relation));
+        }
+        return clone(m);
+      }
       case 'voice_get_config':
         return clone(window.backend.voice ??= {
           config: {language: 'es', speak_replies: false,
@@ -1202,6 +1229,42 @@ with sync_playwright() as playwright:
     mic.click()
     expect(page.locator("#chat-input")).to_have_value("hola desde el micrófono")
     expect(mic).to_have_attribute("aria-pressed", "false")
+    page.close()
+    # Memoria: categorías, vida mínima de 30 días, relaciones (grafo) y chat de origen.
+    page = native_panel(browser, snapshot_of(1))
+    settings_tab(page, "memory")
+    expect(page.get_by_test_id("memory-list").locator("li")).to_have_count(3)
+    page.get_by_test_id("memory-filter-project").click()
+    expect(page.get_by_test_id("memory-list").locator("li")).to_have_count(1)
+    expect(page.get_by_test_id("memory-list")).to_contain_text("Tauri")
+    page.get_by_test_id("memory-filter-all").click()
+    expect(page.get_by_test_id("memory-edge")).to_have_count(1)
+    expect(page.get_by_test_id("memory-node")).to_have_count(2)
+    page.screenshot(path=shots / "memory-list.png", full_page=True)
+    page.get_by_test_id("memory-source").click()
+    expect(page.locator("#chat-input")).to_be_visible()
+    settings_tab(page, "memory")
+    page.get_by_test_id("memory-new").click()
+    page.get_by_test_id("memory-title").fill("Ana diseña el avatar")
+    page.get_by_test_id("memory-content").fill("Ana es la diseñadora que hizo el avatar del robot.")
+    page.get_by_test_id("memory-category").select_option("person")
+    page.get_by_test_id("memory-form-keep").select_option("90")
+    page.get_by_test_id("memory-save").click()
+    expect(page.get_by_test_id("memory-list")).to_contain_text("Ana diseña el avatar")
+    expect(page.get_by_test_id("memory-list").locator("li").first).to_contain_text("Lo agregaste vos")
+    added = [i for i in page.evaluate("invocations") if i["command"] == "memory_manage" and i["args"]["request"]["action"] == "add"]
+    assert added[0]["args"]["request"]["keep_days"] == 90, added
+    page.get_by_test_id("memory-select").first.click()
+    page.get_by_test_id("memory-link-to").select_option("m1")
+    page.get_by_test_id("memory-relation").fill("trabaja en")
+    page.get_by_test_id("memory-link").click()
+    expect(page.get_by_test_id("memory-edge")).to_have_count(2)
+    page.screenshot(path=shots / "memory-graph.png", full_page=True)
+    page.get_by_test_id("memory-unlink").first.click()
+    expect(page.get_by_test_id("memory-edge")).to_have_count(1)
+    page.get_by_test_id("memory-delete").last.click()
+    page.get_by_test_id("memory-delete-yes").click()
+    expect(page.get_by_test_id("memory-list").locator("li")).to_have_count(3)
     page.close()
     # Skills: se instalan como texto, se listan y se eliminan con confirmación.
     page = native_panel(browser, snapshot_of(1))

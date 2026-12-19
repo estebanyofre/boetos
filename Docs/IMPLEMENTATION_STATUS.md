@@ -103,3 +103,9 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - Verificado: 9 pruebas de `boetos-voice` con un servidor local falso (peticiones, errores, cancelación, intercambio de motor) y el e2e headless con micrófono falso del navegador. **No verificado**: micrófono y permisos reales en WebView2, claves y servicios reales, la voz del sistema.
 - Falta: reconocimiento nativo del sistema (Windows.Media.SpeechRecognition / SFSpeechRecognizer), push-to-talk con atajo global, voz en streaming y mediciones de latencia.
 
+## Memoria persistente (#15)
+
+- Existe: migración 0010 (`memory_item`, `memory_link`). Cada memoria tiene categoría (preferencia, dato, persona, proyecto, decisión, procedimiento, otra), título, contenido, quién la guardó y la conversación de origen (sin clave foránea: borrar el chat no borra el recuerdo). Vida mínima de 30 días (restricción de la base y del dominio): después puede ser permanente o durar más; las vencidas se ocultan y se purgan al arrancar. Una persona puede borrar siempre; un agente solo si ya cumplió 30 días. Relaciones dirigidas con nombre entre memorias (el grafo).
+- El agente usa las acciones `remember`, `recall`, `forget`, `link_memories` y `memory_source` (devuelve los últimos mensajes del chat de origen para ver el contexto); su prompt de sistema lista las 25 memorias más recientes. Ajustes › Memoria muestra el listado por categoría, permite agregar a mano, cambiar la duración, borrar, abrir el chat de origen y relacionar, con un mapa SVG de relaciones.
+- Verificado: 7 pruebas de repositorio (vida mínima, vencimiento, purga con relaciones, borrado por agente, filtros, relaciones), prueba del motor con un modelo falso (recordar en un chat, consultar el origen, no poder olvidar una memoria joven) y e2e headless con capturas revisadas. **No verificado**: uso con un proveedor real.
+- Falta: búsqueda semántica (hoy es por texto), reordenar el grafo a mano y exportar/importar memorias.
