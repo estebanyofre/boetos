@@ -366,5 +366,92 @@ async fn an_engine_is_swapped_by_registering_another_under_the_same_id() {
         .into_iter()
         .map(|e| e.label)
         .collect();
-    assert_eq!(labels, ["Gemini", "Reemplazo"]);
+    assert_eq!(
+        labels,
+        ["Gemini", "Reemplazo", "Whisper local (whisper.cpp)"]
+    );
+}
+
+fn wav_clip() -> AudioClip {
+    AudioClip {
+        mime: "audio/wav".into(),
+        bytes: pcm16_to_wav(&[0, 0, 1, 1], 16_000),
+    }
+}
+
+#[tokio::test]
+async fn local_whisper_posts_a_wav_to_the_loopback_server_without_credentials() {
+    let (base, seen) = serve(
+        200,
+        "application/json",
+        br#"{"text":" hola local \n"}"#.to_vec(),
+    )
+    .await;
+    let settings = EngineSettings {
+        base_url: Some(base),
+        ..EngineSettings::default()
+    };
+    let stt = VoiceRegistry::with_defaults()
+        .build_stt(LOCAL_WHISPER, &settings)
+        .unwrap();
+    let out = stt
+        .transcribe(
+            SttRequest {
+                clip: wav_clip(),
+                language: Some("es".into()),
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.text, "hola local");
+    let request = seen.lock().unwrap().to_lowercase();
+    assert!(request.contains("post /inference"), "{request}");
+    assert!(
+        !request.contains("authorization"),
+        "no lleva credenciales: {request}"
+    );
+    assert!(
+        request.contains("name=\"language\"") && request.contains("audio.wav"),
+        "{request}"
+    );
+}
+
+#[tokio::test]
+async fn local_whisper_refuses_remote_servers_and_formats_it_cannot_decode() {
+    let registry = VoiceRegistry::with_defaults();
+    for bad in [
+        None,
+        Some("https://example.com".to_owned()),
+        Some("http://192.168.1.5:8080".to_owned()),
+    ] {
+        let settings = EngineSettings {
+            base_url: bad,
+            ..EngineSettings::default()
+        };
+        assert_eq!(
+            registry.build_stt(LOCAL_WHISPER, &settings).err(),
+            Some(VoiceError::InvalidConfiguration)
+        );
+    }
+    let settings = EngineSettings {
+        base_url: Some("http://127.0.0.1:9".into()),
+        ..EngineSettings::default()
+    };
+    let stt = registry.build_stt(LOCAL_WHISPER, &settings).unwrap();
+    let webm = AudioClip {
+        mime: "audio/webm;codecs=opus".into(),
+        bytes: vec![1, 2, 3],
+    };
+    let err = stt
+        .transcribe(
+            SttRequest {
+                clip: webm,
+                language: None,
+            },
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, VoiceError::InvalidInput);
 }

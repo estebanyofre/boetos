@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es-AR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Boetos</title>
+    <style>
+      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; user-select: none; cursor: default;
+        font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+      /* 14 px de margen por lado alojan la sombra de la tarjeta: la ventana es transparente. */
+      .card { position: absolute; inset: 14px; display: grid; place-content: center; justify-items: center; gap: 14px;
+        border-radius: 18px; border: 1px solid #28454f; color: #edfaf8; text-align: center;
+        background: radial-gradient(120% 90% at 20% 0%, #15414a 0%, #0c1e27 60%);
+        box-shadow: 0 12px 36px rgb(0 0 0 / .55); animation: rise .5s cubic-bezier(.2, .8, .2, 1) both; }
+      img { width: 96px; height: 96px; filter: drop-shadow(0 6px 14px rgb(0 0 0 / .45)); animation: float 3s ease-in-out infinite; }
+      h1 { margin: 0; font-size: 1.6rem; letter-spacing: -.02em; }
+      p { margin: 0; color: #9fb3bb; font-size: .9rem; }
+      .bar { width: 200px; height: 4px; border-radius: 4px; background: #173540; overflow: hidden; }
+      .bar i { display: block; height: 100%; width: 40%; border-radius: 4px; background: #7cf4d6; animation: slide 1.3s ease-in-out infinite; }
+      /* La app terminó de cargar: la barra se llena durante los 5 s que la pantalla sigue visible. */
+      .ready .bar i { width: 100%; animation: fill 5s linear both; }
+      .status::before { content: "Iniciando…"; }
+      .ready .status::before { content: "Todo listo"; }
+      @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+      @keyframes fill { from { transform: scaleX(0); transform-origin: left; } to { transform: scaleX(1); transform-origin: left; } }
+      @keyframes rise { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+      @keyframes float { 50% { transform: translateY(-4px); } }
+      @media (prefers-reduced-motion: reduce) { .card, img, .bar i { animation: none; } .ready .bar i { animation: fill 5s linear both; } }
+    </style>
+  </head>
+  <body>
+    <main class="card" role="status" aria-live="polite">
+      <img src="/src/splash/icon.png" alt="" />
+      <h1>Boetos</h1>
+      <p>Dejá, yo me encargo</p>
+      <div class="bar" aria-hidden="true"><i></i></div>
+      <p class="status"></p>
+    </main>
+  </body>
+</html>

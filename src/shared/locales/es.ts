@@ -525,6 +525,9 @@ export const es = {
 'memory.err.invalid': 'Datos inválidos: revisá el título, el texto y que la duración sea de 30 días o más.',
 'memory.err.not_found': 'Ese recuerdo ya no existe.',
 'memory.err.storage': 'No se pudo guardar en la base de datos.',
-'memory.err.denied': 'Operación no permitida desde esta ventana.',} as const;
+'memory.err.denied': 'Operación no permitida desde esta ventana.','voice.localHelp': 'Reconoce la voz en esta computadora con whisper.cpp: el audio no sale del equipo. Descargá whisper-server (github.com/ggml-org/whisper.cpp, release con binarios para Windows) y un modelo ggml (tiny es rápido; base o small entienden mejor). Boetos lo lanza y lo detiene solo.',
+'voice.executable': 'Programa whisper-server',
+'voice.modelFile': 'Archivo del modelo (ggml-*.bin)',
+} as const;
 
 export type MessageKey = keyof typeof es;

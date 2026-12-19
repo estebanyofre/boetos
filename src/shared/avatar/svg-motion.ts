@@ -71,9 +71,6 @@ export function animatePose(svg: SVGSVGElement, pose: AnimationId, greeting: boo
     case 'thinking':
       play('.gear', [{ transform: 'rotate(0)' }, { transform: 'rotate(1turn)' }], { ...loops, easing: 'linear' });
       break;
-    case 'analyzing':
-      play('.scan', [{ transform: 'translateY(0)' }, { transform: 'translateY(17px)' }], { ...loops, direction: 'alternate' });
-      break;
     case 'stopping':
       play('.clock', [{ transform: 'rotate(-8deg)' }, { transform: 'rotate(8deg)' }], { ...loops, direction: 'alternate' });
       break;

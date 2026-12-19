@@ -32,7 +32,7 @@ use crate::{
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
-    review_ipc, skill_ipc,
+    review_ipc, skill_ipc, splash,
     task_ipc::{self, DesktopTasks},
     voice_ipc,
 };
@@ -167,6 +167,9 @@ pub fn run() -> tauri::Result<()> {
                     tauri::async_runtime::spawn(async move {
                         log_info!("cierre solicitado");
                         report(app.state::<DesktopTasks>().shutdown().await);
+                        if let Some(voice) = app.try_state::<voice_ipc::VoiceService>() {
+                            voice.shutdown().await;
+                        }
                         log_info!("cierre completo");
                         app.state::<Shell>()
                             .shutdown_complete
@@ -192,6 +195,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         log_warn!("no se pudo resolver el directorio de registro: {error}");
     }
     log_info!("setup: inicio");
+    if let Err(error) = splash::show(app.handle(), !env_flag("BOETOS_LAZY_PANEL")) {
+        log_warn!("no se pudo mostrar la pantalla de bienvenida: {error}");
+    }
     app.manage(log::stage("credenciales", DesktopCredentials::native)?);
     let repository = log::stage("base de tareas", || {
         DesktopTasks::setup(app.handle(), Arc::clone(&reviews))
@@ -324,6 +330,9 @@ fn allow_desktop_navigation(url: &tauri::Url) -> bool {
 
 /// Anota el inicio y el fin de la carga de cada página; permite ver demoras de WebView2.
 fn trace_page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
+    if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+        splash::page_loaded(window.app_handle(), window.label());
+    }
     log_info!(
         "{}: página {:?} {}",
         window.label(),

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { VoiceConfigView, VoiceSpeech } from '../shared/ipc.generated';
+import { toWav16k } from './wav';
 
 /** Quita lo que no se lee bien en voz alta: bloques de código, enlaces y marcas de Markdown. */
 export function speakable(markdown: string): string {
@@ -76,9 +77,11 @@ export class VoiceController {
       recorder.stop();
       recorder.stream.getTracks().forEach((track) => track.stop());
       await stopped;
-      const blob = new Blob(this.#chunks, { type: recorder.mimeType || 'audio/webm' });
-      if (!blob.size) return '';
-      return await invoke<string>('voice_transcribe', { mime: blob.type, data: await toBase64(blob) });
+      const recording = new Blob(this.#chunks, { type: recorder.mimeType || 'audio/webm' });
+      if (!recording.size) return '';
+      // WAV mono de 16 kHz: lo entienden todos los motores, incluido whisper.cpp local.
+      const wav = await toWav16k(recording);
+      return await invoke<string>('voice_transcribe', { mime: wav.type, data: await toBase64(wav) });
     } catch (code) {
       this.error = typeof code === 'string' ? code : 'unavailable';
       return '';

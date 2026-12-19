@@ -363,9 +363,10 @@ window.__TAURI_INTERNALS__ = {
       case 'voice_get_config':
         return clone(window.backend.voice ??= {
           config: {language: 'es', speak_replies: false,
-                   stt: {engine: 'openai', model: '', voice: '', base_url: ''}, tts: {engine: 'system', model: '', voice: '', base_url: ''}},
+                   stt: {engine: 'openai', model: '', voice: '', base_url: '', executable: ''}, tts: {engine: 'system', model: '', voice: '', base_url: '', executable: ''}},
           stt_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash', default_voice: ''},
-                        {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'whisper-1', default_voice: ''}],
+                        {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'whisper-1', default_voice: ''},
+                        {id: 'whisper-local', label: 'Whisper local (whisper.cpp)', needs_credential: false, default_model: '', default_voice: ''}],
           tts_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash-preview-tts', default_voice: 'Kore'},
                         {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'gpt-4o-mini-tts', default_voice: 'alloy'},
                         {id: 'system', label: 'Sistema', needs_credential: false, default_model: '', default_voice: ''}],
@@ -383,6 +384,7 @@ window.__TAURI_INTERNALS__ = {
         return clone(v);
       }
       case 'voice_transcribe':
+        window.lastTranscribe = args;
         return 'hola desde el micrófono';
       case 'voice_speak':
         return {kind: 'native'};
@@ -1218,7 +1220,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("voice-tts-forget")).to_be_visible()
     saved = [i for i in page.evaluate("invocations") if i["command"] == "voice_set_config"]
     assert saved[0]["args"]["engine"] == "gemini" and saved[0]["args"]["secret"] == "clave-de-prueba", saved
-    assert saved[-1]["args"]["secret"] is None and saved[-1]["args"]["config"]["tts"] == {"engine": "gemini", "model": "", "voice": "Puck", "base_url": ""}, saved[-1]
+    assert saved[-1]["args"]["secret"] is None and saved[-1]["args"]["config"]["tts"] == {"engine": "gemini", "model": "", "voice": "Puck", "base_url": "", "executable": ""}, saved[-1]
     assert saved[-1]["args"]["config"]["stt"]["engine"] == "gemini" and saved[-1]["args"]["config"]["speak_replies"] is True
     chat_view(page)
     mic = page.get_by_test_id("panel:chat-mic")
@@ -1229,6 +1231,18 @@ with sync_playwright() as playwright:
     mic.click()
     expect(page.locator("#chat-input")).to_have_value("hola desde el micrófono")
     expect(mic).to_have_attribute("aria-pressed", "false")
+    sent = page.evaluate("window.lastTranscribe")
+    assert sent["mime"] == "audio/wav" and sent["data"].startswith("UklGR"), "la grabación debe viajar como WAV (RIFF)"
+    settings_tab(page, "voice")
+    page.get_by_test_id("voice-stt-engine").select_option("whisper-local")
+    expect(page.get_by_test_id("voice-stt-key")).to_have_count(0)
+    page.get_by_test_id("voice-stt-executable").fill("C:\\\\whisper\\\\whisper-server.exe")
+    page.get_by_test_id("voice-stt-model").fill("C:\\\\whisper\\\\ggml-base.bin")
+    page.screenshot(path=shots / "voice-local.png", full_page=True)
+    page.get_by_test_id("voice-save").click()
+    saved = [i for i in page.evaluate("invocations") if i["command"] == "voice_set_config"]
+    local = saved[-1]["args"]["config"]["stt"]
+    assert local["engine"] == "whisper-local" and local["executable"].endswith("whisper-server.exe") and local["model"].endswith("ggml-base.bin"), local
     page.close()
     # Memoria: categorías, vida mínima de 30 días, relaciones (grafo) y chat de origen.
     page = native_panel(browser, snapshot_of(1))

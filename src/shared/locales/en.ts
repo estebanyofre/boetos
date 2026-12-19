@@ -527,4 +527,7 @@ export const en: Record<MessageKey, string> = {
 'memory.err.invalid': 'Invalid data: check the title, the text and that the duration is 30 days or more.',
 'memory.err.not_found': 'That memory no longer exists.',
 'memory.err.storage': 'Could not save to the database.',
-'memory.err.denied': 'Operation not allowed from this window.',};
+'memory.err.denied': 'Operation not allowed from this window.','voice.localHelp': 'Recognizes speech on this computer with whisper.cpp: audio never leaves the machine. Download whisper-server (github.com/ggml-org/whisper.cpp, release with Windows binaries) and a ggml model (tiny is fast; base or small understand better). Boetos starts and stops it by itself.',
+'voice.executable': 'whisper-server program',
+'voice.modelFile': 'Model file (ggml-*.bin)',
+};

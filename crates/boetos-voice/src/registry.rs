@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde::Serialize;
 
-use crate::{EngineSettings, SpeechToText, TextToSpeech, VoiceError, gemini, openai};
+use crate::{EngineSettings, SpeechToText, TextToSpeech, VoiceError, gemini, local, openai};
 
 /// Fábrica de un motor de reconocimiento.
 pub type SttFactory = fn(&EngineSettings) -> Result<Arc<dyn SpeechToText>, VoiceError>;
@@ -45,6 +45,7 @@ impl VoiceRegistry {
         registry.register_tts(openai::TTS_INFO, openai::tts);
         registry.register_stt(gemini::STT_INFO, gemini::stt);
         registry.register_tts(gemini::TTS_INFO, gemini::tts);
+        registry.register_stt(local::STT_INFO, local::stt);
         registry
     }
 

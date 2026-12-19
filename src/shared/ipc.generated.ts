@@ -24,7 +24,12 @@ voice: string,
 /**
  * Vacío usa la URL oficial.
  */
-base_url: string, };
+base_url: string,
+/**
+ * Ruta del programa del motor local (whisper-server de whisper.cpp); en model va
+ * la ruta del modelo ggml-*.bin. Vacía en los motores de nube.
+ */
+executable: string, };
 export type VoiceConfig = {
 /**
  * Código de idioma de la voz (`es`, `en`).

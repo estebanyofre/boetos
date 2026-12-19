@@ -22,6 +22,7 @@ mod review_ipc;
 mod settings;
 mod shell;
 mod skill_ipc;
+mod splash;
 mod task_ipc;
 mod voice_ipc;
 

@@ -77,9 +77,19 @@
               {#each part.list as option (option.id)}<option value={option.id}>{option.label}</option>{/each}
             </select>
           </label>
-          <label>{t('voice.model')}
-            <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder={info?.default_model || ''} autocomplete="off" spellcheck="false" />
-          </label>
+          {#if cfg.engine === 'whisper-local'}
+            <p class="help">{t('voice.localHelp')}</p>
+            <label>{t('voice.executable')}
+              <input data-testid="voice-stt-executable" bind:value={cfg.executable} placeholder="C:\whisper\whisper-server.exe" autocomplete="off" spellcheck="false" />
+            </label>
+            <label>{t('voice.modelFile')}
+              <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder="C:\whisper\ggml-base.bin" autocomplete="off" spellcheck="false" />
+            </label>
+          {:else}
+            <label>{t('voice.model')}
+              <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder={info?.default_model || ''} autocomplete="off" spellcheck="false" />
+            </label>
+          {/if}
           {#if part.side === 'tts'}
             <label>{t('voice.voice')}
               <input data-testid="voice-tts-voice" bind:value={cfg.voice} placeholder={info?.default_voice || ''} autocomplete="off" spellcheck="false" />

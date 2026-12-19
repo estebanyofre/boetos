@@ -248,6 +248,10 @@ pub struct VoiceSideConfig {
     pub voice: String,
     /// Vacío usa la URL oficial.
     pub base_url: String,
+    /// Ruta del programa del motor local (whisper-server de whisper.cpp); en model va
+    /// la ruta del modelo ggml-*.bin. Vacía en los motores de nube.
+    #[serde(default)]
+    pub executable: String,
 }
 
 /// Configuración de voz; no contiene secretos.

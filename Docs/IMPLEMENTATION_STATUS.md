@@ -109,3 +109,10 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - El agente usa las acciones `remember`, `recall`, `forget`, `link_memories` y `memory_source` (devuelve los últimos mensajes del chat de origen para ver el contexto); su prompt de sistema lista las 25 memorias más recientes. Ajustes › Memoria muestra el listado por categoría, permite agregar a mano, cambiar la duración, borrar, abrir el chat de origen y relacionar, con un mapa SVG de relaciones.
 - Verificado: 7 pruebas de repositorio (vida mínima, vencimiento, purga con relaciones, borrado por agente, filtros, relaciones), prueba del motor con un modelo falso (recordar en un chat, consultar el origen, no poder olvidar una memoria joven) y e2e headless con capturas revisadas. **No verificado**: uso con un proveedor real.
 - Falta: búsqueda semántica (hoy es por texto), reordenar el grafo a mano y exportar/importar memorias.
+
+## Pantalla de bienvenida, reconocimiento local y avatar (#1)
+
+- Pantalla de bienvenida (`splash.html`, ventana `splash` sin IPC): aparece al arrancar y se cierra 5 s después de que avatar y panel terminaron de cargar (con `BOETOS_LAZY_PANEL` solo espera al avatar); si alguna página no avisa, se cierra a los 60 s. Solo se verificó la página en el navegador; el cierre temporizado y el orden con las otras ventanas requieren la app nativa.
+- Reconocimiento local (ADR-0005): motor `whisper-local` con `whisper-server` de whisper.cpp lanzado por la app en loopback. Verificado con el binario oficial y `ggml-tiny` (prueba `--ignored` de `voice_ipc`). Las grabaciones del panel viajan como WAV mono 16 kHz. Falta descarga guiada del binario y modelo.
+- Avatar: se quitaron los hologramas de «analizando» y «ejecutando» (el panel que aparecía debajo del avatar).
+

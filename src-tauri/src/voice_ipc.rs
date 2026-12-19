@@ -13,8 +13,8 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boetos_voice::{
-    AudioClip, CancellationToken, Credential, EngineInfo, EngineSettings, Speech, SttRequest,
-    TtsRequest, VoiceError, VoiceRegistry,
+    AudioClip, CancellationToken, Credential, EngineInfo, EngineSettings, LOCAL_WHISPER, Speech,
+    SttRequest, TtsRequest, VoiceError, VoiceRegistry,
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -41,6 +41,104 @@ pub struct VoiceService {
     config: Mutex<VoiceConfig>,
     /// Motor de síntesis en uso, para poder cortarlo.
     speaking: Mutex<Option<(CancellationToken, Arc<dyn boetos_voice::TextToSpeech>)>>,
+    /// Servidor de whisper.cpp lanzado por la app, si se usa el motor local.
+    local: tokio::sync::Mutex<Option<LocalServer>>,
+}
+
+/// `whisper-server` en marcha en esta máquina. Se mata al soltarlo.
+struct LocalServer {
+    /// Programa y modelo con los que se lanzó: si cambian, se relanza.
+    key: (String, String),
+    port: u16,
+    child: std::process::Child,
+}
+
+impl Drop for LocalServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Cuánto se espera a que el servidor local cargue el modelo y acepte conexiones.
+const LOCAL_READY_SECS: u64 = 90;
+
+/// Lanza `whisper-server` en un puerto libre de loopback y espera a que responda.
+///
+/// # Errores
+/// `invalid_configuration` si el programa o el modelo no existen, `unavailable`
+/// si no arranca o no responde a tiempo.
+async fn start_local(executable: String, model: String) -> Reply<LocalServer> {
+    use std::{
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        path::Path,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    if !Path::new(&executable).is_file() || !Path::new(&model).is_file() {
+        return Err("invalid_configuration");
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|l| l.local_addr())
+            .map_err(|_| "unavailable")?
+            .port();
+        let mut command = Command::new(&executable);
+        command
+            .args([
+                "-m",
+                &model,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port.to_string(),
+            ])
+            .current_dir(
+                Path::new(&executable)
+                    .parent()
+                    .unwrap_or_else(|| Path::new(".")),
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = command.spawn().map_err(|error| {
+            log_warn!("whisper local: no se pudo lanzar: {error}");
+            "unavailable"
+        })?;
+        let deadline = Instant::now() + Duration::from_secs(LOCAL_READY_SECS);
+        loop {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                log_warn!("whisper local: el servidor terminó antes de estar listo");
+                return Err("unavailable");
+            }
+            if TcpStream::connect_timeout(
+                &(Ipv4Addr::LOCALHOST, port).into(),
+                Duration::from_millis(200),
+            )
+            .is_ok()
+            {
+                log_info!("whisper local: servidor listo en el puerto {port}");
+                return Ok(LocalServer {
+                    key: (executable, model),
+                    port,
+                    child,
+                });
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("provider_timeout");
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    })
+    .await
+    .map_err(|_| "unavailable")?
 }
 
 fn default_config() -> VoiceConfig {
@@ -49,6 +147,7 @@ fn default_config() -> VoiceConfig {
         model: String::new(),
         voice: String::new(),
         base_url: String::new(),
+        executable: String::new(),
     };
     VoiceConfig {
         language: "es".into(),
@@ -93,6 +192,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         credentials: app.state::<DesktopCredentials>().store(),
         config: Mutex::new(config),
         speaking: Mutex::default(),
+        local: tokio::sync::Mutex::default(),
     });
     Ok(())
 }
@@ -245,11 +345,39 @@ impl VoiceService {
         self.view().await
     }
 
+    /// URL del servidor local de whisper.cpp, lanzándolo (o relanzándolo si
+    /// cambió su configuración o murió) cuando hace falta.
+    async fn local_url(&self, side: &VoiceSideConfig) -> Reply<String> {
+        let key = (
+            side.executable.trim().to_owned(),
+            side.model.trim().to_owned(),
+        );
+        let mut slot = self.local.lock().await;
+        let alive = slot
+            .as_mut()
+            .is_some_and(|s| s.key == key && matches!(s.child.try_wait(), Ok(None)));
+        if !alive {
+            *slot = None;
+            *slot = Some(start_local(key.0, key.1).await?);
+        }
+        let port = slot.as_ref().map_or(0, |s| s.port);
+        Ok(format!("http://127.0.0.1:{port}"))
+    }
+
+    /// Detiene el servidor local, si hay uno. Se llama al cerrar la app.
+    pub async fn shutdown(&self) {
+        *self.local.lock().await = None;
+    }
+
     async fn transcribe(&self, clip: AudioClip) -> Reply<String> {
         let config = self.current()?;
+        let mut settings = self.settings(&config.stt).await?;
+        if config.stt.engine == LOCAL_WHISPER {
+            settings.base_url = Some(self.local_url(&config.stt).await?);
+        }
         let engine = self
             .registry
-            .build_stt(&config.stt.engine, &self.settings(&config.stt).await?)
+            .build_stt(&config.stt.engine, &settings)
             .map_err(failure)?;
         let out = engine
             .transcribe(
@@ -415,5 +543,53 @@ mod system {
                 let _ = tts.stop();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Prueba real contra whisper.cpp; solo corre si se indican los tres
+    /// archivos: `WHISPER_SERVER`, `WHISPER_MODEL` y `WHISPER_WAV` (con voz).
+    /// `cargo test -p boetos --locked -- --ignored local_whisper_server`
+    #[tokio::test]
+    #[ignore = "necesita whisper-server, un modelo y un WAV con voz"]
+    async fn local_whisper_server_transcribes_a_real_recording() {
+        let (Ok(exe), Ok(model), Ok(wav)) = (
+            std::env::var("WHISPER_SERVER"),
+            std::env::var("WHISPER_MODEL"),
+            std::env::var("WHISPER_WAV"),
+        ) else {
+            panic!("faltan WHISPER_SERVER, WHISPER_MODEL o WHISPER_WAV");
+        };
+        let server = start_local(exe, model).await.unwrap();
+        let settings = EngineSettings {
+            base_url: Some(format!("http://127.0.0.1:{}", server.port)),
+            ..EngineSettings::default()
+        };
+        let stt = registry().build_stt(LOCAL_WHISPER, &settings).unwrap();
+        let clip = AudioClip {
+            mime: "audio/wav".into(),
+            bytes: std::fs::read(wav).unwrap(),
+        };
+        let out = stt
+            .transcribe(
+                SttRequest {
+                    clip,
+                    language: Some("en".into()),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        println!("transcripción: {}", out.text);
+        assert!(out.text.to_lowercase().contains("remember"), "{}", out.text);
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_or_model_is_a_configuration_error() {
+        let result = start_local("no-existe.exe".into(), "no-existe.bin".into()).await;
+        assert_eq!(result.err(), Some("invalid_configuration"));
     }
 }

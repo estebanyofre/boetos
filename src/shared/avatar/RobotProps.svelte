@@ -16,18 +16,6 @@
         <circle r="3"/>
       </g>
     </g>
-  {:else if pose === 'analyzing'}
-    <g class="hologram">
-      <path d="M50 116h100l-7 39H57Z" fill="#113e56" fill-opacity=".92"/>
-      <path d="M63 143h32m-30-5 6-7 7 3 9-11 6 7"/>
-      <path d="M103 143v-8m8 8v-13m8 13v-18m8 18v-12m8 12v-20" opacity=".8"/>
-      <path class="scan" d="M57 128h86" opacity=".45"/>
-    </g>
-  {:else if pose === 'executing'}
-    <g class="hologram">
-      <path d="M61 127h78l17 23H44Z" fill="#113e56" fill-opacity=".93"/>
-      <path d="M65 134h4m7 0h4m7 0h4m7 0h4m7 0h4m7 0h4m7 0h4M59 141h4m7 0h4m7 0h37m7 0h4m7 0h4"/>
-    </g>
   {:else if pose === 'success'}
     <g class="stars" fill="#e8fff8">
       <path d="m169 43 3 9 10 3-10 3-3 9-3-9-10-3 10-3Z"/>

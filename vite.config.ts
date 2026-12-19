@@ -12,6 +12,7 @@ export default defineConfig({
       input: {
         avatar: fileURLToPath(new URL('./avatar.html', import.meta.url)),
         panel: fileURLToPath(new URL('./panel.html', import.meta.url)),
+        splash: fileURLToPath(new URL('./splash.html', import.meta.url)),
       },
     },
   },

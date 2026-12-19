@@ -15,6 +15,7 @@
 
 mod gemini;
 mod http;
+mod local;
 mod openai;
 mod registry;
 mod wav;
@@ -22,6 +23,7 @@ mod wav;
 use async_trait::async_trait;
 pub use tokio_util::sync::CancellationToken;
 
+pub use local::ID as LOCAL_WHISPER;
 pub use registry::{EngineInfo, SttFactory, TtsFactory, VoiceRegistry};
 pub use wav::pcm16_to_wav;
 
