@@ -5,8 +5,7 @@
 //! declaraciones no son de confianza. Quién puede ejecutar qué lo decide el
 //! núcleo: la asignación vigente del perfil y la habilitación explícita de la
 //! herramienta, comprobadas en el momento de la llamada y no antes. Este módulo
-//! fija los datos y la decisión; el transporte stdio vive en [`crate::mcp`] y
-//! la pasarela que persiste y audita en [`crate::gateway`].
+//! fija los datos y la decisión; el transporte stdio vive en [`crate::McpStdio`].
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -289,9 +288,7 @@ pub struct ToolGrant {
 /// Resolución de una petición de ejecución.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolVerdict {
-    /// Puede ejecutarse: todo está vigente y la herramienta se declara de solo lectura.
-    Allow,
-    /// Está habilitada, pero no se declara de solo lectura: exige confirmación
+    /// Está habilitada, pero las pistas no son confiables: exige confirmación
     /// explícita del usuario para esos argumentos.
     NeedsApproval,
     /// No se ejecuta bajo ninguna aprobación.
@@ -320,8 +317,8 @@ impl std::fmt::Display for ToolDenial {
 }
 
 /// Decide una petición contra lo vigente. El orden importa y es cerrado: perfil,
-/// asignación y habilitación se exigen siempre; solo entonces la pista de solo
-/// lectura evita pedir confirmación. Un estado falso anterior nunca se compensa
+/// asignación y habilitación se exigen siempre; ninguna pista sustituye
+/// la confirmación. Un estado falso anterior nunca se compensa
 /// con uno posterior.
 pub fn decide(grant: &ToolGrant) -> ToolVerdict {
     if !grant.profile_current {
@@ -330,8 +327,6 @@ pub fn decide(grant: &ToolGrant) -> ToolVerdict {
         ToolVerdict::Deny(ToolDenial::NotAssigned)
     } else if !grant.enabled {
         ToolVerdict::Deny(ToolDenial::ToolDisabled)
-    } else if grant.read_only {
-        ToolVerdict::Allow
     } else {
         ToolVerdict::NeedsApproval
     }
@@ -349,7 +344,7 @@ mod tests {
             enabled: true,
             read_only: true,
         };
-        assert_eq!(decide(&full), ToolVerdict::Allow);
+        assert_eq!(decide(&full), ToolVerdict::NeedsApproval);
         // La pista de solo lectura nunca compensa un permiso faltante.
         for (grant, denial) in [
             (
