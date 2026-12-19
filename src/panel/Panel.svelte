@@ -12,12 +12,14 @@
   import { ConversationSync } from './conversations.svelte';
   import Activity from './Activity.svelte';
   import { orchestra, startOrchestra } from './orchestra.svelte';
+  import ResizeGrips from './ResizeGrips.svelte';
   import ReviewPane from './ReviewPane.svelte';
   import { nativeReviewApi, type ReviewApi } from './review-api';
   import { nativeTaskApi, type TaskApi } from './task-api';
   import { TaskSync } from './task-sync.svelte';
   import { Listener, listenPrefs, type ListenHooks } from './listen.svelte';
   import { VoiceController } from './voice.svelte';
+  import { restorePanelSize, watchPanelSize } from './window-size';
 
   type View = 'chat' | 'settings' | 'activity';
   type SettingsTab = 'system' | 'voice' | 'memory' | 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
@@ -73,6 +75,7 @@
     },
     error(code) { voice.error = code; },
     busy: () => voice.speaking || (conversations?.replying ?? false),
+    engine: () => voice.view?.config.stt.engine ?? 'openai',
     language: () => (voice.view?.config.language === 'en' ? 'en-US' : 'es-AR'),
   };
 
@@ -88,6 +91,7 @@
       return;
     }
     voice.stopSpeaking();
+    await voice.load(); // el motor pudo cambiarse en Ajustes
     await listener.dictate(hooks);
   }
 
@@ -95,12 +99,18 @@
   async function toggleListening() {
     voice.error = '';
     if (listener.active) return listener.stop();
+    await voice.load();
     await listener.listen(hooks);
   }
   const syncError = (code: string) => lookup(`error.${code}`, undefined, t('error.unknown'));
 
   onMount(() => {
-    if (native) void voice.load();
+    let stopSize = () => {};
+    if (native) {
+      void voice.load();
+      void restorePanelSize();
+      stopSize = watchPanelSize();
+    }
     let current: TaskSync | undefined;
     let currentChats: ConversationSync | undefined;
     let closed = false;
@@ -148,6 +158,7 @@
     return () => {
       closed = true;
       listener.stop();
+      stopSize();
       current?.stop();
       currentChats?.stop();
       stopShell();
@@ -304,6 +315,8 @@
 </script>
 
 <svelte:window onkeydown={escape} onpointerdown={outside}/>
+
+{#if native}<ResizeGrips />{/if}
 
 <div class="workspace" class:shown={visible} data-motion={!reduced}>
   <header class="top" data-tauri-drag-region={native ? '' : undefined}>

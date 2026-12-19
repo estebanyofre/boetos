@@ -86,6 +86,8 @@
             <label>{t('voice.modelFile')}
               <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder="C:\whisper\ggml-base.bin" autocomplete="off" spellcheck="false" />
             </label>
+          {:else if cfg.engine === 'web-speech'}
+            <p class="help">{t('voice.webSpeechHelp')}</p>
           {:else if cfg.engine === 'faster-whisper'}
             <p class="help">{t('voice.fasterHelp')}</p>
             <label>{t('voice.python')}
@@ -123,13 +125,6 @@
           <input type="checkbox" data-testid="voice-live" bind:checked={listenPrefs.live} onchange={saveListenPrefs} />
           {t('voice.live')}
         </label>
-        <label>{t('voice.recognizer')}
-          <select data-testid="voice-recognizer" bind:value={listenPrefs.engine} onchange={saveListenPrefs}>
-            <option value="host">{t('voice.recognizer.host')}</option>
-            <option value="browser">{t('voice.recognizer.browser')}</option>
-          </select>
-        </label>
-        {#if listenPrefs.engine === 'browser'}<p class="help">{t('voice.recognizer.browserHelp')}</p>{/if}
         <label>{t('voice.silence')}
           <input type="number" min="0" max="30" step="1" data-testid="voice-silence" bind:value={listenPrefs.silenceSeconds} onchange={saveListenPrefs} />
         </label>

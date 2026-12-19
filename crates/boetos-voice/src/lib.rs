@@ -19,6 +19,7 @@ mod local;
 mod openai;
 mod registry;
 mod wav;
+mod webspeech;
 
 use async_trait::async_trait;
 pub use tokio_util::sync::CancellationToken;
@@ -26,6 +27,7 @@ pub use tokio_util::sync::CancellationToken;
 pub use local::{FASTER_ID as FASTER_WHISPER, ID as LOCAL_WHISPER};
 pub use registry::{EngineInfo, SttFactory, TtsFactory, VoiceRegistry};
 pub use wav::pcm16_to_wav;
+pub use webspeech::ID as WEB_SPEECH;
 
 /// Audio con su tipo MIME (`audio/webm`, `audio/wav`, `audio/mpeg`…).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -369,10 +369,11 @@ async fn an_engine_is_swapped_by_registering_another_under_the_same_id() {
     assert_eq!(
         labels,
         [
+            "faster-whisper local (Python)",
             "Gemini",
             "Reemplazo",
-            "Whisper local (whisper.cpp)",
-            "faster-whisper local (Python)"
+            "Web Speech API (navegador)",
+            "Whisper local (whisper.cpp)"
         ]
     );
 }
@@ -459,4 +460,21 @@ async fn local_whisper_refuses_remote_servers_and_formats_it_cannot_decode() {
         .await
         .unwrap_err();
     assert_eq!(err, VoiceError::InvalidInput);
+}
+
+#[tokio::test]
+async fn web_speech_is_listed_but_the_host_cannot_run_it() {
+    let registry = VoiceRegistry::with_defaults();
+    assert!(
+        registry
+            .stt_engines()
+            .iter()
+            .any(|e| e.id == WEB_SPEECH && !e.needs_credential)
+    );
+    assert_eq!(
+        registry
+            .build_stt(WEB_SPEECH, &EngineSettings::default())
+            .err(),
+        Some(VoiceError::InvalidConfiguration)
+    );
 }

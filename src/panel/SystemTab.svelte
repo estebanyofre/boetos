@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { lookup, t } from '../shared/i18n.svelte';
+  import { setPanelSize, sizePresets, type SizePreset } from './window-size';
 
   let enabled = $state(false);
   let ready = $state(false);
@@ -14,6 +15,18 @@
       .catch((code) => { error = String(code); })
       .finally(() => { ready = true; });
   });
+
+  let sizeError = $state(false);
+
+  /** Deja el panel en uno de los tamaños predefinidos. */
+  async function resize(preset: SizePreset) {
+    sizeError = false;
+    try {
+      await setPanelSize(sizePresets[preset].width, sizePresets[preset].height);
+    } catch {
+      sizeError = true;
+    }
+  }
 
   /** Aplica el cambio y muestra el estado real que informa el sistema, no el pedido. */
   async function toggle(want: boolean) {
@@ -36,10 +49,20 @@
     {t('system.autostart')}
   </label>
   <p class="help">{t('system.autostartHelp')}</p>
+  <h3 class="size-title">{t('system.size')}</h3>
+  <p class="help">{t('system.sizeHelp')}</p>
+  <div class="sizes">
+    {#each ['compact', 'normal', 'large'] as const as preset (preset)}
+      <button type="button" class="secondary" data-testid={`panel-size-${preset}`} onclick={() => resize(preset)}>{t(`system.size.${preset}`)}</button>
+    {/each}
+  </div>
+  {#if sizeError}<p role="alert" data-testid="size-error">{t('system.sizeError')}</p>{/if}
   {#if error}<p role="alert" data-testid="autostart-error">{lookup(`system.${error}`, {}, t('profiles.error'))}</p>{/if}
 </section>
 
 <style>
   .system { display: grid; gap: 2px; max-width: 640px; }
+  .size-title { margin: 18px 0 0; font-size: .95rem; }
+  .sizes { display: flex; gap: 8px; margin-top: 8px; }
   .help { margin: 4px 0 0; color: var(--muted); font-size: .8rem; }
 </style>

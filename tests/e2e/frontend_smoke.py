@@ -44,6 +44,9 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|listen':
         listeners[args.event] = args.handler;
         return args.handler;
+      case 'plugin:window|set_size':
+      case 'plugin:window|start_resize_dragging':
+        return null;
       case 'get_shell_snapshot':
         return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
       case 'set_avatar_hit_mask':
@@ -183,6 +186,7 @@ window.result = (summary) => ({
 });
 window.task = (id, objective, attempts) => ({id, objective, created_at: '2026-12-17T10:00:00Z', attempts});
 window.__TAURI_INTERNALS__ = {
+  metadata: {currentWindow: {label: 'panel'}, currentWebview: {windowLabel: 'panel', label: 'panel'}},
   transformCallback(callback) { return callbacks.push(callback) - 1; },
   unregisterCallback() {},
   async invoke(command, args) {
@@ -191,6 +195,9 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|listen':
         listeners[args.event] = args.handler;
         return args.handler;
+      case 'plugin:window|set_size':
+      case 'plugin:window|start_resize_dragging':
+        return null;
       case 'get_shell_snapshot':
         return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
       case 'get_activity':
@@ -366,7 +373,8 @@ window.__TAURI_INTERNALS__ = {
                    stt: {engine: 'openai', model: '', voice: '', base_url: '', executable: ''}, tts: {engine: 'system', model: '', voice: '', base_url: '', executable: ''}},
           stt_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash', default_voice: ''},
                         {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'whisper-1', default_voice: ''},
-                        {id: 'whisper-local', label: 'Whisper local (whisper.cpp)', needs_credential: false, default_model: '', default_voice: ''}],
+                        {id: 'whisper-local', label: 'Whisper local (whisper.cpp)', needs_credential: false, default_model: '', default_voice: ''},
+                        {id: 'web-speech', label: 'Web Speech API (navegador)', needs_credential: false, default_model: '', default_voice: ''}],
           tts_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash-preview-tts', default_voice: 'Kore'},
                         {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'gpt-4o-mini-tts', default_voice: 'alloy'},
                         {id: 'system', label: 'Sistema', needs_credential: false, default_model: '', default_voice: ''}],
@@ -1302,7 +1310,10 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "false")
     # Web Speech API: con un reconocedor del navegador falso, la frase abre el mensaje y el silencio lo envía.
     settings_tab(page, "voice")
-    page.get_by_test_id("voice-recognizer").select_option("browser")
+    page.get_by_test_id("voice-stt-engine").select_option("web-speech")
+    expect(page.get_by_test_id("voice-stt-key")).to_have_count(0)
+    page.get_by_test_id("voice-save").click()
+    expect(page.get_by_role("status").filter(has_text="guard")).to_be_visible()
     page.get_by_test_id("voice-wake").fill("hola boetos")
     page.get_by_test_id("voice-wake").dispatch_event("change")
     page.evaluate("""() => { window.SpeechRecognition = window.webkitSpeechRecognition = class {
@@ -1320,7 +1331,8 @@ with sync_playwright() as playwright:
     page.get_by_test_id("panel:chat-listen").click()
     expect(page.get_by_test_id("panel:voice-error")).to_contain_text("no está disponible")
     settings_tab(page, "voice")
-    page.get_by_test_id("voice-recognizer").select_option("host")
+    page.get_by_test_id("voice-stt-engine").select_option("gemini")
+    page.get_by_test_id("voice-save").click()
     settings_tab(page, "voice")
     page.get_by_test_id("voice-stt-engine").select_option("whisper-local")
     expect(page.get_by_test_id("voice-stt-key")).to_have_count(0)
@@ -1459,6 +1471,17 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "system-tab.png")
     box.uncheck()
     expect(box).not_to_be_checked()
+    # Tamaño del panel: tamaños predefinidos y asas en los bordes.
+    page.get_by_test_id("panel-size-large").click()
+    page.wait_for_timeout(200)
+    resized = [i for i in page.evaluate("invocations") if i["command"] == "plugin:window|set_size"]
+    assert resized, "debe pedir el cambio de tamaño al host"
+    assert page.evaluate("JSON.parse(localStorage.getItem('boetos.panel-size'))") == {"width": 1120, "height": 860}
+    expect(page.get_by_test_id("size-error")).to_have_count(0)
+    page.get_by_test_id("resize-se").dispatch_event("pointerdown", {"button": 0})
+    grips = [i for i in page.evaluate("invocations") if i["command"] == "plugin:window|start_resize_dragging"]
+    assert grips and grips[-1]["args"]["value"] == "SouthEast", grips
+    page.screenshot(path=shots / "system-size.png")
 
     settings_tab(page, "projects")
     expect(page.get_by_test_id("project-list")).to_contain_text("D:/PROYECTOS/Agente")
