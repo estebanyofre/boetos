@@ -4,7 +4,9 @@ Uso, desde la raíz del repo:  python -I tests/e2e/frontend_smoke.py
 Sirve `dist/` en un puerto efímero; no usa red ni el host nativo (IPC simulado).
 """
 import json
+import os
 import re
+import sys
 import tempfile
 from datetime import datetime, timedelta
 from functools import partial
@@ -422,9 +424,25 @@ def wait_command(page, command, minimum=1):
         "([c, n]) => invocations.filter((i) => i.command === c).length >= n", arg=[command, minimum])
 
 
+def settings_tab(page, tab):
+    """Abre Ajustes (si no lo está) en la pestaña indicada."""
+    gear = page.get_by_test_id("panel:tab-settings")
+    if gear.get_attribute("aria-pressed") != "true":
+        gear.click()
+        expect(gear).to_have_attribute("aria-pressed", "true")
+    page.get_by_test_id(f"settings-tab-{tab}").click()
+
+
+def chat_view(page):
+    """Vuelve a la conversación si estaba en Ajustes."""
+    gear = page.get_by_test_id("panel:tab-settings")
+    if gear.get_attribute("aria-pressed") == "true":
+        gear.click()
+        expect(gear).to_have_attribute("aria-pressed", "false")
+
 def native_panel(browser, snapshot, tasks=None, hold=False, plans=None, conversations=None,
-                 messages=None, busy_delete=False):
-    context = browser.new_context(viewport={"width": 820, "height": 670})
+                 messages=None, busy_delete=False, view="review"):
+    context = browser.new_context(viewport={"width": 848, "height": 698})
     context.add_init_script(NATIVE_MOCK)
     context.add_init_script(
         f"window.backend.snapshot = {json.dumps(snapshot)};"
@@ -440,6 +458,9 @@ def native_panel(browser, snapshot, tasks=None, hold=False, plans=None, conversa
     page = context.new_page()
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     page.goto(f"{origin}/panel.html", wait_until="networkidle")
+    # La revisión de diffs vive en Ajustes: las pruebas de tareas parten de ahí; el chat, de iew=None.
+    if view:
+        settings_tab(page, view)
     return page
 
 
@@ -482,8 +503,48 @@ SECRET = "sk-secret-123"
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel="msedge", headless=True)
 
+    # --- Rediseño: chat limpio, historial emergente y Ajustes con pestañas -------------------------
+    convs = [
+        {"id": "c1", "title": "Plan de la semana", "created_at": "2026-12-17T10:00:00Z"},
+        {"id": "c2", "title": "Ideas para el avatar", "created_at": "2026-12-16T10:00:00Z"},
+    ]
+    thread = {"c1": [
+        {"id": "m1", "conversation_id": "c1", "ordinal": 1, "role": "user", "content": "¿Qué conviene priorizar esta semana?"},
+        {"id": "m2", "conversation_id": "c1", "ordinal": 2, "role": "assistant",
+         "content": "Te propongo tres cosas:\n\n1. Cerrar la **configuración del proveedor**.\n2. Probar el chat con tu clave real.\n3. Revisar el aspecto de la app.\n\n¿Empezamos por la primera?"},
+        {"id": "m3", "conversation_id": "c1", "ordinal": 3, "role": "user", "content": "Sí, y después las skills."},
+    ]}
+    page = native_panel(browser, snapshot_of(1), conversations=convs, messages=thread, view=None)
+    page.set_viewport_size({"width": 848, "height": 698})
+    expect(page.get_by_test_id("panel:message-list")).to_be_visible()
+    for hidden in ("Revisar un diff", "Dejá, yo me encargo", "Movimiento reducido", "Reducir animaciones"):
+        expect(page.get_by_text(hidden)).to_have_count(0)
+    for name in ("Nueva conversación", "Historial de conversaciones", "Ajustes", "Ocultar el panel"):
+        button = page.get_by_role("button", name=name, exact=True)
+        expect(button).to_have_count(1)
+        assert button.get_attribute("title") == name, name
+        assert button.inner_text().strip() == "", f"el botón {name} no debe llevar texto"
+    expect(page.locator(".top")).to_have_count(1)
+    assert page.locator(".top").bounding_box()["height"] <= 44
+    page.wait_for_timeout(450)
+    page.screenshot(path=shots / "chat.png")
+    page.get_by_test_id("panel:history-toggle").click()
+    expect(page.get_by_test_id("panel:conversation-list")).to_contain_text("Ideas para el avatar")
+    page.screenshot(path=shots / "history.png")
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id("panel:conversation-list")).to_have_count(0)
+    page.get_by_test_id("panel:tab-settings").click()
+    for tab in ("provider", "review", "avatar", "agents", "mcp", "skills"):
+        page.get_by_test_id(f"settings-tab-{tab}").click()
+        page.wait_for_timeout(120)
+        page.screenshot(path=shots / f"settings-{tab}.png")
+    page.close()
+    if os.environ.get("SHOTS_ONLY"):
+        print("capturas en", shots)
+        sys.exit(0)
+
     # --- Demo en navegador: panel y avatar compartidos por localStorage ---------------------------
-    context = browser.new_context(viewport={"width": 820, "height": 670})
+    context = browser.new_context(viewport={"width": 848, "height": 698})
     panel = context.new_page()
     panel.on("pageerror", lambda error: page_errors.append(str(error)))
     avatar = context.new_page()
@@ -492,21 +553,25 @@ with sync_playwright() as playwright:
     avatar.set_viewport_size({"width": 256, "height": 256})
     avatar.goto(f"{origin}/avatar.html", wait_until="networkidle")
     expect(avatar.locator("svg")).to_have_attribute("data-pose", "ready")
+    # La vista previa del avatar y el movimiento reducido viven en Ajustes > Avatar.
+    settings_tab(panel, "avatar")
     panel.get_by_label("Vista previa del avatar").select_option(label="Completado con avisos")
     expect(avatar.locator("svg")).to_have_attribute("data-pose", "success_soft")
     panel.get_by_label("Vista previa del avatar").select_option(label="Error")
     expect(avatar.locator("svg")).to_have_attribute("data-pose", "error")
-    panel.get_by_label("Movimiento reducido").check()
+    panel.get_by_label("Reducir animaciones").check()
     expect(avatar.locator("svg")).to_have_attribute("data-motion", "false")
-    panel.get_by_label("Movimiento reducido").uncheck()
+    panel.get_by_label("Reducir animaciones").uncheck()
+    chat_view(panel)
 
-    # UX-01: abrir con el atajo (demo: visibilidad false→true) deja el campo Diff enfocado.
+    # UX-01: abrir con el atajo (demo: visibilidad false→true) deja el campo de mensaje enfocado.
     avatar.evaluate("localStorage.setItem('boetos:demo-visibility', 'false')")
     panel.wait_for_timeout(150)
     avatar.evaluate("localStorage.setItem('boetos:demo-visibility', 'true')")
-    expect(panel.locator("#patch")).to_be_focused()
+    expect(panel.locator("#chat-input")).to_be_focused()
 
     # Vista de privacidad: destino remoto exacto, omisiones con motivo y credencial faltante.
+    settings_tab(panel, "review")
     panel.get_by_role("button", name="Usar un diff de ejemplo").click()
     panel.get_by_role("button", name="Preparar revisión").click()
     privacy = panel.locator(".privacy")
@@ -519,10 +584,12 @@ with sync_playwright() as playwright:
     panel.get_by_role("button", name="Cancelar", exact=True).click()
     expect(panel.locator(".privacy")).to_have_count(0)
     expect(panel.locator("#patch")).to_have_value(re.compile("diff --git"))
+    # El diff a medio pegar sobrevive a una ida y vuelta por el chat.
+    chat_view(panel)
+    settings_tab(panel, "review")
+    expect(panel.locator("#patch")).to_have_value(re.compile("diff --git"))
 
     # Credencial: el campo queda vacío tras guardar y la clave nunca aparece en la página.
-    panel.get_by_role("button", name="Ajustes", exact=True).click()
-    expect(panel.get_by_role("heading", name="Ajustes", exact=True)).to_be_focused()
     expect(panel.get_by_text("almacén de credenciales de tu sistema operativo")).to_be_visible()
     expect(panel.get_by_text("No hay una clave guardada.")).to_be_visible()
     expect(panel.locator("#secret")).to_have_attribute("type", "password")
@@ -536,7 +603,6 @@ with sync_playwright() as playwright:
     panel.screenshot(path=shots / "settings.png", full_page=True)
 
     # Revisión completa: borrador como texto plano, luego resultado con referencias internas.
-    panel.get_by_role("button", name="Conversación").click()
     panel.get_by_role("button", name="Preparar revisión").click()
     expect(panel.locator(".privacy")).to_contain_text("Clave guardada en el almacén del sistema.")
     panel.get_by_role("button", name="Enviar", exact=True).click()
@@ -586,10 +652,9 @@ with sync_playwright() as playwright:
     expect(panel.locator(".review-result")).to_contain_text("<b>Cambios</b> en src/config.ts")
     expect(panel.locator(".history li")).to_have_count(4)
 
-    # Conversaciones: crear, mensaje de usuario y mensaje del asistente cuando termina la revisión adherida.
-    panel.get_by_role("button", name="Nueva conversación").click()
-    expect(panel.locator(".thread")).to_be_visible()
-    expect(panel.locator("#thread-title")).to_have_text("Nueva conversación")
+    # Conversaciones: crear, escribir, y ver al asistente cuando termina la revisión adherida.
+    chat_view(panel)
+    panel.get_by_test_id("panel:new-conversation").click()
     panel.locator("#chat-input").fill("Mirá este cambio")
     panel.get_by_role("button", name="Enviar", exact=True).click()
     expect(panel.locator(".messages li[data-role='user']")).to_contain_text("Mirá este cambio")
@@ -598,34 +663,31 @@ with sync_playwright() as playwright:
     panel.wait_for_timeout(150)
     avatar.evaluate("localStorage.setItem('boetos:demo-visibility', 'true')")
     expect(panel.locator("#chat-input")).to_be_focused()
+    settings_tab(panel, "review")
     panel.get_by_role("button", name="Nueva tarea").click()
     panel.get_by_role("button", name="Preparar revisión").click()
     panel.locator(".privacy").get_by_role("button", name="Enviar", exact=True).click()
+    expect(panel.get_by_text("Resultado", exact=True)).to_be_visible(timeout=12_000)
+    chat_view(panel)
     expect(panel.locator(".messages li[data-role='assistant']")).to_contain_text("La revisión cubre", timeout=12_000)
 
-    # busy: borrar la conversación con «incluir sus tareas» mientras su tarea sigue activa.
-    panel.get_by_role("button", name="Nueva tarea").click()
-    panel.get_by_role("button", name="Preparar revisión").click()
-    panel.locator(".privacy").get_by_role("button", name="Enviar", exact=True).click()
-    panel.get_by_role("button", name="Borrar", exact=True).click()
-    confirm = panel.get_by_role("group", name="¿Borrar esta conversación?")
-    confirm.get_by_label("Incluir sus tareas").check()
-    confirm.get_by_role("button", name="Borrar").click()
-    expect(panel.get_by_text("Hay una tarea activa de esta conversación. Esperá a que termine o detenela.")).to_be_visible()
-    expect(panel.locator(".thread")).to_be_visible()
-    expect(panel.locator(".messages li[data-role='assistant']")).to_have_count(2, timeout=12_000)
-    confirm = panel.get_by_role("group", name="¿Borrar esta conversación?")
-    confirm.get_by_role("button", name="Conservar").click()
-
-    # Borrar sin tareas: la conversación desaparece, las tareas quedan en el historial.
-    panel.get_by_role("button", name="Borrar", exact=True).click()
-    panel.get_by_role("group", name="¿Borrar esta conversación?").get_by_role("button", name="Borrar").click()
-    expect(panel.locator(".thread")).to_have_count(0)
+    # Historial: se abre con su icono, lista la conversación y se cierra con Escape.
+    panel.get_by_test_id("panel:history-toggle").click()
+    expect(panel.get_by_test_id("panel:conversation-list")).to_contain_text("Nueva conversación")
+    panel.keyboard.press("Escape")
+    expect(panel.get_by_test_id("panel:conversation-list")).to_have_count(0)
+    # Borrar con confirmación: la conversación desaparece y las tareas quedan en el historial.
+    panel.get_by_test_id("panel:history-toggle").click()
+    panel.get_by_test_id("panel:conversation-delete").click()
+    panel.get_by_test_id("panel:conversation-delete-yes").click()
     expect(panel.get_by_text("Todavía no hay conversaciones.")).to_be_visible()
-    expect(panel.locator(".conv-list")).to_have_count(0)
-    assert panel.locator(".history li").count() >= 6
+    expect(panel.locator(".messages")).to_have_count(0)
+    panel.keyboard.press("Escape")
+    settings_tab(panel, "review")
+    assert panel.locator(".history li").count() >= 5
+    chat_view(panel)
 
-    # Avatar escalado a dimensiones representativas (64–256 CSS): proporción y poses completas.
+    # Avatar escalado a dimensiones representativas (64-256 CSS): proporción y poses completas.
     def arms_inside(page):
         return page.evaluate(
             """() => {
@@ -639,6 +701,7 @@ with sync_playwright() as playwright:
             }"""
         )
 
+    settings_tab(panel, "avatar")
     for size in (64, 128, 192, 256):
         avatar.set_viewport_size({"width": size, "height": size})
         expect(avatar.locator("svg")).to_have_attribute("data-pose", "ready")
@@ -650,39 +713,33 @@ with sync_playwright() as playwright:
         panel.get_by_label("Vista previa del avatar").select_option(label="Completado")
         avatar.screenshot(path=shots / f"avatar-{size}.png")
 
-    # Galería.
-    panel.get_by_role("button", name="Galería del avatar").click()
-    expect(panel.get_by_role("heading", name="Galería del avatar")).to_be_focused()
+    # Galería (misma pestaña Avatar).
     for choice in panel.get_by_label("Animación").locator("option").all():
         panel.get_by_label("Animación").select_option(choice.get_attribute("value"))
-        expect(panel.locator(".exhibit svg")).to_have_attribute("data-pose", choice.get_attribute("value"))
+        expect(panel.locator(".exhibit-robot svg")).to_have_attribute("data-pose", choice.get_attribute("value"))
     panel.get_by_label("Animación").select_option("analyzing")
     panel.get_by_label("Fondo").select_option("light")
     panel.get_by_label("Escala").select_option("2")
     panel.get_by_role("button", name="Pausar").click()
-    expect(panel.locator(".exhibit svg")).to_have_attribute("data-motion", "false")
+    expect(panel.locator(".exhibit-robot svg")).to_have_attribute("data-motion", "false")
     panel.screenshot(path=shots / "gallery.png", full_page=True)
 
     # Idioma: guardar en inglés cambia la interfaz y el atributo lang.
-    panel.get_by_role("button", name="Ajustes", exact=True).click()
+    settings_tab(panel, "review")
     panel.locator("#language").select_option("en")
     panel.get_by_role("button", name="Guardar ajustes").click()
     expect(panel.get_by_role("button", name="Settings", exact=True)).to_be_visible()
     expect(panel.get_by_text("Settings saved.")).to_be_visible()
-    expect(panel.get_by_role("heading", name="Settings", exact=True)).to_be_visible()
     expect(panel.locator("html")).to_have_attribute("lang", "en")
-    panel.get_by_role("button", name="Conversation").click()
-    expect(panel.get_by_role("heading", name="Leave it to me.")).to_be_visible()
+    expect(panel.get_by_role("tab", name="Avatar")).to_be_visible()
+    settings_tab(panel, "avatar")
     expect(panel.get_by_label("Avatar preview")).to_be_visible()
-    panel.get_by_role("button", name="Avatar gallery").click()
-    expect(panel.get_by_role("heading", name="Avatar gallery")).to_be_focused()
     expect(panel.get_by_role("button", name="Play")).to_be_visible()
-    expect(panel.get_by_label("Animation")).to_be_visible()
-    panel.get_by_role("button", name="Settings", exact=True).click()
+    expect(panel.get_by_label("Animation", exact=True)).to_be_visible()
+    settings_tab(panel, "review")
     panel.locator("#language").select_option("es")
     panel.get_by_role("button", name="Save settings").click()
     expect(panel.get_by_text("Ajustes guardados.")).to_be_visible()
-
     # --- Máscara nativa del avatar: coordenadas lógicas y proporciones en 64/128/256 -------------
     context = browser.new_context(viewport={"width": 128, "height": 128})
     context.add_init_script(AVATAR_MOCK)
@@ -916,10 +973,10 @@ with sync_playwright() as playwright:
     # 4b. Sin barra en el borde exterior (TK #11): con la ventana baja, el documento
     # no se desplaza; desplaza el área de contenido y el cierre queda visible.
     page = native_panel(browser, snapshot_of(3, task("t1", "Revisar", attempt("a1", 1, "completed", None, result=review))))
-    page.set_viewport_size({"width": 820, "height": 380})
+    page.set_viewport_size({"width": 848, "height": 380})
     layout = page.evaluate("""() => {
         const doc = document.documentElement;
-        const conv = document.querySelector('.conversation');
+        const conv = document.querySelector('.tab-body');
         const before = conv.scrollTop;
         conv.scrollTop = 9999;
         return {
@@ -930,7 +987,7 @@ with sync_playwright() as playwright:
     }""")
     assert layout["conv_scrollable"] and layout["conv_scrolled"], layout
     assert not layout["doc_overflows"], layout
-    expect(page.locator("header .icon-button")).to_be_visible()
+    expect(page.get_by_test_id("panel:close")).to_be_visible()
     page.screenshot(path=str(shots / "panel-ventana-baja.png"))
     page.close()
 
@@ -941,7 +998,7 @@ with sync_playwright() as playwright:
     )
     expect(page.get_by_text("Falta la clave del proveedor.")).to_be_visible()
     page.get_by_role("button", name="Abrir ajustes").click()
-    expect(page.get_by_role("heading", name="Ajustes", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Revisión de cambios")).to_be_visible()
     page.locator("#secret").fill(SECRET)
     page.get_by_role("button", name="Guardar clave").click()
     expect(page.get_by_text("Clave guardada.", exact=True)).to_be_visible()
@@ -952,7 +1009,6 @@ with sync_playwright() as playwright:
 
     # 5b. Catálogo de modelos evaluados: se lista y al elegirlo copia sus parámetros al formulario.
     page = native_panel(browser, snapshot_of(1))
-    page.get_by_test_id("panel:tab-settings").click()
     expect(page.get_by_text("El modelo configurado no está en el catálogo de evaluados.")).to_be_visible()
     expect(page.get_by_test_id("panel:catalog-use")).to_contain_text("certified-1")
     page.get_by_test_id("panel:catalog-use").click()
@@ -962,7 +1018,7 @@ with sync_playwright() as playwright:
 
     # Conversación real: proveedor configurado en Ajustes, modelos del listado y respuesta con streaming.
     page = native_panel(browser, snapshot_of(1))
-    page.get_by_test_id("panel:tab-settings").click()
+    settings_tab(page, "provider")
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
     page.get_by_test_id("chat-kind").select_option("anthropic")
     expect(page.get_by_test_id("chat-kind")).to_contain_text("Anthropic (Claude)")
@@ -989,7 +1045,7 @@ with sync_playwright() as playwright:
     saved_args = args_of(page, "chat_set_config", 1)
     assert saved_args["config"] == {"kind": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"}, saved_args
     page.evaluate("window.backend.chat.hold = true")
-    page.get_by_test_id("panel:tab-conversation").click()
+    chat_view(page)
     page.get_by_role("button", name="Nueva conversación").click()
     page.locator("#chat-input").fill("Hola")
     page.get_by_role("button", name="Enviar").click()
@@ -1005,9 +1061,7 @@ with sync_playwright() as playwright:
 
     # Skills: se instalan como texto, se listan y se eliminan con confirmación.
     page = native_panel(browser, snapshot_of(1))
-    page.get_by_test_id("panel:tab-settings").click()
-    page.get_by_test_id("profiles-open").click()
-    page.get_by_test_id("skills-open").click()
+    settings_tab(page, "skills")
     expect(page.get_by_test_id("skill-empty")).to_be_visible()
     page.get_by_test_id("skill-add").click()
     page.get_by_test_id("skill-name").fill("Estilo rioplatense")
@@ -1026,9 +1080,7 @@ with sync_playwright() as playwright:
 
     # La administración local no debe iniciar programas al guardar ni aprobar al cerrar.
     page = native_panel(browser, snapshot_of(1))
-    page.get_by_test_id("panel:tab-settings").click()
-    page.get_by_test_id("profiles-open").click()
-    page.get_by_test_id("mcp-open").click()
+    settings_tab(page, "mcp")
     page.get_by_test_id("mcp-add").click()
     page.get_by_test_id("mcp-name").fill("Eco local")
     page.get_by_test_id("mcp-version").fill("1.0")
@@ -1091,8 +1143,7 @@ with sync_playwright() as playwright:
     # profile_ipc.rs: predefinidos inmutables, alta con UUID, edición, temporal con prompt y
     # vencimiento, asignación y revocaciones (individual y global).
     page = native_panel(browser, snapshot_of(1))
-    page.get_by_test_id("panel:tab-settings").click()
-    page.get_by_test_id("profiles-open").click()
+    settings_tab(page, "agents")
     page.wait_for_function("invocations.some((i) => i.command === 'list_profiles')")
     wait_command(page, "list_catalog")
     select = page.get_by_test_id("profile-select")
@@ -1195,26 +1246,24 @@ with sync_playwright() as playwright:
         ["predefined-rapido", "predefined-profundo"]
     page.close()
 
-    # 6. Conversaciones nativas: lista, mensajes, crear, enviar, mensaje del asistente, borrar y busy.
+    # 6. Conversaciones nativas: lista (historial), mensajes, crear, enviar, mensaje del asistente y borrar.
     chat_user = {"id": "m1", "conversation_id": "c1", "ordinal": 1, "role": "user",
                  "content": "Prepará la revisión", "created_at": "2026-12-17T10:00:00Z"}
     page = native_panel(
         browser, snapshot_of(0), plans=[plan("p-conv")],
         conversations=[{"id": "c1", "title": "Diff del viernes", "created_at": "2026-12-17T10:00:00Z"}],
-        messages={"c1": [chat_user]},
+        messages={"c1": [chat_user]}, view=None,
     )
     # La conversación más nueva queda seleccionada y sus mensajes cargados.
-    expect(page.locator("#thread-title")).to_have_text("Diff del viernes")
     expect(page.locator(".messages li[data-role='user']")).to_contain_text("Prepará la revisión")
     assert args_of(page, "get_messages") == {"conversationId": "c1"}
     # Crear conversación nueva.
-    page.get_by_role("button", name="Nueva conversación").click()
+    page.get_by_test_id("panel:new-conversation").click()
     assert args_of(page, "create_conversation") == {"title": "Nueva conversación"}
-    expect(page.locator("#thread-title")).to_have_text("Nueva conversación")
     expect(page.locator(".messages")).to_have_count(0)
     # Enviar un mensaje de usuario.
     page.locator("#chat-input").fill("Hola Boetos")
-    page.get_by_role("button", name="Enviar", exact=True).click()
+    page.get_by_test_id("panel:chat-send").click()
     assert args_of(page, "append_message") == {"conversationId": "c2", "content": "Hola Boetos"}
     expect(page.locator(".messages li[data-role='user']")).to_contain_text("Hola Boetos")
     # El mensaje del asistente llega por el evento, no por un comando.
@@ -1231,7 +1280,8 @@ with sync_playwright() as playwright:
         " role: 'assistant', content: 'Listo: **resumen** de la revisión.', created_at: '2026-12-17T10:05:00Z'})"
     )
     expect(page.locator(".messages li[data-role='assistant']")).to_have_count(1)
-    # Iniciar una revisión desde la conversación la vincula con attach_task.
+    # Iniciar una revisión desde Ajustes la vincula con attach_task.
+    settings_tab(page, "review")
     page.locator("#patch").fill("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1 @@\n-a\n+b\n")
     page.get_by_role("button", name="Preparar revisión").click()
     expect(page.locator(".privacy")).to_be_visible()
@@ -1242,27 +1292,16 @@ with sync_playwright() as playwright:
         "mockEvent('conversation_message', {id: 'm3', conversation_id: 'c2', ordinal: 3,"
         " role: 'assistant', content: 'La revisión terminó.', created_at: '2026-12-17T10:09:00Z'})"
     )
+    chat_view(page)
     expect(page.locator(".messages li[data-role='assistant']", has_text="La revisión terminó.")).to_be_visible()
-    # Borrar sin tareas.
-    page.get_by_role("button", name="Borrar", exact=True).click()
-    confirm = page.get_by_role("group", name="¿Borrar esta conversación?")
-    confirm.get_by_role("button", name="Borrar").click()
+    # Borrar desde el historial, con confirmación; las tareas quedan.
+    page.get_by_test_id("panel:history-toggle").click()
+    page.get_by_test_id("panel:conversation-delete").first.click()
+    page.get_by_test_id("panel:conversation-delete-yes").click()
     assert args_of(page, "delete_conversation", 0) == {"conversationId": "c2", "deleteTasks": False}
-    expect(page.locator(".thread")).to_have_count(0)
-    # busy: con «incluir sus tareas» mientras hay tarea activa.
-    page.evaluate("backend.busyDelete = true")
-    page.get_by_role("button", name="Nueva conversación").click()
-    page.locator("#chat-input").fill("Otra")
-    page.get_by_role("button", name="Enviar", exact=True).click()
-    page.get_by_role("button", name="Borrar", exact=True).click()
-    confirm = page.get_by_role("group", name="¿Borrar esta conversación?")
-    confirm.get_by_label("Incluir sus tareas").check()
-    confirm.get_by_role("button", name="Borrar").click()
-    expect(page.get_by_text("Hay una tarea activa de esta conversación. Esperá a que termine o detenela.")).to_be_visible()
-    assert args_of(page, "delete_conversation", 1) == {"conversationId": "c3", "deleteTasks": True}
-    expect(page.locator(".thread")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator(".messages")).to_have_count(0)
     page.close()
-
     # 7. «Repetir revisión»: prepare_review con el mismo diff y retry_task con el task_input nuevo.
     t9 = task("t9", "Revisar el diff", [attempt("a9", 1, "cancelled")])
     page = native_panel(browser, snapshot_of(1, t9), plans=[plan("p-retry"), plan("p-retry-2")])

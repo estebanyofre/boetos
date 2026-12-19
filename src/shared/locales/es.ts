@@ -87,7 +87,7 @@ export const es = {
   'status.current': 'Actividad actual',
   'avatar.preview': 'Vista previa del avatar',
   'avatar.open': 'Abrir ventana de avatar ↗',
-  'motion.reduced': 'Movimiento reducido',
+  'motion.reduced': 'Reducir animaciones',
 
   'conv.title': 'Conversaciones',
   'conv.new': 'Nueva conversación',
@@ -122,7 +122,7 @@ export const es = {
   'gallery.scale': 'Escala',
   'gallery.trigger': 'Disparador',
   'gallery.segments': 'Segmentos',
-  'gallery.reducedMotion': 'Movimiento reducido',
+  'gallery.reducedMotion': 'Reducir animaciones',
   'gallery.fallback': 'Respaldo',
 
   'scenario.detail.idle': 'No hay un intento activo.',
@@ -276,7 +276,7 @@ export const es = {
   'profiles.remove': '¿Eliminar el perfil «{name}» y sus asignaciones?',
   'profiles.global': 'Revocar en todos',
   'profiles.clear': '¿Revocar «{name}» en todos los perfiles?',
-  'profiles.tools': 'Servidores MCP y skills',
+  'profiles.tools': 'Herramientas del perfil',
   'profiles.read': 'Solo lectura',
   'profiles.assign': 'Asignar',
   'profiles.assigned': 'Asignado',
@@ -356,6 +356,16 @@ export const es = {
   'skills.removeAsk': '¿Eliminar esta skill? También se quita de los perfiles que la usan.',
   'skills.invalid': 'El nombre o las instrucciones no son válidos (hasta 20 000 caracteres).',
   'skills.not_found': 'La skill ya no existe.',
+  'panel.history': 'Historial de conversaciones',
+  'panel.chat': 'Conversación',
+  'tab.provider': 'Proveedor de conversación',
+  'tab.review': 'Revisión de cambios',
+  'tab.avatar': 'Avatar',
+  'tab.agents': 'Agentes',
+  'tab.mcp': 'Servidores MCP',
+  'tab.skills': 'Skills',
+  'motion.help': 'Quita los movimientos del avatar y de la interfaz. Útil si te marean o querés una pantalla más quieta.',
+  'review.lead': 'Pegá un cambio de código (diff) y Boetos prepara un resumen con riesgos y referencias. Es opcional: no hace falta para conversar.',
 } as const;
 
 export type MessageKey = keyof typeof es;

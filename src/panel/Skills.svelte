@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Btn from '../shared/Btn.svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { lookup, t } from '../shared/i18n.svelte';
@@ -7,7 +8,7 @@
   /** Tope que valida el host (`MAX_SKILL_CHARS`); aquí solo informa al escribir. */
   const MAX_CHARS = 20000;
 
-  let { back }: { back: () => void } = $props();
+  let { back }: { back?: () => void } = $props();
   let skills = $state<SkillView[]>([]);
   let adding = $state(false);
   let name = $state('');
@@ -43,11 +44,11 @@
 </script>
 
 <section class="settings skills" aria-labelledby="skills-title">
-  <button class="link" disabled={busy} onclick={back}>&lt; {t('profiles.title')}</button>
+  {#if back}<button class="link" disabled={busy} onclick={back}>&lt; {t('profiles.title')}</button>{/if}
   <div class="row">
     <h1 tabindex="-1" id="skills-title" bind:this={heading}>{t('skills.title')}</h1>
     {#if !adding}
-      <button class="primary" disabled={busy} data-testid="skill-add" onclick={() => { adding = true; error = ''; }}>+ {t('skills.add')}</button>
+      <Btn icon="plus" label={t('skills.add')} variant="solid" disabled={busy} data-testid="skill-add" onclick={() => { adding = true; error = ''; }} />
     {/if}
   </div>
   <p>{t('skills.lead')}</p>
@@ -63,8 +64,8 @@
       </label>
       <small>{instructions.length} / {MAX_CHARS}</small>
       <div class="row">
-        <button class="primary" disabled={busy || !name.trim() || !instructions.trim()} data-testid="skill-save">{t('skills.save')}</button>
-        <button type="button" class="secondary" disabled={busy} onclick={() => adding = false}>{t('profiles.cancel')}</button>
+        <Btn icon="save" label={t('skills.save')} variant="solid" disabled={busy || !name.trim() || !instructions.trim()} data-testid="skill-save" />
+        <Btn icon="close" label={t('profiles.cancel')} variant="outline" type="button" disabled={busy} onclick={() => adding = false} />
       </div>
     </form>
   {/if}
@@ -75,15 +76,15 @@
         <li>
           <div class="head">
             <strong>{skill.name}</strong>
-            <button class="link danger" disabled={busy} data-testid="skill-remove" onclick={() => removing = skill}>{t('profiles.delete')}</button>
+            <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="skill-remove" onclick={() => removing = skill} />
           </div>
           <pre>{skill.instructions}</pre>
           {#if removing?.id === skill.id}
             <div class="confirm" role="group" aria-label={t('skills.removeAsk')}>
               <p>{t('skills.removeAsk')}</p>
               <div class="row">
-                <button class="secondary" disabled={busy} data-testid="skill-remove-yes" onclick={() => manage({ action: 'remove', id: skill.id })}>{t('profiles.delete')}</button>
-                <button class="secondary" disabled={busy} onclick={() => removing = undefined}>{t('profiles.cancel')}</button>
+                <Btn icon="trash" label={t('profiles.delete')} variant="outline" disabled={busy} data-testid="skill-remove-yes" onclick={() => manage({ action: 'remove', id: skill.id })} />
+                <Btn icon="close" label={t('profiles.cancel')} variant="outline" disabled={busy} onclick={() => removing = undefined} />
               </div>
             </div>
           {/if}
@@ -108,7 +109,7 @@
   button { justify-self: start; }
   .link { color: var(--aqua); background: none; padding: 6px 0; border: 0; cursor: pointer; }
   .link:hover { text-decoration: underline; }
-  .danger, [role=alert] { color: #ffbbaa; }
+  [role=alert] { color: #ffbbaa; }
   .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
   .list li { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

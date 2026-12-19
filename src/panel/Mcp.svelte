@@ -1,10 +1,11 @@
 <script lang="ts">
+  import Btn from '../shared/Btn.svelte';
   import { onMount, tick } from 'svelte';
   import { Channel, invoke } from '@tauri-apps/api/core';
   import { locale, lookup, t } from '../shared/i18n.svelte';
   import type { CatalogItemView, McpAction, McpApproval, McpResult, McpView, ProfileView } from '../shared/ipc.generated';
 
-  let { profiles, initial, back }: {profiles: ProfileView[]; initial: string; back: (id: string) => void} = $props();
+  let { profiles, initial, back }: {profiles: ProfileView[]; initial: string; back?: (id: string) => void} = $props();
   let profile = $state('');
   let view = $state<McpView>({servers: [], audit: []});
   let id = $state('');
@@ -145,11 +146,11 @@
 </script>
 
 <section class="settings mcp" aria-labelledby="mcp-title">
-  <button class="link" disabled={busy} onclick={() => back(profile)}>‹ {t('profiles.title')}</button>
+  {#if back}<button class="link" disabled={busy} onclick={() => back(profile)}>‹ {t('profiles.title')}</button>{/if}
   <div class="row">
     <h1 tabindex="-1" id="mcp-title" bind:this={heading}>{t('mcp.title')}</h1>
     {#if !adding}
-      <button class="primary" disabled={busy} data-testid="mcp-add" onclick={() => { adding = true; error = ''; output = undefined; }}>+ {t('mcp.add')}</button>
+      <Btn icon="plus" label={t('mcp.add')} variant="solid" disabled={busy} data-testid="mcp-add" onclick={() => { adding = true; error = ''; output = undefined; }} />
     {/if}
   </div>
   {#if adding}
@@ -166,8 +167,8 @@
         <label>{t('mcp.args')}<textarea data-testid="mcp-args" spellcheck="false" rows="3" bind:value={args}></textarea></label>
         <p>{t('mcp.notice')}</p>
         <div class="row">
-          <button class="primary" data-testid="mcp-save">{t('mcp.save')}</button>
-          <button class="secondary" type="button" onclick={() => { adding = false; error = ''; }}>{t('profiles.cancel')}</button>
+          <Btn icon="save" label={t('mcp.save')} variant="solid" data-testid="mcp-save" />
+          <Btn icon="close" label={t('profiles.cancel')} variant="outline" type="button" onclick={() => { adding = false; error = ''; }} />
         </div>
       </fieldset>
     </form>
@@ -179,11 +180,11 @@
             {#each view.servers as s (s.id)}<option value={s.id}>{s.name} · {s.version}</option>{/each}
           </select>
         </label>
-        <button class="link danger" data-testid="mcp-remove" onclick={() => ask('remove')}>{t('profiles.delete')}</button>
+        <Btn icon="trash" label={t('profiles.delete')} variant="danger" data-testid="mcp-remove" onclick={() => ask('remove')} />
       </div>
       <code>{server.command}</code>
       <div class="row">
-        <button class="secondary" data-testid="mcp-discover" onclick={() => ask('discover')}>{t('mcp.discover')}</button>
+        <Btn icon="search" label={t('mcp.discover')} variant="outline" data-testid="mcp-discover" onclick={() => ask('discover')} />
       </div>
       {#if profiles.length}
         <div class="row">
@@ -192,7 +193,7 @@
               {#each profiles as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
             </select>
           </label>
-          <button class="secondary" data-testid="mcp-assign" onclick={assign}>{t(assigned ? 'profiles.revoke' : 'profiles.assign')}</button>
+          <Btn icon={assigned ? 'ban' : 'link'} variant="outline" data-testid="mcp-assign" onclick={assign} label={t(assigned ? 'profiles.revoke' : 'profiles.assign')} />
         </div>
       {:else}<p>{t('profiles.none')}</p>{/if}
       {#if !tool}<p>{t('mcp.none')}</p>
@@ -203,13 +204,13 @@
               {#each server.tools as d (d.name)}<option value={d.name}>{d.enabled ? '✓ ' : ''}{d.name}</option>{/each}
             </select>
           </label>
-          <button class="secondary" data-testid="mcp-enable" onclick={() => tool && manage({action:'enable',id,descriptor:tool.descriptor,enabled:!tool.enabled})}>{t(tool.enabled ? 'mcp.disable' : 'mcp.enable')}</button>
+          <Btn icon="power" variant={tool.enabled ? 'outline' : 'solid'} data-testid="mcp-enable" onclick={() => tool && manage({action:'enable',id,descriptor:tool.descriptor,enabled:!tool.enabled})} label={t(tool.enabled ? 'mcp.disable' : 'mcp.enable')} />
         </div>
         {#if tool.description}<p>{tool.description}</p>{/if}
         <details><summary>{t('mcp.schema')}</summary><pre>{tool.schema}</pre></details>
         {#if assigned && tool.enabled}
           <label>{t('mcp.input')}<textarea rows="3" data-testid="mcp-input" spellcheck="false" bind:value={input}></textarea></label>
-          <button class="primary" data-testid="mcp-run" onclick={run}>{t('mcp.review')}</button>
+          <Btn icon="play" label={t('mcp.review')} variant="solid" data-testid="mcp-run" onclick={run} />
         {:else if !assigned}<p>{t('mcp.assign')}</p>{/if}
       {/if}
     </fieldset>
@@ -217,8 +218,8 @@
   {#if busy}
     <div class="row"><p role="status">{t('mcp.wait')}</p>
       {#if approval}
-        <button class="secondary" onclick={() => approval && answer(approval.token,false)}>{t('profiles.cancel')}</button>
-        <button class="link danger" data-testid="mcp-revoke-active" disabled={revoking || !assigned} onclick={revokeActive}>{t('profiles.revoke')}</button>
+        <Btn icon="close" label={t('profiles.cancel')} variant="outline" onclick={() => approval && answer(approval.token,false)} />
+        <Btn icon="ban" label={t('profiles.revoke')} variant="danger" data-testid="mcp-revoke-active" disabled={revoking || !assigned} onclick={revokeActive} />
       {/if}
     </div>
   {/if}
@@ -239,7 +240,7 @@
         </div>
       {:else}<p>{t('mcp.blank')}</p>{/each}
     </details>
-    <button class="link" disabled={busy} onclick={() => manage()}>{t('profiles.refresh')}</button>
+    <Btn icon="refresh" label={t('profiles.refresh')} variant="plain" disabled={busy} onclick={() => manage()} />
   {/if}
 </section>
 
@@ -255,8 +256,8 @@
   {/if}
   {#if prompt !== 'remove'}<p class="danger">{t('mcp.warning')}</p>{/if}
   <form method="dialog" class="row">
-    <button class="secondary" value="no">{t('profiles.cancel')}</button>
-    <button class="primary" data-testid="mcp-confirm" value="yes">{t(prompt === 'run' ? 'mcp.approve' : prompt === 'remove' ? 'profiles.delete' : 'mcp.start')}</button>
+    <Btn icon="close" label={t('profiles.cancel')} variant="outline" value="no" />
+    <Btn icon={prompt === 'remove' ? 'trash' : 'check'} variant={prompt === 'remove' ? 'danger' : 'solid'} data-testid="mcp-confirm" value="yes" label={t(prompt === 'run' ? 'mcp.approve' : prompt === 'remove' ? 'profiles.delete' : 'mcp.start')} />
   </form>
 </dialog>
 

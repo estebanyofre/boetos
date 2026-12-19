@@ -1,243 +1,140 @@
 <script lang="ts">
-  import Profiles from './Profiles.svelte';
+  import type { Snippet } from 'svelte';
+  import Icon, { type IconName } from '../shared/Icon.svelte';
+  import { t } from '../shared/i18n.svelte';
+  import type { AppSettingsView } from '../shared/ipc.generated';
+  import { getReducedMotion, native, publishActivity, setReducedMotion } from '../shared/visual-host';
+  import { scenarios } from './demo';
   import ChatProvider from './ChatProvider.svelte';
-  import { native } from '../shared/visual-host';
-  import { tick } from 'svelte';
-  let profiles = $state(false);
-  let launcher = $state<HTMLButtonElement>();
-
-  /** Vuelve a los ajustes aún sin guardar y recupera el foco de teclado. */
-  async function closeProfiles() {
-    profiles = false;
-    await tick();
-    launcher?.focus();
-  }
-  import type { AppSettings, AppSettingsView } from '../shared/ipc.generated';
-  import { lookup, setLanguage, t } from '../shared/i18n.svelte';
-  import { errorCode } from './task-api';
+  import Gallery from './Gallery.svelte';
+  import McpTab from './McpTab.svelte';
+  import Profiles from './Profiles.svelte';
   import type { ReviewApi } from './review-api';
+  import ReviewSettings from './ReviewSettings.svelte';
+  import Skills from './Skills.svelte';
 
-  let { review, view, onchange }: {
+  export type Tab = 'provider' | 'review' | 'avatar' | 'agents' | 'mcp' | 'skills';
+
+  let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool }: {
     review: ReviewApi;
     view: AppSettingsView | undefined;
     onchange: (view: AppSettingsView) => void;
+    visible: boolean;
+    reduced: boolean;
+    initialTab?: Tab;
+    /** Herramienta de revisión de diffs, que vive en el host del panel. */
+    reviewTool: Snippet;
   } = $props();
 
-  const defaults: AppSettings = {
-    provider_id: '', endpoint: '', model: '', context_window: 32000,
-    output_mode: 'json_schema', max_completion_tokens: 2000, language: 'es',
-  };
-  // Copia de trabajo: el formulario no toca los ajustes vigentes hasta guardar.
+  type TabInfo = { id: Tab; icon: IconName; native: boolean };
+  // Fuera del host nativo solo tienen sentido las pestañas que no dependen de él.
+  const all: TabInfo[] = [
+    { id: 'provider', icon: 'cloud', native: true },
+    { id: 'review', icon: 'review', native: false },
+    { id: 'avatar', icon: 'smile', native: false },
+    { id: 'agents', icon: 'users', native: true },
+    { id: 'mcp', icon: 'plug', native: true },
+    { id: 'skills', icon: 'book', native: true },
+  ];
+  const tabs = all.filter((tab) => native || !tab.native);
+
   // svelte-ignore state_referenced_locally
-  let form = $state<AppSettings>({ ...defaults, ...(view?.settings ?? {}) });
-  let secret = $state('');
-  let message = $state('');
-  let error = $state('');
-  let busy = $state(false);
+  let tab = $state<Tab>(initialTab ?? tabs[0].id);
+  let manualMotion = $state(getReducedMotion());
+  let heading = $state<HTMLHeadingElement>();
+  let selectedScenario = $state(0);
 
-  let reference = $derived(view?.credential_reference ?? null);
-  let saved = $derived(view?.credential_saved ?? false);
-  /** Catálogo local de modelos que superaron la evaluación con proveedor real. */
-  let catalog = $derived(view?.evaluated_models ?? []);
-
-  /** Copia un modelo evaluado al formulario; recién se guarda al enviarlo. */
-  function useCatalogEntry(entry: (typeof catalog)[number]) {
-    form = {
-      ...form, provider_id: entry.provider_id, model: entry.model,
-      context_window: entry.context_window, output_mode: entry.output_mode,
-      max_completion_tokens: entry.max_completion_tokens,
-    };
+  /** Solo en la demo del navegador: publica una pose para el avatar abierto en otra pestaña. */
+  function previewScenario(index: number) {
+    selectedScenario = index;
+    void publishActivity(scenarios[index].activity);
   }
 
-  function fail(failure: unknown) {
-    message = '';
-    error = lookup(`error.${errorCode(failure) ?? 'unknown'}`, undefined, t('error.unknown'));
-  }
+  $effect(() => {
+    if (initialTab && tabs.some((candidate) => candidate.id === initialTab)) tab = initialTab;
+  });
 
-  async function save(event: SubmitEvent) {
+  const name = (id: Tab) => t(`tab.${id}`);
+
+  /** Flechas, Inicio y Fin recorren las pestañas como en un tablist nativo. */
+  function keys(event: KeyboardEvent) {
+    const at = tabs.findIndex((candidate) => candidate.id === tab);
+    const next = event.key === 'ArrowRight' ? at + 1 : event.key === 'ArrowLeft' ? at - 1
+      : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : undefined;
+    if (next === undefined) return;
     event.preventDefault();
-    if (busy) return;
-    busy = true;
-    error = '';
-    message = '';
-    try {
-      const next = await review.setSettings({
-        ...form,
-        context_window: Number(form.context_window),
-        max_completion_tokens: Number(form.max_completion_tokens),
-      });
-      if (next.settings) setLanguage(next.settings.language);
-      onchange(next);
-      message = t('settings.saved');
-    } catch (failure) {
-      fail(failure);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function saveKey(event: SubmitEvent) {
-    event.preventDefault();
-    if (busy || !reference || !secret) return;
-    // La clave sale del campo antes de la llamada: nunca queda en el DOM ni en el estado.
-    const value = secret;
-    secret = '';
-    busy = true;
-    error = '';
-    message = '';
-    try {
-      await review.saveCredential(reference, value);
-      const status = await review.credentialStatus(reference);
-      if (view) onchange({ ...view, credential_saved: status.saved });
-      message = t('settings.cred.done');
-    } catch (failure) {
-      fail(failure);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function removeKey() {
-    if (busy || !reference) return;
-    busy = true;
-    error = '';
-    message = '';
-    try {
-      await review.deleteCredential(reference);
-      const status = await review.credentialStatus(reference);
-      if (view) onchange({ ...view, credential_saved: status.saved });
-      message = t('settings.cred.removed');
-    } catch (failure) {
-      fail(failure);
-    } finally {
-      busy = false;
-    }
+    tab = tabs[(next + tabs.length) % tabs.length].id;
+    (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }
 </script>
 
-{#if profiles}
-  <Profiles back={closeProfiles} />
-{:else}
-<section class="settings" aria-labelledby="settings-heading">
-  <header>
-    <h1 id="settings-heading" tabindex="-1">{t('settings.title')}</h1>
-    {#if native}
-      <button class="secondary" data-testid="profiles-open" bind:this={launcher} onclick={() => profiles = true}>{t('profiles.title')} ›</button>
-    {/if}
-  </header>
-  <p class="lead">{t('settings.lead')}</p>
-
-  {#if native}<ChatProvider />{/if}
-
-  <div class="disclosure">
-    <h2>{t('settings.sent.title')}</h2>
-    <p>{t('settings.sent.body')}</p>
-    {#if view?.settings}
-      <p class="where"><strong>{view.settings.provider_id}</strong> · {view.settings.endpoint}</p>
-    {/if}
+<div class="settings-shell">
+  <div class="tabs" role="tablist" aria-label={t('settings.title')} tabindex="-1" onkeydown={keys}>
+    {#each tabs as item (item.id)}
+      <button role="tab" class="icon-btn" id={`tab-${item.id}`} aria-selected={tab === item.id}
+        aria-controls="tab-body" tabindex={tab === item.id ? 0 : -1}
+        title={name(item.id)} aria-label={name(item.id)} data-testid={`settings-tab-${item.id}`}
+        onclick={() => tab = item.id}>
+        <Icon name={item.icon} />
+      </button>
+    {/each}
   </div>
 
-  {#if error || message}
-    <p class={error ? 'host-error inline' : 'ok'} role={error ? 'alert' : 'status'} data-testid="panel:settings-status">{error || message}</p>
-  {/if}
-
-  <section class="catalog" aria-labelledby="catalog-heading">
-    <h2 id="catalog-heading">{t('settings.catalog.title')}</h2>
-    {#if view?.settings}
-      <p class="state" data-saved={view.model_evaluated}>
-        {view.model_evaluated ? t('settings.catalog.evaluated') : t('settings.catalog.notEvaluated')}
-      </p>
-    {/if}
-    {#if catalog.length}
-      <ul class="catalog-list">
-        {#each catalog as entry (entry.provider_id + '/' + entry.model)}
-          <li>
-            <button type="button" class="secondary" data-testid="panel:catalog-use"
-              onclick={() => useCatalogEntry(entry)}>
-              {entry.model}
-              <span class="help">{t('settings.catalog.meta', { provider: entry.provider_id, context: entry.context_window })}</span>
-            </button>
-          </li>
-        {/each}
-      </ul>
+  <div class="tab-body" id="tab-body" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+    <h1 tabindex="-1" bind:this={heading}>{name(tab)}</h1>
+    {#if tab === 'provider'}
+      <ChatProvider />
+    {:else if tab === 'review'}
+      {@render reviewTool()}
+      <ReviewSettings {review} {view} {onchange} />
+    {:else if tab === 'avatar'}
+      <section class="motion">
+        <label class="check-label" for="reduce-motion">
+          <input id="reduce-motion" type="checkbox" checked={manualMotion} onchange={(event) => {
+            manualMotion = event.currentTarget.checked;
+            setReducedMotion(manualMotion);
+          }}/>
+          {t('motion.reduced')}
+        </label>
+        <p class="help">{t('motion.help')}</p>
+      </section>
+      {#if !native}
+        <section class="motion">
+          <label for="scenario">{t('avatar.preview')}</label>
+          <select id="scenario" value={selectedScenario} onchange={(event) => previewScenario(event.currentTarget.selectedIndex)}>
+            {#each scenarios as scenario, index (scenario.key)}
+              <option value={index}>{t(`task.${scenario.key}`)}</option>
+            {/each}
+          </select>
+          <a href="./avatar.html" target="boetos-avatar">{t('avatar.open')}</a>
+        </section>
+      {/if}
+      <Gallery {visible} {reduced} />
+    {:else if tab === 'agents'}
+      <Profiles />
+    {:else if tab === 'mcp'}
+      <McpTab />
     {:else}
-      <p class="help">{t('settings.catalog.empty')}</p>
+      <Skills />
     {/if}
-  </section>
-
-  <form onsubmit={save}>
-    <h2>{t('settings.provider')}</h2>
-    <label for="provider-id">{t('settings.providerId')}</label>
-    <input id="provider-id" data-testid="panel:settings-provider-id" bind:value={form.provider_id} autocomplete="off" spellcheck="false" required/>
-    <p class="help">{t('settings.providerIdHelp')}</p>
-
-    <label for="endpoint">{t('settings.endpoint')}</label>
-    <input id="endpoint" data-testid="panel:settings-endpoint" type="url" bind:value={form.endpoint} autocomplete="off" spellcheck="false" required/>
-    <p class="help">{t('settings.endpointHelp')}</p>
-
-    <label for="model">{t('settings.model')}</label>
-    <input id="model" data-testid="panel:settings-model" bind:value={form.model} autocomplete="off" spellcheck="false" required/>
-
-    <label for="context">{t('settings.context')}</label>
-    <input id="context" data-testid="panel:settings-context-window" type="number" min="1" step="1" bind:value={form.context_window} required/>
-
-    <label for="output-mode">{t('settings.output')}</label>
-    <select id="output-mode" data-testid="panel:settings-output-mode" bind:value={form.output_mode}>
-      <option value="json_schema">{t('settings.output.json_schema')}</option>
-      <option value="json_text">{t('settings.output.json_text')}</option>
-    </select>
-
-    <label for="max-tokens">{t('settings.maxTokens')}</label>
-    <input id="max-tokens" data-testid="panel:settings-max-tokens" type="number" min="1" step="1" bind:value={form.max_completion_tokens} required/>
-
-    <label for="language">{t('settings.language')}</label>
-    <select id="language" data-testid="panel:settings-language" bind:value={form.language}>
-      <option value="es">Español</option>
-      <option value="en">English</option>
-    </select>
-
-    <div class="actions"><button type="submit" data-testid="panel:settings-save" class="primary" disabled={busy}>{t('settings.save')}</button></div>
-  </form>
-
-  <form class="credential" onsubmit={saveKey}>
-    <h2>{t('settings.cred.title')}</h2>
-    <p class="state" data-saved={saved}>{reference ? (saved ? t('settings.cred.saved') : t('settings.cred.none')) : t('settings.cred.needSettings')}</p>
-    <label for="secret">{t('settings.cred.field')}</label>
-    <input id="secret" data-testid="panel:credential-input" type="password" bind:value={secret} autocomplete="off" spellcheck="false" disabled={!reference}/>
-    <p class="help">{t('settings.cred.where')}</p>
-    <div class="actions">
-      <button type="submit" data-testid="panel:credential-save" class="primary" disabled={busy || !reference || !secret}>{t('settings.cred.save')}</button>
-      <button type="button" class="secondary" disabled={busy || !reference || !saved} onclick={removeKey}>{t('settings.cred.delete')}</button>
-    </div>
-  </form>
-</section>
-{/if}
+  </div>
+</div>
 
 <style>
-  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-  .settings { padding: 21px 24px; display: grid; gap: 10px; max-width: 640px; }
-  h1 { margin: 0; font-size: 1.4rem; letter-spacing: -.02em; }
-  h2 { margin: 12px 0 2px; font-size: 1rem; }
-  .lead, .help { margin: 0; color: var(--muted); font-size: .82rem; }
-  /* Plano sobre la superficie de la ventana, como el resto de la vista: sin tarjeta encajada. */
-  .disclosure {
-    border: 0; border-inline-start: 3px solid var(--aqua); border-radius: 6px;
-    padding: 6px 12px; background: rgba(120, 200, 190, 0.08);
+  .settings-shell { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .tabs {
+    display: flex; gap: 4px; padding: 8px 14px 0; border-bottom: 1px solid var(--line); flex: none;
   }
-  .disclosure h2 { margin: 2px 0 0; font-size: .92rem; }
-  .disclosure p { margin: 4px 0 0; font-size: .84rem; }
-  .where { overflow-wrap: anywhere; color: var(--aqua); }
-  form { display: grid; gap: 6px; }
-  .credential { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
-  input, select {
-    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66;
-    border-radius: 8px; padding: 8px; font: inherit;
+  .tabs .icon-btn { width: 40px; height: 36px; border-radius: 8px 8px 0 0; border-bottom: 2px solid transparent; }
+  .tabs .icon-btn[aria-selected='true'] { color: var(--aqua); border-bottom-color: var(--aqua); background: #12303a; }
+  .tab-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 16px 22px 24px; display: grid; gap: 12px; align-content: start; }
+  .tab-body::-webkit-scrollbar { display: none; }
+  h1 { margin: 0; font-size: 1.15rem; letter-spacing: -.02em; line-height: 1.2; }
+  .help { margin: 4px 0 0; color: var(--muted); font-size: .8rem; }
+  .motion { display: grid; gap: 2px; }
+  /* Los paneles heredados traían su propio padding y desplazamiento: el contenedor ya los aporta. */
+  .tab-body :global(.settings), .tab-body :global(.gallery-page), .tab-body :global(.mcp), .tab-body :global(.skills) {
+    padding: 0; overflow: visible; flex: none; max-width: 640px;
   }
-  input:disabled { opacity: .5; }
-  .actions { display: flex; gap: 8px; margin-top: 6px; }
-  .ok { margin: 0; color: var(--aqua); }
-  .state { margin: 0; font-size: .86rem; }
-  .state[data-saved='false'] { color: #ffdc91; }
-  .catalog-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
-  .catalog-list button { width: 100%; text-align: left; display: grid; gap: 2px; }
+  .tab-body :global(.skills h1), .tab-body :global(.mcp h1), .tab-body :global(.profiles h1) { display: none; }
 </style>

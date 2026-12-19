@@ -320,8 +320,10 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         // Without the native shadow: with it, tao only resizes undecorated
         // windows from the top edge, and its insets offset the client rect.
         .shadow(false)
-        .inner_size(820.0, 670.0)
-        .min_inner_size(400.0, 420.0)
+        // 14 px de margen por lado alojan la sombra de la tarjeta (CSS); la ventana es transparente.
+        .transparent(true)
+        .inner_size(848.0, 698.0)
+        .min_inner_size(428.0, 448.0)
         .center()
         .visible(false)
         .focused(false)

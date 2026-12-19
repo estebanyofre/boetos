@@ -1,12 +1,11 @@
 <script lang="ts">
+  import Btn from '../shared/Btn.svelte';
   import { onMount, tick } from 'svelte';
-  import Mcp from './Mcp.svelte';
-  import Skills from './Skills.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { t, locale } from '../shared/i18n.svelte';
   import type { CatalogItemView, ProfilesView, ProfileInput, ProfileView } from '../shared/ipc.generated';
 
-  let { back }: { back: () => void } = $props();
+  let { back }: { back?: () => void } = $props();
   let data = $state<ProfilesView>({ profiles: [], options: [] });
   let tools = $state<CatalogItemView[]>([]);
   let assigned = $state<string[]>([]);
@@ -16,8 +15,6 @@
     o.model === current.model && o.reasoning.includes(current.reasoning)));
   let draft = $state<ProfileInput>();
   let editing = $state(false);
-  let managing = $state(false);
-  let skilling = $state(false);
   let index = $state(0);
   let expiry = $state('');
   let busy = $state(false);
@@ -125,25 +122,12 @@
   }
 </script>
 
-{#if skilling}
-  <Skills back={() => {
-    skilling = false;
-    void run(() => refresh(selected));
-    void tick().then(() => heading?.focus());
-  }} />
-{:else if managing}
-  <Mcp profiles={data.profiles} initial={selected} back={(id) => {
-    managing = false;
-    void run(() => refresh(id));
-    void tick().then(() => heading?.focus());
-  }} />
-{:else}
 <section class="settings profiles" aria-labelledby="profiles-title">
-  <button class="link" disabled={busy} onclick={back}>‹ {t('settings.title')}</button>
+  {#if back}<button class="link" disabled={busy} onclick={back}>‹ {t('settings.title')}</button>{/if}
   <div class="row">
     <h1 id="profiles-title" tabindex="-1" bind:this={heading}>{t('profiles.title')}</h1>
     {#if !draft && !pending}
-      <button class="primary" disabled={busy || !data.options.length} data-testid="profile-new" onclick={() => begin()}>+ {t('profiles.new')}</button>
+      <Btn icon="plus" label={t('profiles.new')} variant="solid" disabled={busy || !data.options.length} data-testid="profile-new" onclick={() => begin()} />
     {/if}
   </div>
   {#if failed || invalid}
@@ -199,16 +183,16 @@
           </div>
         {/if}
         <div class="row">
-          <button class="primary" data-testid="profile-save" type="submit">{t('profiles.save')}</button>
-          <button class="secondary" type="button" onclick={() => { draft = undefined; invalid = failed = false; }}>{t('profiles.cancel')}</button>
+          <Btn icon="save" label={t('profiles.save')} variant="solid" data-testid="profile-save" type="submit" />
+          <Btn icon="close" label={t('profiles.cancel')} variant="outline" type="button" onclick={() => { draft = undefined; invalid = failed = false; }} />
         </div>
       </fieldset>
     </form>
   {:else if pending}
     <p>{pending === 'delete' ? t('profiles.remove', { name: current?.name ?? '' }) : t('profiles.clear', { name: pending.name })}</p>
     <div class="row">
-      <button class="secondary" onclick={() => pending = undefined}>{t('profiles.cancel')}</button>
-      <button class="secondary danger" data-testid="profile-confirm" onclick={confirmChange}>{t('profiles.confirm')}</button>
+      <Btn icon="close" label={t('profiles.cancel')} variant="outline" onclick={() => pending = undefined} />
+      <Btn icon="check" label={t('profiles.confirm')} variant="danger" data-testid="profile-confirm" onclick={confirmChange} />
     </div>
   {:else}
     {#if !data.options.length && !busy && !failed}<p>{t('profiles.none')}</p>{/if}
@@ -227,8 +211,8 @@
           {#if current.expires_at}<small>{t('profiles.expiry')}: {new Date(current.expires_at * 1000).toLocaleString(locale.lang)}</small>{/if}
         </div>
         {#if current.kind !== 'predefined'}
-          <button class="secondary" disabled={busy || failed || !data.options.length} data-testid="profile-edit" onclick={() => begin(current)}>{t('profiles.edit')}</button>
-          <button class="link danger" disabled={busy} data-testid="profile-delete" onclick={() => pending = 'delete'}>{t('profiles.delete')}</button>
+          <Btn icon="edit" label={t('profiles.edit')} variant="outline" disabled={busy || failed || !data.options.length} data-testid="profile-edit" onclick={() => begin(current)} />
+          <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="profile-delete" onclick={() => pending = 'delete'} />
         {/if}
       </div>
       {#if !available && data.options.length}<p>{t('profiles.missing')}</p>{/if}
@@ -241,20 +225,18 @@
             <strong>{tool.name}</strong>
             <small>{#if active}<span>✓ {t('profiles.assigned')}</span>{/if}{tool.kind === 'skill' ? 'Skill' : 'MCP'} · {tool.version}{tool.read_only ? ` · ${t('profiles.read')}` : ''}</small>
           </div>
-          <button class="secondary" data-testid="profile-toggle" disabled={busy || failed}
-            aria-pressed={available ? active : undefined} onclick={() => toggle(tool.id)}>{t(active || !available ? 'profiles.revoke' : 'profiles.assign')}</button>
-          <button class="link danger" disabled={busy} data-testid="profile-global" onclick={() => pending = tool}>{t('profiles.global')}</button>
+          <Btn icon={active || !available ? 'ban' : 'link'} variant="outline" data-testid="profile-toggle" disabled={busy || failed}
+            label={t(active || !available ? 'profiles.revoke' : 'profiles.assign')}
+            aria-pressed={available ? active : undefined} onclick={() => toggle(tool.id)} />
+          <Btn icon="ban" label={t('profiles.global')} variant="danger" disabled={busy} data-testid="profile-global" onclick={() => pending = tool} />
         </div>
       {/each}
     {/if}
     <div class="row">
-      <button class="secondary" data-testid="skills-open" disabled={busy} onclick={() => skilling = true}>{t('skills.title')}</button>
-      <button class="secondary" data-testid="mcp-open" disabled={busy} onclick={() => managing = true}>{t('mcp.title')}</button>
-      <button class="link" disabled={busy} onclick={() => run(() => refresh(selected))}>{t('profiles.refresh')}</button>
+      <Btn icon="refresh" label={t('profiles.refresh')} variant="plain" disabled={busy} onclick={() => run(() => refresh(selected))} />
     </div>
   {/if}
 </section>
-{/if}
 
 <style>
   .profiles { padding: 20px 24px; width: 100%; max-width: 640px; display: grid; align-content: start; grid-template-columns: minmax(0,1fr); gap: 14px; overflow-wrap: anywhere; }
@@ -267,7 +249,7 @@
   .pair > div:first-child { flex-grow: 2; }
   .link { color: var(--aqua); background: none; border: 0; padding: 4px 0; justify-self: start; text-decoration: none; }
   .link:hover { text-decoration: underline; }
-  .danger, [role=alert] { color: #ffbbaa; }
+  [role=alert] { color: #ffbbaa; }
   [role=status], small span { color: var(--aqua); }
   small span { margin-inline-end: .65em; }
   small, label, p { display: block; color: var(--muted); font-size: .88rem; }

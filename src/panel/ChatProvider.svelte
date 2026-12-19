@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Btn from '../shared/Btn.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import type { ChatConfig, ChatConfigView, ChatModelView, ChatProviderKind } from '../shared/ipc.generated';
@@ -93,7 +94,7 @@
 </script>
 
 <section class="catalog chat-provider" aria-labelledby="chat-provider-heading" data-testid="chat-provider">
-  <h2 id="chat-provider-heading">{t('chat.title')}</h2>
+  <h2 id="chat-provider-heading" class="sr-only">{t('chat.title')}</h2>
   <p class="lead">{t('chat.lead')}</p>
   <form onsubmit={submit}>
     <label>{t('chat.kind')}
@@ -105,7 +106,7 @@
       <input data-testid="chat-url" maxlength="2048" spellcheck="false" autocomplete="off" placeholder={t('chat.urlRequired')} bind:value={baseUrl} />
     </label>
     {#if baseUrl !== defaults[kind]}
-      <button type="button" class="link" data-testid="chat-url-reset" onclick={() => baseUrl = defaults[kind]}>{t('chat.urlReset')}</button>
+      <Btn icon="refresh" label={t('chat.urlReset')} type="button" data-testid="chat-url-reset" onclick={() => baseUrl = defaults[kind]} />
     {/if}
     <label>{t('chat.key')}
       <input data-testid="chat-key" type="password" autocomplete="off" spellcheck="false" bind:value={secret} />
@@ -122,8 +123,8 @@
       {/if}
     </label>
     <div class="actions">
-      <button type="button" class="secondary" data-testid="chat-load-models" disabled={busy} onclick={loadModels}>{t('chat.models')}</button>
-      <button class="primary" data-testid="chat-save" disabled={busy || !model.trim()}>{t('chat.save')}</button>
+      <Btn icon="refresh" label={t('chat.models')} variant="outline" type="button" data-testid="chat-load-models" disabled={busy} onclick={loadModels} />
+      <Btn icon="save" label={t('chat.save')} variant="solid" data-testid="chat-save" disabled={busy || !model.trim()} />
     </div>
   </form>
   {#if error || message}
@@ -143,5 +144,4 @@
   }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
   .ok { margin: 0; color: var(--aqua); }
-  .link { justify-self: start; background: none; border: 0; padding: 0; color: var(--aqua); text-decoration: underline; cursor: pointer; font-size: .82rem; }
 </style>
