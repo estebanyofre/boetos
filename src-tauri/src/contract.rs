@@ -912,6 +912,10 @@ pub enum OrchestraAction {
     CancelCli {
         id: String,
     },
+    /// Activa o desactiva que los agentes actúen sin pedir aprobación.
+    SetAutonomy {
+        enabled: bool,
+    },
 }
 
 /// Foto de la orquestación para el panel.
@@ -922,4 +926,6 @@ pub struct OrchestraView {
     pub runs: Vec<RunView>,
     pub projects: Vec<ProjectView>,
     pub cli_jobs: Vec<CliJobView>,
+    /// Los agentes crean y lanzan sin pedir aprobación.
+    pub autonomous: bool,
 }

@@ -213,6 +213,7 @@ impl OrchestraService {
                 .into_iter()
                 .map(job_view)
                 .collect(),
+            autonomous: false,
         })
     }
 
@@ -281,8 +282,11 @@ impl OrchestraService {
             }
             OrchestraAction::ApproveCli { id } => engine.approve_cli(&id).await?,
             OrchestraAction::CancelCli { id } => engine.cancel_cli(&id).await?,
+            OrchestraAction::SetAutonomy { enabled } => engine.set_autonomous(enabled),
         }
-        self.view().await
+        let mut view = self.view().await?;
+        view.autonomous = engine.autonomous();
+        Ok(view)
     }
 }
 

@@ -91,3 +91,9 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 
 - Existe: Ajustes › General tiene un interruptor «Iniciar Boetos con el sistema». Usa `tauri-plugin-autostart` (clave Run del registro en Windows, LaunchAgent en macOS) mediante los comandos `get_autostart` y `set_autostart` (solo panel, en el manifiesto y la capability). El estado mostrado es el que informa el sistema, no el pedido.
 - Verificado: e2e headless con IPC simulado y compilación. **No verificado**: el registro real en el SO. En una compilación de desarrollo registra el ejecutable de debug; activalo solo desde una instalación real.
+
+## Autonomía de los agentes (#1)
+
+- Existe: Ajustes › Agentes tiene «Los agentes actúan sin pedir aprobación», activada por defecto. Con ella, lo que un agente crea (schedules, hooks, skills, trabajos de terminal) rige de inmediato; sin ella queda pendiente de aprobación. La elección se guarda en `autonomy.flag` dentro de la carpeta de datos. Los topes (4 ejecuciones simultáneas, 30 disparos automáticos por hora, 6 trabajos de terminal vivos) rigen siempre.
+- Secretos: las claves viven en el almacén del SO (Credential Manager / Keychain, cifrado por el sistema) por referencia y no pasan por SQLite ni vuelven a la UI.
+

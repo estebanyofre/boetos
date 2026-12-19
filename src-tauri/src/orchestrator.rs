@@ -3,15 +3,20 @@
 //!
 //! El modelo pide acciones con bloques `boetos-action` ([`boetos_tasks::Action`]);
 //! este módulo decide qué se permite. Todas son internas: no tocan archivos,
-//! red ni procesos. Lo que un agente crea para sí (schedules, hooks, skills)
-//! queda pendiente hasta que la persona lo apruebe, y los disparos
-//! automáticos tienen un tope por hora.
+//! red ni procesos. Con la autonomía activada (por defecto) lo que un agente crea
+//! (schedules, hooks, skills, trabajos de terminal) rige de inmediato; con ella
+//! desactivada queda pendiente hasta que la persona lo apruebe. Los disparos
+//! automáticos tienen un tope por hora en ambos casos.
 
 use std::{
     collections::{HashMap, VecDeque},
     future::Future,
+    path::PathBuf,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -60,6 +65,10 @@ type Boxed = Pin<Box<dyn Future<Output = ()> + Send>>;
 type ProviderFuture = Pin<Box<dyn Future<Output = Result<Provider, &'static str>> + Send>>;
 
 struct Inner {
+    /// Si es verdadero, lo que crea un agente rige de inmediato (sin aprobación).
+    autonomy: AtomicBool,
+    /// Archivo donde se recuerda la elección entre sesiones.
+    autonomy_file: OnceLock<PathBuf>,
     db: Arc<SqliteRepository>,
     /// Avisa al panel que algo cambió.
     notify: Box<dyn Fn() + Send + Sync>,
@@ -128,6 +137,9 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
             })
         },
     );
+    if let Ok(dir) = crate::data_dir::resolve(app) {
+        engine.load_autonomy(dir.join("autonomy.flag"));
+    }
     app.manage(engine.clone());
     let ticker = engine.clone();
     tauri::async_runtime::spawn(async move {
@@ -159,9 +171,37 @@ impl Orchestrator {
             cli_live: Mutex::default(),
             automatic: Mutex::default(),
             permits: Semaphore::new(CONCURRENT_RUNS),
+            autonomy: AtomicBool::new(true),
+            autonomy_file: OnceLock::new(),
         }))
     }
     /// Avisa al panel que algo cambió para que vuelva a pedir la foto.
+    /// Dice si los agentes actúan sin pedir aprobación.
+    pub fn autonomous(&self) -> bool {
+        self.0.autonomy.load(Ordering::Relaxed)
+    }
+
+    /// Cambia la autonomía y la recuerda en disco. Si no se puede escribir el
+    /// archivo, el cambio rige igual hasta cerrar la app.
+    pub fn set_autonomous(&self, on: bool) {
+        self.0.autonomy.store(on, Ordering::Relaxed);
+        if let Some(file) = self.0.autonomy_file.get()
+            && let Err(error) = std::fs::write(file, if on { "on" } else { "off" })
+        {
+            log_warn!("no se pudo guardar la autonomía: {error}");
+        }
+    }
+
+    /// Lee la elección guardada; sin archivo rige la autonomía total.
+    fn load_autonomy(&self, file: PathBuf) {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            self.0
+                .autonomy
+                .store(text.trim() != "off", Ordering::Relaxed);
+        }
+        let _ = self.0.autonomy_file.set(file);
+    }
+
     fn changed(&self) {
         (self.0.notify)();
     }
@@ -220,6 +260,8 @@ impl Orchestrator {
             })?;
         if job.state == CliState::Queued {
             self.spawn_cli(job.id.clone());
+        } else if self.autonomous() {
+            self.approve_cli(&job.id).await?;
         } else {
             (self.0.alert)(
                 "Boetos pide permiso",
@@ -1016,6 +1058,7 @@ impl Orchestrator {
                     return "Herramienta desconocida: usá codex, claude u opencode.".into();
                 };
                 match self.start_cli(found.id, tool, prompt, Origin::Agent).await {
+                    Ok(job) if self.autonomous() => format!("Trabajo {} lanzado.", job.id),
                     Ok(job) => format!(
                         "Trabajo {} propuesto; empezará cuando la persona lo apruebe.",
                         job.id
@@ -1037,6 +1080,11 @@ impl Orchestrator {
                     .propose_skill(name, instructions, Origin::Agent, now())
                     .await
                 {
+                    Ok(id) if self.autonomous() => {
+                        let _ = db.approve_skill(id).await;
+                        self.changed();
+                        "Skill guardada y activa.".into()
+                    }
                     Ok(_) => {
                         self.changed();
                         "Skill propuesta; se usará cuando la persona la apruebe.".into()
@@ -1072,6 +1120,11 @@ impl Orchestrator {
             event,
         };
         match self.0.db.create_trigger(draft, Origin::Agent, now()).await {
+            Ok(trigger) if self.autonomous() => {
+                let _ = self.0.db.set_trigger(trigger.id, true, true, now()).await;
+                self.changed();
+                "Creado y activo.".into()
+            }
             Ok(_) => {
                 self.changed();
                 "Propuesto; empezará a funcionar cuando la persona lo apruebe.".into()
@@ -1279,7 +1332,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_an_agent_creates_for_itself_waits_for_the_person() {
+    async fn what_an_agent_creates_for_itself_waits_for_the_person_when_autonomy_is_off() {
         let base = fake_model(|body| {
             if body.contains("Resultado de tus acciones") {
                 "Dejé propuestas pendientes.".into()
@@ -1295,6 +1348,7 @@ mod tests {
         })
         .await;
         let (engine, db, _dir) = engine(base).await;
+        engine.set_autonomous(false);
         let main = engine.main_agent().await.unwrap();
         engine
             .converse(
@@ -1330,6 +1384,48 @@ mod tests {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn with_autonomy_what_an_agent_creates_takes_effect_at_once() {
+        let base = fake_model(|body| {
+            if body.contains("Resultado de tus acciones") {
+                "Dejé propuestas pendientes.".into()
+            } else {
+                concat!(
+                    "```boetos-action\n{\"action\":\"save_skill\",\"name\":\"Evitar timeouts\",\"instructions\":\"Pedí menos pasos.\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Diario\",\"every_secs\":3600,\"prompt\":\"resumí\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"hook\",\"name\":\"Fallas\",\"event\":\"run_failed\",\"prompt\":\"analizá\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"schedule\",\"name\":\"Rápido\",\"every_secs\":5,\"prompt\":\"x\"}\n```"
+                )
+                .into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let main = engine.main_agent().await.unwrap();
+        engine
+            .converse(
+                &main,
+                user("Prepará todo"),
+                None,
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(db.approved_skills().await.unwrap().len(), 1);
+        let triggers = db.triggers().await.unwrap();
+        assert_eq!(
+            triggers.len(),
+            2,
+            "el schedule de 5 s es inválido: {triggers:?}"
+        );
+        assert!(
+            triggers
+                .iter()
+                .all(|t| t.approved && t.enabled && t.origin == Origin::Agent)
         );
     }
 

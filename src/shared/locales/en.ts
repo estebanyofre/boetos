@@ -464,4 +464,6 @@ export const en: Record<MessageKey, string> = {
 'system.autostart': 'Start Boetos with the system',
 'system.autostartHelp': 'Boetos opens by itself when you sign in, so the avatar and automations are at hand.',
 'system.autostart_failed': 'The system did not allow changing automatic startup.',
+'agents.autonomy': 'Agents act without asking for approval',
+'agents.autonomyHelp': 'On: what an agent creates (automations, skills, terminal jobs) takes effect at once. Off: it waits until you approve it.',
 };

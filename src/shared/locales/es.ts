@@ -462,6 +462,8 @@ export const es = {
 'system.autostart': 'Iniciar Boetos con el sistema',
 'system.autostartHelp': 'Boetos se abre solo al iniciar sesión, para tener a mano el avatar y las automatizaciones.',
 'system.autostart_failed': 'El sistema no permitió cambiar el inicio automático.',
+'agents.autonomy': 'Los agentes actúan sin pedir aprobación',
+'agents.autonomyHelp': 'Activado: lo que un agente crea (automatizaciones, skills, trabajos de terminal) rige de inmediato. Desactivado: queda pendiente hasta que lo apruebes.',
 } as const;
 
 export type MessageKey = keyof typeof es;

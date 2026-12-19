@@ -42,6 +42,13 @@
   <p class="help">{t('agents.lead')}</p>
   {#if orchestra.error}<p role="alert" data-testid="agent-error">{lookup(`orchestra.${orchestra.error}`, {}, t('profiles.error'))}</p>{/if}
 
+  <label class="check" for="autonomy">
+    <input id="autonomy" type="checkbox" data-testid="autonomy" checked={orchestra.view?.autonomous ?? true}
+      disabled={busy} onchange={(event) => void act({ action: 'set_autonomy', enabled: event.currentTarget.checked })} />
+    {t('agents.autonomy')}
+  </label>
+  <p class="help">{t('agents.autonomyHelp')}</p>
+
   <ul class="list" data-testid="agent-list">
     {#each agents as agent (agent.id)}
       <li data-role={agent.role}>

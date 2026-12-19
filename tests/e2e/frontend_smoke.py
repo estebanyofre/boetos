@@ -292,6 +292,7 @@ window.__TAURI_INTERNALS__ = {
            exit_code: 0, output: 'ok\\n', stalled: false, created_at: 1765990000, started_at: 1765990001, last_output_at: 1765990005, finished_at: 1765990006},
         ];
         const r = args.request;
+        if (r.action === 'set_autonomy') o.autonomous = r.enabled;
         if (r.action === 'add_project') {
           if (!(r.path.startsWith('/') || r.path[1] === ':')) throw 'invalid_path';
           o.projects.push({id: 'p-' + (o.projects.length + 1), name: r.name.trim(), path: r.path.trim()});
@@ -329,7 +330,7 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
-        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs});
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs, autonomous: o.autonomous !== false});
       }      case 'client_log':
         return null;
       case 'get_autostart':
@@ -1203,12 +1204,20 @@ with sync_playwright() as playwright:
 
     settings_tab(page, "agents")
     expect(page.get_by_test_id("agent-list")).to_contain_text("principal")
+    auto = page.get_by_test_id("autonomy")
+    expect(auto).to_be_checked()
+    auto.uncheck()
+    expect(auto).not_to_be_checked()
+    assert page.evaluate("invocations.some((i) => i.command === 'orchestra_manage' && i.args.request.action === 'set_autonomy' && i.args.request.enabled === false)")
+    auto.check()
+    expect(auto).to_be_checked()
+    page.screenshot(path=shots / "agents-autonomy.png")
     page.get_by_test_id("agent-edit").first.click()
     expect(page.get_by_test_id("agent-form")).not_to_contain_text("Puede delegar")
     page.get_by_test_id("agent-prompt").fill("Sos Boetos. Respondé siempre con voseo.")
     page.get_by_test_id("agent-model").fill("modelo-especial")
     page.get_by_test_id("agent-save").click()
-    saved = args_of(page, "orchestra_manage", 6)["request"]
+    saved = args_of(page, "orchestra_manage", 8)["request"]
     assert saved["action"] == "save_agent" and saved["agent"]["model"] == "modelo-especial", saved
     expect(page.get_by_test_id("agent-list")).to_contain_text("voseo")
     page.get_by_test_id("agent-new").click()
