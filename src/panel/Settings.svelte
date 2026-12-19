@@ -5,6 +5,7 @@
   import type { AppSettingsView } from '../shared/ipc.generated';
   import { getReducedMotion, native, publishActivity, setReducedMotion } from '../shared/visual-host';
   import { scenarios } from './demo';
+  import AgentsTab from './AgentsTab.svelte';
   import ChatProvider from './ChatProvider.svelte';
   import Gallery from './Gallery.svelte';
   import McpTab from './McpTab.svelte';
@@ -12,8 +13,9 @@
   import type { ReviewApi } from './review-api';
   import ReviewSettings from './ReviewSettings.svelte';
   import Skills from './Skills.svelte';
+  import TriggersTab from './TriggersTab.svelte';
 
-  export type Tab = 'provider' | 'review' | 'avatar' | 'agents' | 'mcp' | 'skills';
+  export type Tab = 'provider' | 'agents' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
   let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool }: {
     review: ReviewApi;
@@ -30,11 +32,13 @@
   // Fuera del host nativo solo tienen sentido las pestañas que no dependen de él.
   const all: TabInfo[] = [
     { id: 'provider', icon: 'cloud', native: true },
-    { id: 'review', icon: 'review', native: false },
-    { id: 'avatar', icon: 'smile', native: false },
-    { id: 'agents', icon: 'users', native: true },
-    { id: 'mcp', icon: 'plug', native: true },
+    { id: 'agents', icon: 'bot', native: true },
+    { id: 'triggers', icon: 'clock', native: true },
     { id: 'skills', icon: 'book', native: true },
+    { id: 'mcp', icon: 'plug', native: true },
+    { id: 'avatar', icon: 'smile', native: false },
+    { id: 'review', icon: 'review', native: false },
+    { id: 'profiles', icon: 'users', native: true },
   ];
   const tabs = all.filter((tab) => native || !tab.native);
 
@@ -111,6 +115,10 @@
       {/if}
       <Gallery {visible} {reduced} />
     {:else if tab === 'agents'}
+      <AgentsTab />
+    {:else if tab === 'triggers'}
+      <TriggersTab />
+    {:else if tab === 'profiles'}
       <Profiles />
     {:else if tab === 'mcp'}
       <McpTab />

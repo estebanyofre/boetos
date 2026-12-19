@@ -13,8 +13,28 @@ base_url: string, model: string, };
 export type ChatConfigView = { config: ChatConfig | null, credential_saved: boolean, };
 export type ChatModelView = { id: string, display_name: string | null, };
 export type ChatFragment = { text: string, };
-export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "remove", id: string, };
-export type SkillView = { id: string, name: string, instructions: string, };
+export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
+export type SkillView = { id: string, name: string, instructions: string,
+/**
+ * "user" o "agent".
+ */
+origin: string,
+/**
+ * Sin aprobar no se inyecta en ningún contexto.
+ */
+approved: boolean, };
+export type AgentView = { id: string, name: string, role: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, };
+export type AgentInput = { id: string | null, name: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, };
+export type RunView = { id: string, agent_id: string, agent_name: string, parent_run_id: string | null,
+/**
+ * chat|schedule|hook|delegate.
+ */
+source: string, goal: string, state: string, result: string | null, error: string | null, steps: number, created_at: number, started_at: number | null, finished_at: number | null, };
+export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
+export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string, interval_secs: number | null, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
+export type TriggerInput = { kind: string, name: string, agent_id: string | null, prompt: string, interval_secs: number | null, event: string | null, };
+export type OrchestraAction = { "action": "list" } | { "action": "save_agent", agent: AgentInput, } | { "action": "delete_agent", id: string, } | { "action": "create_trigger", trigger: TriggerInput, } | { "action": "set_trigger", id: string, enabled: boolean, approve: boolean, } | { "action": "delete_trigger", id: string, } | { "action": "start_run", agent_id: string, goal: string, } | { "action": "cancel_run", id: string, };
+export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerView>, runs: Array<RunView>, };
 export type McpAction = { "action": "list" } | { "action": "register", name: string, version: string, command: string, args: Array<string>, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
 export type McpToolView = { name: string, description: string, schema: string, descriptor: string, enabled: boolean, };
 export type McpServerView = { id: string, name: string, version: string, command: string, args: Array<string>, tools: Array<McpToolView>, };

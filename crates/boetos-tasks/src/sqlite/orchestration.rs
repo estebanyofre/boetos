@@ -48,7 +48,11 @@ fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
 fn trigger_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Trigger> {
     Ok(Trigger {
         id: r.get(0)?,
-        kind: if r.get::<_, String>(1)? == "hook" { TriggerKind::Hook } else { TriggerKind::Schedule },
+        kind: if r.get::<_, String>(1)? == "hook" {
+            TriggerKind::Hook
+        } else {
+            TriggerKind::Schedule
+        },
         name: r.get(2)?,
         agent_id: r.get(3)?,
         agent_name: r.get(4)?,
@@ -110,7 +114,11 @@ impl SqliteRepository {
 
     /// Crea un subagente. `InvalidInput` si el borrador no es válido;
     /// `RequestConflict` si el nombre ya existe (sin distinguir mayúsculas).
-    pub async fn create_agent(&self, draft: AgentDraft, now: u64) -> Result<Agent, RepositoryError> {
+    pub async fn create_agent(
+        &self,
+        draft: AgentDraft,
+        now: u64,
+    ) -> Result<Agent, RepositoryError> {
         if !draft.is_valid() {
             return Err(RepositoryError::InvalidInput);
         }
@@ -159,14 +167,26 @@ impl SqliteRepository {
                 .execute(
                     "UPDATE agent SET name=?,system_prompt=?,model=?,max_steps=?,
                      can_delegate=CASE WHEN role='main' THEN 1 ELSE ? END,updated_at=? WHERE id=?",
-                    params![draft.name.trim(), draft.system_prompt, draft.model.trim(), draft.max_steps, draft.can_delegate, now, id],
+                    params![
+                        draft.name.trim(),
+                        draft.system_prompt,
+                        draft.model.trim(),
+                        draft.max_steps,
+                        draft.can_delegate,
+                        now,
+                        id
+                    ],
                 )
                 .map_err(storage)?;
             if changed == 0 {
                 return Err(RepositoryError::NotFound);
             }
-            db.query_row(&format!("SELECT {AGENT_COLUMNS} FROM agent WHERE id=?"), [&id], agent_row)
-                .map_err(storage)
+            db.query_row(
+                &format!("SELECT {AGENT_COLUMNS} FROM agent WHERE id=?"),
+                [&id],
+                agent_row,
+            )
+            .map_err(storage)
         })
         .await
     }
@@ -183,7 +203,8 @@ impl SqliteRepository {
                 None => Err(RepositoryError::NotFound),
                 Some("main") => Err(RepositoryError::InvalidInput),
                 Some(_) => {
-                    db.execute("DELETE FROM agent WHERE id=?", [&id]).map_err(storage)?;
+                    db.execute("DELETE FROM agent WHERE id=?", [&id])
+                        .map_err(storage)?;
                     Ok(())
                 }
             }
@@ -212,7 +233,8 @@ impl SqliteRepository {
                 params![id, agent_id, parent_run_id, source.as_str(), goal, now],
             )
             .map_err(|_| RepositoryError::NotFound)?;
-            db.query_row(&format!("{RUN_SELECT} WHERE r.id=?"), [&id], run_row).map_err(storage)
+            db.query_row(&format!("{RUN_SELECT} WHERE r.id=?"), [&id], run_row)
+                .map_err(storage)
         })
         .await
     }
@@ -397,12 +419,14 @@ impl SqliteRepository {
     /// Todos los disparadores, los pendientes de aprobación primero.
     pub async fn triggers(&self) -> Result<Vec<Trigger>, RepositoryError> {
         self.read(|db| {
-            db.prepare(&format!("{TRIGGER_SELECT} ORDER BY t.approved, lower(t.name)"))
-                .map_err(storage)?
-                .query_map([], trigger_row)
-                .map_err(storage)?
-                .collect::<rusqlite::Result<_>>()
-                .map_err(storage)
+            db.prepare(&format!(
+                "{TRIGGER_SELECT} ORDER BY t.approved, lower(t.name)"
+            ))
+            .map_err(storage)?
+            .query_map([], trigger_row)
+            .map_err(storage)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(storage)
         })
         .await
     }
@@ -432,7 +456,11 @@ impl SqliteRepository {
     /// Borra un disparador.
     pub async fn delete_trigger(&self, id: String) -> Result<(), RepositoryError> {
         self.write(move |db| {
-            if db.execute("DELETE FROM agent_trigger WHERE id=?", [&id]).map_err(storage)? == 0 {
+            if db
+                .execute("DELETE FROM agent_trigger WHERE id=?", [&id])
+                .map_err(storage)?
+                == 0
+            {
                 Err(RepositoryError::NotFound)
             } else {
                 Ok(())
@@ -468,7 +496,11 @@ impl SqliteRepository {
     }
 
     /// Hooks activos y aprobados que escuchan `event`; marca su último disparo.
-    pub async fn claim_hooks(&self, event: String, now: u64) -> Result<Vec<Trigger>, RepositoryError> {
+    pub async fn claim_hooks(
+        &self,
+        event: String,
+        now: u64,
+    ) -> Result<Vec<Trigger>, RepositoryError> {
         self.write(move |db| {
             let hooks: Vec<Trigger> = db
                 .prepare(&format!(
@@ -513,8 +545,11 @@ impl SqliteRepository {
         if origin == Origin::Agent {
             let target = id.clone();
             self.write(move |db| {
-                db.execute("UPDATE skill SET origin='agent',approved=0 WHERE item_id=?", [&target])
-                    .map_err(storage)?;
+                db.execute(
+                    "UPDATE skill SET origin='agent',approved=0 WHERE item_id=?",
+                    [&target],
+                )
+                .map_err(storage)?;
                 Ok(())
             })
             .await?;
@@ -525,7 +560,11 @@ impl SqliteRepository {
     /// Aprueba una skill propuesta por un agente.
     pub async fn approve_skill(&self, id: String) -> Result<(), RepositoryError> {
         self.write(move |db| {
-            if db.execute("UPDATE skill SET approved=1 WHERE item_id=?", [&id]).map_err(storage)? == 0 {
+            if db
+                .execute("UPDATE skill SET approved=1 WHERE item_id=?", [&id])
+                .map_err(storage)?
+                == 0
+            {
                 Err(RepositoryError::NotFound)
             } else {
                 Ok(())
@@ -536,6 +575,11 @@ impl SqliteRepository {
 
     /// Skills aprobadas, que el orquestador suma al contexto de sus agentes.
     pub async fn approved_skills(&self) -> Result<Vec<SkillContext>, RepositoryError> {
-        Ok(self.skills().await?.into_iter().filter(|s| s.approved).collect())
+        Ok(self
+            .skills()
+            .await?
+            .into_iter()
+            .filter(|s| s.approved)
+            .collect())
     }
 }

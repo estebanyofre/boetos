@@ -10,13 +10,15 @@
   import { hidePanel, idle, native, watchReducedMotion, watchShell } from '../shared/visual-host';
   import { nativeConversationApi, type ConversationApi } from './conversation-api';
   import { ConversationSync } from './conversations.svelte';
+  import Activity from './Activity.svelte';
+  import { orchestra, startOrchestra } from './orchestra.svelte';
   import ReviewPane from './ReviewPane.svelte';
   import { nativeReviewApi, type ReviewApi } from './review-api';
   import { nativeTaskApi, type TaskApi } from './task-api';
   import { TaskSync } from './task-sync.svelte';
 
-  type View = 'chat' | 'settings';
-  type SettingsTab = 'provider' | 'review' | 'avatar' | 'agents' | 'mcp' | 'skills';
+  type View = 'chat' | 'settings' | 'activity';
+  type SettingsTab = 'provider' | 'agents' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
   let currentView = $state<View>('chat');
   let settingsTab = $state<SettingsTab>();
@@ -103,6 +105,15 @@
     if (currentView !== 'chat') return;
     void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
+
+  if (native) startOrchestra();
+  const liveRuns = $derived((orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length);
+
+  /** Actividad: el mismo bot�n entra y sale de la vista de subagentes y tareas. */
+  function toggleActivity() {
+    historyOpen = false;
+    void navigate(currentView === 'activity' ? 'chat' : 'activity');
+  }
 
   async function navigate(view: View) {
     if (view === currentView) return;
@@ -231,6 +242,12 @@
       <button class="icon-btn" title={t('panel.history')} aria-label={t('panel.history')} data-testid="panel:history-toggle"
         data-history-toggle aria-expanded={historyOpen} aria-controls="history-panel" bind:this={historyButton}
         onclick={toggleHistory}><Icon name="history" /></button>
+      {#if native}
+        <button class="icon-btn activity-btn" title={t('panel.activity')} aria-label={t('panel.activity')} data-testid="panel:activity"
+          aria-pressed={currentView === 'activity'} onclick={toggleActivity}>
+          <Icon name="activity" />{#if liveRuns}<span class="live-dot" data-testid="panel:live-count">{liveRuns}</span>{/if}
+        </button>
+      {/if}
       <button class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} data-testid="panel:tab-settings"
         aria-pressed={currentView === 'settings'} onclick={() => toggleSettings()}><Icon name="settings" /></button>
       {#if native}
@@ -314,6 +331,9 @@
           {/if}
         </form>
       </section>
+    {/if}
+    {#if currentView === 'activity'}
+      <Activity />
     {/if}
     {#if settingsVisited}
       <div class="settings-host" hidden={currentView !== 'settings'}>

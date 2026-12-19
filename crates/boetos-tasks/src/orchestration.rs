@@ -303,7 +303,10 @@ impl TriggerDraft {
             }
             TriggerKind::Hook => {
                 self.interval_secs.is_none()
-                    && self.event.as_deref().is_some_and(|e| HOOK_EVENTS.contains(&e))
+                    && self
+                        .event
+                        .as_deref()
+                        .is_some_and(|e| HOOK_EVENTS.contains(&e))
             }
         };
         basics && shape
@@ -322,7 +325,13 @@ pub enum Action {
     ListRuns,
     /// Estado y resultado de una ejecución.
     RunStatus { id: String },
-    /// Cancela una ejecución propia en curso.
+    /// Espera (hasta `timeout_secs`, máximo 120) a que una ejecución termine y devuelve su resultado.
+    WaitRun {
+        id: String,
+        #[serde(default)]
+        timeout_secs: Option<u64>,
+    },
+    /// Cancela una ejecución en curso.
     CancelRun { id: String },
     /// Crea un subagente (queda utilizable de inmediato; no puede delegar).
     CreateAgent {
@@ -351,7 +360,8 @@ pub enum Action {
     SaveSkill { name: String, instructions: String },
 }
 
-const FENCE: &str = "```boetos-action";
+/// Apertura de un bloque de acción.
+pub const FENCE: &str = "```boetos-action";
 
 /// Resultado de leer la respuesta de un modelo.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -380,7 +390,9 @@ pub fn parse_reply(reply: &str) -> ParsedReply {
             break;
         };
         match serde_json::from_str::<Action>(after[..end].trim()) {
-            Ok(action) if parsed.actions.len() < MAX_ACTIONS_PER_REPLY => parsed.actions.push(action),
+            Ok(action) if parsed.actions.len() < MAX_ACTIONS_PER_REPLY => {
+                parsed.actions.push(action)
+            }
             _ => parsed.rejected += 1,
         }
         rest = &after[end + 3..];
@@ -407,11 +419,54 @@ Acciones:\n\
     );
     if can_delegate {
         help.push_str(
-            "- delegate {\"agent\",\"goal\"}: encargá una tarea a un subagente por nombre; seguila con run_status.\n\
+            "- delegate {\"agent\",\"goal\"}: encargá una tarea a un subagente por nombre; seguila con run_status o esperala con wait_run {\"id\",\"timeout_secs\"?}.\n\
 - cancel_run {\"id\"} · create_agent {\"name\",\"system_prompt\",\"model\"?}\n",
         );
     }
     help
+}
+
+/// Filtro para mostrar el texto de un modelo en vivo sin dejar ver los
+/// bloques de acción: retiene lo que podría ser el comienzo de uno.
+#[derive(Debug, Default)]
+pub struct FenceFilter {
+    buffer: String,
+    sent: usize,
+    fenced: bool,
+}
+
+impl FenceFilter {
+    /// Recibe un fragmento y devuelve lo que ya es seguro mostrar.
+    pub fn push(&mut self, chunk: &str) -> Option<String> {
+        if self.fenced {
+            return None;
+        }
+        self.buffer.push_str(chunk);
+        let safe = if let Some(at) = self.buffer.find(FENCE) {
+            self.fenced = true;
+            at
+        } else {
+            let hold = (1..FENCE.len())
+                .rev()
+                .find(|k| self.buffer.ends_with(&FENCE[..*k]))
+                .unwrap_or(0);
+            self.buffer.len() - hold
+        };
+        let safe = safe.max(self.sent);
+        let out = self.buffer[self.sent..safe].to_owned();
+        self.sent = safe;
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// Al terminar el fragmento final: lo retenido que no resultó ser un bloque.
+    pub fn finish(&mut self) -> Option<String> {
+        if self.fenced {
+            return None;
+        }
+        let out = self.buffer[self.sent..].to_owned();
+        self.sent = self.buffer.len();
+        (!out.is_empty()).then_some(out)
+    }
 }
 
 #[cfg(test)]
@@ -433,13 +488,18 @@ mod tests {
         assert_eq!(parsed.text, "Voy.\n\nListo?");
         assert_eq!(
             parsed.actions,
-            vec![Action::Delegate { agent: "Investigador".into(), goal: "buscar".into() }]
+            vec![Action::Delegate {
+                agent: "Investigador".into(),
+                goal: "buscar".into()
+            }]
         );
     }
 
     #[test]
     fn malformed_unknown_and_unterminated_blocks_are_rejected() {
-        let parsed = parse_reply("a ```boetos-action\n{no json}\n``` b ```boetos-action\n{\"action\":\"rm_rf\"}\n``` c");
+        let parsed = parse_reply(
+            "a ```boetos-action\n{no json}\n``` b ```boetos-action\n{\"action\":\"rm_rf\"}\n``` c",
+        );
         assert!(parsed.actions.is_empty());
         assert_eq!(parsed.rejected, 2);
         let open = parse_reply("x ```boetos-action\n{\"action\":\"list_runs\"}");
@@ -466,8 +526,20 @@ mod tests {
             event: None,
         };
         assert!(schedule.is_valid());
-        assert!(!TriggerDraft { interval_secs: Some(10), ..schedule.clone() }.is_valid());
-        assert!(!TriggerDraft { event: Some("run_failed".into()), ..schedule.clone() }.is_valid());
+        assert!(
+            !TriggerDraft {
+                interval_secs: Some(10),
+                ..schedule.clone()
+            }
+            .is_valid()
+        );
+        assert!(
+            !TriggerDraft {
+                event: Some("run_failed".into()),
+                ..schedule.clone()
+            }
+            .is_valid()
+        );
         let hook = TriggerDraft {
             kind: TriggerKind::Hook,
             interval_secs: None,
@@ -475,7 +547,33 @@ mod tests {
             ..schedule.clone()
         };
         assert!(hook.is_valid());
-        assert!(!TriggerDraft { event: Some("rm".into()), ..hook }.is_valid());
+        assert!(
+            !TriggerDraft {
+                event: Some("rm".into()),
+                ..hook
+            }
+            .is_valid()
+        );
+    }
+
+    #[test]
+    fn the_filter_hides_action_blocks_even_when_split_across_chunks() {
+        let mut filter = FenceFilter::default();
+        let mut shown = String::new();
+        for chunk in [
+            "Voy a ",
+            "hacerlo ``",
+            "`boetos-",
+            "action\n{\"action\":\"list_runs\"}\n```",
+        ] {
+            shown.push_str(&filter.push(chunk).unwrap_or_default());
+        }
+        shown.push_str(&filter.finish().unwrap_or_default());
+        assert_eq!(shown, "Voy a hacerlo ");
+        let mut other = FenceFilter::default();
+        let mut text = other.push("uso ``` de código y `").unwrap_or_default();
+        text.push_str(&other.finish().unwrap_or_default());
+        assert_eq!(text, "uso ``` de código y `");
     }
 
     #[test]
@@ -488,8 +586,26 @@ mod tests {
             can_delegate: false,
         };
         assert!(draft.is_valid());
-        assert!(!AgentDraft { name: " ".into(), ..draft.clone() }.is_valid());
-        assert!(!AgentDraft { max_steps: 0, ..draft.clone() }.is_valid());
-        assert!(!AgentDraft { max_steps: 21, ..draft }.is_valid());
+        assert!(
+            !AgentDraft {
+                name: " ".into(),
+                ..draft.clone()
+            }
+            .is_valid()
+        );
+        assert!(
+            !AgentDraft {
+                max_steps: 0,
+                ..draft.clone()
+            }
+            .is_valid()
+        );
+        assert!(
+            !AgentDraft {
+                max_steps: 21,
+                ..draft
+            }
+            .is_valid()
+        );
     }
 }

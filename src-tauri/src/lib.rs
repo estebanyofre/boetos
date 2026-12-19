@@ -11,6 +11,8 @@ mod feedback_ipc;
 mod gesture;
 mod mcp_ipc;
 mod native;
+mod orchestra_ipc;
+mod orchestrator;
 mod placement;
 mod profile_ipc;
 pub mod review_executor;

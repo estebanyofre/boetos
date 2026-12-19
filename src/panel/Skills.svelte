@@ -76,6 +76,9 @@
         <li>
           <div class="head">
             <strong>{skill.name}</strong>
+            {#if skill.origin === 'agent'}<span class="badge" data-pending={!skill.approved}>{t(skill.approved ? 'skills.byAgent' : 'skills.pending')}</span>{/if}
+            <span class="grow"></span>
+            {#if !skill.approved}<Btn icon="check" label={t('triggers.approve')} variant="solid" disabled={busy} data-testid="skill-approve" onclick={() => manage({ action: 'approve', id: skill.id })} />{/if}
             <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="skill-remove" onclick={() => removing = skill} />
           </div>
           <pre>{skill.instructions}</pre>
@@ -115,4 +118,7 @@
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   pre { white-space: pre-wrap; margin: 0; font: .86rem/1.5 Consolas, monospace; background: var(--base); border-left: 2px solid var(--line); padding: 10px; max-height: 22vh; overflow: auto; }
   .confirm { display: grid; gap: 6px; }
+  .grow { flex: 1; }
+  .badge { font-size: .7rem; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; color: var(--muted); }
+  .badge[data-pending='true'] { color: #0f3440; background: #ffd58a; border-color: #ffd58a; }
 </style>

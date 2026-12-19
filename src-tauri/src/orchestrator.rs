@@ -1,0 +1,704 @@
+//! Motor de orquestación: el agente principal conversa y coordina, los
+//! subagentes ejecutan en segundo plano, y los schedules y hooks los despiertan.
+//!
+//! El modelo pide acciones con bloques `boetos-action` ([`boetos_tasks::Action`]);
+//! este módulo decide qué se permite. Todas son internas: no tocan archivos,
+//! red ni procesos. Lo que un agente crea para sí (schedules, hooks, skills)
+//! queda pendiente hasta que la persona lo apruebe, y los disparos
+//! automáticos tienen un tope por hora.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
+use boetos_tasks::{
+    Action, Agent, AgentDraft, FenceFilter, MAX_GOAL_CHARS, Origin, RepositoryError, Run,
+    RunSource, RunState, SqliteRepository, StepKind, TriggerDraft, TriggerKind, action_help,
+    parse_reply,
+};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::Semaphore;
+
+use crate::{
+    chat_ipc::{ChatService, failure},
+    contract::{ORCHESTRA_EVENT, PANEL_LABEL},
+    shell,
+};
+
+/// Ejecuciones de subagentes simultáneas; las demás esperan en cola.
+const CONCURRENT_RUNS: usize = 4;
+/// Ejecuciones vivas (en cola o corriendo) que se admiten a la vez.
+const MAX_LIVE_RUNS: usize = 12;
+/// Disparos automáticos (schedules y hooks) por hora.
+const AUTOMATIC_PER_HOUR: usize = 30;
+/// Segundos entre revisiones de schedules.
+const TICK_SECS: u64 = 30;
+/// Tope de caracteres de un resultado de acción devuelto al modelo.
+const MAX_RESULT_CHARS: usize = 3_000;
+const MAIN_NAME: &str = "Boetos";
+const MAIN_PROMPT: &str = "Sos Boetos, el agente principal de la persona en su escritorio. \
+Conversás con ella en el idioma que use, de forma clara y breve, y coordinás el trabajo: \
+podés delegar tareas en subagentes y supervisarlos, programar tareas repetidas (schedules), \
+reaccionar a eventos (hooks) y guardar skills. Si una tarea falla o descubrís una forma mejor \
+de hacerla, proponé una skill o un hook que ayude a no repetir el error. \
+Solo contás con las acciones descriptas: no afirmes haber hecho nada que no hayas ejecutado.";
+
+type Boxed = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+struct Inner {
+    db: Arc<SqliteRepository>,
+    app: AppHandle,
+    live: Mutex<HashMap<String, CancellationToken>>,
+    automatic: Mutex<VecDeque<u64>>,
+    permits: Semaphore,
+}
+
+/// Motor compartido (clonar es barato).
+#[derive(Clone)]
+pub struct Orchestrator(Arc<Inner>);
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
+
+/// Registra el motor, marca como fallidas las ejecuciones que quedaron vivas
+/// y arranca el reloj de schedules. Debe ir después de `chat_ipc::setup`.
+pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
+    tauri::async_runtime::block_on(async {
+        db.ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), now())
+            .await?;
+        let stale = db.fail_interrupted_runs(now()).await?;
+        if stale > 0 {
+            log_warn!(
+                "orquestación: {stale} ejecución(es) quedaron a medias y se marcaron fallidas"
+            );
+        }
+        Ok::<_, RepositoryError>(())
+    })?;
+    let engine = Orchestrator(Arc::new(Inner {
+        db,
+        app: app.clone(),
+        live: Mutex::default(),
+        automatic: Mutex::default(),
+        permits: Semaphore::new(CONCURRENT_RUNS),
+    }));
+    app.manage(engine.clone());
+    let ticker = engine.clone();
+    tauri::async_runtime::spawn(async move {
+        ticker
+            .fire_event("app_started", "La aplicación arrancó.")
+            .await;
+        loop {
+            tokio::time::sleep(Duration::from_secs(TICK_SECS)).await;
+            ticker.tick().await;
+        }
+    });
+    Ok(())
+}
+
+impl Orchestrator {
+    /// Avisa al panel que algo cambió para que vuelva a pedir la foto.
+    fn changed(&self) {
+        shell::report(self.0.app.emit_to(PANEL_LABEL, ORCHESTRA_EVENT, ()));
+    }
+
+    /// Agente principal.
+    pub async fn main_agent(&self) -> Result<Agent, &'static str> {
+        self.0
+            .db
+            .ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), now())
+            .await
+            .map_err(|_| "storage")
+    }
+
+    /// Cuenta un disparo automático; `false` si ya se alcanzó el tope por hora.
+    fn allow_automatic(&self) -> bool {
+        let Ok(mut window) = self.0.automatic.lock() else {
+            return false;
+        };
+        let t = now();
+        while window.front().is_some_and(|s| t.saturating_sub(*s) >= 3600) {
+            window.pop_front();
+        }
+        if window.len() >= AUTOMATIC_PER_HOUR {
+            return false;
+        }
+        window.push_back(t);
+        true
+    }
+
+    /// Revisa los schedules vencidos y los pone a correr.
+    async fn tick(&self) {
+        let due = match self.0.db.claim_due_schedules(now()).await {
+            Ok(due) => due,
+            Err(error) => {
+                log_warn!("orquestación: no se pudieron leer los schedules: {error}");
+                return;
+            }
+        };
+        for trigger in due {
+            if !self.allow_automatic() {
+                log_warn!(
+                    "orquestación: tope horario alcanzado; se omite «{}»",
+                    trigger.name
+                );
+                continue;
+            }
+            log_info!("orquestación: schedule «{}» vencido", trigger.name);
+            self.start(trigger.agent_id, None, RunSource::Schedule, trigger.prompt)
+                .await
+                .ok();
+        }
+    }
+
+    /// Dispara los hooks aprobados que escuchan `event`.
+    async fn fire_event(&self, event: &str, detail: &str) {
+        let hooks = match self.0.db.claim_hooks(event.to_owned(), now()).await {
+            Ok(hooks) => hooks,
+            Err(error) => {
+                log_warn!("orquestación: no se pudieron leer los hooks: {error}");
+                return;
+            }
+        };
+        for hook in hooks {
+            if !self.allow_automatic() {
+                log_warn!(
+                    "orquestación: tope horario alcanzado; se omite el hook «{}»",
+                    hook.name
+                );
+                continue;
+            }
+            log_info!("orquestación: hook «{}» por {event}", hook.name);
+            let goal = clip(
+                &format!("{}\n\nEvento: {event}\n{detail}", hook.prompt),
+                MAX_GOAL_CHARS,
+            );
+            self.start(hook.agent_id, None, RunSource::Hook, goal)
+                .await
+                .ok();
+        }
+    }
+
+    /// Avisa de un mensaje de la persona a los hooks `conversation_message`.
+    pub async fn notify_message(&self, content: &str) {
+        self.fire_event("conversation_message", &clip(content, 500))
+            .await;
+    }
+
+    /// Crea una ejecución y la deja corriendo en segundo plano.
+    ///
+    /// # Errores
+    /// `busy` por exceso de ejecuciones vivas; `invalid_input` por objetivo
+    /// vacío o demasiado largo; `not_found` si el agente no existe.
+    pub async fn start(
+        &self,
+        agent_id: String,
+        parent: Option<String>,
+        source: RunSource,
+        goal: String,
+    ) -> Result<Run, &'static str> {
+        let live = self.0.db.runs(200).await.map_err(|_| "storage")?;
+        if live.iter().filter(|r| !r.state.is_terminal()).count() >= MAX_LIVE_RUNS {
+            return Err("busy");
+        }
+        let run = self
+            .0
+            .db
+            .create_run(agent_id, parent, source, goal, now())
+            .await
+            .map_err(|e| match e {
+                RepositoryError::InvalidInput => "invalid_input",
+                RepositoryError::NotFound => "not_found",
+                _ => "storage",
+            })?;
+        self.spawn_run(run.id.clone());
+        self.changed();
+        Ok(run)
+    }
+
+    /// Lanza `execute_run` fuera del futuro actual (con tipo borrado: la
+    /// ejecución puede delegar y volver a lanzar otra).
+    fn spawn_run(&self, id: String) {
+        let me = self.clone();
+        let fut: Boxed = Box::pin(async move { me.execute_run(id).await });
+        tauri::async_runtime::spawn(fut);
+    }
+
+    /// Cancela una ejecución viva. Si todavía no arrancó, la cierra de inmediato.
+    pub async fn cancel_run(&self, id: &str) -> Result<(), &'static str> {
+        let token = self
+            .0
+            .live
+            .lock()
+            .map_err(|_| "unavailable")?
+            .get(id)
+            .cloned();
+        if let Some(token) = token {
+            token.cancel();
+            return Ok(());
+        }
+        let closed = self
+            .0
+            .db
+            .finish_run(id.to_owned(), RunState::Cancelled, None, None, now())
+            .await
+            .map_err(|_| "not_found")?;
+        self.changed();
+        closed.map(|_| ()).ok_or("not_found")
+    }
+
+    /// Corre una ejecución hasta su estado final y avisa a los hooks.
+    async fn execute_run(&self, id: String) {
+        let Ok(_permit) = self.0.permits.acquire().await else {
+            return;
+        };
+        let started = self
+            .0
+            .db
+            .start_run(id.clone(), now())
+            .await
+            .unwrap_or(false);
+        if !started {
+            return; // cancelada mientras esperaba su turno
+        }
+        self.changed();
+        let token = CancellationToken::new();
+        if let Ok(mut live) = self.0.live.lock() {
+            live.insert(id.clone(), token.clone());
+        }
+        let outcome = self.drive(&id, &token).await;
+        if let Ok(mut live) = self.0.live.lock() {
+            live.remove(&id);
+        }
+        let (state, result, error) = match outcome {
+            Ok(text) => (RunState::Completed, Some(text), None),
+            Err("cancelled") => (RunState::Cancelled, None, None),
+            Err(code) => (RunState::Failed, None, Some(code.to_owned())),
+        };
+        log_info!(
+            "orquestación: ejecución {id} terminó como {}",
+            state.as_str()
+        );
+        let closed = self.0.db.finish_run(id, state, result, error, now()).await;
+        self.changed();
+        if let Ok(Some(run)) = closed
+            && run.source != RunSource::Hook
+            && state != RunState::Cancelled
+        {
+            let event = if state == RunState::Completed {
+                "run_completed"
+            } else {
+                "run_failed"
+            };
+            let outcome = run.result.as_deref().or(run.error.as_deref()).unwrap_or("");
+            let detail = format!(
+                "Agente «{}», objetivo: {}\nResultado: {}",
+                run.agent_name,
+                clip(&run.goal, 300),
+                clip(outcome, 600)
+            );
+            self.fire_event(event, &detail).await;
+        }
+    }
+
+    async fn drive(&self, id: &str, cancel: &CancellationToken) -> Result<String, &'static str> {
+        let run = self
+            .0
+            .db
+            .run(id.to_owned())
+            .await
+            .map_err(|_| "not_found")?;
+        let agent = self
+            .0
+            .db
+            .agents()
+            .await
+            .map_err(|_| "storage")?
+            .into_iter()
+            .find(|a| a.id == run.agent_id)
+            .ok_or("not_found")?;
+        let messages = vec![ChatMessage {
+            role: ChatRole::User,
+            content: run.goal,
+        }];
+        self.converse(&agent, messages, Some(id), cancel, &mut |_| {})
+            .await
+    }
+
+    async fn system_prompt(&self, agent: &Agent) -> String {
+        let mut prompt = if agent.system_prompt.trim().is_empty() {
+            MAIN_PROMPT.to_owned()
+        } else {
+            agent.system_prompt.clone()
+        };
+        prompt.push_str("\n\n## Acciones\n");
+        prompt.push_str(&action_help(agent.can_delegate));
+        if agent.can_delegate
+            && let Ok(agents) = self.0.db.agents().await
+        {
+            prompt.push_str("\n## Agentes disponibles\n");
+            for sub in agents.iter().filter(|a| a.id != agent.id) {
+                let line = sub.system_prompt.lines().next().unwrap_or("");
+                prompt.push_str(&format!("- {}: {}\n", sub.name, clip(line, 100)));
+            }
+        }
+        if let Ok(skills) = self.0.db.approved_skills().await {
+            let mut used = 0;
+            for skill in skills {
+                used += skill.instructions.chars().count();
+                if used > 30_000 {
+                    break;
+                }
+                prompt.push_str(&format!(
+                    "\n## Skill: {}\n{}\n",
+                    skill.name, skill.instructions
+                ));
+            }
+        }
+        prompt.push_str(&format!("\nHora actual (segundos Unix UTC): {}\n", now()));
+        prompt
+    }
+
+    /// Conversa con el modelo del agente hasta que responde sin pedir acciones.
+    ///
+    /// `messages` no incluye el prompt de sistema (se arma aquí). `sink`
+    /// recibe el texto visible a medida que llega (sin bloques de acción) y
+    /// una nota por cada acción. Con `run_id` cada paso queda en el registro de
+    /// la ejecución. Devuelve todo el texto visible.
+    ///
+    /// # Errores
+    /// Códigos estables: los del proveedor (`auth_required`, `timeout`, …),
+    /// `cancelled`, `not_configured` y `max_steps` si agota las vueltas.
+    pub async fn converse(
+        &self,
+        agent: &Agent,
+        mut messages: Vec<ChatMessage>,
+        run_id: Option<&str>,
+        cancel: &CancellationToken,
+        sink: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<String, &'static str> {
+        let provider = self.0.app.state::<ChatService>().provider().await?;
+        let model = if agent.model.trim().is_empty() {
+            provider.model.clone()
+        } else {
+            agent.model.clone()
+        };
+        if model.is_empty() {
+            return Err("not_configured");
+        }
+        messages.insert(
+            0,
+            ChatMessage {
+                role: ChatRole::System,
+                content: self.system_prompt(agent).await,
+            },
+        );
+        let mut visible: Vec<String> = Vec::new();
+        for step in 0..agent.max_steps {
+            let mut filter = FenceFilter::default();
+            let mut shown = String::new();
+            if step > 0 && !visible.is_empty() {
+                sink("\n\n");
+            }
+            let reply = boetos_provider::chat(
+                provider.kind,
+                provider.base.as_deref(),
+                provider.secret.as_ref().map(|s| s.as_str()),
+                &model,
+                &messages,
+                cancel,
+                &mut |text: &str| {
+                    if let Some(out) = filter.push(text) {
+                        shown.push_str(&out);
+                        sink(&out);
+                    }
+                },
+            )
+            .await
+            .map_err(|error| {
+                log_warn!("orquestación: el modelo falló ({}): {error:?}", agent.name);
+                failure(error)
+            })?;
+            if let Some(rest) = filter.finish() {
+                shown.push_str(&rest);
+                sink(&rest);
+            }
+            self.record(run_id, StepKind::Model, &reply.text).await;
+            let parsed = parse_reply(&reply.text);
+            if !parsed.text.is_empty() {
+                visible.push(parsed.text.clone());
+            }
+            messages.push(ChatMessage {
+                role: ChatRole::Assistant,
+                content: reply.text,
+            });
+            if parsed.actions.is_empty() && parsed.rejected == 0 {
+                return Ok(visible.join("\n\n"));
+            }
+            let mut report = String::new();
+            if parsed.rejected > 0 {
+                report.push_str(
+                    "Un bloque de acción no se pudo leer o no existe; revisá el formato.\n",
+                );
+            }
+            for action in parsed.actions {
+                if cancel.is_cancelled() {
+                    return Err("cancelled");
+                }
+                let label = format!("{action:?}");
+                self.record(run_id, StepKind::Action, &label).await;
+                let note = format!("\n\n> ⚙ {}\n\n", clip(&label, 120));
+                sink(&note);
+                visible.push(note.trim().to_owned());
+                let outcome = self.perform(action, agent, run_id, cancel).await;
+                self.record(run_id, StepKind::Result, &outcome).await;
+                report.push_str(&format!("- {}\n", clip(&outcome, MAX_RESULT_CHARS)));
+            }
+            messages.push(ChatMessage {
+                role: ChatRole::User,
+                content: format!("Resultado de tus acciones:\n{report}"),
+            });
+        }
+        Err("max_steps")
+    }
+
+    async fn record(&self, run_id: Option<&str>, kind: StepKind, text: &str) {
+        let Some(id) = run_id else { return };
+        let stored = self
+            .0
+            .db
+            .append_run_step(id.to_owned(), kind, text.to_owned(), now())
+            .await;
+        if stored.is_ok() {
+            self.changed();
+        }
+    }
+
+    /// Busca un agente por nombre, sin distinguir mayúsculas.
+    async fn find_agent(&self, name: &str) -> Option<Agent> {
+        let needle = name.trim().to_lowercase();
+        self.0
+            .db
+            .agents()
+            .await
+            .ok()?
+            .into_iter()
+            .find(|a| a.name.to_lowercase() == needle)
+    }
+
+    /// Ejecuta una acción y devuelve el texto que verá el modelo.
+    async fn perform(
+        &self,
+        action: Action,
+        caller: &Agent,
+        run_id: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> String {
+        let db = &self.0.db;
+        let denied = || "No tenés permiso para delegar.".to_owned();
+        match action {
+            Action::ListAgents => match db.agents().await {
+                Ok(agents) => agents
+                    .iter()
+                    .map(|a| format!("{} ({})", a.name, a.role.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                Err(_) => "Error de almacenamiento.".into(),
+            },
+            Action::ListRuns => match db.runs(10).await {
+                Ok(runs) if runs.is_empty() => "No hay ejecuciones.".into(),
+                Ok(runs) => runs
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{} [{}] {}: {}",
+                            r.id,
+                            r.state.as_str(),
+                            r.agent_name,
+                            clip(&r.goal, 60)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Err(_) => "Error de almacenamiento.".into(),
+            },
+            Action::RunStatus { id } => match db.run(id).await {
+                Ok(run) => Self::describe(&run),
+                Err(_) => "No existe esa ejecución.".into(),
+            },
+            Action::WaitRun { id, timeout_secs } => {
+                let limit = timeout_secs.unwrap_or(60).clamp(1, 120);
+                for _ in 0..limit {
+                    match db.run(id.clone()).await {
+                        Ok(run) if run.state.is_terminal() => return Self::describe(&run),
+                        Ok(_) if cancel.is_cancelled() => return "Espera interrumpida.".into(),
+                        Ok(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                        Err(_) => return "No existe esa ejecución.".into(),
+                    }
+                }
+                "Sigue en curso; probá de nuevo con wait_run o run_status.".into()
+            }
+            Action::Delegate { agent, goal } => {
+                if !caller.can_delegate {
+                    return denied();
+                }
+                let Some(target) = self.find_agent(&agent).await.filter(|a| a.id != caller.id)
+                else {
+                    return format!("No existe el agente «{agent}»; usá list_agents.");
+                };
+                match self
+                    .start(
+                        target.id,
+                        run_id.map(str::to_owned),
+                        RunSource::Delegate,
+                        goal,
+                    )
+                    .await
+                {
+                    Ok(run) => format!("Ejecución {} iniciada para {}.", run.id, run.agent_name),
+                    Err("busy") => {
+                        "Hay demasiadas ejecuciones en curso; esperá a que terminen.".into()
+                    }
+                    Err(code) => format!("No se pudo delegar ({code})."),
+                }
+            }
+            Action::CancelRun { id } => {
+                if !caller.can_delegate {
+                    return denied();
+                }
+                match self.cancel_run(&id).await {
+                    Ok(()) => format!("Ejecución {id} cancelada."),
+                    Err(_) => "No se pudo cancelar: no existe o ya terminó.".into(),
+                }
+            }
+            Action::CreateAgent {
+                name,
+                system_prompt,
+                model,
+            } => {
+                if !caller.can_delegate {
+                    return denied();
+                }
+                let draft = AgentDraft {
+                    name,
+                    system_prompt,
+                    model,
+                    max_steps: 6,
+                    can_delegate: false,
+                };
+                match db.create_agent(draft, now()).await {
+                    Ok(agent) => {
+                        self.changed();
+                        format!("Agente «{}» creado.", agent.name)
+                    }
+                    Err(RepositoryError::RequestConflict) => {
+                        "Ya existe un agente con ese nombre.".into()
+                    }
+                    Err(_) => "Datos de agente inválidos.".into(),
+                }
+            }
+            Action::Schedule {
+                name,
+                every_secs,
+                prompt,
+                agent,
+            } => {
+                self.propose(
+                    TriggerKind::Schedule,
+                    name,
+                    Some(every_secs),
+                    None,
+                    prompt,
+                    agent,
+                )
+                .await
+            }
+            Action::Hook {
+                name,
+                event,
+                prompt,
+                agent,
+            } => {
+                self.propose(TriggerKind::Hook, name, None, Some(event), prompt, agent)
+                    .await
+            }
+            Action::SaveSkill { name, instructions } => {
+                match db
+                    .propose_skill(name, instructions, Origin::Agent, now())
+                    .await
+                {
+                    Ok(_) => {
+                        self.changed();
+                        "Skill propuesta; se usará cuando la persona la apruebe.".into()
+                    }
+                    Err(_) => "Skill inválida (nombre vacío o texto vacío/demasiado largo).".into(),
+                }
+            }
+        }
+    }
+
+    async fn propose(
+        &self,
+        kind: TriggerKind,
+        name: String,
+        interval_secs: Option<u64>,
+        event: Option<String>,
+        prompt: String,
+        agent: Option<String>,
+    ) -> String {
+        let agent_id = match agent {
+            Some(name) => match self.find_agent(&name).await {
+                Some(found) => Some(found.id),
+                None => return format!("No existe el agente «{name}»."),
+            },
+            None => None,
+        };
+        let draft = TriggerDraft {
+            kind,
+            name,
+            agent_id,
+            prompt,
+            interval_secs,
+            event,
+        };
+        match self.0.db.create_trigger(draft, Origin::Agent, now()).await {
+            Ok(_) => {
+                self.changed();
+                "Propuesto; empezará a funcionar cuando la persona lo apruebe.".into()
+            }
+            Err(_) => {
+                "Datos inválidos (intervalo mínimo 60 s, evento conocido, texto no vacío).".into()
+            }
+        }
+    }
+
+    fn describe(run: &Run) -> String {
+        let outcome = run
+            .result
+            .as_deref()
+            .map(|t| format!("Resultado: {}", clip(t, 1_500)))
+            .or_else(|| run.error.as_deref().map(|e| format!("Error: {e}")))
+            .unwrap_or_default();
+        format!(
+            "Ejecución {} [{}] vueltas: {}. {outcome}",
+            run.id,
+            run.state.as_str(),
+            run.steps
+        )
+    }
+}

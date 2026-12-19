@@ -170,3 +170,6 @@ select {
 .confirm p { margin: 0; font-size: .84rem; }
 .settings-host { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .settings-host[hidden] { display: none; }
+
+.activity-btn { position: relative; }
+.live-dot { position: absolute; top: 2px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 99px; background: var(--aqua); color: #0f3440; font-size: .66rem; font-weight: 700; line-height: 15px; text-align: center; }

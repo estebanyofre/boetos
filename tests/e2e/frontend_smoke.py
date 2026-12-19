@@ -244,7 +244,9 @@ window.__TAURI_INTERNALS__ = {
         const skills = window.backend.skills;
         if (args.request.action === 'install') {
           if (!args.request.instructions.trim()) throw 'invalid';
-          skills.push({id: 'skill-' + (skills.length + 1), name: args.request.name.trim(), instructions: args.request.instructions});
+          skills.push({id: 'skill-' + (skills.length + 1), name: args.request.name.trim(), instructions: args.request.instructions, origin: 'user', approved: true});
+        } else if (args.request.action === 'approve') {
+          skills.find((s) => s.id === args.request.id).approved = true;
         } else if (args.request.action === 'remove') {
           const at = skills.findIndex((s) => s.id === args.request.id);
           if (at < 0) throw 'not_found';
@@ -252,7 +254,60 @@ window.__TAURI_INTERNALS__ = {
         }
         return clone(skills);
       }
-      case 'client_log':
+      case 'orchestra_run_steps': {
+        return [
+          {ordinal: 1, kind: 'model', text: 'Voy a buscar la información.', created_at: 1766000000},
+          {ordinal: 2, kind: 'action', text: 'ListRuns', created_at: 1766000001},
+          {ordinal: 3, kind: 'result', text: 'No hay ejecuciones.', created_at: 1766000002},
+        ];
+      }
+      case 'orchestra_manage': {
+        const o = (window.backend.orch ??= {
+          agents: [
+            {id: 'a-main', name: 'Boetos', role: 'main', system_prompt: 'Sos Boetos, el agente principal.', model: '', max_steps: 8, can_delegate: true},
+            {id: 'a-inv', name: 'Investigador', role: 'sub', system_prompt: 'Buscás y resumís información.', model: '', max_steps: 6, can_delegate: false},
+          ],
+          triggers: [
+            {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
+             interval_secs: null, event: 'run_failed', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
+            {id: 't-2', kind: 'schedule', name: 'Resumen diario', agent_id: 'a-inv', agent_name: 'Investigador', prompt: 'Resumí las novedades.',
+             interval_secs: 86400, event: null, enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
+          ],
+          runs: [
+            {id: 'r-1', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'delegate', goal: 'Buscar tres ideas para el avatar',
+             state: 'running', result: null, error: null, steps: 2, created_at: 1766000000, started_at: 1766000001, finished_at: null},
+            {id: 'r-2', agent_id: 'a-main', agent_name: 'Boetos', parent_run_id: null, source: 'schedule', goal: 'Resumen diario',
+             state: 'completed', result: 'Todo en orden.', error: null, steps: 1, created_at: 1765990000, started_at: 1765990001, finished_at: 1765990009},
+            {id: 'r-3', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'hook', goal: 'Revisar la falla',
+             state: 'failed', result: null, error: 'timeout', steps: 1, created_at: 1765980000, started_at: 1765980001, finished_at: 1765980009},
+          ],
+        });
+        const r = args.request;
+        if (r.action === 'save_agent') {
+          const a = r.agent;
+          if (!a.name.trim()) throw 'invalid';
+          const at = o.agents.findIndex((x) => x.id === a.id);
+          if (at >= 0) o.agents[at] = {...o.agents[at], ...a};
+          else o.agents.push({...a, id: 'a-' + (o.agents.length + 1), role: 'sub'});
+        } else if (r.action === 'delete_agent') {
+          o.agents = o.agents.filter((x) => x.id !== r.id);
+        } else if (r.action === 'create_trigger') {
+          const t = r.trigger;
+          o.triggers.push({...t, id: 't-' + (o.triggers.length + 1), agent_id: t.agent_id ?? 'a-main', agent_name: 'Boetos', enabled: true, approved: true, origin: 'user', next_run_at: null, last_run_at: null});
+        } else if (r.action === 'set_trigger') {
+          const t = o.triggers.find((x) => x.id === r.id);
+          t.enabled = r.enabled; t.approved = t.approved || r.approve;
+        } else if (r.action === 'delete_trigger') {
+          o.triggers = o.triggers.filter((x) => x.id !== r.id);
+        } else if (r.action === 'start_run') {
+          const ag = o.agents.find((x) => x.id === r.agent_id);
+          o.runs.unshift({id: 'r-' + (o.runs.length + 1), agent_id: ag.id, agent_name: ag.name, parent_run_id: null, source: 'delegate', goal: r.goal,
+            state: 'running', result: null, error: null, steps: 0, created_at: 1766000100, started_at: 1766000101, finished_at: null});
+        } else if (r.action === 'cancel_run') {
+          o.runs.find((x) => x.id === r.id).state = 'cancelled';
+        }
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs});
+      }      case 'client_log':
         return null;
       case 'chat_get_config':
         return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
@@ -534,10 +589,15 @@ with sync_playwright() as playwright:
     page.keyboard.press("Escape")
     expect(page.get_by_test_id("panel:conversation-list")).to_have_count(0)
     page.get_by_test_id("panel:tab-settings").click()
-    for tab in ("provider", "review", "avatar", "agents", "mcp", "skills"):
+    for tab in ("provider", "agents", "triggers", "skills", "mcp", "avatar", "review", "profiles"):
         page.get_by_test_id(f"settings-tab-{tab}").click()
         page.wait_for_timeout(120)
         page.screenshot(path=shots / f"settings-{tab}.png")
+    page.get_by_test_id("panel:tab-settings").click()
+    page.get_by_test_id("panel:activity").click()
+    page.wait_for_timeout(600)
+    page.screenshot(path=shots / "activity.png")
+    page.get_by_test_id("panel:activity").click()
     page.close()
     if os.environ.get("SHOTS_ONLY"):
         print("capturas en", shots)
@@ -1078,6 +1138,69 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("skill-empty")).to_be_visible()
     page.close()
 
+    # Orquestación: actividad de subagentes, agente principal configurable, automatizaciones y skills propuestas.
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.get_by_test_id("panel:activity").click()
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    expect(page.get_by_test_id("activity-live")).to_contain_text("Buscar tres ideas para el avatar")
+    page.get_by_test_id("activity-live").locator(".line").first.click()
+    expect(page.locator(".detail ol")).to_contain_text("Voy a buscar la información.")
+    expect(page.locator(".detail ol li[data-kind='action']")).to_contain_text("ListRuns")
+    page.get_by_test_id("activity-recent").locator(".line").nth(1).click()
+    expect(page.locator(".detail .fail")).to_contain_text("timeout")
+    page.get_by_test_id("activity-goal").fill("Resumí las novedades")
+    page.get_by_test_id("activity-start").click()
+    assert args_of(page, "orchestra_manage", 1)["request"] == {"action": "start_run", "agent_id": "a-main", "goal": "Resumí las novedades"}
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("2")
+    page.get_by_test_id("activity-cancel").first.click()
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    page.get_by_test_id("panel:activity").click()
+    expect(page.locator("#chat-input")).to_be_visible()
+
+    settings_tab(page, "agents")
+    expect(page.get_by_test_id("agent-list")).to_contain_text("principal")
+    page.get_by_test_id("agent-edit").first.click()
+    expect(page.get_by_test_id("agent-form")).not_to_contain_text("Puede delegar")
+    page.get_by_test_id("agent-prompt").fill("Sos Boetos. Respondé siempre con voseo.")
+    page.get_by_test_id("agent-model").fill("modelo-especial")
+    page.get_by_test_id("agent-save").click()
+    saved = args_of(page, "orchestra_manage", 1 + 1 + 1)["request"]
+    assert saved["action"] == "save_agent" and saved["agent"]["model"] == "modelo-especial", saved
+    expect(page.get_by_test_id("agent-list")).to_contain_text("voseo")
+    page.get_by_test_id("agent-new").click()
+    page.get_by_test_id("agent-name").fill("Revisor")
+    page.get_by_test_id("agent-prompt").fill("Revisás textos.")
+    page.screenshot(path=shots / "agent-form.png")
+    page.get_by_test_id("agent-save").click()
+    expect(page.get_by_test_id("agent-list")).to_contain_text("Revisor")
+    page.get_by_test_id("agent-delete").last.click()
+    page.get_by_test_id("agent-delete-yes").click()
+    expect(page.get_by_test_id("agent-list")).not_to_contain_text("Revisor")
+
+    settings_tab(page, "triggers")
+    expect(page.get_by_test_id("trigger-pending")).to_contain_text("no se ejecuta hasta que lo apruebes")
+    page.get_by_test_id("trigger-approve").click()
+    expect(page.get_by_test_id("trigger-pending")).to_have_count(0)
+    page.get_by_test_id("trigger-new").click()
+    page.get_by_test_id("trigger-name").fill("Chequeo horario")
+    page.get_by_test_id("trigger-minutes").fill("30")
+    page.get_by_test_id("trigger-prompt").fill("Revisá si hay algo pendiente.")
+    page.screenshot(path=shots / "trigger-form.png")
+    page.get_by_test_id("trigger-save").click()
+    expect(page.get_by_test_id("trigger-list")).to_contain_text("cada 30 min")
+    page.get_by_test_id("trigger-toggle").first.click()
+    page.get_by_test_id("trigger-delete").last.click()
+    expect(page.get_by_test_id("trigger-list")).not_to_contain_text("Chequeo horario")
+
+    page.evaluate("backend.skills.push({id: 'skill-ag', name: 'Evitar timeouts', instructions: 'Pedile menos pasos al modelo.', origin: 'agent', approved: false})")
+    settings_tab(page, "skills")
+    page.get_by_test_id("skill-approve").wait_for()
+    expect(page.get_by_test_id("skill-list")).to_contain_text("propuesta")
+    page.screenshot(path=shots / "skill-pending.png")
+    page.get_by_test_id("skill-approve").click()
+    expect(page.get_by_test_id("skill-approve")).to_have_count(0)
+    assert args_of(page, "skill_manage", 1)["request"] == {"action": "approve", "id": "skill-ag"}
+    page.close()
     # La administración local no debe iniciar programas al guardar ni aprobar al cerrar.
     page = native_panel(browser, snapshot_of(1))
     settings_tab(page, "mcp")
@@ -1143,7 +1266,7 @@ with sync_playwright() as playwright:
     # profile_ipc.rs: predefinidos inmutables, alta con UUID, edición, temporal con prompt y
     # vencimiento, asignación y revocaciones (individual y global).
     page = native_panel(browser, snapshot_of(1))
-    settings_tab(page, "agents")
+    settings_tab(page, "profiles")
     page.wait_for_function("invocations.some((i) => i.command === 'list_profiles')")
     wait_command(page, "list_catalog")
     select = page.get_by_test_id("profile-select")

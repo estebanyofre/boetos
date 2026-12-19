@@ -28,7 +28,7 @@ use crate::{
     credential_ipc::{self, DesktopCredentials},
     data_dir, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    log, mcp_ipc, native,
+    log, mcp_ipc, native, orchestra_ipc, orchestrator,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
@@ -116,6 +116,8 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
             skill_ipc::skill_manage,
+            orchestra_ipc::orchestra_manage,
+            orchestra_ipc::orchestra_run_steps,
             log::client_log,
             mcp_ipc::mcp_manage,
             mcp_ipc::mcp_run,
@@ -195,6 +197,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         chat_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    log::stage("orquestaci�n", || {
+        orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
+        orchestrator::setup(app.handle(), Arc::clone(&repository))
+    })?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
     log_info!("setup: módulos listos, creando ventanas");

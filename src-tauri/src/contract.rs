@@ -609,8 +609,17 @@ pub enum McpAction {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum SkillAction {
     List,
-    Install { name: String, instructions: String },
-    Remove { id: String },
+    Install {
+        name: String,
+        instructions: String,
+    },
+    /// Aprueba una skill propuesta por un agente.
+    Approve {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
 }
 
 /// Skill instalada con su texto.
@@ -619,6 +628,10 @@ pub struct SkillView {
     pub id: String,
     pub name: String,
     pub instructions: String,
+    /// "user" o "agent".
+    pub origin: String,
+    /// Sin aprobar no se inyecta en ningún contexto.
+    pub approved: bool,
 }
 /// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
 #[derive(Serialize, TS)]
@@ -721,4 +734,134 @@ pub enum ProfileIpcError {
     InvalidInput,
     /// Persistencia o lectura del catálogo evaluado falló.
     Storage,
+}
+
+/// Evento (sin carga) al panel cuando cambian ejecuciones, agentes o disparadores.
+pub const ORCHESTRA_EVENT: &str = "orchestra_changed";
+
+/// Agente configurable; `role` es `"main"` o `"sub"`.
+#[derive(Debug, Serialize, TS)]
+pub struct AgentView {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub system_prompt: String,
+    pub model: String,
+    pub max_steps: u32,
+    pub can_delegate: bool,
+}
+
+/// Datos de un agente a guardar; sin `id` crea un subagente.
+#[derive(Debug, Deserialize, TS)]
+pub struct AgentInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub system_prompt: String,
+    pub model: String,
+    pub max_steps: u32,
+    pub can_delegate: bool,
+}
+
+/// Ejecución de un agente; `state` ∈ queued|running|completed|failed|cancelled.
+#[derive(Debug, Serialize, TS)]
+pub struct RunView {
+    pub id: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub parent_run_id: Option<String>,
+    /// chat|schedule|hook|delegate.
+    pub source: String,
+    pub goal: String,
+    pub state: String,
+    pub result: Option<String>,
+    pub error: Option<String>,
+    pub steps: u32,
+    #[ts(type = "number")]
+    pub created_at: u64,
+    #[ts(type = "number | null")]
+    pub started_at: Option<u64>,
+    #[ts(type = "number | null")]
+    pub finished_at: Option<u64>,
+}
+
+/// Paso del registro; `kind` ∈ model|action|result|note.
+#[derive(Debug, Serialize, TS)]
+pub struct RunStepView {
+    pub ordinal: u32,
+    pub kind: String,
+    pub text: String,
+    #[ts(type = "number")]
+    pub created_at: u64,
+}
+
+/// Schedule o hook; `kind` ∈ schedule|hook y `origin` ∈ user|agent.
+#[derive(Debug, Serialize, TS)]
+pub struct TriggerView {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub prompt: String,
+    #[ts(type = "number | null")]
+    pub interval_secs: Option<u64>,
+    pub event: Option<String>,
+    pub enabled: bool,
+    pub approved: bool,
+    pub origin: String,
+    #[ts(type = "number | null")]
+    pub next_run_at: Option<u64>,
+    #[ts(type = "number | null")]
+    pub last_run_at: Option<u64>,
+}
+
+/// Disparador a crear; `kind` ∈ schedule|hook. Sin `agent_id` despierta al principal.
+#[derive(Debug, Deserialize, TS)]
+pub struct TriggerInput {
+    pub kind: String,
+    pub name: String,
+    pub agent_id: Option<String>,
+    pub prompt: String,
+    #[ts(type = "number | null")]
+    pub interval_secs: Option<u64>,
+    pub event: Option<String>,
+}
+
+/// Operaciones de administración de la orquestación.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum OrchestraAction {
+    List,
+    SaveAgent {
+        agent: AgentInput,
+    },
+    DeleteAgent {
+        id: String,
+    },
+    CreateTrigger {
+        trigger: TriggerInput,
+    },
+    SetTrigger {
+        id: String,
+        enabled: bool,
+        approve: bool,
+    },
+    DeleteTrigger {
+        id: String,
+    },
+    StartRun {
+        agent_id: String,
+        goal: String,
+    },
+    CancelRun {
+        id: String,
+    },
+}
+
+/// Foto de la orquestación para el panel.
+#[derive(Debug, Serialize, TS)]
+pub struct OrchestraView {
+    pub agents: Vec<AgentView>,
+    pub triggers: Vec<TriggerView>,
+    pub runs: Vec<RunView>,
 }

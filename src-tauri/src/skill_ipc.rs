@@ -58,6 +58,8 @@ impl SkillService {
                 id: s.id,
                 name: s.name,
                 instructions: s.instructions,
+                origin: s.origin.as_str().into(),
+                approved: s.approved,
             })
             .collect())
     }
@@ -90,6 +92,7 @@ impl SkillService {
                     .await
                     .map_err(storage)?;
             }
+            SkillAction::Approve { id } => self.db.approve_skill(id).await.map_err(storage)?,
             SkillAction::Remove { id } => self.db.remove_skill(id).await.map_err(storage)?,
         }
         self.views().await
