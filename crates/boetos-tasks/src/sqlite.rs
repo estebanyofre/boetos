@@ -745,6 +745,7 @@ impl PreferencesRepository for SqliteRepository {
                 ("provider", &patch.provider),
                 ("shell", &patch.shell),
                 ("retention", &patch.retention),
+                ("chat", &patch.chat),
             ] {
                 if let Some(value) = value {
                     statement

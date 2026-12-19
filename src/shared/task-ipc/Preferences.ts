@@ -10,4 +10,8 @@ export type Preferences = { language: string, provider: JsonValue, shell: JsonVa
 /**
  * History deletion and retention rules, host-defined (SEC-01).
  */
-retention: JsonValue, };
+retention: JsonValue, 
+/**
+ * Conversation provider (kind, base URL, model, credential reference), host-defined.
+ */
+chat: JsonValue, };

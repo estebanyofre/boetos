@@ -46,6 +46,11 @@ fn main() -> io::Result<()> {
     })?;
     let config = Config::default();
     let declarations = [
+        contract::ChatProviderKind::decl(&config),
+        contract::ChatConfig::decl(&config),
+        contract::ChatConfigView::decl(&config),
+        contract::ChatModelView::decl(&config),
+        contract::ChatFragment::decl(&config),
         contract::McpAction::decl(&config),
         contract::McpToolView::decl(&config),
         contract::McpServerView::decl(&config),

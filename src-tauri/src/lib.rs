@@ -1,3 +1,4 @@
+mod chat_ipc;
 mod contract;
 mod conversation_ipc;
 mod credential_ipc;

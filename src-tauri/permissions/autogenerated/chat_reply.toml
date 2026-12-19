@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-reply"
+description = "Enables the chat_reply command without any pre-configured scope."
+commands.allow = ["chat_reply"]
+
+[[permission]]
+identifier = "deny-chat-reply"
+description = "Denies the chat_reply command without any pre-configured scope."
+commands.deny = ["chat_reply"]

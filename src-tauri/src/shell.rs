@@ -18,6 +18,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
+    chat_ipc,
     contract::{
         AVATAR_LABEL, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity, DemoState, GestureVelocity,
         HitRegion, PANEL_LABEL, SCHEMA_VERSION, ShellSnapshot, WINDOW_VISIBILITY_EVENT,
@@ -108,6 +109,11 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::delete_conversation,
             conversation_ipc::attach_task,
             profile_ipc::list_profiles,
+            chat_ipc::chat_get_config,
+            chat_ipc::chat_set_config,
+            chat_ipc::chat_list_models,
+            chat_ipc::chat_reply,
+            chat_ipc::chat_cancel,
             mcp_ipc::mcp_manage,
             mcp_ipc::mcp_run,
             mcp_ipc::mcp_respond,
@@ -166,6 +172,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     conversation_ipc::setup(app.handle(), Arc::clone(&repository))?;
     profile_ipc::setup(app.handle(), Arc::clone(&repository))?;
     mcp_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    chat_ipc::setup(app.handle(), Arc::clone(&repository))?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
     let size_percent = {

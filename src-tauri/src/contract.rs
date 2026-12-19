@@ -201,6 +201,44 @@ pub struct CredentialStatus {
     pub saved: bool,
 }
 
+/// Familia de API del proveedor de conversación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatProviderKind {
+    OpenAi,
+    Gemini,
+    Ollama,
+    Compatible,
+}
+
+/// Proveedor de conversación elegido. La clave vive en el almacén del SO.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ChatConfig {
+    pub kind: ChatProviderKind,
+    /// Vacío usa la URL por defecto de la familia.
+    pub base_url: String,
+    pub model: String,
+}
+
+/// Configuración vigente y si hay una clave guardada para ella.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ChatConfigView {
+    pub config: Option<ChatConfig>,
+    pub credential_saved: bool,
+}
+
+/// Modelo ofrecido por el proveedor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ChatModelView {
+    pub id: String,
+    pub display_name: Option<String>,
+}
+
+/// Trozo de respuesta en curso; es efímero y no se persiste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ChatFragment {
+    pub text: String,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum CredentialIpcError {
