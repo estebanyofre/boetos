@@ -56,6 +56,9 @@ p { max-width: 65ch; }
 .icon-btn.danger { color: #ffbbaa; }
 .icon-btn.outline { border: 1px solid #3b5c67; background: #1b3641; color: var(--ink); }
 .icon-btn.outline:not(:disabled):hover { background: #244753; }
+.icon-btn.icon-btn.recording, .icon-btn.recording[aria-pressed='true'] { color: #fff; background: #b4232c; animation: rec 1.2s ease-in-out infinite; }
+@keyframes rec { 50% { opacity: .65; } }
+@media (prefers-reduced-motion: reduce) { .icon-btn.icon-btn.recording { animation: none; } }
 .icon-btn.solid { color: #0f3440; background: var(--aqua); }
 .icon-btn.solid:not(:disabled):hover { background: #c3ffed; color: #0f3440; }
 

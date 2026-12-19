@@ -34,6 +34,7 @@ use crate::{
     review_executor::{PlanLimits, ReviewExecutor},
     review_ipc, skill_ipc,
     task_ipc::{self, DesktopTasks},
+    voice_ipc,
 };
 
 pub const AVATAR_SIZE: f64 = 256.0;
@@ -123,6 +124,12 @@ pub fn run() -> tauri::Result<()> {
             skill_ipc::skill_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
+            voice_ipc::voice_get_config,
+            voice_ipc::voice_set_config,
+            voice_ipc::voice_delete_credential,
+            voice_ipc::voice_transcribe,
+            voice_ipc::voice_speak,
+            voice_ipc::voice_stop,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
             log::client_log,
@@ -203,6 +210,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     log::stage("chat", || {
         chat_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
+    voice_ipc::setup(app.handle())?;
     skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
     log::stage("orquestaci�n", || {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;

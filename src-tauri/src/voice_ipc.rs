@@ -1,0 +1,419 @@
+//! Voz del panel: reconocimiento y síntesis con motores intercambiables.
+//!
+//! El host solo conoce las puertas de `boetos-voice`; qué motor se usa lo dice
+//! la configuración (`voice.json` en la carpeta de datos, sin secretos). Las
+//! claves viven en el almacén del SO bajo `voice-<motor>` y nunca vuelven a la
+//! UI. Los motores del sistema (hoy la síntesis nativa) se registran aquí.
+
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use boetos_voice::{
+    AudioClip, CancellationToken, Credential, EngineInfo, EngineSettings, Speech, SttRequest,
+    TtsRequest, VoiceError, VoiceRegistry,
+};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+
+use crate::{
+    contract::{
+        PANEL_LABEL, VoiceConfig, VoiceConfigView, VoiceEngineView, VoiceSideConfig, VoiceSpeech,
+    },
+    credential_ipc::DesktopCredentials,
+    credentials::CredentialStore,
+};
+
+type Reply<T> = Result<T, &'static str>;
+
+const MAX_FIELD: usize = 200;
+const MAX_URL: usize = 2048;
+/// Tope del audio que acepta el comando (en base64, ~25 MiB de audio).
+const MAX_AUDIO_B64: usize = 34 * 1024 * 1024;
+
+/// Estado del módulo.
+pub struct VoiceService {
+    file: PathBuf,
+    registry: VoiceRegistry,
+    credentials: Arc<CredentialStore>,
+    config: Mutex<VoiceConfig>,
+    /// Motor de síntesis en uso, para poder cortarlo.
+    speaking: Mutex<Option<(CancellationToken, Arc<dyn boetos_voice::TextToSpeech>)>>,
+}
+
+fn default_config() -> VoiceConfig {
+    let side = |engine: &str| VoiceSideConfig {
+        engine: engine.into(),
+        model: String::new(),
+        voice: String::new(),
+        base_url: String::new(),
+    };
+    VoiceConfig {
+        language: "es".into(),
+        stt: side("openai"),
+        tts: side(if cfg!(any(target_os = "windows", target_os = "macos")) {
+            "system"
+        } else {
+            "openai"
+        }),
+        speak_replies: false,
+    }
+}
+
+/// Registro con los motores de nube y los del sistema que esta plataforma ofrezca.
+fn registry() -> VoiceRegistry {
+    #[allow(unused_mut)]
+    let mut registry = VoiceRegistry::with_defaults();
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    registry.register_tts(
+        EngineInfo {
+            id: "system",
+            label: "Sistema",
+            needs_credential: false,
+            default_model: "",
+            default_voice: "",
+        },
+        system::factory,
+    );
+    registry
+}
+
+/// Registra el servicio. Debe ir después de las credenciales.
+pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let file = crate::data_dir::resolve(app)?.join("voice.json");
+    let config = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(default_config);
+    app.manage(VoiceService {
+        file,
+        registry: registry(),
+        credentials: app.state::<DesktopCredentials>().store(),
+        config: Mutex::new(config),
+        speaking: Mutex::default(),
+    });
+    Ok(())
+}
+
+/// Segunda barrera además de la capability.
+fn panel(window: &WebviewWindow) -> Reply<()> {
+    if window.label() == PANEL_LABEL {
+        Ok(())
+    } else {
+        Err("denied")
+    }
+}
+
+fn failure(error: VoiceError) -> &'static str {
+    error.code()
+}
+
+fn engine_view(info: EngineInfo) -> VoiceEngineView {
+    VoiceEngineView {
+        id: info.id.into(),
+        label: info.label.into(),
+        needs_credential: info.needs_credential,
+        default_model: info.default_model.into(),
+        default_voice: info.default_voice.into(),
+    }
+}
+
+fn credential_ref(engine: &str) -> String {
+    format!("voice-{engine}")
+}
+
+impl VoiceService {
+    /// Lee la clave de un motor desde el almacén del SO (bloqueante, va en un hilo aparte).
+    async fn credential(&self, engine: &str) -> Reply<Option<Credential>> {
+        let store = Arc::clone(&self.credentials);
+        let reference = credential_ref(engine);
+        tauri::async_runtime::spawn_blocking(move || {
+            store
+                .get(&reference)
+                .map(|s| s.map(|s| Credential::ApiKey(s.expose().to_owned())))
+        })
+        .await
+        .map_err(|_| "unavailable")?
+        .map_err(|_| "unavailable")
+    }
+
+    async fn settings(&self, side: &VoiceSideConfig) -> Reply<EngineSettings> {
+        Ok(EngineSettings {
+            model: side.model.clone(),
+            voice: side.voice.clone(),
+            base_url: Some(side.base_url.clone()).filter(|u| !u.trim().is_empty()),
+            credential: self.credential(&side.engine).await?,
+        })
+    }
+
+    fn current(&self) -> Reply<VoiceConfig> {
+        self.config
+            .lock()
+            .map(|c| c.clone())
+            .map_err(|_| "unavailable")
+    }
+
+    async fn view(&self) -> Reply<VoiceConfigView> {
+        let mut saved = Vec::new();
+        let engines: HashSet<_> = self
+            .registry
+            .stt_engines()
+            .into_iter()
+            .chain(self.registry.tts_engines())
+            .map(|e| e.id)
+            .collect();
+        for id in engines {
+            if self.credential(id).await?.is_some() {
+                saved.push(id.to_owned());
+            }
+        }
+        saved.sort();
+        Ok(VoiceConfigView {
+            config: self.current()?,
+            stt_engines: self
+                .registry
+                .stt_engines()
+                .into_iter()
+                .map(engine_view)
+                .collect(),
+            tts_engines: self
+                .registry
+                .tts_engines()
+                .into_iter()
+                .map(engine_view)
+                .collect(),
+            credentials: saved,
+        })
+    }
+
+    /// Valida y guarda la configuración; `secret` reemplaza la clave de `engine`.
+    async fn set(
+        &self,
+        config: VoiceConfig,
+        engine: Option<String>,
+        secret: Option<String>,
+    ) -> Reply<VoiceConfigView> {
+        let known = |id: &str, tts: bool| {
+            let list = if tts {
+                self.registry.tts_engines()
+            } else {
+                self.registry.stt_engines()
+            };
+            list.iter().any(|e| e.id == id)
+        };
+        let side_ok = |s: &VoiceSideConfig| {
+            s.model.chars().count() <= MAX_FIELD
+                && s.voice.chars().count() <= MAX_FIELD
+                && s.base_url.chars().count() <= MAX_URL
+        };
+        if !known(&config.stt.engine, false)
+            || !known(&config.tts.engine, true)
+            || !side_ok(&config.stt)
+            || !side_ok(&config.tts)
+            || !matches!(config.language.as_str(), "es" | "en")
+        {
+            return Err("invalid_configuration");
+        }
+        if let (Some(engine), Some(secret)) = (engine, secret.filter(|s| !s.trim().is_empty())) {
+            if !known(&engine, false) && !known(&engine, true) {
+                return Err("invalid_configuration");
+            }
+            let store = Arc::clone(&self.credentials);
+            let reference = credential_ref(&engine);
+            let secret = zeroize::Zeroizing::new(secret);
+            tauri::async_runtime::spawn_blocking(move || store.set(&reference, &secret))
+                .await
+                .map_err(|_| "unavailable")?
+                .map_err(|_| "invalid_secret")?;
+        }
+        let text = serde_json::to_string_pretty(&config).map_err(|_| "storage")?;
+        std::fs::write(&self.file, text).map_err(|_| "storage")?;
+        *self.config.lock().map_err(|_| "unavailable")? = config;
+        self.view().await
+    }
+
+    /// Borra la clave guardada de un motor.
+    async fn forget(&self, engine: String) -> Reply<VoiceConfigView> {
+        let store = Arc::clone(&self.credentials);
+        let reference = credential_ref(&engine);
+        tauri::async_runtime::spawn_blocking(move || store.delete(&reference))
+            .await
+            .map_err(|_| "unavailable")?
+            .map_err(|_| "unavailable")?;
+        self.view().await
+    }
+
+    async fn transcribe(&self, clip: AudioClip) -> Reply<String> {
+        let config = self.current()?;
+        let engine = self
+            .registry
+            .build_stt(&config.stt.engine, &self.settings(&config.stt).await?)
+            .map_err(failure)?;
+        let out = engine
+            .transcribe(
+                SttRequest {
+                    clip,
+                    language: Some(config.language),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .map_err(failure)?;
+        Ok(out.text)
+    }
+
+    async fn speak(&self, text: String) -> Reply<VoiceSpeech> {
+        let config = self.current()?;
+        let engine = self
+            .registry
+            .build_tts(&config.tts.engine, &self.settings(&config.tts).await?)
+            .map_err(failure)?;
+        let cancel = CancellationToken::new();
+        if let Ok(mut slot) = self.speaking.lock()
+            && let Some((previous, old)) = slot.replace((cancel.clone(), Arc::clone(&engine)))
+        {
+            previous.cancel();
+            old.stop();
+        }
+        let request = TtsRequest {
+            text,
+            voice: Some(config.tts.voice).filter(|v| !v.is_empty()),
+            language: Some(config.language),
+        };
+        match engine.speak(request, &cancel).await.map_err(failure)? {
+            Speech::Audio(clip) => Ok(VoiceSpeech::Audio {
+                mime: clip.mime,
+                data: STANDARD.encode(clip.bytes),
+            }),
+            Speech::SpokenNatively => Ok(VoiceSpeech::Native),
+        }
+    }
+
+    /// Corta lo que se esté diciendo o sintetizando.
+    fn stop(&self) {
+        if let Ok(mut slot) = self.speaking.lock()
+            && let Some((cancel, engine)) = slot.take()
+        {
+            cancel.cancel();
+            engine.stop();
+        }
+    }
+}
+
+/// Devuelve la configuración, los motores disponibles y qué claves hay guardadas.
+#[tauri::command]
+pub async fn voice_get_config(
+    window: WebviewWindow,
+    service: State<'_, VoiceService>,
+) -> Reply<VoiceConfigView> {
+    panel(&window)?;
+    service.view().await
+}
+
+/// Guarda la configuración; `secret` (si no está vacío) reemplaza la clave de `engine`.
+#[tauri::command]
+pub async fn voice_set_config(
+    window: WebviewWindow,
+    service: State<'_, VoiceService>,
+    config: VoiceConfig,
+    engine: Option<String>,
+    secret: Option<String>,
+) -> Reply<VoiceConfigView> {
+    panel(&window)?;
+    service.set(config, engine, secret).await
+}
+
+/// Borra la clave guardada de un motor.
+#[tauri::command]
+pub async fn voice_delete_credential(
+    window: WebviewWindow,
+    service: State<'_, VoiceService>,
+    engine: String,
+) -> Reply<VoiceConfigView> {
+    panel(&window)?;
+    service.forget(engine).await
+}
+
+/// Transcribe una grabación (`data` en base64) con el motor configurado.
+#[tauri::command]
+pub async fn voice_transcribe(
+    window: WebviewWindow,
+    service: State<'_, VoiceService>,
+    mime: String,
+    data: String,
+) -> Reply<String> {
+    panel(&window)?;
+    if data.len() > MAX_AUDIO_B64 {
+        return Err("invalid_input");
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| "invalid_input")?;
+    service.transcribe(AudioClip { mime, bytes }).await
+}
+
+/// Sintetiza `text` con el motor configurado y corta lo que sonara antes.
+#[tauri::command]
+pub async fn voice_speak(
+    window: WebviewWindow,
+    service: State<'_, VoiceService>,
+    text: String,
+) -> Reply<VoiceSpeech> {
+    panel(&window)?;
+    service.speak(text).await
+}
+
+/// Corta la voz en curso (voz interrumpible).
+#[tauri::command]
+pub async fn voice_stop(window: WebviewWindow, service: State<'_, VoiceService>) -> Reply<()> {
+    panel(&window)?;
+    service.stop();
+    Ok(())
+}
+
+/// Síntesis nativa del sistema operativo (WinRT en Windows, AVSpeech en macOS).
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod system {
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use boetos_voice::{
+        CancellationToken, EngineSettings, Speech, TextToSpeech, TtsRequest, VoiceError,
+    };
+
+    struct SystemTts(Mutex<tts::Tts>);
+
+    /// Fábrica del motor del sistema; falla si el SO no expone síntesis.
+    pub(super) fn factory(_: &EngineSettings) -> Result<Arc<dyn TextToSpeech>, VoiceError> {
+        let tts = tts::Tts::default().map_err(|e| {
+            log_warn!("voz del sistema no disponible: {e}");
+            VoiceError::Unsupported
+        })?;
+        Ok(Arc::new(SystemTts(Mutex::new(tts))))
+    }
+
+    #[async_trait]
+    impl TextToSpeech for SystemTts {
+        async fn speak(
+            &self,
+            request: TtsRequest,
+            _: &CancellationToken,
+        ) -> Result<Speech, VoiceError> {
+            if request.text.trim().is_empty() {
+                return Err(VoiceError::InvalidInput);
+            }
+            let mut tts = self.0.lock().map_err(|_| VoiceError::Unavailable)?;
+            tts.speak(request.text, true).map_err(|e| {
+                log_warn!("voz del sistema: {e}");
+                VoiceError::Unavailable
+            })?;
+            Ok(Speech::SpokenNatively)
+        }
+
+        fn stop(&self) {
+            if let Ok(mut tts) = self.0.lock() {
+                let _ = tts.stop();
+            }
+        }
+    }
+}

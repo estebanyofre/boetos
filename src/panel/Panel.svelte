@@ -16,9 +16,10 @@
   import { nativeReviewApi, type ReviewApi } from './review-api';
   import { nativeTaskApi, type TaskApi } from './task-api';
   import { TaskSync } from './task-sync.svelte';
+  import { VoiceController } from './voice.svelte';
 
   type View = 'chat' | 'settings' | 'activity';
-  type SettingsTab = 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  type SettingsTab = 'system' | 'voice' | 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
   let currentView = $state<View>('chat');
   let settingsTab = $state<SettingsTab>();
@@ -41,10 +42,36 @@
   let historyButton: HTMLButtonElement | undefined = $state();
   let confirming = $state<string>();
   let convFailure = $state('');
+  const voice = new VoiceController();
+  let wasReplying = false;
+
+  /** Dice en voz alta la respuesta recién terminada si la persona lo activó. */
+  $effect(() => {
+    const replying = conversations?.replying ?? false;
+    if (wasReplying && !replying && voice.view?.config.speak_replies) {
+      void tick().then(() => {
+        const last = conversations?.messages.at(-1);
+        if (last?.role === 'assistant') void voice.speak(last.content);
+      });
+    }
+    wasReplying = replying;
+  });
+
+  /** Un toque empieza a grabar; el siguiente transcribe y deja el texto listo para enviar. */
+  async function toggleMic() {
+    if (!voice.recording) return voice.startRecording();
+    const text = await voice.stopRecording();
+    if (text) {
+      chat = chat.trim() ? `${chat.trim()} ${text}` : text;
+      await tick();
+      chatField?.focus();
+    }
+  }
 
   const syncError = (code: string) => lookup(`error.${code}`, undefined, t('error.unknown'));
 
   onMount(() => {
+    if (native) void voice.load();
     let current: TaskSync | undefined;
     let currentChats: ConversationSync | undefined;
     let closed = false;
@@ -320,10 +347,23 @@
         {#if conversations?.error}
           <p class="host-error inline" role="alert">{syncError(conversations.error)}</p>
         {/if}
+        {#if voice.error}
+          <p class="host-error inline" role="alert" data-testid="panel:voice-error">{lookup(`voice.err.${voice.error}`, undefined, t('voice.err.unknown'))}</p>
+        {/if}
         <form class="composer" onsubmit={sendMessage}>
           <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
           <textarea id="chat-input" bind:this={chatField} bind:value={chat} rows="1"
             placeholder={t('conv.placeholder')} onkeydown={composerKey}></textarea>
+          {#if native}
+            <button type="button" class="icon-btn" class:recording={voice.recording} data-testid="panel:chat-mic"
+              title={voice.recording ? t('voice.stopRecording') : t('voice.record')}
+              aria-label={voice.recording ? t('voice.stopRecording') : t('voice.record')} aria-pressed={voice.recording}
+              disabled={voice.transcribing} onclick={toggleMic}><Icon name={voice.transcribing ? 'clock' : 'mic'} /></button>
+          {/if}
+          {#if voice.speaking}
+            <button type="button" class="icon-btn" title={t('voice.stopSpeaking')} aria-label={t('voice.stopSpeaking')}
+              data-testid="panel:voice-stop" onclick={() => voice.stopSpeaking()}><Icon name="volume" /></button>
+          {/if}
           {#if conversations?.replying}
             <button type="button" class="icon-btn solid" title={t('conv.stop')} aria-label={t('conv.stop')}
               data-testid="panel:chat-stop" onclick={() => conversations?.cancelReply()}><Icon name="stop" /></button>

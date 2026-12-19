@@ -97,3 +97,9 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - Existe: Ajustes › Agentes tiene «Los agentes actúan sin pedir aprobación», activada por defecto. Con ella, lo que un agente crea (schedules, hooks, skills, trabajos de terminal) rige de inmediato; sin ella queda pendiente de aprobación. La elección se guarda en `autonomy.flag` dentro de la carpeta de datos. Los topes (4 ejecuciones simultáneas, 30 disparos automáticos por hora, 6 trabajos de terminal vivos) rigen siempre.
 - Secretos: las claves viven en el almacén del SO (Credential Manager / Keychain, cifrado por el sistema) por referencia y no pasan por SQLite ni vuelven a la UI.
 
+## Voz (TK #1, ADR-0004)
+
+- Existe: crate `boetos-voice` con los traits `SpeechToText` y `TextToSpeech`, un `VoiceRegistry` que elige el motor por id y los motores de OpenAI (`audio/transcriptions`, `audio/speech`) y Gemini (audio en línea para reconocer, modelo TTS con PCM envuelto en WAV para hablar). El host suma la síntesis nativa del sistema (WinRT/AVSpeech, crate `tts`). Ajustes › Voz elige motor, modelo y voz por lado, guarda la clave de cada motor en el almacén del SO y permite decir en voz alta las respuestas. El chat tiene un botón de micrófono (un toque graba, el siguiente transcribe al cuadro de texto) y uno para callar la voz. La configuración vive en `voice.json` sin secretos.
+- Verificado: 9 pruebas de `boetos-voice` con un servidor local falso (peticiones, errores, cancelación, intercambio de motor) y el e2e headless con micrófono falso del navegador. **No verificado**: micrófono y permisos reales en WebView2, claves y servicios reales, la voz del sistema.
+- Falta: reconocimiento nativo del sistema (Windows.Media.SpeechRecognition / SFSpeechRecognizer), push-to-talk con atajo global, voz en streaming y mediciones de latencia.
+

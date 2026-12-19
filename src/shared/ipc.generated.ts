@@ -11,6 +11,35 @@ export type ChatConfig = { kind: ChatProviderKind,
  */
 base_url: string, model: string, };
 export type ChatConfigView = { config: ChatConfig | null, credential_saved: boolean, };
+export type VoiceEngineView = { id: string, label: string, needs_credential: boolean, default_model: string, default_voice: string, };
+export type VoiceSideConfig = { engine: string,
+/**
+ * Vacío usa el modelo predeterminado del motor.
+ */
+model: string,
+/**
+ * Vacío usa la voz predeterminada (solo síntesis).
+ */
+voice: string,
+/**
+ * Vacío usa la URL oficial.
+ */
+base_url: string, };
+export type VoiceConfig = {
+/**
+ * Código de idioma de la voz (`es`, `en`).
+ */
+language: string, stt: VoiceSideConfig, tts: VoiceSideConfig,
+/**
+ * Dice en voz alta las respuestas del chat.
+ */
+speak_replies: boolean, };
+export type VoiceConfigView = { config: VoiceConfig, stt_engines: Array<VoiceEngineView>, tts_engines: Array<VoiceEngineView>,
+/**
+ * Identificadores de motor con clave en el almacén del SO.
+ */
+credentials: Array<string>, };
+export type VoiceSpeech = { "kind": "audio", mime: string, data: string, } | { "kind": "native" };
 export type ChatModelView = { id: string, display_name: string | null, };
 export type ChatFragment = { text: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };

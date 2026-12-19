@@ -29,6 +29,8 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
 | Servidor MCP | Programa local que Boetos lanza y al que habla por stdin y stdout. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
+| Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
+| Autonomía | Opción por la que lo que crean los agentes rige de inmediato, sin aprobación de la persona. |
 | Herramienta | Operación que anuncia un servidor MCP y que un perfil puede llamar con asignación, habilitación y confirmación de la persona. Lo que el servidor declara sobre ella es una pista, no una garantía. No confundir con acción ni con herramienta de terminal. |
 | Habilitación | Marca explícita por herramienta: descubrirla no la habilita, y un descriptor cambiado la deshabilita hasta que se revise. |
 | Asignación | Par (perfil, ítem del catálogo). Selecciona una capacidad; no es una autorización de ejecución. |

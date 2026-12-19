@@ -7,5 +7,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0001](0001-shell-de-escritorio.md) | Shell de escritorio: Tauri 2 frente a Slint | Propuesta | Fase 0 |
 | [0002](0002-motor-de-animacion-del-avatar.md) | Motor de animación del avatar | Propuesta | Fase 0 |
 | [0003](0003-acceso-a-sqlite.md) | Acceso a SQLite y modelo de escritura | Aceptada | Fase 1 |
+| [0004](0004-componentes-intercambiables.md) | Componentes externos detrás de puertas intercambiables (strategy) | Aceptada | TK #1 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

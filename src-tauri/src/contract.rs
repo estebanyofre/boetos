@@ -228,6 +228,56 @@ pub struct ChatConfigView {
     pub credential_saved: bool,
 }
 
+/// Motor de voz que se puede elegir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct VoiceEngineView {
+    pub id: String,
+    pub label: String,
+    pub needs_credential: bool,
+    pub default_model: String,
+    pub default_voice: String,
+}
+
+/// Motor elegido para una de las dos direcciones (reconocer o sintetizar).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoiceSideConfig {
+    pub engine: String,
+    /// Vacío usa el modelo predeterminado del motor.
+    pub model: String,
+    /// Vacío usa la voz predeterminada (solo síntesis).
+    pub voice: String,
+    /// Vacío usa la URL oficial.
+    pub base_url: String,
+}
+
+/// Configuración de voz; no contiene secretos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoiceConfig {
+    /// Código de idioma de la voz (`es`, `en`).
+    pub language: String,
+    pub stt: VoiceSideConfig,
+    pub tts: VoiceSideConfig,
+    /// Dice en voz alta las respuestas del chat.
+    pub speak_replies: bool,
+}
+
+/// Configuración vigente, motores disponibles y qué motores tienen clave guardada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct VoiceConfigView {
+    pub config: VoiceConfig,
+    pub stt_engines: Vec<VoiceEngineView>,
+    pub tts_engines: Vec<VoiceEngineView>,
+    /// Identificadores de motor con clave en el almacén del SO.
+    pub credentials: Vec<String>,
+}
+
+/// Resultado de sintetizar: audio para reproducir o dicho ya por el sistema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VoiceSpeech {
+    Audio { mime: String, data: String },
+    Native,
+}
 /// Modelo ofrecido por el proveedor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ChatModelView {

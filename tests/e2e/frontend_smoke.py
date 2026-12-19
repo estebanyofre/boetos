@@ -333,6 +333,34 @@ window.__TAURI_INTERNALS__ = {
         return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs, autonomous: o.autonomous !== false});
       }      case 'client_log':
         return null;
+      case 'voice_get_config':
+        return clone(window.backend.voice ??= {
+          config: {language: 'es', speak_replies: false,
+                   stt: {engine: 'openai', model: '', voice: '', base_url: ''}, tts: {engine: 'system', model: '', voice: '', base_url: ''}},
+          stt_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash', default_voice: ''},
+                        {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'whisper-1', default_voice: ''}],
+          tts_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash-preview-tts', default_voice: 'Kore'},
+                        {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'gpt-4o-mini-tts', default_voice: 'alloy'},
+                        {id: 'system', label: 'Sistema', needs_credential: false, default_model: '', default_voice: ''}],
+          credentials: [],
+        });
+      case 'voice_set_config': {
+        const v = window.backend.voice;
+        v.config = args.config;
+        if (args.secret && !v.credentials.includes(args.engine)) v.credentials.push(args.engine);
+        return clone(v);
+      }
+      case 'voice_delete_credential': {
+        const v = window.backend.voice;
+        v.credentials = v.credentials.filter((id) => id !== args.engine);
+        return clone(v);
+      }
+      case 'voice_transcribe':
+        return 'hola desde el micrófono';
+      case 'voice_speak':
+        return {kind: 'native'};
+      case 'voice_stop':
+        return null;
       case 'get_autostart':
         return !!window.backend.autostart;
       case 'set_autostart':
@@ -585,7 +613,7 @@ LOCK = {"path": "Cargo.lock", "reason": "lockfile", "reference": None}
 SECRET = "sk-secret-123"
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(channel="msedge", headless=True)
+    browser = playwright.chromium.launch(channel="msedge", headless=True, args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"])
 
     # --- Rediseño: chat limpio, historial emergente y Ajustes con pestañas -------------------------
     convs = [
@@ -1148,6 +1176,33 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "chat-reply.png")
     page.close()
 
+    # Voz: motores intercambiables por lado, clave por motor y micrófono que deja el texto en el chat.
+    page = native_panel(browser, snapshot_of(1))
+    settings_tab(page, "voice")
+    expect(page.get_by_test_id("voice-tts-engine")).to_have_value("system")
+    expect(page.get_by_test_id("voice-tts-key")).to_have_count(0)
+    page.get_by_test_id("voice-tts-engine").select_option("gemini")
+    page.get_by_test_id("voice-tts-voice").fill("Puck")
+    page.get_by_test_id("voice-tts-key").fill("clave-de-prueba")
+    page.get_by_test_id("voice-stt-engine").select_option("gemini")
+    page.get_by_test_id("voice-speak-replies").check()
+    page.screenshot(path=shots / "voice-tab.png")
+    page.get_by_test_id("voice-save").click()
+    expect(page.get_by_test_id("voice-tts-forget")).to_be_visible()
+    saved = [i for i in page.evaluate("invocations") if i["command"] == "voice_set_config"]
+    assert saved[0]["args"]["engine"] == "gemini" and saved[0]["args"]["secret"] == "clave-de-prueba", saved
+    assert saved[-1]["args"]["secret"] is None and saved[-1]["args"]["config"]["tts"] == {"engine": "gemini", "model": "", "voice": "Puck", "base_url": ""}, saved[-1]
+    assert saved[-1]["args"]["config"]["stt"]["engine"] == "gemini" and saved[-1]["args"]["config"]["speak_replies"] is True
+    chat_view(page)
+    mic = page.get_by_test_id("panel:chat-mic")
+    mic.click()
+    expect(mic).to_have_attribute("aria-pressed", "true")
+    page.screenshot(path=shots / "voice-recording.png")
+    page.wait_for_timeout(500)
+    mic.click()
+    expect(page.locator("#chat-input")).to_have_value("hola desde el micrófono")
+    expect(mic).to_have_attribute("aria-pressed", "false")
+    page.close()
     # Skills: se instalan como texto, se listan y se eliminan con confirmación.
     page = native_panel(browser, snapshot_of(1))
     settings_tab(page, "skills")

@@ -22,6 +22,7 @@ mod settings;
 mod shell;
 mod skill_ipc;
 mod task_ipc;
+mod voice_ipc;
 
 pub fn run() -> tauri::Result<()> {
     shell::run()
