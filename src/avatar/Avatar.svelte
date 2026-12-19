@@ -5,7 +5,7 @@
   import { avatarProjection, ready } from '../shared/avatar/projection';
   import { spring } from '../shared/motion';
   import {
-    beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchShell, type Point,
+    beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchWake, watchShell, type Point,
   } from '../shared/visual-host';
 
   // Silueta para la región nativa de la ventana: en Windows `SetWindowRgn` recorta TODO
@@ -23,6 +23,7 @@
   let surface: HTMLDivElement;
   let visual = $state(ready);
   let visible = $state(false);
+  let mic = $state(false);
   let reduced = $state(false);
   let grip = $state<Point>();
   let gaze = $state({ x: 0, y: 0 });
@@ -124,7 +125,8 @@
       projection.reduced(value);
     });
     const stopChat = watchChatPhase((value) => projection.chat(value));
-    const stopListening = watchListening((value) => projection.listening(value));
+    const stopListening = watchListening((value) => { mic = value; projection.listening(value); });
+    const stopWake = watchWake(() => projection.wake());
     const stopFragments = watchDemoFragments((value) => {
       if (visible && value !== fragment) beat += 1;
       fragment = value;
@@ -137,6 +139,7 @@
       void stopScale.then((stop) => stop());
       stopMotion();
       stopListening();
+      stopWake();
       stopChat();
       stopFragments();
       projection.dispose();
@@ -151,6 +154,13 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (native pointer surface; keyboard uses tray and shortcut) -->
   <div class="pointer-surface" onpointerdown={pointerDown} onpointermove={pointerMove}
     onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
+  {#if mic}
+    <span class="mic-badge" data-testid="avatar-mic" role="img" aria-label="Micrófono activo">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="3" width="6" height="11" rx="3" fill="#fff"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
+      </svg>
+    </span>
+  {/if}
   {#if !native}
     <a class="browser-keyboard" href="./panel.html" target="boetos-panel">Abrir conversación con Boetos</a>
   {/if}
@@ -159,6 +169,9 @@
 <style>
   :global(html), :global(body), :global(#app) { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
   .surface { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; }
+  .mic-badge { position: absolute; top: 15%; right: 27%; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; pointer-events: none; }
+  @keyframes mic-pulse { to { box-shadow: 0 0 0 10px rgba(229, 35, 58, 0); } }
+  @media (prefers-reduced-motion: reduce) { .mic-badge { animation: none; } }
   .pointer-surface { position: absolute; inset: 0; touch-action: none; }
   .browser-keyboard { position: absolute; top: 8px; left: 8px; padding: 8px; color: #edfaf8; background: #10252f; }
   .browser-keyboard:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

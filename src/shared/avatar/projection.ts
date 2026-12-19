@@ -146,6 +146,12 @@ export function avatarProjection(update: (visual: Visual) => void) {
       if (value !== 'idle') resultSeen = false;
       if (!interaction) resolve();
     },
+    /** Se oyó la frase de activación: una reacción corta, salvo que ya haya otra o haya movimiento reducido. */
+    wake() {
+      if (!visible || reduced || interaction) return;
+      lastInteraction = performance.now();
+      interact('tap', finishGesture);
+    },
     /** Micrófono abierto: con el avatar libre, pasa a la pose «escuchando». */
     listening(value: boolean) {
       if (listening === value) return;

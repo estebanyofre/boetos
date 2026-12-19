@@ -965,6 +965,13 @@ with sync_playwright() as playwright:
             assert region["x"] + region["width"] <= size + 1, (size, region)
             assert region["y"] + region["height"] <= size + 1, (size, region)
         masks[size] = mask
+    # Micrófono abierto: aparece la insignia roja y se ve a simple vista; al cerrarlo, desaparece.
+    avatar_native.set_viewport_size({"width": 256, "height": 256})
+    avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
+    expect(avatar_native.get_by_test_id("avatar-mic")).to_be_visible()
+    avatar_native.screenshot(path=shots / "avatar-mic.png")
+    avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
+    expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     # Los puntos extremos del dibujo (unidades del viewBox 200) caen dentro de alguna elipse:
     # sin estos, `SetWindowRgn` recortaría antenas, orejas, manos o pies en la ventana real.
     extremities = [

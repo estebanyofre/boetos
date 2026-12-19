@@ -134,3 +134,6 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - Reconocimiento unificado (#17): `SpeechRecognizer` (`src/panel/recognizers.ts`) es el puerto común del panel; `HostRecognizer` cubre todos los motores del host (OpenAI, Gemini, whisper.cpp, faster-whisper…) y `BrowserRecognizer` la Web Speech API, que figura en el selector de motores de voz a texto (`web-speech`, registrado en el host solo para listarlo) igual que los demás. `Listener` no distingue motores. Agregar otro motor = otra implementación del puerto o un motor nuevo del host.
 - Tamaño del panel (#17): asas invisibles en bordes y esquinas (`startResizeDragging`) y tamaños Chico/Normal/Grande en Ajustes › General; el último tamaño se recuerda en el almacenamiento local. Verificado solo con el IPC simulado: falta probar el arrastre en la ventana real (transparente, sin decoraciones, con 14 px de margen).
 
+
+- Automatizaciones con cron (5 o 6 campos, hora local, mínimo 60 s entre disparos; migración 0012, escritor de cron en el panel) (#18).
+- Avatar: insignia roja de micrófono activo, aviso sonoro y reacción al oír la frase de activación (#19).

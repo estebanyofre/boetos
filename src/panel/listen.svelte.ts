@@ -78,6 +78,8 @@ export type ListenMode = 'off' | 'dictate' | 'wake';
 
 /** Lo que el panel le entrega a la escucha para conectarla con el chat. */
 export interface ListenHooks {
+  /** Se oyó la frase de activación (opcional): el panel suena un aviso y el avatar reacciona. */
+  wake?(): void;
   /** Empieza un mensaje dictado: el panel recuerda lo que ya hubiera escrito. */
   begin(): void;
   /** Texto entendido hasta ahora del mensaje en curso (reemplaza al anterior). */
@@ -231,7 +233,10 @@ export class Listener {
     if (this.mode === 'off' || this.#finishing) return;
     this.#session = session;
     if (this.mode === 'wake') {
-      if (afterWakePhrase(session, listenPrefs.wakePhrase) !== null) this.#beginDictation(true);
+      if (afterWakePhrase(session, listenPrefs.wakePhrase) !== null) {
+        this.#hooks?.wake?.();
+        this.#beginDictation(true);
+      }
       return;
     }
     this.#showText();

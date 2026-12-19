@@ -7,7 +7,8 @@
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
   import type { AppSettingsView } from '../shared/ipc.generated';
   import { duration, ease } from '../shared/motion';
-  import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, watchReducedMotion, watchShell } from '../shared/visual-host';
+  import { playChime } from './chime';
+  import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, signalWake, watchReducedMotion, watchShell } from '../shared/visual-host';
   import { nativeConversationApi, type ConversationApi } from './conversation-api';
   import { ConversationSync } from './conversations.svelte';
   import Activity from './Activity.svelte';
@@ -66,6 +67,7 @@
 
   /** Conecta la escucha con el campo de texto y el envío del chat. */
   const hooks: ListenHooks = {
+    wake() { playChime(); if (native) signalWake(); },
     begin() { dictationBase = chat.trim(); },
     text(value) { chat = [dictationBase, value].filter(Boolean).join(' '); },
     send(value) {

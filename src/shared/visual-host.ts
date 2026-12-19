@@ -24,6 +24,7 @@ export const native = isTauri();
 const browserEvent = 'boetos:demo-activity';
 const motionEvent = 'boetos:reduced-motion';
 const listeningEvent = 'boetos:listening';
+const wakeEvent = 'boetos:wake';
 const chatPhaseEvent = 'boetos:chat-phase';
 const fragmentEvent = 'boetos:demo-fragment';
 
@@ -182,6 +183,20 @@ export function watchListening(update: (value: boolean) => void) {
   localStorage.setItem(listeningEvent, 'false');
   const onStorage = (event: StorageEvent) => {
     if (event.key === listeningEvent) update(event.newValue === 'true');
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+/** El panel avisa que se oyó la frase de activación: el avatar reacciona una vez. */
+export function signalWake() {
+  localStorage.setItem(wakeEvent, String(Date.now()));
+}
+
+/** Sigue el aviso de frase de activación oída (no dispara al arrancar). */
+export function watchWake(react: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === wakeEvent && event.newValue) react();
   };
   window.addEventListener('storage', onStorage);
   return () => window.removeEventListener('storage', onStorage);
