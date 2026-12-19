@@ -53,6 +53,12 @@ const SOUNDS: Partial<Record<AnimationId, Note[]>> = {
   standby: [[523, 0, 0.12, 'triangle'], [392, 0.14, 0.12, 'triangle'], [294, 0.28, 0.2, 'triangle']],
 };
 
+/** Sonidos de presencia: el avatar aparece (brillo ascendente) o desaparece (descenso suave). */
+const EFFECTS: Record<'appear' | 'vanish', Note[]> = {
+  appear: [[523, 0, 0.12, 'triangle'], [659, 0.08, 0.12, 'triangle'], [784, 0.16, 0.12, 'triangle'], [1047, 0.24, 0.3]],
+  vanish: [[1047, 0, 0.12, 'triangle'], [784, 0.1, 0.12, 'triangle'], [523, 0.2, 0.14, 'triangle'], [330, 0.3, 0.3]],
+};
+
 /** Mínimo entre dos sonidos, para que un cambio rápido de pose no sea una ráfaga. */
 const GAP_MS = 350;
 
@@ -70,7 +76,15 @@ export function hasSound(pose: AnimationId): boolean {
  */
 export function playPoseSound(pose: AnimationId) {
   const notes = SOUNDS[pose];
-  if (!notes) return;
+  if (notes) play(notes);
+}
+
+/** Suena el efecto de aparecer o desaparecer, con las mismas reglas que el resto. */
+export function playEffectSound(effect: 'appear' | 'vanish') {
+  play(EFFECTS[effect]);
+}
+
+function play(notes: Note[]) {
   const prefs = loadSfx();
   const nowMs = performance.now();
   if (!prefs.on || prefs.volume <= 0 || nowMs - lastAt < GAP_MS) return;

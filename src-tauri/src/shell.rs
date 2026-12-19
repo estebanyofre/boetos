@@ -20,9 +20,9 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use crate::{
     autostart_ipc, chat_ipc,
     contract::{
-        AVATAR_LABEL, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity, DemoState, GestureVelocity,
-        HitRegion, PANEL_LABEL, SCHEMA_VERSION, ShellSnapshot, WINDOW_VISIBILITY_EVENT,
-        WindowVisibility,
+        AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
+        DemoState, GestureVelocity, HitRegion, PANEL_LABEL, SCHEMA_VERSION, ShellSnapshot,
+        WINDOW_VISIBILITY_EVENT, WindowVisibility,
     },
     conversation_ipc,
     credential_ipc::{self, DesktopCredentials},
@@ -187,6 +187,10 @@ pub fn run() -> tauri::Result<()> {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
                         log_info!("cierre solicitado");
+                        // El avatar se desvanece antes de cerrar (efecto visual y sonido).
+                        if app.emit_to(AVATAR_LABEL, AVATAR_VANISH_EVENT, ()).is_ok() {
+                            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                        }
                         report(app.state::<DesktopTasks>().shutdown().await);
                         if let Some(voice) = app.try_state::<voice_ipc::VoiceService>() {
                             voice.shutdown().await;

@@ -3,7 +3,8 @@
   import { Spring } from 'svelte/motion';
   import Robot from '../shared/avatar/Robot.svelte';
   import { avatarProjection, ready } from '../shared/avatar/projection';
-  import { playPoseSound } from '../shared/avatar/sfx';
+  import { listen } from '@tauri-apps/api/event';
+  import { playEffectSound, playPoseSound } from '../shared/avatar/sfx';
   import { spring } from '../shared/motion';
   import {
     beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchWake, watchShell, type Point,
@@ -25,6 +26,17 @@
   let visual = $state(ready);
   let visible = $state(false);
   let mic = $state(false);
+  /** Efecto de presencia en curso: aparece, se desvanece o ninguno. */
+  let fx = $state<'appear' | 'vanish' | ''>('');
+  let fxTimer: number | undefined;
+  const sparks = Array.from({ length: 10 }, (_, i) => i * 36 + (i % 2 ? 9 : 0));
+  /** Dispara un efecto de presencia (visual y sonoro); el visual dura `ms` y vuelve a la nada. */
+  function runFx(effect: 'appear' | 'vanish', ms: number) {
+    clearTimeout(fxTimer);
+    fx = effect;
+    playEffectSound(effect);
+    if (effect === 'appear') fxTimer = window.setTimeout(() => { fx = ''; }, ms);
+  }
   let stopSounds: (() => void) | undefined;
   let reduced = $state(false);
   let grip = $state<Point>();
@@ -106,7 +118,9 @@
     const dispose = watchShell('avatar', {
       activity: projection.activity,
       visibility(value) {
+        const appeared = value && !visible;
         visible = value;
+        if (appeared) runFx('appear', 1200);
         if (!value) void pendulum.set(0, { instant: true });
         projection.visible(value);
       },
@@ -129,6 +143,7 @@
     const stopChat = watchChatPhase((value) => projection.chat(value));
     const stopListening = watchListening((value) => { mic = value; projection.listening(value); });
     const stopWake = watchWake(() => projection.wake());
+    const stopVanish = native ? listen('avatar_vanish', () => runFx('vanish', 900)) : undefined;
     let lastPose: string | undefined;
     stopSounds = $effect.root(() => {
       $effect(() => {
@@ -151,6 +166,7 @@
       stopMotion();
       stopListening();
       stopWake();
+      void stopVanish?.then((stop) => stop());
       stopSounds?.();
       stopChat();
       stopFragments();
@@ -161,8 +177,18 @@
 </script>
 
 <div class="surface" bind:this={surface}>
-  <Robot pose={visual.pose} {visible} {reduced} greeting={visual.greeting} replay={visual.replay}
-    {beat} {gaze} {grip} tilt={pendulum.current} badge={visual.badge}/>
+  <div class="body" data-fx={fx || undefined} data-testid="avatar-body">
+    <Robot pose={visual.pose} {visible} {reduced} greeting={visual.greeting} replay={visual.replay}
+      {beat} {gaze} {grip} tilt={pendulum.current} badge={visual.badge}/>
+  </div>
+  {#if fx}
+    <div class="fx" data-fx={fx} aria-hidden="true" data-testid="avatar-fx">
+      {#if !reduced}
+        <span class="ring"></span>
+        {#each sparks as angle (angle)}<span class="spark" style:--a="{angle}deg"></span>{/each}
+      {/if}
+    </div>
+  {/if}
   <!-- svelte-ignore a11y_no_static_element_interactions (native pointer surface; keyboard uses tray and shortcut) -->
   <div class="pointer-surface" onpointerdown={pointerDown} onpointermove={pointerMove}
     onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
@@ -184,6 +210,33 @@
   .mic-badge { position: absolute; bottom: 12%; right: 24%; display: grid; place-items: center; width: 14%; aspect-ratio: 1; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; pointer-events: none; }
   @keyframes mic-pulse { to { box-shadow: 0 0 0 10px rgba(229, 35, 58, 0); } }
   @media (prefers-reduced-motion: reduce) { .mic-badge { animation: none; } }
+  .surface { container-type: size; }
+  .body { position: absolute; inset: 0; }
+  /* Materializarse: nace brillante y desenfocado, y se asienta con un pequeño rebote. */
+  .body[data-fx='appear'] { animation: materialize .8s cubic-bezier(.2, .9, .3, 1.25) both; }
+  /* Desvanecerse: se encoge hacia el centro con un destello. */
+  .body[data-fx='vanish'] { animation: dematerialize .85s cubic-bezier(.5, 0, .75, .4) forwards; }
+  @keyframes materialize {
+    0% { opacity: 0; transform: scale(.55); filter: blur(8px) brightness(2.6) saturate(1.6); }
+    55% { opacity: 1; transform: scale(1.06); filter: blur(0) brightness(1.5); }
+    100% { opacity: 1; transform: scale(1); filter: none; }
+  }
+  @keyframes dematerialize {
+    0% { opacity: 1; transform: scale(1); filter: none; }
+    35% { opacity: 1; transform: scale(1.05); filter: brightness(1.8); }
+    100% { opacity: 0; transform: scale(.35); filter: blur(8px) brightness(2.6) saturate(1.6); }
+  }
+  .fx { position: absolute; inset: 0; pointer-events: none; }
+  .ring { position: absolute; left: 50%; top: 52%; width: 52cqw; aspect-ratio: 1; margin: -26cqw 0 0 -26cqw; border-radius: 50%; border: 3px solid #a6fff2; box-shadow: 0 0 14px #53e0d0, inset 0 0 14px #53e0d0; opacity: 0; }
+  .fx[data-fx='appear'] .ring { animation: ring-out .8s ease-out .1s both; }
+  .fx[data-fx='vanish'] .ring { animation: ring-in .8s ease-in both; }
+  @keyframes ring-out { 0% { transform: scale(.3); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
+  @keyframes ring-in { 0% { transform: scale(1.5); opacity: 0; } 30% { opacity: .9; } 100% { transform: scale(.2); opacity: 0; } }
+  .spark { position: absolute; left: 50%; top: 52%; width: 5cqw; aspect-ratio: 1; margin: -2.5cqw 0 0 -2.5cqw; border-radius: 50%; background: #e9fffb; box-shadow: 0 0 8px 2px #53e0d0; opacity: 0; transform: rotate(var(--a)) translateX(var(--from)); }
+  .fx[data-fx='appear'] .spark { --from: 36cqw; --to: 4cqw; animation: spark-move .75s ease-out both; }
+  .fx[data-fx='vanish'] .spark { --from: 4cqw; --to: 36cqw; animation: spark-move .8s ease-out both; }
+  @keyframes spark-move { 0% { opacity: 0; transform: rotate(var(--a)) translateX(var(--from)) scale(.4); } 25% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--a)) translateX(var(--to)) scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .body[data-fx] { animation-duration: .2s; } }
   .pointer-surface { position: absolute; inset: 0; touch-action: none; }
   .browser-keyboard { position: absolute; top: 8px; left: 8px; padding: 8px; color: #edfaf8; background: #10252f; }
   .browser-keyboard:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }

@@ -968,6 +968,13 @@ with sync_playwright() as playwright:
         masks[size] = mask
     # Sonidos: al cambiar de animación suena algo; con el interruptor apagado, nada.
     avatar_native.evaluate("mockEvent('window_visibility', {visible: true})")
+    # Efecto de aparecer: anillo y destellos un momento, y después nada.
+    expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "appear")
+    # Se congela la animación a mitad de camino para poder verla en la captura.
+    avatar_native.evaluate("document.getAnimations().forEach((a) => { a.pause(); a.currentTime = 330; })")
+    avatar_native.screenshot(path=shots / "avatar-appear.png")
+    avatar_native.evaluate("document.getAnimations().forEach((a) => a.play())")
+    expect(avatar_native.get_by_test_id("avatar-fx")).to_have_count(0, timeout=4000)
     avatar_native.evaluate("""(() => {
       window.__osc = 0;
       const node = () => ({connect() { return node(); }});
@@ -994,6 +1001,11 @@ with sync_playwright() as playwright:
     avatar_native.wait_for_timeout(300)
     assert avatar_native.evaluate("window.__osc") == 0, "con los sonidos apagados no debe sonar nada"
     avatar_native.evaluate("localStorage.removeItem('boetos.sfx')")
+    # Al cerrar la app el avatar se desvanece.
+    avatar_native.evaluate("mockEvent('avatar_vanish', null)")
+    expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "vanish")
+    avatar_native.wait_for_timeout(350)
+    avatar_native.screenshot(path=shots / "avatar-vanish.png")
     # Los puntos extremos del dibujo (unidades del viewBox 200) caen dentro de alguna elipse:
     # sin estos, `SetWindowRgn` recortaría antenas, orejas, manos o pies en la ventana real.
     extremities = [

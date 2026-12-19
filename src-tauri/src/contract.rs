@@ -859,6 +859,8 @@ pub enum ProfileIpcError {
 /// Evento (sin carga) al panel cuando cambian ejecuciones, agentes o disparadores.
 pub const ORCHESTRA_EVENT: &str = "orchestra_changed";
 /// Un agente abrió un chat nuevo y/o pide decir algo en voz alta: `{conversation_id, speak}`.
+/// El avatar debe desvanecerse porque la app se está cerrando.
+pub const AVATAR_VANISH_EVENT: &str = "avatar_vanish";
 pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
