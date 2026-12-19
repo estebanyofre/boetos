@@ -7,8 +7,18 @@
 
   const kinds: ChatProviderKind[] = ['open_ai', 'anthropic', 'gemini', 'ollama', 'compatible'];
 
+  /** Espejo de ProviderKind::default_base_url del host; el host sigue siendo quien valida la URL. */
+  const defaults: Record<ChatProviderKind, string> = {
+    open_ai: 'https://api.openai.com/v1',
+    anthropic: 'https://api.anthropic.com/v1',
+    gemini: 'https://generativelanguage.googleapis.com/v1beta',
+    ollama: 'http://127.0.0.1:11434',
+    compatible: '',
+  };
+
   let kind = $state<ChatProviderKind>('open_ai');
-  let baseUrl = $state('');
+  let baseUrl = $state(defaults.open_ai);
+  let previousKind: ChatProviderKind = 'open_ai';
   let model = $state('');
   let secret = $state('');
   let saved = $state(false);
@@ -26,7 +36,19 @@
 
   function apply(view: ChatConfigView) {
     saved = view.credential_saved;
-    if (view.config) ({ kind, base_url: baseUrl, model } = view.config);
+    if (view.config) {
+      ({ kind, base_url: baseUrl, model } = view.config);
+      previousKind = kind;
+      // Una configuración guardada sin URL usa la de la familia: se muestra para poder editarla.
+      if (!baseUrl) baseUrl = defaults[kind];
+    }
+  }
+
+  /** Al cambiar de familia, la URL pasa a la de la nueva salvo que la persona ya la haya personalizado. */
+  function changeKind() {
+    if (!baseUrl.trim() || baseUrl === defaults[previousKind]) baseUrl = defaults[kind];
+    previousKind = kind;
+    models = [];
   }
 
   onMount(() => {
@@ -75,13 +97,16 @@
   <p class="lead">{t('chat.lead')}</p>
   <form onsubmit={submit}>
     <label>{t('chat.kind')}
-      <select data-testid="chat-kind" bind:value={kind}>
+      <select data-testid="chat-kind" bind:value={kind} onchange={changeKind}>
         {#each kinds as option (option)}<option value={option}>{t(`chat.kind.${option}`)}</option>{/each}
       </select>
     </label>
     <label>{t('chat.url')}
-      <input data-testid="chat-url" maxlength="2048" spellcheck="false" autocomplete="off" bind:value={baseUrl} />
+      <input data-testid="chat-url" maxlength="2048" spellcheck="false" autocomplete="off" placeholder={t('chat.urlRequired')} bind:value={baseUrl} />
     </label>
+    {#if baseUrl !== defaults[kind]}
+      <button type="button" class="link" data-testid="chat-url-reset" onclick={() => baseUrl = defaults[kind]}>{t('chat.urlReset')}</button>
+    {/if}
     <label>{t('chat.key')}
       <input data-testid="chat-key" type="password" autocomplete="off" spellcheck="false" bind:value={secret} />
     </label>
@@ -118,4 +143,5 @@
   }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
   .ok { margin: 0; color: var(--aqua); }
+  .link { justify-self: start; background: none; border: 0; padding: 0; color: var(--aqua); text-decoration: underline; cursor: pointer; font-size: .82rem; }
 </style>

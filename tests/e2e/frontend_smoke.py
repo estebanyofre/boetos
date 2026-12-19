@@ -951,7 +951,16 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
     page.get_by_test_id("chat-kind").select_option("anthropic")
     expect(page.get_by_test_id("chat-kind")).to_contain_text("Anthropic (Claude)")
+    expect(page.get_by_test_id("chat-url")).to_have_value("https://api.anthropic.com/v1")
+    # Una URL personalizada sobrevive al cambio de familia y se puede restaurar.
+    page.get_by_test_id("chat-url").fill("https://proxy.example.test/v1")
+    page.get_by_test_id("chat-kind").select_option("ollama")
+    expect(page.get_by_test_id("chat-url")).to_have_value("https://proxy.example.test/v1")
+    page.get_by_test_id("chat-url-reset").click()
+    expect(page.get_by_test_id("chat-url")).to_have_value("http://127.0.0.1:11434")
+    expect(page.get_by_test_id("chat-url-reset")).to_have_count(0)
     page.get_by_test_id("chat-kind").select_option("gemini")
+    expect(page.get_by_test_id("chat-url")).to_have_value("https://generativelanguage.googleapis.com/v1beta")
     page.get_by_test_id("chat-load-models").click()
     expect(page.get_by_test_id("chat-status")).to_contain_text("clave")  # sin clave: error de autenticación
     page.get_by_test_id("chat-key").fill("clave-de-prueba")
@@ -963,7 +972,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada")
     assert "clave-de-prueba" not in page.content()
     saved_args = args_of(page, "chat_set_config", 1)
-    assert saved_args["config"] == {"kind": "gemini", "base_url": "", "model": "gemini-2.5-flash"}, saved_args
+    assert saved_args["config"] == {"kind": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"}, saved_args
     page.evaluate("window.backend.chat.hold = true")
     page.get_by_test_id("panel:tab-conversation").click()
     page.get_by_role("button", name="Nueva conversación").click()
