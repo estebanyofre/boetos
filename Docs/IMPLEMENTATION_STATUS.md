@@ -139,3 +139,7 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - Avatar: insignia roja de micrófono activo, aviso sonoro y reacción al oír la frase de activación (#19).
 
 - Las herramientas que usa el agente se muestran como notas aparte (chip), con descripción legible, fuera del texto y sin lectura en voz alta (#20).
+
+- Acciones del agente 
+otify, 
+ew_chat y speak; un schedule terminado deja su resultado en un chat nuevo y un aviso del sistema (#21). Audio/voz aprobado por la persona tras la prueba manual.

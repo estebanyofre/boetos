@@ -23,10 +23,10 @@ use std::{
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
 use boetos_tasks::{
     Action, Agent, AgentDraft, CliJob, CliState, CliTool, ConversationRepository, DAY_SECS, Exit,
-    FenceFilter, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, Origin,
-    Project, RepositoryError, Run, RunSource, RunState, SqliteRepository, StepKind, TriggerDraft,
-    TriggerKind, action_help, find_program, git_status, parse_reply, recent_files, run_process,
-    running_tools,
+    FenceFilter, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole,
+    Origin, Project, RepositoryError, Run, RunSource, RunState, SqliteRepository, StepKind,
+    TriggerDraft, TriggerKind, action_help, find_program, git_status, parse_reply, recent_files,
+    run_process, running_tools,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -34,7 +34,7 @@ use tokio::sync::Semaphore;
 
 use crate::{
     chat_ipc::{ChatService, Provider, failure},
-    contract::{ORCHESTRA_EVENT, PANEL_LABEL},
+    contract::{AGENT_INBOX_EVENT, ORCHESTRA_EVENT, PANEL_LABEL},
     shell,
 };
 
@@ -62,6 +62,8 @@ Solo contás con las acciones descriptas: no afirmes haber hecho nada que no hay
 
 /// Aviso del sistema operativo: título y texto.
 type AlertFn = Box<dyn Fn(&str, &str) + Send + Sync>;
+/// Entrega al panel un chat nuevo (su id) y/o un texto a leer en voz alta.
+type InboxFn = Box<dyn Fn(Option<String>, Option<String>) + Send + Sync>;
 type Boxed = Pin<Box<dyn Future<Output = ()> + Send>>;
 type ProviderFuture = Pin<Box<dyn Future<Output = Result<Provider, &'static str>> + Send>>;
 
@@ -75,6 +77,8 @@ struct Inner {
     notify: Box<dyn Fn() + Send + Sync>,
     /// Aviso del sistema operativo (título, texto) para lo que necesita atención.
     alert: AlertFn,
+    /// Avisa al panel de un chat nuevo (id) y/o de un texto para decir en voz alta.
+    inbox: InboxFn,
     /// Entrega el proveedor vigente (configuración y clave) en cada llamada.
     provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
     live: Mutex<HashMap<String, CancellationToken>>,
@@ -133,6 +137,16 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         },
         {
             let app = app.clone();
+            Box::new(move |conversation: Option<String>, speak: Option<String>| {
+                shell::report(app.emit_to(
+                    PANEL_LABEL,
+                    AGENT_INBOX_EVENT,
+                    serde_json::json!({ "conversation_id": conversation, "speak": speak }),
+                ))
+            })
+        },
+        {
+            let app = app.clone();
             Box::new(move || {
                 let app = app.clone();
                 Box::pin(async move { app.state::<ChatService>().provider().await })
@@ -162,12 +176,14 @@ impl Orchestrator {
         db: Arc<SqliteRepository>,
         notify: Box<dyn Fn() + Send + Sync>,
         alert: AlertFn,
+        inbox: InboxFn,
         provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
     ) -> Self {
         Self(Arc::new(Inner {
             db,
             notify,
             alert,
+            inbox,
             provider,
             live: Mutex::default(),
             cli_live: Mutex::default(),
@@ -680,6 +696,12 @@ impl Orchestrator {
         );
         let closed = self.0.db.finish_run(id, state, result, error, now()).await;
         self.changed();
+        if let Ok(Some(run)) = &closed
+            && run.source == RunSource::Schedule
+            && state == RunState::Completed
+        {
+            self.deliver_schedule_result(run).await;
+        }
         if let Ok(Some(run)) = closed
             && run.source != RunSource::Hook
             && state != RunState::Cancelled
@@ -704,6 +726,40 @@ impl Orchestrator {
             );
             self.fire_event(event, &detail).await;
         }
+    }
+
+    /// Un schedule que terminó bien le deja su resultado a la persona: chat nuevo y aviso del
+    /// sistema. Se omite si el propio agente ya avisó o abrió un chat con una acción.
+    async fn deliver_schedule_result(&self, run: &Run) {
+        let steps = self
+            .0
+            .db
+            .run_steps(run.id.clone())
+            .await
+            .unwrap_or_default();
+        let already = steps.iter().any(|s| {
+            s.kind == StepKind::Action
+                && (s.text.starts_with("Notify") || s.text.starts_with("NewChat"))
+        });
+        let text = run.result.as_deref().unwrap_or("").trim();
+        if already || text.is_empty() {
+            return;
+        }
+        let title = format!("{}: {}", run.agent_name, clip(&run.goal, 40));
+        self.open_chat(&title, text, false).await;
+        (self.0.alert)(&run.agent_name, &clip(text, 160));
+    }
+
+    /// Crea un chat con un mensaje del agente y avisa al panel. `None` si no se pudo guardar.
+    async fn open_chat(&self, title: &str, message: &str, speak: bool) -> Option<String> {
+        let chat = self.0.db.create_conversation(title).await.ok()?;
+        self.0
+            .db
+            .append_message(&chat.id, MessageRole::Assistant, message)
+            .await
+            .ok()?;
+        (self.0.inbox)(Some(chat.id.clone()), speak.then(|| message.to_owned()));
+        Some(chat.id)
     }
 
     async fn drive(&self, id: &str, cancel: &CancellationToken) -> Result<String, &'static str> {
@@ -1144,6 +1200,22 @@ impl Orchestrator {
                     ),
                 }
             }
+            Action::Notify { title, body } => {
+                (self.0.alert)(&clip(&title, 80), &clip(&body, 240));
+                "Aviso mostrado.".into()
+            }
+            Action::NewChat {
+                title,
+                message,
+                speak,
+            } => match self.open_chat(&clip(&title, 80), &message, speak).await {
+                Some(_) => "Chat nuevo creado.".into(),
+                None => "No se pudo crear el chat.".into(),
+            },
+            Action::Speak { text } => {
+                (self.0.inbox)(None, Some(clip(&text, 600)));
+                "Se envió a la voz.".into()
+            }
             Action::Recall { query, category } => {
                 let category = category.as_deref().and_then(MemoryCategory::parse);
                 match db.memories(category, query, 15, now()).await {
@@ -1320,6 +1392,9 @@ fn action_label(action: &Action) -> String {
             _ => "Buscar en la memoria".into(),
         },
         Action::Forget { .. } => "Olvidar un recuerdo".into(),
+        Action::Notify { title, .. } => format!("Avisar: {}", clip(title, 60)),
+        Action::NewChat { title, .. } => format!("Abrir chat: {}", clip(title, 60)),
+        Action::Speak { .. } => "Decir en voz alta".into(),
         Action::LinkMemories { .. } => "Relacionar recuerdos".into(),
         Action::MemorySource { .. } => "Ver el origen de un recuerdo".into(),
     }
@@ -1393,6 +1468,15 @@ mod tests {
     }
 
     async fn engine(base: String) -> (Orchestrator, Arc<SqliteRepository>, TempDir) {
+        engine_logging(base, Arc::default()).await
+    }
+
+    /// Como `engine`, pero anota cada aviso del sistema (`alert:`) y cada entrega al panel
+    /// (`inbox:`) en `log` para poder comprobarlos.
+    async fn engine_logging(
+        base: String,
+        log: Arc<Mutex<Vec<String>>>,
+    ) -> (Orchestrator, Arc<SqliteRepository>, TempDir) {
         let dir = std::env::temp_dir().join(format!("boetos-orch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = TempDir(dir);
@@ -1407,7 +1491,20 @@ mod tests {
         let engine = Orchestrator::build(
             Arc::clone(&db),
             Box::new(|| {}),
-            Box::new(|_, _| {}),
+            {
+                let log = Arc::clone(&log);
+                Box::new(move |title: &str, body: &str| {
+                    log.lock().unwrap().push(format!("alert:{title}|{body}"))
+                })
+            },
+            {
+                let log = Arc::clone(&log);
+                Box::new(move |chat: Option<String>, speak: Option<String>| {
+                    log.lock()
+                        .unwrap()
+                        .push(format!("inbox:{}|{:?}", chat.is_some(), speak))
+                })
+            },
             Box::new(move || {
                 let base = base.clone();
                 Box::pin(async move {
@@ -1659,6 +1756,77 @@ mod tests {
             .filter(|_| engine.allow_automatic())
             .count();
         assert_eq!(allowed, AUTOMATIC_PER_HOUR);
+    }
+
+    #[tokio::test]
+    async fn the_agent_can_notify_open_a_chat_and_speak() {
+        let base = fake_model(|body| {
+            if body.contains("Resultado de tus acciones") {
+                "Hecho.".into()
+            } else {
+                concat!(
+                    "```boetos-action\n{\"action\":\"notify\",\"title\":\"Hola\",\"body\":\"Buenas tardes\"}\n```\n",
+                    "```boetos-action\n{\"action\":\"new_chat\",\"title\":\"Saludo\",\"message\":\"Hola Esteban\",\"speak\":true}\n```\n",
+                    "```boetos-action\n{\"action\":\"speak\",\"text\":\"Que tengas un buen dia\"}\n```"
+                )
+                .into()
+            }
+        })
+        .await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (engine, db, _dir) = engine_logging(base, Arc::clone(&log)).await;
+        let main = engine.main_agent().await.unwrap();
+        engine
+            .converse_in(
+                &main,
+                user("saludame"),
+                None,
+                None,
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        let log = log.lock().unwrap().clone();
+        assert_eq!(log[0], "alert:Hola|Buenas tardes");
+        assert_eq!(log[1], "inbox:true|Some(\"Hola Esteban\")");
+        assert_eq!(log[2], "inbox:false|Some(\"Que tengas un buen dia\")");
+        let chats = db.list_conversations().await.unwrap();
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].title, "Saludo");
+        let messages = db.messages(&chats[0].id).await.unwrap();
+        assert_eq!(messages[0].content, "Hola Esteban");
+    }
+
+    #[tokio::test]
+    async fn a_finished_schedule_leaves_its_result_in_a_new_chat_and_a_system_notice() {
+        let base = fake_model(|_| "Hola Esteban, buenas tardes.".into()).await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (engine, db, _dir) = engine_logging(base, Arc::clone(&log)).await;
+        let main = engine.main_agent().await.unwrap();
+        let run = engine
+            .start(main.id, None, RunSource::Schedule, "saludame".into())
+            .await
+            .unwrap();
+        for _ in 0..100 {
+            if db.run(run.id.clone()).await.unwrap().state == RunState::Completed
+                && !db.list_conversations().await.unwrap().is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let chats = db.list_conversations().await.unwrap();
+        assert_eq!(chats.len(), 1);
+        let messages = db.messages(&chats[0].id).await.unwrap();
+        assert_eq!(messages[0].content, "Hola Esteban, buenas tardes.");
+        let log = log.lock().unwrap().clone();
+        assert!(
+            log.iter()
+                .any(|l| l.starts_with("alert:") && l.contains("buenas tardes")),
+            "{log:?}"
+        );
+        assert!(log.iter().any(|l| l == "inbox:true|None"), "{log:?}");
     }
 
     #[tokio::test]

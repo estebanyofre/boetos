@@ -858,6 +858,8 @@ pub enum ProfileIpcError {
 
 /// Evento (sin carga) al panel cuando cambian ejecuciones, agentes o disparadores.
 pub const ORCHESTRA_EVENT: &str = "orchestra_changed";
+/// Un agente abrió un chat nuevo y/o pide decir algo en voz alta: `{conversation_id, speak}`.
+pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]

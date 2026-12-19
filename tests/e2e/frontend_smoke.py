@@ -1277,6 +1277,10 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hola, soy Boetos.")
     expect(page.get_by_test_id("panel:message-list").locator("li").last.get_by_test_id("tool-note")).to_have_text("Listar agentes")
     page.screenshot(path=shots / "chat-tool-note.png")
+    # Un agente abre un chat nuevo: el panel vuelve a pedir la lista sin cambiar la selección.
+    listed = page.evaluate("invocations.filter((i) => i.command === 'list_conversations').length")
+    page.evaluate("mockEvent('agent_inbox', {conversation_id: 'c-agente', speak: null})")
+    page.wait_for_function(f"invocations.filter((i) => i.command === 'list_conversations').length > {listed}")
     assert count(page, "chat_reply") == 1
     page.screenshot(path=shots / "chat-reply.png")
     page.close()

@@ -413,6 +413,17 @@ pub enum Action {
     },
     /// Borra una memoria (solo las que ya cumplieron 30 días).
     Forget { id: String },
+    /// Aviso del sistema operativo (título y texto cortos).
+    Notify { title: String, body: String },
+    /// Abre un chat nuevo con un mensaje del agente; con `speak` también lo dice en voz alta.
+    NewChat {
+        title: String,
+        message: String,
+        #[serde(default)]
+        speak: bool,
+    },
+    /// Dice un texto en voz alta con el motor de voz configurado.
+    Speak { text: String },
     /// Relaciona dos memorias.
     LinkMemories {
         from: String,
@@ -485,7 +496,7 @@ El sistema ejecuta el bloque y te contesta con el resultado; recién entonces re
 Nunca afirmes haber hecho algo sin haber recibido el resultado.\n\
 Acciones:\n\
 - list_runs · run_status {\"id\"} · list_agents\n\
-- list_projects · project_status {\"project\"}: mirá la carpeta de un proyecto (git, archivos tocados hace poco, herramientas corriendo) para saber si pasa algo.\n- run_cli {\"project\",\"tool\":\"codex|claude|opencode\",\"prompt\"}: proponé encargarle trabajo a una herramienta de terminal dentro de la carpeta del proyecto; espera aprobación. Seguila con cli_status {\"id\"} y cancelala con cancel_cli {\"id\"}.\n- remember {\"category\":\"preference|fact|person|project|decision|procedure|other\",\"title\",\"content\",\"keep_days\"?(>=30; sin él es para siempre),\"related\"?:[{\"id\",\"relation\"}]}: guardá en la memoria persistente lo que valga la pena recordar entre conversaciones (gustos, datos, decisiones). recall {\"query\"?,\"category\"?}: buscá antes de preguntar algo que ya pudiste aprender. forget {\"id\"}: borrá una memoria vieja (solo con 30 días o más). link_memories {\"from\",\"to\",\"relation\"}: relacioná dos memorias. memory_source {\"id\"}: mirá la conversación de la que salió una memoria para ver su contexto.\n- save_skill {\"name\",\"instructions\"}: guardá instrucciones reutilizables cuando falles o descubras una forma mejor de hacer algo; esperan aprobación.\n\
+- list_projects · project_status {\"project\"}: mirá la carpeta de un proyecto (git, archivos tocados hace poco, herramientas corriendo) para saber si pasa algo.\n- run_cli {\"project\",\"tool\":\"codex|claude|opencode\",\"prompt\"}: proponé encargarle trabajo a una herramienta de terminal dentro de la carpeta del proyecto; espera aprobación. Seguila con cli_status {\"id\"} y cancelala con cancel_cli {\"id\"}.\n- remember {\"category\":\"preference|fact|person|project|decision|procedure|other\",\"title\",\"content\",\"keep_days\"?(>=30; sin él es para siempre),\"related\"?:[{\"id\",\"relation\"}]}: guardá en la memoria persistente lo que valga la pena recordar entre conversaciones (gustos, datos, decisiones). recall {\"query\"?,\"category\"?}: buscá antes de preguntar algo que ya pudiste aprender. forget {\"id\"}: borrá una memoria vieja (solo con 30 días o más). link_memories {\"from\",\"to\",\"relation\"}: relacioná dos memorias. memory_source {\"id\"}: mirá la conversación de la que salió una memoria para ver su contexto.\n- notify {\"title\",\"body\"}: mostrá un aviso del sistema operativo (para algo que la persona debe ver aunque no mire el chat). new_chat {\"title\",\"message\",\"speak\"?:true}: abrí un chat nuevo con un mensaje tuyo; con speak además se lee en voz alta. speak {\"text\"}: decí algo en voz alta, solo si de verdad hace falta (la persona puede no estar mirando).\n- save_skill {\"name\",\"instructions\"}: guardá instrucciones reutilizables cuando falles o descubras una forma mejor de hacer algo; esperan aprobación.\n\
 - schedule {\"name\",\"cron\",\"prompt\",\"agent\"?}: repetí algo según una expresión cron local de 5 campos (min hora día mes díaSemana, p. ej. \"0 9 * * mon-fri\") o de 6 con segundos primero; no se acepta más seguido que cada 60 s; espera aprobación.\n\
 - hook {\"name\",\"event\",\"prompt\",\"agent\"?}: reaccioná a un evento (app_started, run_completed, run_failed, conversation_message); espera aprobación.\n",
     );

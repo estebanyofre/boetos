@@ -8,6 +8,7 @@
   import type { AppSettingsView } from '../shared/ipc.generated';
   import { duration, ease } from '../shared/motion';
   import { playChime } from './chime';
+  import { listen } from '@tauri-apps/api/event';
   import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, signalWake, watchReducedMotion, watchShell } from '../shared/visual-host';
   import { nativeConversationApi, type ConversationApi } from './conversation-api';
   import { ConversationSync } from './conversations.svelte';
@@ -157,7 +158,15 @@
       error() { hostError = t('host.connect'); },
     });
     const stopMotion = watchReducedMotion((value) => reduced = value);
+    // Un agente abrió un chat nuevo o pidió decir algo en voz alta.
+    const stopInbox = native
+      ? listen<{ conversation_id: string | null; speak: string | null }>('agent_inbox', ({ payload }) => {
+          if (payload.conversation_id) void conversations?.refresh();
+          if (payload.speak && voice.view) void voice.speak(payload.speak);
+        })
+      : undefined;
     return () => {
+      void stopInbox?.then((stop) => stop());
       closed = true;
       listener.stop();
       stopSize();

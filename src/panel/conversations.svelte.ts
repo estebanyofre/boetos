@@ -44,6 +44,15 @@ export class ConversationSync {
     }
   }
 
+  /** Vuelve a pedir la lista (un agente abrió un chat nuevo); la selección actual no cambia. */
+  async refresh() {
+    try {
+      this.items = await this.#api.list();
+    } catch {
+      /* la lista anterior sigue siendo válida */
+    }
+  }
+
   stop() {
     this.#closed = true;
     this.#stops.forEach((stop) => stop());
