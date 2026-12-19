@@ -1,6 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { CONVERSATION_MESSAGE_EVENT, type Conversation, type Message } from '../shared/ipc.generated';
+import { CONVERSATION_MESSAGE_EVENT, type ChatFragment, type Conversation, type Message } from '../shared/ipc.generated';
 
 /** Frontera de conversaciones. La implementación nativa llama a Tauri; la demo vive en task-demo.ts. */
 export interface ConversationApi {
@@ -10,6 +10,10 @@ export interface ConversationApi {
   append(conversationId: string, content: string): Promise<Message>;
   remove(conversationId: string, deleteTasks: boolean): Promise<void>;
   attach(conversationId: string, taskId: string): Promise<void>;
+  /** Pide la respuesta del proveedor; los fragmentos son efímeros y el host guarda el mensaje final. Ausente en la demo. */
+  reply?(conversationId: string, onFragment: (text: string) => void): Promise<Message>;
+  /** Cancela la respuesta en curso. */
+  cancelReply?(): Promise<void>;
   /** Resuelve cuando el oyente de `conversation_message` ya está registrado. */
   watchMessages(onMessage: (message: Message) => void): Promise<() => void>;
 }
@@ -23,6 +27,12 @@ export const nativeConversationApi: ConversationApi = {
   append: (conversationId, content) => invoke('append_message', { conversationId, content }),
   remove: (conversationId, deleteTasks) => invoke('delete_conversation', { conversationId, deleteTasks }),
   attach: (conversationId, taskId) => invoke('attach_task', { conversationId, taskId }),
+  reply(conversationId, onFragment) {
+    const fragments = new Channel<ChatFragment>();
+    fragments.onmessage = ({ text }) => onFragment(text);
+    return invoke('chat_reply', { conversationId, fragments });
+  },
+  cancelReply: () => invoke('chat_cancel'),
   async watchMessages(onMessage) {
     const stop = await listen<Message>(CONVERSATION_MESSAGE_EVENT, ({ payload }) => onMessage(payload), target);
     return () => stop();

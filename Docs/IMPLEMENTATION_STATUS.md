@@ -42,3 +42,8 @@
 3. **Rive:** crear el personaje en el editor para la comparación, u aceptar SVG + Web Animations API con las mediciones disponibles.
 4. **Primera evaluación con proveedor real:** requiere una clave API y consentimiento de gasto; es facturable.
 5. **Firma de código:** la publicación necesita firma en Windows y firma y notarización en macOS.
+
+## Conversación con proveedor (TK #1)
+
+- Existe: `boetos-provider` lista modelos desde la conexión real (OpenAI, compatibles, Ollama, Gemini) y conversa con streaming; `chat_ipc` (solo panel) guarda familia/URL/modelo en la sección `chat` de las preferencias y la clave en el almacén del SO, y responde en la conversación inyectando las skills asignadas al perfil rápido (migración 0007, solo instrucciones). Ajustes muestra el formulario con el listado de modelos. Verificado con servidor HTTP falso y e2e headless con IPC simulado.
+- Falta: probar contra proveedores reales, OAuth (requiere client IDs), UI para instalar/asignar skills, ejecución autónoma de herramientas y voz.

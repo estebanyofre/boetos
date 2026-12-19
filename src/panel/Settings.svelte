@@ -1,5 +1,6 @@
 <script lang="ts">
   import Profiles from './Profiles.svelte';
+  import ChatProvider from './ChatProvider.svelte';
   import { native } from '../shared/visual-host';
   import { tick } from 'svelte';
   let profiles = $state(false);
@@ -125,6 +126,8 @@
     {/if}
   </header>
   <p class="lead">{t('settings.lead')}</p>
+
+  {#if native}<ChatProvider />{/if}
 
   <div class="disclosure">
     <h2>{t('settings.sent.title')}</h2>

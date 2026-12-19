@@ -74,6 +74,7 @@ window.backend = {
   release: null,
   started: {task_id: 't-new', attempt_id: 'a-new'},
   plans: [],
+  chat: {config: null, saved: false, hold: false, release: null, models: [{id: 'gemini-2.5-flash', display_name: 'Gemini 2.5 Flash'}, {id: 'gemini-2.5-pro', display_name: null}]},
   conversations: [],
   messages: {},
   convSeq: 0,
@@ -233,6 +234,28 @@ window.__TAURI_INTERNALS__ = {
         const list = window.backend.messages[args.conversationId] ?? (window.backend.messages[args.conversationId] = []);
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
           ordinal: list.length + 1, role: 'user', content: args.content};
+        list.push(message);
+        return clone(message);
+      }
+      case 'chat_get_config':
+        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+      case 'chat_set_config':
+        window.backend.chat.config = args.config;
+        if (args.secret) window.backend.chat.saved = true;
+        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+      case 'chat_list_models':
+        if (!window.backend.chat.saved && args.config.kind !== 'ollama') throw 'auth_required';
+        return clone(window.backend.chat.models);
+      case 'chat_cancel':
+        return null;
+      case 'chat_reply': {
+        if (!window.backend.chat.config) throw 'not_configured';
+        callbacks[args.fragments.id]({index: 0, message: {text: 'Hola, '}});
+        callbacks[args.fragments.id]({index: 1, message: {text: 'soy Boetos.'}});
+        if (window.backend.chat.hold) await new Promise((resolve) => { window.backend.chat.release = resolve; });
+        const list = window.backend.messages[args.conversationId];
+        const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
+          ordinal: list.length + 1, role: 'assistant', content: 'Hola, soy Boetos.'};
         list.push(message);
         return clone(message);
       }
@@ -920,6 +943,38 @@ with sync_playwright() as playwright:
     page.get_by_test_id("panel:catalog-use").click()
     expect(page.locator("#model")).to_have_value("certified-1")
     expect(page.locator("#context")).to_have_value("128000")
+    page.close()
+
+    # Conversación real: proveedor configurado en Ajustes, modelos del listado y respuesta con streaming.
+    page = native_panel(browser, snapshot_of(1))
+    page.get_by_test_id("panel:tab-settings").click()
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
+    page.get_by_test_id("chat-kind").select_option("gemini")
+    page.get_by_test_id("chat-load-models").click()
+    expect(page.get_by_test_id("chat-status")).to_contain_text("clave")  # sin clave: error de autenticación
+    page.get_by_test_id("chat-key").fill("clave-de-prueba")
+    page.get_by_test_id("chat-load-models").click()
+    expect(page.get_by_test_id("chat-status")).to_contain_text("2 modelos")
+    page.get_by_test_id("chat-model").select_option("gemini-2.5-flash")
+    page.screenshot(path=shots / "chat-provider.png", full_page=True)
+    page.get_by_test_id("chat-save").click()
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada")
+    assert "clave-de-prueba" not in page.content()
+    saved_args = args_of(page, "chat_set_config", 1)
+    assert saved_args["config"] == {"kind": "gemini", "base_url": "", "model": "gemini-2.5-flash"}, saved_args
+    page.evaluate("window.backend.chat.hold = true")
+    page.get_by_test_id("panel:tab-conversation").click()
+    page.get_by_role("button", name="Nueva conversación").click()
+    page.locator("#chat-input").fill("Hola")
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_test_id("panel:chat-draft")).to_contain_text("Hola, soy Boetos.")
+    page.screenshot(path=shots / "chat-streaming.png")
+    page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
+    expect(page.get_by_test_id("panel:chat-draft")).to_have_count(0)
+    expect(page.get_by_test_id("panel:message-list").locator("li")).to_have_count(2)
+    expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hola, soy Boetos.")
+    assert count(page, "chat_reply") == 1
+    page.screenshot(path=shots / "chat-reply.png")
     page.close()
 
     # La administración local no debe iniciar programas al guardar ni aprobar al cerrar.

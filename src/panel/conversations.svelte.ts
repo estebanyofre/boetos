@@ -17,6 +17,9 @@ export class ConversationSync {
   ready = $state(false);
   error = $state<string | undefined>();
   sending = $state(false);
+  /** Texto parcial de la respuesta en curso; se descarta al llegar el mensaje final. */
+  draft = $state('');
+  replying = $state(false);
 
   #api: ConversationApi;
   #closed = false;
@@ -97,12 +100,37 @@ export class ConversationSync {
       if (!conversationId) return false;
       const message = await this.#api.append(conversationId, text);
       if (this.selected === conversationId) this.messages = [...this.messages, message];
+      void this.#reply(conversationId);
       return true;
     } catch (failure) {
       this.error = errorCode(failure) ?? 'storage';
       return false;
     } finally {
       this.sending = false;
+    }
+  }
+
+  /** Detiene la respuesta en curso, si la hay. */
+  cancelReply(): void {
+    void this.#api.cancelReply?.().catch(() => {});
+  }
+
+  /** Pide la respuesta al proveedor; un error deja el mensaje del usuario y se muestra sin texto parcial. */
+  async #reply(conversationId: string) {
+    if (!this.#api.reply || this.replying) return;
+    this.replying = true;
+    this.draft = '';
+    try {
+      const message = await this.#api.reply(conversationId, (text) => {
+        if (this.selected === conversationId) this.draft += text;
+      });
+      if (this.selected === conversationId) this.#receive(message);
+    } catch (failure) {
+      const code = errorCode(failure);
+      if (code !== 'cancelled') this.error = code ?? 'unavailable';
+    } finally {
+      this.replying = false;
+      this.draft = '';
     }
   }
 

@@ -374,8 +374,15 @@
                     </li>
                   {/each}
                 </ul>
-              {:else}
+              {:else if !conversations.replying}
                 <p class="note">{t('conv.emptyThread')}</p>
+              {/if}
+              {#if conversations.replying}
+                <div class="reply-draft" role="status" aria-live="polite" data-testid="panel:chat-draft">
+                  <span class="small-label">{t('conv.assistant')}</span>
+                  <p class="content">{conversations.draft || t('conv.thinking')}</p>
+                  <button type="button" class="link" onclick={() => conversations?.cancelReply()}>{t('conv.stop')}</button>
+                </div>
               {/if}
               <form class="composer" onsubmit={sendMessage}>
                 <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
