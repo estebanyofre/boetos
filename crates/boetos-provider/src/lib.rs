@@ -9,6 +9,7 @@ pub mod catalog;
 mod coordinator;
 pub mod eval;
 pub mod judge;
+mod models;
 mod openai;
 mod prompt;
 mod recorded;
@@ -27,6 +28,7 @@ pub use coordinator::{
 pub use judge::{
     JUDGE_PROMPT_VERSION, JudgeInput, JudgeProvider, Judgement, RecordedJudge, parse_judgement,
 };
+pub use models::{ModelEntry, ProviderKind, list_models};
 pub use openai::{OpenAiCompatible, OpenAiConfig};
 pub use prompt::PROMPT_VERSION;
 pub use recorded::{RecordedProvider, Recording, RecordingStep, RecordingTurn};
