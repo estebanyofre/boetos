@@ -1,0 +1,245 @@
+# Manual de usuario de Boetos
+
+> English version: [USER_MANUAL_EN.md](USER_MANUAL_EN.md)
+
+Boetos es tu asistente de escritorio: un avatar siempre a mano y un panel de conversación. Le pedís cosas («Dejá, yo me encargo»), él coordina a sus agentes, usa herramientas, recuerda lo importante y te avisa cuando hay novedades.
+
+## Índice
+
+1. [Instalación y primer arranque](#1-instalación-y-primer-arranque)
+2. [El avatar](#2-el-avatar)
+3. [El panel y los atajos](#3-el-panel-y-los-atajos)
+4. [Conversar con Boetos](#4-conversar-con-boetos)
+5. [Elegir el modelo: clave o cuenta (OAuth)](#5-elegir-el-modelo-clave-o-cuenta-oauth)
+6. [Voz: dictar, escucha activa y respuestas habladas](#6-voz-dictar-escucha-activa-y-respuestas-habladas)
+7. [Agentes y actividad](#7-agentes-y-actividad)
+8. [Automatizaciones (cron y hooks)](#8-automatizaciones-cron-y-hooks)
+9. [Proyectos y herramientas de terminal](#9-proyectos-y-herramientas-de-terminal)
+10. [Memoria](#10-memoria)
+11. [Skills](#11-skills)
+12. [Servidores MCP](#12-servidores-mcp)
+13. [Perfiles de modelo](#13-perfiles-de-modelo)
+14. [Revisión de cambios](#14-revisión-de-cambios)
+15. [Ajustes del sistema: inicio, tamaño y sonidos](#15-ajustes-del-sistema-inicio-tamaño-y-sonidos)
+16. [Privacidad y seguridad](#16-privacidad-y-seguridad)
+17. [Atajos y variables de entorno](#17-atajos-y-variables-de-entorno)
+18. [Solución de problemas](#18-solución-de-problemas)
+
+---
+
+## 1. Instalación y primer arranque
+
+**Instalar.** Ejecutá el instalador `Boetos_<versión>_x64_es-ES.msi` (doble clic, o `msiexec /i Boetos_0.1.0_x64_es-ES.msi`). Para desinstalar usá «Aplicaciones» de Windows. Si sos quien compila la app, el instalador se genera con `pwsh -File scripts\build-installer.ps1`.
+
+**Primer arranque.** Aparece una pequeña pantalla de bienvenida y se cierra sola cuando el avatar y el panel están listos. Después ves al avatar sobre tu escritorio y un ícono de Boetos en la bandeja del sistema.
+
+**Antes de conversar** tenés que elegir con qué modelo habla Boetos: abrí el panel, entrá en **Ajustes** (el ícono de controles) y completá la pestaña **Proveedor** ([sección 5](#5-elegir-el-modelo-clave-o-cuenta-oauth)).
+
+La app es de **instancia única**: si ya está abierta, abrirla otra vez no crea una segunda.
+
+## 2. El avatar
+
+El avatar es un robot 2D que vive sobre tus ventanas, sin molestar: no toma el foco y deja pasar los clics que no caen sobre él.
+
+- **Clic corto** sobre el avatar: abre el panel (y el avatar reacciona con un salto de sorpresa).
+- **Mantener y arrastrar**: lo agarrás y lo movés; al soltarlo cae y aterriza.
+- **Clic derecho**: menú del avatar (*Abrir panel*, *Mover avatar* a una esquina o al centro y *Ocultar avatar*).
+- **Ícono de la bandeja**: *Abrir panel*, *Mostrar u ocultar avatar*, *Mover avatar* (a las esquinas o al centro), *Tamaño del avatar* y *Salir de Boetos*. También indica el estado de la tarea en curso y permite cancelarla.
+- **Aparece y desaparece con efectos**: al abrir la app se «materializa» con un destello; al cerrarla se desvanece.
+
+### Qué te dice el avatar
+
+El avatar cambia de animación según lo que pasa:
+
+| Animación | Cuándo |
+|---|---|
+| Reposo / mirar | Está libre; te sigue con la mirada si pasás el cursor por encima |
+| Escuchando (ondas a los costados) | El micrófono está abierto |
+| Pensando | El agente está razonando una respuesta |
+| Escribiendo / ejecutando | Está escribiendo la respuesta o trabajando en una tarea |
+| Herramienta (llave y engranaje) | Está usando una herramienta |
+| Éxito / aviso / error | Terminó bien, hay algo que mirar o falló |
+| Dormido | Llevás un rato sin interactuar |
+
+- **Insignia roja de micrófono** (abajo a la derecha): se ve a simple vista cuando el micrófono está activo.
+- **Frase de activación oída**: el avatar hace una reacción corta, suena un aviso y dice «Te estoy escuchando».
+- **Sonidos y efectos**: hay sonidos al cambiar de animación y al aparecer o desaparecer. Se apagan o regulan en [Ajustes › Sistema](#15-ajustes-del-sistema-inicio-tamaño-y-sonidos).
+
+En **Ajustes › Avatar** hay una galería con todas las animaciones y su descripción. Con «movimiento reducido» activado en tu sistema, las animaciones se simplifican.
+
+## 3. El panel y los atajos
+
+El panel es la ventana de conversación. Está siempre listo (precreado), así que abre al instante.
+
+- **Abrir/ocultar**: `Ctrl+Mayús+Espacio` (en macOS `⌘+Mayús+Espacio`), un clic en el avatar o *Abrir panel* en la bandeja. Al abrir, el campo de texto queda listo para escribir.
+- **Mover el avatar al centro**: `Ctrl+Mayús+Alt+Espacio`.
+- **Dictar sin abrir nada (push-to-talk)**: mantené `Ctrl+Mayús+M`, hablá y soltá para enviar.
+- **Cambiar el tamaño**: arrastrá los bordes y las esquinas, o usá los botones *Chico / Normal / Grande* de Ajustes › Sistema. El tamaño se recuerda.
+- **Cerrar**: la X de la cabecera (solo oculta el panel; no cierra la app).
+
+Arriba tenés: *Nueva conversación*, *Historial*, *Actividad de agentes* (con un contador de lo que está pasando) y *Ajustes*.
+
+## 4. Conversar con Boetos
+
+Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boetos responde en streaming (se ve cómo escribe).
+
+- **Historial**: ícono del reloj. Cada conversación guarda sus mensajes. Podés **fijar** las importantes (quedan arriba) y borrarlas.
+- **Escuchar una respuesta**: debajo de cada respuesta hay un botón de reproducir ▶; vuelve a leerla en voz alta (con el motor de voz elegido).
+- **Notas de herramientas**: cuando Boetos usa una herramienta (delegar, buscar en la memoria, programar algo…) lo ves como una pastilla aparte, por ejemplo «Listar agentes». Es información sobre lo que hizo, no parte de lo que dice; **no se lee en voz alta**.
+- **Errores**: aparecen dentro del panel, nunca como ventanas emergentes.
+- **Tareas largas**: si el pedido es una tarea, la ves avanzar en la actividad y Boetos te avisa cuando termina. Podés cancelarla desde la bandeja o desde la actividad.
+
+Boetos actúa **sin pedir aprobación** por defecto: delega, programa y guarda cosas por su cuenta, siempre dentro de límites (por ejemplo, un máximo de ejecuciones simultáneas y de disparos automáticos por hora). Si preferís aprobar lo que crean los agentes, apagá la autonomía en Ajustes › Agentes.
+
+## 5. Elegir el modelo: clave o cuenta (OAuth)
+
+En **Ajustes › Proveedor** elegís con qué modelo conversa Boetos.
+
+1. **Familia**: OpenAI, Anthropic, Gemini, Ollama (local) o compatible con OpenAI.
+2. **Dirección (URL)**: viene la oficial de cada familia; podés cambiarla (por ejemplo, un servidor propio). Con *restablecer* volvés a la oficial.
+3. **Clave**: pegala y guardá. Se guarda **cifrada en el almacén de credenciales de tu sistema** y nunca vuelve a mostrarse.
+4. **Modelo**: tocá *Cargar modelos* para traer la lista del proveedor y elegí uno. Si no responde, podés escribir el nombre a mano.
+5. **Guardar**.
+
+### Usar tu cuenta en lugar de una clave (OAuth)
+
+Debajo del formulario está **Cuenta de la plataforma (OAuth)**. Sirve para iniciar sesión en el sitio de la plataforma y que Boetos use esa cuenta:
+
+1. En la plataforma, registrá una *app de escritorio* y copiá su **Client ID** (y el secreto, si lo exige).
+2. Pegá el Client ID (y el secreto), las direcciones de inicio de sesión y de tokens, y los permisos. Hay un botón que completa los datos de Google; revisá los permisos antes de guardar.
+3. **Guardar** y **Iniciar sesión**. Se abre el navegador: iniciás sesión allí (tu contraseña nunca pasa por Boetos) y volvés.
+4. Mientras la sesión esté iniciada, el chat usa ese token (se renueva solo). **Cerrar sesión** lo borra.
+
+## 6. Voz: dictar, escucha activa y respuestas habladas
+
+En **Ajustes › Voz** elegís, por separado, el motor de **reconocimiento** (voz a texto) y el de **síntesis** (texto a voz). Todos son intercambiables:
+
+- **En la nube**: OpenAI y Gemini (necesitan clave; se guarda cifrada).
+- **Locales** (sin enviar tu voz a ningún lado): *whisper.cpp* y *faster-whisper* (hay que indicar el ejecutable y el modelo, o instalar `faster-whisper` en Python).
+- **Del navegador**: *Web Speech* (usa el reconocimiento integrado del sistema web).
+- **Voz del sistema** para la síntesis.
+
+Después de elegir, **Guardar**. También podés elegir el idioma de la voz (español o inglés).
+
+### Tres formas de hablarle
+
+1. **Botón del micrófono** (en el campo de texto): empieza a dictar; tocalo de nuevo para terminar. Lo dictado queda en el campo y podés corregirlo antes de enviar. Con *escribir lo que voy diciendo* ves el texto aparecer en vivo.
+2. **Escucha activa** (botón de los auriculares): Boetos escucha de forma continua y solo abre un mensaje cuando oye tu **frase de activación** (por defecto «hola boetos»). Al oírla suena un aviso, el avatar reacciona y dice «Te estoy escuchando». Lo que digas a continuación es el mensaje. Se apaga sola al ocultar el panel. *Con un motor de nube, todo lo que hables mientras está encendida se envía a ese motor: conviene un motor local.*
+3. **Push-to-talk global**: mantené `Ctrl+Mayús+M` desde cualquier aplicación, hablá y soltá: el mensaje se envía.
+
+### Envío por silencio y respuestas habladas
+
+- **Enviar solo tras N segundos de silencio** (por defecto 3; 0 = no enviar solo).
+- **Frase de escucha activa**: se puede cambiar (vacía = sin escucha activa).
+- **Decir «te estoy escuchando»**: se puede apagar.
+- **Leer las respuestas en voz alta**: activalo en la pestaña Voz, o reproducí una respuesta puntual con ▶.
+
+Mientras Boetos habla o responde, no te escucha (para no oírse a sí mismo).
+
+## 7. Agentes y actividad
+
+**Ajustes › Agentes.** *Boetos* es el agente con el que conversás: coordina a los demás, les encarga tareas y las supervisa. Podés:
+
+- Cambiar sus **instrucciones**, su **modelo** (se elige de la lista del proveedor) y su máximo de vueltas.
+- Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los pueden crear los agentes.
+- Elegir si lo que crean los agentes **rige de inmediato o espera tu aprobación**.
+
+**Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado y el **registro paso a paso**. Podés detener una ejecución. Un interruptor alterna entre la actividad de los agentes y la de las **herramientas de terminal**.
+
+Los agentes pueden además **avisarte**: mostrar una notificación del sistema, abrir un **chat nuevo** con un mensaje y, si hace falta, **decirlo en voz alta**.
+
+## 8. Automatizaciones (cron y hooks)
+
+**Ajustes › Automatizaciones.** Hay dos tipos:
+
+- **Schedule**: despierta a un agente en horarios que vos definís.
+- **Hook**: lo despierta cuando pasa algo (`app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_stalled`…).
+
+Al crear un schedule se usa el **escritor de cron**: elegís la frecuencia (cada N minutos, cada hora, todos los días, de lunes a viernes, un día de la semana, un día del mes) y la hora, o escribís la expresión a mano. Debajo ves **los próximos 3 disparos**. Es la hora **local** de tu equipo.
+
+Formato cron: 5 campos `minuto hora día mes díaSemana` o 6 con los **segundos primero**.
+
+| Expresión | Significa |
+|---|---|
+| `0 9 * * mon-fri` | Lunes a viernes a las 09:00 |
+| `*/15 * * * *` | Cada 15 minutos |
+| `24 17 * * *` | Todos los días a las 17:24 |
+| `1 0 1 * * *` | Todos los días a las 01:00:01 |
+| `0 0 1 * *` | El día 1 de cada mes a medianoche |
+
+Acepta `*`, listas (`1,15`), rangos (`1-5`), pasos (`*/10`) y nombres (`mon`, `jan`). **No se aceptan disparos más seguidos que cada 60 segundos.**
+
+Cuando un schedule termina bien, Boetos te deja el resultado en un **chat nuevo** y una **notificación del sistema** (salvo que el propio agente ya haya avisado). Un tope por hora evita ráfagas. Lo que crea un agente puede quedar pendiente de tu aprobación.
+
+## 9. Proyectos y herramientas de terminal
+
+**Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas en las que querés que Boetos ayude.
+
+Boetos puede **mirar un proyecto** (estado de git, archivos tocados hace poco, herramientas corriendo) y **lanzar herramientas de terminal** dentro de la carpeta: `codex`, `claude` y `opencode`. Están restringidas a esa lista, sin intérprete de comandos. Las ves en la actividad; si una herramienta pasa **5 minutos sin dar señales** se marca como *trabada* y te llega un aviso del sistema. Se pueden cancelar.
+
+## 10. Memoria
+
+**Ajustes › Memoria.** Lo que Boetos recuerda entre conversaciones. Cada recuerdo tiene:
+
+- una **categoría** (preferencia, dato, persona, proyecto, decisión, procedimiento, otro);
+- una **vida**: al menos 30 días, o para siempre;
+- **relaciones** con otros recuerdos (forman un grafo);
+- el **chat de origen**, para ver de dónde salió.
+
+Podés agregar, relacionar y borrar. Boetos también puede guardar, buscar y olvidar recuerdos por su cuenta cuando conviene.
+
+## 11. Skills
+
+**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes pueden proponer skills nuevas, que **quedan pendientes hasta que las apruebes** (si la autonomía está apagada).
+
+## 12. Servidores MCP
+
+**Ajustes › Servidores MCP.** Conectá servidores del protocolo MCP para darle herramientas adicionales a los agentes. Cada servidor se ejecuta aislado y solo con lo que le asignes; podés revocar el acceso cuando quieras.
+
+## 13. Perfiles de modelo
+
+**Ajustes › Perfiles.** Un perfil agrupa proveedor, modelo y nivel de razonamiento para un tipo de trabajo. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales, y asignarlos a agentes.
+
+## 14. Revisión de cambios
+
+**Ajustes › Revisión de cambios** (opcional). Pegá un cambio de código (*diff*) y Boetos prepara un **resumen con riesgos y referencias** a las líneas. Podés valorar el resultado y exportar el caso. No hace falta para conversar.
+
+## 15. Ajustes del sistema: inicio, tamaño y sonidos
+
+**Ajustes › Sistema** (el ícono de encendido):
+
+- **Iniciar Boetos con el sistema**: se abre al iniciar sesión, para tener el avatar y las automatizaciones a mano.
+- **Tamaño del panel**: *Chico*, *Normal* o *Grande*; también arrastrando los bordes.
+- **Sonidos**: interruptor general y **volumen**. Apagado, no suena nada (incluido el aviso de escucha). Se pueden desactivar si te molestan.
+
+## 16. Privacidad y seguridad
+
+- **Claves y tokens** (proveedor, voz, OAuth): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla.
+- **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
+- **Autonomía acotada**: los agentes actúan solos pero dentro de límites fijos, y todo queda en el registro de actividad.
+- **Herramientas de terminal**: lista cerrada, dentro de la carpeta del proyecto, sin intérprete de comandos.
+- El registro de la app (`boetos.log`) no guarda secretos ni el contenido de tus conversaciones.
+
+## 17. Atajos y variables de entorno
+
+| Acción | Windows/Linux | macOS |
+|---|---|---|
+| Abrir/ocultar el panel | `Ctrl+Mayús+Espacio` | `⌘+Mayús+Espacio` |
+| Mover el avatar al centro | `Ctrl+Mayús+Alt+Espacio` | `⌘+Mayús+Alt+Espacio` |
+| Push-to-talk (mantener) | `Ctrl+Mayús+M` | `⌘+Mayús+M` |
+
+Se pueden cambiar con `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_TALK_SHORTCUT`. Otras variables: `BOETOS_LOG=error|warn|info|debug` (nivel del registro), `BOETOS_TRAY_ONLY=1` (arrancar con el avatar oculto), `BOETOS_LAZY_PANEL=1` (crear el panel al primer uso) y `BOETOS_DATA_DIR=<ruta>` (guardar los datos en otra carpeta).
+
+## 18. Solución de problemas
+
+| Síntoma | Qué hacer |
+|---|---|
+| «Todavía no elegiste un proveedor» | Completá Ajustes › Proveedor (familia, clave y modelo) |
+| No se cargan los modelos | Revisá la clave y la dirección; si el proveedor no responde, escribí el modelo a mano |
+| La voz no suena | Revisá Ajustes › Voz (motor y clave) y que los sonidos estén activados en Ajustes › Sistema |
+| El micrófono no funciona | Concedé el permiso de micrófono al sistema; probá otro motor de reconocimiento |
+| La escucha activa no reacciona | Hablá cerca del micrófono, revisá la frase de activación y preferí un motor local |
+| Un schedule «no hizo nada» | Revisá el cron y los próximos disparos; el resultado llega como chat nuevo y notificación (el registro usa hora **UTC**) |
+| Un atajo no responde | Otra aplicación puede estar usando esa combinación: cambiala con la variable de entorno |
+| No arranca la segunda copia | Es normal: Boetos es de instancia única |
+| Algo falla y querés reportarlo | Adjuntá el registro: `%LOCALAPPDATA%\app.boetos.desktop\logs\boetos.log` |

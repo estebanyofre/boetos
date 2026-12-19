@@ -21,6 +21,7 @@ La [investigación y visión original](proyecto_brujula_investigacion_y_base_de_
 | [Plan de desarrollo](DEVELOPMENT_PLAN.md) | Entregas, dependencias, TDD y preparación de releases |
 | [Pruebas gráficas locales](LOCAL_GRAPHICAL_TESTING.md) | Procedimiento manual con sesión gráfica, checklist por plataforma y política de evidencia |
 | [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md) | Protocolo PERF-01, plantillas de registro y activación de los controles PERF-02 en CI |
+| [Manual de usuario (español)](manual/MANUAL_USUARIO_ES.md) / [User manual (English)](manual/USER_MANUAL_EN.md) | Cómo usar todas las funciones de la app, para quien la usa |
 | [Estado de la implementación](IMPLEMENTATION_STATUS.md) | Qué existe, qué se verificó y qué falta por fase, con las decisiones pendientes |
 | [Decisiones (ADR)](adr/README.md) | Shell de escritorio, motor de animación y acceso a SQLite |
 
