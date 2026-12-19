@@ -15,6 +15,14 @@ pub struct SkillContext {
     pub name: String,
     /// Instrucciones, tal como se guardaron.
     pub instructions: String,
+    /// Quién la creó.
+    pub origin: crate::Origin,
+    /// Sin aprobar no se inyecta en ningún contexto.
+    pub approved: bool,
+}
+
+fn skill_origin(value: String) -> crate::Origin {
+    crate::Origin::parse(&value).unwrap_or(crate::Origin::Agent)
 }
 
 impl SqliteRepository {
@@ -89,12 +97,12 @@ impl SqliteRepository {
     pub async fn skills(&self) -> Result<Vec<SkillContext>, RepositoryError> {
         self.read(|db| {
             db.prepare(
-                "SELECT i.id,i.name,s.instructions FROM skill s JOIN catalog_item i ON i.id=s.item_id
+                "SELECT i.id,i.name,s.instructions,s.origin,s.approved FROM skill s JOIN catalog_item i ON i.id=s.item_id
                  ORDER BY i.name,i.id",
             )
             .map_err(storage)?
             .query_map([], |r| {
-                Ok(SkillContext { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)? })
+                Ok(SkillContext { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, origin: skill_origin(r.get::<_, String>(3)?), approved: r.get::<_, i64>(4)? != 0 })
             })
             .map_err(storage)?
             .collect::<rusqlite::Result<_>>()
@@ -117,9 +125,9 @@ impl SqliteRepository {
         self.read(move |db| {
             ensure_profile_holder(db, &profile_id, now)?;
             db.prepare(
-                "SELECT i.id,i.name,s.instructions FROM catalog_assignment a
+                "SELECT i.id,i.name,s.instructions,s.origin,s.approved FROM catalog_assignment a
                  JOIN skill s ON s.item_id=a.item_id JOIN catalog_item i ON i.id=a.item_id
-                 WHERE a.profile_id=? ORDER BY i.name,i.id",
+                 WHERE a.profile_id=? AND s.approved=1 ORDER BY i.name,i.id",
             )
             .map_err(storage)?
             .query_map([&profile_id], |r| {
@@ -127,6 +135,8 @@ impl SqliteRepository {
                     id: r.get(0)?,
                     name: r.get(1)?,
                     instructions: r.get(2)?,
+                    origin: skill_origin(r.get::<_, String>(3)?),
+                    approved: r.get::<_, i64>(4)? != 0,
                 })
             })
             .map_err(storage)?
