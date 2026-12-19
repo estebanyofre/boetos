@@ -21,8 +21,8 @@ use crate::{
     autostart_ipc, chat_ipc,
     contract::{
         AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
-        DemoState, GestureVelocity, HitRegion, PANEL_LABEL, SCHEMA_VERSION, ShellSnapshot,
-        WINDOW_VISIBILITY_EVENT, WindowVisibility,
+        DemoState, GestureVelocity, HitRegion, PANEL_LABEL, PUSH_TO_TALK_EVENT, SCHEMA_VERSION,
+        ShellSnapshot, WINDOW_VISIBILITY_EVENT, WindowVisibility,
     },
     conversation_ipc,
     credential_ipc::{self, DesktopCredentials},
@@ -60,6 +60,8 @@ pub(crate) fn with_audio_policy<'a, R: tauri::Runtime, M: Manager<R>>(
 }
 const PANEL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
 const MOVE_SHORTCUT: &str = "CommandOrControl+Shift+Alt+Space";
+/// Mantener apretado para dictar (push-to-talk); al soltar, el mensaje se envía.
+const TALK_SHORTCUT: &str = "CommandOrControl+Shift+M";
 pub const PLACES: [(&str, &str); 6] = [
     ("top-left", "Arriba a la izquierda"),
     ("top-right", "Arriba a la derecha"),
@@ -322,6 +324,19 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                 if event.state() == ShortcutState::Pressed {
                     report(open_panel(app));
                 }
+            }),
+    );
+    let talk_shortcut = env::var("BOETOS_TALK_SHORTCUT").unwrap_or_else(|_| TALK_SHORTCUT.into());
+    // Push-to-talk: el panel (aunque esté oculto) empieza a dictar al apretar y envía al soltar.
+    report(
+        app.global_shortcut()
+            .on_shortcut(talk_shortcut.as_str(), |app, _, event| {
+                let pressed = event.state() == ShortcutState::Pressed;
+                report(app.emit_to(
+                    PANEL_LABEL,
+                    PUSH_TO_TALK_EVENT,
+                    serde_json::json!({ "pressed": pressed }),
+                ));
             }),
     );
     report(

@@ -39,3 +39,6 @@ opencode.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Instaladores generados por scripts/build-installer.ps1
+installer/

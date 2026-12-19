@@ -4,7 +4,7 @@
 `avatar.html` y `panel.html` en ventanas independientes. El atajo predeterminado del panel es
 `Ctrl+Mayús+Espacio` en Windows y `⌘+Mayús+Espacio` en macOS. La bandeja
 también abre el panel y permite mover el avatar. `BOETOS_PANEL_SHORTCUT` y
-`BOETOS_MOVE_SHORTCUT` aceptan las combinaciones de Tauri; la segunda centra el
+`BOETOS_TALK_SHORTCUT` (push-to-talk; por defecto `Ctrl+Mayús+M`), `BOETOS_MOVE_SHORTCUT` aceptan las combinaciones de Tauri; la segunda centra el
 avatar en el monitor activo y por defecto es `Ctrl+Mayús+Alt+Espacio` en Windows
 y `⌘+Mayús+Alt+Espacio` en macOS.
 

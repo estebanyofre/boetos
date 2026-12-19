@@ -165,6 +165,11 @@ export class Listener {
     this.#enterWake();
   }
 
+  /** Termina el dictado en curso y lo envía (suelta el push-to-talk). */
+  async finishAndSend() {
+    if (this.mode === 'dictate') await this.#finish(true);
+  }
+
   /** Termina el dictado en curso y deja el texto en el campo, sin enviarlo. La escucha activa sigue. */
   async finishDictation() {
     if (this.mode === 'dictate') await this.#finish(false);

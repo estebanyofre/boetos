@@ -1372,6 +1372,15 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "true")
     page.get_by_test_id("panel:chat-listen").click()
     expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "false")
+    # Push-to-talk (atajo global): apretar abre el micrófono; soltar envía lo dictado.
+    sent_before = len([i for i in page.evaluate("invocations") if i["command"] == "append_message"])
+    page.evaluate("mockEvent('push_to_talk', {pressed: true})")
+    expect(page.get_by_test_id("panel:chat-mic")).to_have_attribute("aria-pressed", "true")
+    page.wait_for_timeout(1500)
+    page.evaluate("mockEvent('push_to_talk', {pressed: false})")
+    page.wait_for_function(
+        "(n) => invocations.filter((i) => i.command === 'append_message').length > n", arg=sent_before, timeout=20000)
+    expect(page.get_by_test_id("panel:chat-mic")).to_have_attribute("aria-pressed", "false")
     # Web Speech API: con un reconocedor del navegador falso, la frase abre el mensaje y el silencio lo envía.
     settings_tab(page, "voice")
     page.get_by_test_id("voice-stt-engine").select_option("web-speech")

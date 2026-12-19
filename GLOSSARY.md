@@ -56,3 +56,9 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Golden set | Conjunto versionado de casos de evaluación con entradas y expectativas verificables, usado para medir la calidad de las respuestas. |
 | Espacio de trabajo | Recurso o conjunto de recursos que el usuario autoriza para una tarea. Término previsto: todavía no tiene tipo propio; en la política de delegación se expresa como raíz de aislamiento y alcance concedido. |
 | Interrupción | Fin de un intento por pérdida de sesión o ausencia de confirmación del ejecutor. No equivale a una cancelación confirmada. Las ejecuciones de agente no se interrumpen: al reabrir, las que quedaron a medias pasan a `failed`. |
+| Cron | Expresión de horario de un schedule: 5 campos (`min hora día mes díaSemana`) o 6 con los segundos primero (`1 0 1 * * *`), en hora local. No se acepta más seguido que cada 60 s. |
+| Nota de herramienta | Línea `> ⚙ descripción` que el host agrega a la respuesta cuando el agente usa una acción. El panel la dibuja como una pastilla aparte; no es texto del agente ni se lee en voz alta. |
+| Bandeja del agente (`agent_inbox`) | Entrega al panel de lo que un agente abre o dice por su cuenta: un chat nuevo (`new_chat`) y/o un texto para leer en voz alta (`speak`). Los schedules terminados la usan para dejar su resultado. |
+| Push-to-talk | Atajo global (`BOETOS_TALK_SHORTCUT`, por defecto `Ctrl+Mayús+M`): mantenido, el panel dicta; al soltar, envía lo dicho. |
+| Insignia de micrófono | Círculo rojo con micrófono sobre el avatar mientras el micrófono está abierto. |
+| Sonidos del avatar | Sonidos sintetizados al cambiar de animación o al aparecer/desaparecer; se apagan y regulan en Ajustes › General. |

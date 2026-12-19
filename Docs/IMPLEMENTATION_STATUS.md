@@ -143,3 +143,5 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 - Acciones del agente 
 otify, 
 ew_chat y speak; un schedule terminado deja su resultado en un chat nuevo y un aviso del sistema (#21). Audio/voz aprobado por la persona tras la prueba manual.
+
+- Push-to-talk global (Ctrl+Mayús+M) y instalador MSI con scripts/build-installer.ps1 (#24). Efectos visuales y sonoros del avatar al aparecer/desaparecer (#23) y sonidos con interruptor (#22).

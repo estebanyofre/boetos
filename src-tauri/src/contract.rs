@@ -861,6 +861,8 @@ pub const ORCHESTRA_EVENT: &str = "orchestra_changed";
 /// Un agente abrió un chat nuevo y/o pide decir algo en voz alta: `{conversation_id, speak}`.
 /// El avatar debe desvanecerse porque la app se está cerrando.
 pub const AVATAR_VANISH_EVENT: &str = "avatar_vanish";
+/// Atajo global de push-to-talk apretado o soltado: `{pressed}`.
+pub const PUSH_TO_TALK_EVENT: &str = "push_to_talk";
 pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.

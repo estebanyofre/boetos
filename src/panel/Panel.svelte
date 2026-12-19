@@ -167,6 +167,15 @@
       error() { hostError = t('host.connect'); },
     });
     const stopMotion = watchReducedMotion((value) => reduced = value);
+    // Push-to-talk (atajo global): mantener apretado dicta; al soltar, se envía lo dicho.
+    const stopTalk = native
+      ? listen<{ pressed: boolean }>('push_to_talk', ({ payload }) => {
+          if (payload.pressed) {
+            voice.error = '';
+            void listener.dictate(hooks);
+          } else void listener.finishAndSend();
+        })
+      : undefined;
     // Un agente abrió un chat nuevo o pidió decir algo en voz alta.
     const stopInbox = native
       ? listen<{ conversation_id: string | null; speak: string | null }>('agent_inbox', ({ payload }) => {
@@ -176,6 +185,7 @@
       : undefined;
     return () => {
       void stopInbox?.then((stop) => stop());
+      void stopTalk?.then((stop) => stop());
       closed = true;
       listener.stop();
       stopSize();
