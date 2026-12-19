@@ -156,7 +156,7 @@
     onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
   {#if mic}
     <span class="mic-badge" data-testid="avatar-mic" role="img" aria-label="Micrófono activo">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="62%" height="62%" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="9" y="3" width="6" height="11" rx="3" fill="#fff"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
       </svg>
     </span>
@@ -169,7 +169,7 @@
 <style>
   :global(html), :global(body), :global(#app) { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
   .surface { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; }
-  .mic-badge { position: absolute; top: 15%; right: 27%; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; pointer-events: none; }
+  .mic-badge { position: absolute; bottom: 12%; right: 24%; display: grid; place-items: center; width: 14%; aspect-ratio: 1; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; pointer-events: none; }
   @keyframes mic-pulse { to { box-shadow: 0 0 0 10px rgba(229, 35, 58, 0); } }
   @media (prefers-reduced-motion: reduce) { .mic-badge { animation: none; } }
   .pointer-surface { position: absolute; inset: 0; touch-action: none; }
