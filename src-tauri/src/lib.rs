@@ -1,5 +1,6 @@
 #[macro_use]
 mod log;
+mod autostart_ipc;
 mod chat_ipc;
 mod contract;
 mod conversation_ipc;

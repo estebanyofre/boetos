@@ -86,3 +86,8 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 | Coordinador, subagentes y catálogo, CAT-01 | Skills asignadas por perfil | Todas las skills aprobadas entran en el prompt de todos los agentes. |
 | [Seguridad](SECURITY_MODEL.md) | Vista previa antes de enviar; resultados delimitados | La conversación, los subagentes y las automatizaciones envían sin vista previa; los resultados de acciones vuelven al modelo sin delimitadores. |
 | Seguridad, Coordinador, subagentes y catálogo | Ejecución autónoma de MCP con aislamiento | El lanzador aislado existe, pero ninguna vía de la app lo usa. |
+
+## Inicio con el sistema (#14)
+
+- Existe: Ajustes › General tiene un interruptor «Iniciar Boetos con el sistema». Usa `tauri-plugin-autostart` (clave Run del registro en Windows, LaunchAgent en macOS) mediante los comandos `get_autostart` y `set_autostart` (solo panel, en el manifiesto y la capability). El estado mostrado es el que informa el sistema, no el pedido.
+- Verificado: e2e headless con IPC simulado y compilación. **No verificado**: el registro real en el SO. En una compilación de desarrollo registra el ejecutable de debug; activalo solo desde una instalación real.

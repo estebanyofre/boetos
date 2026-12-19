@@ -41,6 +41,8 @@
     "allow-chat-reply",
     "allow-chat-cancel",
     "allow-skill-manage",
+    "allow-get-autostart",
+    "allow-set-autostart",
     "allow-orchestra-manage",
     "allow-orchestra-run-steps",
     "allow-client-log",

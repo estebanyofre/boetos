@@ -18,7 +18,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
-    chat_ipc,
+    autostart_ipc, chat_ipc,
     contract::{
         AVATAR_LABEL, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity, DemoState, GestureVelocity,
         HitRegion, PANEL_LABEL, SCHEMA_VERSION, ShellSnapshot, WINDOW_VISIBILITY_EVENT,
@@ -82,6 +82,10 @@ pub fn run() -> tauri::Result<()> {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(Shell::default())
         .invoke_handler(tauri::generate_handler![
             get_shell_snapshot,
@@ -117,6 +121,8 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
             skill_ipc::skill_manage,
+            autostart_ipc::get_autostart,
+            autostart_ipc::set_autostart,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
             log::client_log,

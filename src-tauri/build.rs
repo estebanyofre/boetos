@@ -37,6 +37,8 @@ fn main() {
         "chat_reply",
         "chat_cancel",
         "skill_manage",
+        "get_autostart",
+        "set_autostart",
         "orchestra_manage",
         "orchestra_run_steps",
         "client_log",

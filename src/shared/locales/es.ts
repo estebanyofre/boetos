@@ -458,6 +458,10 @@ export const es = {
 'projects.remove': 'Quitar proyecto',
 'projects.removeAsk': '¿Quitar este proyecto? La carpeta no se toca.',
 'projects.empty': 'Todavía no hay proyectos.',
-'orchestra.invalid_path': 'La carpeta no existe o la ruta no es completa.',} as const;
+'orchestra.invalid_path': 'La carpeta no existe o la ruta no es completa.','tab.system': 'General',
+'system.autostart': 'Iniciar Boetos con el sistema',
+'system.autostartHelp': 'Boetos se abre solo al iniciar sesión, para tener a mano el avatar y las automatizaciones.',
+'system.autostart_failed': 'El sistema no permitió cambiar el inicio automático.',
+} as const;
 
 export type MessageKey = keyof typeof es;

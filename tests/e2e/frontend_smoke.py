@@ -332,6 +332,11 @@ window.__TAURI_INTERNALS__ = {
         return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs});
       }      case 'client_log':
         return null;
+      case 'get_autostart':
+        return !!window.backend.autostart;
+      case 'set_autostart':
+        window.backend.autostart = args.enabled;
+        return args.enabled;
       case 'chat_get_config':
         return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
       case 'chat_set_config':
@@ -1215,6 +1220,16 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-delete").last.click()
     page.get_by_test_id("agent-delete-yes").click()
     expect(page.get_by_test_id("agent-list")).not_to_contain_text("Revisor")
+
+    settings_tab(page, "system")
+    box = page.get_by_test_id("autostart")
+    expect(box).not_to_be_checked()
+    box.check()
+    expect(box).to_be_checked()
+    assert args_of(page, "set_autostart", 0) == {"enabled": True}
+    page.screenshot(path=shots / "system-tab.png")
+    box.uncheck()
+    expect(box).not_to_be_checked()
 
     settings_tab(page, "projects")
     expect(page.get_by_test_id("project-list")).to_contain_text("D:/PROYECTOS/Agente")

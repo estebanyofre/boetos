@@ -14,9 +14,10 @@
   import type { ReviewApi } from './review-api';
   import ReviewSettings from './ReviewSettings.svelte';
   import Skills from './Skills.svelte';
+  import SystemTab from './SystemTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
 
-  export type Tab = 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  export type Tab = 'system' | 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
 
   let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool }: {
     review: ReviewApi;
@@ -32,6 +33,7 @@
   type TabInfo = { id: Tab; icon: IconName; native: boolean };
   // Fuera del host nativo solo tienen sentido las pestañas que no dependen de él.
   const all: TabInfo[] = [
+    { id: 'system', icon: 'power', native: true },
     { id: 'provider', icon: 'cloud', native: true },
     { id: 'agents', icon: 'bot', native: true },
     { id: 'projects', icon: 'folder', native: true },
@@ -88,7 +90,9 @@
 
   <div class="tab-body" id="tab-body" role="tabpanel" aria-labelledby={`tab-${tab}`}>
     <h1 tabindex="-1" bind:this={heading}>{name(tab)}</h1>
-    {#if tab === 'provider'}
+    {#if tab === 'system'}
+      <SystemTab />
+    {:else if tab === 'provider'}
       <ChatProvider />
     {:else if tab === 'review'}
       {@render reviewTool()}
