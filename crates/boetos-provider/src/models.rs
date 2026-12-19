@@ -61,21 +61,21 @@ pub struct ModelEntry {
     pub display_name: Option<String>,
 }
 
-fn client() -> Result<Client, ProviderError> {
+pub(crate) fn client(timeout: Duration) -> Result<Client, ProviderError> {
     Client::builder()
         .tls_backend_rustls()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
-        .connect_timeout(TIMEOUT)
-        .read_timeout(TIMEOUT)
+        .connect_timeout(timeout)
+        .read_timeout(timeout)
         .build()
         .map_err(|_| ProviderError::InvalidConfiguration)
 }
 
 /// Valida la URL base y devuelve si es loopback. Rechaza credenciales, query,
 /// fragmento y HTTP remoto.
-fn validate(base: &str) -> Result<(Url, bool), ProviderError> {
+pub(crate) fn validate(base: &str) -> Result<(Url, bool), ProviderError> {
     let url =
         Url::parse(base.trim_end_matches('/')).map_err(|_| ProviderError::InvalidConfiguration)?;
     if !url.username().is_empty()
@@ -113,7 +113,7 @@ async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, ProviderE
     Ok(body)
 }
 
-fn classify(status: StatusCode, retry: Option<&HeaderValue>) -> ProviderError {
+pub(crate) fn classify(status: StatusCode, retry: Option<&HeaderValue>) -> ProviderError {
     match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::AuthRequired,
         StatusCode::TOO_MANY_REQUESTS => ProviderError::UsageLimited {
@@ -156,12 +156,12 @@ async fn fetch(
 }
 
 /// Une una ruta a la base sin duplicar la barra que `Url` añade a un origen vacío.
-fn join(base: &Url, path: &str) -> Result<Url, ProviderError> {
+pub(crate) fn join(base: &Url, path: &str) -> Result<Url, ProviderError> {
     Url::parse(&format!("{}{path}", base.as_str().trim_end_matches('/')))
         .map_err(|_| ProviderError::InvalidConfiguration)
 }
 
-fn sensitive(value: &str) -> Result<HeaderValue, ProviderError> {
+pub(crate) fn sensitive(value: &str) -> Result<HeaderValue, ProviderError> {
     let mut header = HeaderValue::from_str(value).map_err(|_| ProviderError::AuthRequired)?;
     header.set_sensitive(true);
     Ok(header)
@@ -195,7 +195,7 @@ pub async fn list_models(
         None if loopback => None,
         _ => return Err(ProviderError::AuthRequired),
     };
-    let client = client()?;
+    let client = client(TIMEOUT)?;
     let mut entries: Vec<ModelEntry> = Vec::new();
     match kind {
         ProviderKind::OpenAi | ProviderKind::Compatible => {
