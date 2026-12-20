@@ -1,0 +1,208 @@
+# Boetos
+
+> **«Dejá, yo me encargo».**
+
+Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Funciona en Windows y macOS (la prueba nativa completa está hecha solo en Windows; ver [Estado](Docs/IMPLEMENTATION_STATUS.md)).
+
+> Estado: implementación en curso (v1.0.0). Nombre anterior: «Brújula».
+
+## Índice
+
+- [Para qué sirve y qué podés hacer](#para-qué-sirve-y-qué-podés-hacer)
+- [Instalación](#instalación)
+- [Cómo se compila](#cómo-se-compila)
+- [Desarrollo local](#desarrollo-local)
+- [Manuales y documentación](#manuales-y-documentación)
+- [Tecnología](#tecnología)
+- [Cómo está construido y arquitectura](#cómo-está-construido-y-arquitectura)
+- [Estructura del repositorio](#estructura-del-repositorio)
+- [Privacidad y seguridad](#privacidad-y-seguridad)
+- [Contribuir](#contribuir)
+
+## Para qué sirve y qué podés hacer
+
+Boetos vive en el escritorio como un avatar que no roba el foco y un panel que se abre con un atajo (`Ctrl+Mayús+Espacio`, `⌘+Mayús+Espacio` en macOS). Con él podés:
+
+- **Conversar** con un modelo de lenguaje (OpenAI y compatibles, Anthropic, Gemini u Ollama local), con respuestas en streaming. La clave se guarda en el almacén de credenciales del sistema.
+- **Revisar cambios de código (diffs):** resume y señala riesgos con referencias verificadas a archivo y líneas; nunca confirma una referencia inventada. Si el diff es grande, lo divide en subtareas.
+- **Delegar en agentes:** un agente principal («Boetos») y subagentes con prompt, modelo y tope de vueltas propios; vista de actividad en tiempo real, cancelación y reintento.
+- **Automatizar:** cron y hooks (corren con la app abierta; lo que proponga un agente espera tu aprobación).
+- **Trabajar con proyectos:** registrar carpetas y lanzar `codex`, `claude` u `opencode` dentro de ellas (lista cerrada, sin shell).
+- **Extender:** skills (instrucciones), servidores MCP locales con permisos revocables y perfiles de modelo.
+- **Voz:** dictado y respuestas habladas (reconocimiento local con whisper.cpp, [ADR-0005](Docs/adr/0005-whisper-local.md)).
+- **Personalizar:** temas de personaje (`theme.json` + `character.svg`), idioma español/inglés, inicio con el sistema, tamaño y sonidos.
+
+El avatar refleja lo que pasa (pensando, trabajando, terminó, error) sin que tengas que abrir el panel. Cerrar las ventanas no cancela el trabajo.
+
+## Instalación
+
+### Con el instalador (Windows)
+
+1. Generá o descargá el `.msi` (`Boetos_1.0.0_x64_es-ES.msi`) y verificá su hash SHA-256 con el archivo `.sha256` que lo acompaña.
+2. Ejecutalo y seguí el asistente. También se puede construir un instalador NSIS con `npm run tauri build`.
+3. Abrí Boetos desde el menú Inicio; el avatar aparece en el escritorio y hay un icono en la bandeja.
+4. Abrí el panel (atajo o clic en el avatar) → **Ajustes** → elegí proveedor, pegá la clave y elegí un modelo.
+
+El instalador todavía **no está firmado** ni probado en un equipo limpio. Guía paso a paso: [Manual de usuario, sección 1](Docs/manual/MANUAL_USUARIO_ES.md).
+
+### Desde el código fuente
+
+Seguí [Cómo se compila](#cómo-se-compila) y ejecutá el binario resultante.
+
+## Cómo se compila
+
+### Requisitos
+
+- **Node 24.21.0** (`.node-version`) y **Rust 1.100.0** con clippy y rustfmt (`rust-toolchain.toml`). No subir de canal.
+- Windows: WebView2 y Visual Studio Build Tools (MSVC). macOS: Xcode Command Line Tools.
+- Para el MSI: red la primera vez (descarga WiX) y PowerShell.
+
+### Pasos (el frontend va primero)
+
+```bash
+npm ci                 # nunca instalar sin lock
+npm run build          # svelte-check + vite build -> dist/ (tauri-build lo exige)
+
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --workspace --locked --features boetos/custom-protocol   # incluye el frontend empaquetado
+```
+
+Instalador MSI (solo Windows): `pwsh -File scripts\build-installer.ps1` (`-SkipFrontend` reutiliza `dist/`). Deja el `.msi` y su SHA-256 en `installer/`.
+
+### Pruebas
+
+| Qué | Comando |
+|---|---|
+| Un solo paquete | `cargo test -p boetos-tasks --test migrations --locked` |
+| E2E de frontend (Edge headless, IPC simulado; requiere `npm run build` y Python `playwright`) | `npm run test:e2e` |
+| E2E nativa (solo Windows, app real con proveedor stub local; cerrá otras instancias) | `npm run test:native` |
+| Evaluaciones grabadas (sin red ni claves) | `cargo run --locked -p boetos-review --bin review-evals` y `cargo run --locked -p boetos-provider --bin real-evals -- --replay` |
+| Bundle por ventana | `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel` |
+
+La evaluación con proveedor real (`real-evals -- --i-accept-billing ...`) es facturable y solo se corre a mano ([Calidad y evaluaciones](Docs/QUALITY_AND_EVALS.md)). El CI de GitHub Actions está pausado: se valida en local.
+
+### Contrato IPC generado
+
+El contrato TypeScript se genera desde Rust (no editar a mano):
+
+```bash
+cargo run --locked -p boetos --bin export_ipc -- src/shared/ipc.generated.ts
+cargo run --locked -p boetos-tasks --bin export-types -- src/shared/task-ipc
+# verificar drift: agregar --check antes de la ruta
+```
+
+## Desarrollo local
+
+- `npm run dev` (Vite en el puerto 1420) y, en otra terminal, `cargo run` desde `src-tauri/`.
+- El shell es de instancia única: cerrá instancias previas antes de cada prueba.
+- Variables útiles: `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT`, `BOETOS_TALK_SHORTCUT`, `BOETOS_LAZY_PANEL=1`, `BOETOS_TRAY_ONLY=1`, `BOETOS_LOG=error|warn|info|debug` y `BOETOS_DATA_DIR=<ruta>` (datos aislados). Detalle en [src-tauri/README.md](src-tauri/README.md).
+- Registro en `<datos>\logs\boetos.log` (rotación 5 × 2 MiB); nunca guarda secretos ni contenido personal.
+- Flujo de trabajo: todo cambio parte de un TK (issue de GitHub) y una rama `tk/<número>-<resumen>`. Ver [AGENTS.md](AGENTS.md).
+
+## Manuales y documentación
+
+**Manuales de usuario**
+
+- [Manual de usuario (español)](Docs/manual/MANUAL_USUARIO_ES.md)
+- [User manual (English)](Docs/manual/USER_MANUAL_EN.md)
+
+**Especificación**
+
+| Documento | Contenido |
+|---|---|
+| [Índice de documentación](Docs/README.md) | Mapa de toda la especificación |
+| [Requisitos](Docs/REQUIREMENTS.md) | Alcance, prioridades y criterios de aceptación |
+| [Arquitectura](Docs/ARCHITECTURE.md) | Módulos, flujo de tareas, etapas, IPC y ventanas |
+| [Calidad y evaluaciones](Docs/QUALITY_AND_EVALS.md) | Validación, golden set y métricas |
+| [Protocolo de agentes](Docs/AGENT_PROTOCOL.md) | Coordinador, subagentes, MCP y skills |
+| [Seguridad](Docs/SECURITY_MODEL.md) | Permisos, privacidad y aislamiento |
+| [Voz y avatar](Docs/VOICE_AND_AVATAR.md) | Dirección visual, accesibilidad y audio |
+| [Movimiento](Docs/MOTION.md) / [Catálogo de animaciones](Docs/ANIMATION_CATALOG.md) | Animación del avatar y formato de temas |
+| [Rendimiento](Docs/PERFORMANCE.md) | Hipótesis y protocolo de medición |
+| [DER](Docs/DER.md) / [UML](Docs/UML.md) | Datos y diagramas |
+| [Plan de desarrollo](Docs/DEVELOPMENT_PLAN.md) | Fases y criterios de salida |
+| [Estado de la implementación](Docs/IMPLEMENTATION_STATUS.md) | Qué existe y qué falta |
+| [Pruebas gráficas locales](Docs/LOCAL_GRAPHICAL_TESTING.md) | Procedimiento manual y evidencia |
+| [Decisiones (ADR)](Docs/adr/README.md) | Decisiones de arquitectura |
+| [Glosario](GLOSSARY.md) | Lenguaje común del dominio |
+
+## Tecnología
+
+| Capa | Tecnología |
+|---|---|
+| Shell de escritorio | [Tauri 2](https://tauri.app) (WebView2 en Windows, WKWebView en macOS), bandeja, atajos globales, instancia única, notificaciones, autoarranque |
+| Backend / dominio | Rust (edición 2024, 1.100.0), Tokio, Serde, ts-rs (contrato TypeScript) |
+| Frontend | Svelte 5, TypeScript, Vite 7; avatar en SVG por capas |
+| Persistencia | SQLite con migraciones versionadas (escritor único, [ADR-0003](Docs/adr/0003-acceso-a-sqlite.md)) |
+| Credenciales | Credential Manager (Windows) y Keychain (macOS) vía `keyring` |
+| Modelos | OpenAI y compatibles, Anthropic, Gemini y Ollama local |
+| Voz | whisper.cpp como proceso aparte ([ADR-0005](Docs/adr/0005-whisper-local.md)) |
+| Extensiones | Model Context Protocol (MCP) por stdio, skills y temas de personaje |
+| Pruebas | `cargo test`, Playwright sobre Edge headless, E2E nativa con proveedor stub |
+| Empaquetado | MSI (WiX) y NSIS en Windows; app y dmg en macOS |
+
+## Cómo está construido y arquitectura
+
+Boetos es un **monolito modular Rust con arquitectura hexagonal ligera**: el dominio no depende de Tauri, Tokio ni SQLite, y los adaptadores se inyectan al arrancar.
+
+```mermaid
+flowchart LR
+  Avatar["Svelte: ventana avatar"] --> Shell["Tauri: IPC, bandeja, atajo y ventanas"]
+  Panel["Svelte: ventana panel"] --> Shell
+  Tray["Bandeja del SO"] --> Shell
+  Shell --> App["Servicio de tareas (casos de uso Rust)"]
+  App --> Domain["Dominio: tareas, intentos y etapas"]
+  App --> Quality["Preparación de entrada y validación de salida"]
+  App --> Ports["Puertos: repositorios, ejecución e infraestructura"]
+  Adapters["Adaptadores: proveedor, SQLite, credenciales"] --> Ports
+  App --> Events["Eventos de actividad"]
+  Events --> Shell
+  Shell --> Avatar
+  Shell --> Panel
+```
+
+Crates del workspace:
+
+| Crate | Responsabilidad |
+|---|---|
+| `src-tauri` (`boetos`) | Shell: composición, IPC por área, ventanas, bandeja, gesto del avatar y adaptadores por SO |
+| `boetos-tasks` | Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación, proyectos; adaptador SQLite |
+| `boetos-review` | Calidad: preparación del diff, validación, evals (código puro y determinista) |
+| `boetos-provider` | Proveedores de modelos, prompts, streaming y respuestas grabadas |
+| `boetos-voice` | Reconocimiento y síntesis de voz |
+
+Ideas clave:
+
+- **Tareas con estados y etapas:** cada tarea tiene intentos; los cambios de estado y etapa se persisten junto con un evento (transacción única) y se publican después. SQLite es la fuente de verdad; el flujo parcial de texto es efímero.
+- **Calidad verificable:** en la revisión, Rust numera archivos y hunks, el modelo responde con salida estructurada y un validador comprueba esquema y referencias, con un único reintento de reparación.
+- **Puertos y adaptadores:** repositorios, ejecutor, proveedor y credenciales son intercambiables; hay perfiles de producción (SQLite + credenciales del SO), demo (ejecutor simulado) y pruebas (memoria + respuestas grabadas).
+- **Ventanas:** las crea el shell; el avatar no es activable y es click-through. El gesto pertenece al host y la UI solo proyecta la actividad persistida.
+- **Sin red en el WebView:** la CSP solo permite IPC; no hay terminal genérica.
+
+Detalle completo en [Arquitectura](Docs/ARCHITECTURE.md), [DER](Docs/DER.md) y [UML](Docs/UML.md).
+
+## Estructura del repositorio
+
+```text
+Cargo.toml, package.json, vite.config.ts   # Workspace Cargo y proyecto npm en la raíz
+src/                                       # Frontend Svelte: avatar/, panel/, shared/ (avatar, temas, i18n es/en, IPC generado)
+src-tauri/                                 # Shell Tauri: IPC, ventanas, bandeja, native/ (windows, macos), themes/, capabilities/
+crates/                                    # boetos-tasks, boetos-review, boetos-provider, boetos-voice
+tests/e2e/                                 # Humo de frontend y flujo nativo
+scripts/                                   # Instalador, medición y pruebas locales
+Docs/                                      # Especificación, manuales, ADR y registros
+.agents/skills/                            # Skills para agentes de código (no son código del producto)
+```
+
+## Privacidad y seguridad
+
+- Las credenciales viven en el almacén del sistema, por referencia, y nunca vuelven a la interfaz ni a SQLite.
+- Lo que envía a un proveedor remoto lo decidís vos; hay opción local con Ollama y voz local.
+- Las herramientas externas solo corren dentro de carpetas de proyectos registrados, de una lista cerrada, sin shell. Aviso: hoy corren con tus permisos y sin aislamiento ([Seguridad](Docs/SECURITY_MODEL.md)).
+- El registro nunca contiene secretos ni contenido de personas.
+
+## Contribuir
+
+Leé [AGENTS.md](AGENTS.md) (flujo de TK y ramas, comandos, convenciones de documentación) y el [Plan de desarrollo](Docs/DEVELOPMENT_PLAN.md). Cada cambio que invalide un documento lo actualiza en el mismo commit.
