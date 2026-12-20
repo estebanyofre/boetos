@@ -209,6 +209,7 @@ pub fn displays(window: &WebviewWindow) -> Result<Vec<Display>, String> {
                     y: f64::from(work.size.height),
                 },
                 scale: monitor.scale_factor(),
+                window: crate::native::window_extent(window, monitor.scale_factor()),
             }
         })
         .collect())
