@@ -16,7 +16,14 @@
   },
   "sound": { "pitch": 1.15, "wave": "square" },
   "silhouette": [
-    { "x": 34, "y": 24, "width": 136, "height": 108 },
-    { "x": 44, "y": 92, "width": 116, "height": 92 }
+    { "x": 56, "y": 39, "width": 88, "height": 87 },
+    { "x": 37, "y": 54, "width": 38, "height": 23 },
+    { "x": 125, "y": 49, "width": 44, "height": 24 },
+    { "x": 58, "y": 88, "width": 84, "height": 93 },
+    { "x": 44, "y": 108, "width": 30, "height": 53 },
+    { "x": 126, "y": 108, "width": 30, "height": 53 },
+    { "x": 39, "y": 147, "width": 20, "height": 20 },
+    { "x": 141, "y": 147, "width": 20, "height": 20 },
+    { "x": 120, "y": 147, "width": 40, "height": 33 }
   ]
 }
