@@ -419,6 +419,7 @@ window.__TAURI_INTERNALS__ = {
           stt_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash', default_voice: ''},
                         {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'whisper-1', default_voice: ''},
                         {id: 'whisper-local', label: 'Whisper local (whisper.cpp)', needs_credential: false, default_model: '', default_voice: ''},
+{id: 'system', label: 'Sistema (Windows)', needs_credential: false, default_model: '', default_voice: ''},
                         {id: 'web-speech', label: 'Web Speech API (navegador)', needs_credential: false, default_model: '', default_voice: ''}],
           tts_engines: [{id: 'gemini', label: 'Gemini', needs_credential: true, default_model: 'gemini-2.5-flash-preview-tts', default_voice: 'Kore'},
                         {id: 'openai', label: 'OpenAI', needs_credential: true, default_model: 'gpt-4o-mini-tts', default_voice: 'alloy'},
@@ -1496,7 +1497,9 @@ with sync_playwright() as playwright:
       // Dice la frase y, ya terminada la confirmación hablada de la app, el mensaje (lo que suene antes no cuenta).
       start() {
         const say = (text, ms) => setTimeout(() => this.onresult && this.onresult({results: [[{transcript: text}]]}), ms);
-        this.t = [say('hola boetos', 400), say('mandame un saludo', 4500)];
+        // Las dos primeras sesiones (abrir y entrar en escucha) oyen la frase; la que se abre tras la confirmación oye solo el mensaje.
+        window.sessions = (window.sessions || 0) + 1;
+        this.t = window.sessions <= 2 ? [say('hola boetos', 400)] : [say('mandame un saludo', 4500)];
       }
       stop() {} abort() { (this.t || []).forEach(clearTimeout); } }; }""")
     chat_view(page)
@@ -1526,6 +1529,12 @@ with sync_playwright() as playwright:
     page.get_by_test_id("voice-stt-executable").fill("C:\\\\whisper\\\\whisper-server.exe")
     page.get_by_test_id("voice-stt-model").fill("C:\\\\whisper\\\\ggml-base.bin")
     page.screenshot(path=shots / "voice-local.png", full_page=True)
+    # Motor nativo de Windows: sin clave ni rutas, solo una ayuda sobre el idioma de voz instalado.
+    page.get_by_test_id("voice-stt-engine").select_option("system")
+    expect(page.get_by_test_id("voice-system-help")).to_contain_text("idioma de voz")
+    expect(page.get_by_test_id("voice-stt-key")).to_have_count(0)
+    expect(page.get_by_test_id("voice-stt-executable")).to_have_count(0)
+    page.get_by_test_id("voice-stt-engine").select_option("whisper-local")
     page.get_by_test_id("voice-save").click()
     saved = [i for i in page.evaluate("invocations") if i["command"] == "voice_set_config"]
     local = saved[-1]["args"]["config"]["stt"]

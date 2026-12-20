@@ -120,6 +120,7 @@ In **Settings › Voice** you choose, separately, the **recognition** engine (sp
 
 - **Cloud**: OpenAI and Gemini (they need a key, stored encrypted).
 - **Local** (your voice is not sent anywhere): *whisper.cpp* and *faster-whisper* (you must point to the executable and model, or install `faster-whisper` in Python).
+- **System (Windows)**: native recognition, no network or keys; needs the speech language installed in Windows (Settings › Time & language › Language & region).
 - **Browser**: *Web Speech* (uses the recognition built into the web engine).
 - **System voice** for synthesis.
 

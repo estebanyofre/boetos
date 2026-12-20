@@ -82,6 +82,22 @@ export function afterWakePhrase(text: string, phrase: string): string | null {
   return null;
 }
 
+/** Quita de `text` toda aparición aproximada de `phrase` (el reconocedor puede escribirla distinto). */
+export function removePhrase(text: string, phrase: string): string {
+  const size = normalizeWords(phrase).length;
+  const target = normalizeWords(phrase).join('');
+  if (!size || !target) return text;
+  const words = text.split(/\s+/).filter(Boolean);
+  const heard = words.map((word) => normalizeWords(word).join(''));
+  const kept: string[] = [];
+  for (let i = 0; i < words.length; ) {
+    const candidate = heard.slice(i, i + size).join('');
+    if (i + size <= words.length && candidate && distance(candidate, target) <= Math.floor(target.length * 0.3)) i += size;
+    else kept.push(words[i++]);
+  }
+  return kept.join(' ');
+}
+
 export type ListenMode = 'off' | 'dictate' | 'wake';
 
 /** Lo que el panel le entrega a la escucha para conectarla con el chat. */
@@ -248,8 +264,7 @@ export class Listener {
   #withoutEcho(text: string): string {
     const phrase = this.#hooks?.echo?.();
     if (!phrase) return text;
-    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return text.replace(new RegExp(escaped, 'gi'), ' ').replace(/\s+/g, ' ').trim();
+    return removePhrase(text, phrase);
   }
 
   #showText() {
@@ -284,6 +299,15 @@ export class Listener {
         if (this.mode === 'dictate') this.#showText();
       }
       return;
+    }
+    if (this.#wasBusy) {
+      // Terminó de hablar: el reconocedor pudo seguir armando, con retraso, lo que captó de la app.
+      // Se descarta también ahora, así lo que llegue desde acá es solo de la persona.
+      this.#session = '';
+      this.#strip = false;
+      this.#recognizer?.reset();
+      if (this.mode === 'dictate') this.#showText();
+      this.#restartSegment();
     }
     this.#wasBusy = false;
     if (this.mode === 'wake') {

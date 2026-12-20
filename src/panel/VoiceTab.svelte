@@ -89,6 +89,8 @@
             <label>{t('voice.modelFile')}
               <PathInput mode="file" title={t('voice.modelFile')} extensions={['bin', 'gguf']} bind:value={cfg.model} placeholder="C:\whisper\ggml-base.bin" testid={`voice-${part.side}-model`} />
             </label>
+          {:else if cfg.engine === 'system' && part.side === 'stt'}
+            <p class="help" data-testid="voice-system-help">{t('voice.systemSttHelp')}</p>
           {:else if cfg.engine === 'web-speech'}
             <p class="help">{t('voice.webSpeechHelp')}</p>
           {:else if cfg.engine === 'faster-whisper'}

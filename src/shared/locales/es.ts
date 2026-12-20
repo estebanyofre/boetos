@@ -501,7 +501,7 @@ export const es = {
 'voice.err.provider_unavailable': 'El proveedor de voz no respondió.',
 'voice.err.invalid_input': 'El audio o el texto no sirven para el motor.',
 'voice.err.invalid_configuration': 'La configuración de voz no es válida. Revisá el motor, el programa y el modelo en Ajustes › Voz.',
-'voice.err.unsupported': 'Este motor no está disponible en este sistema.',
+'voice.err.unsupported': 'Este motor no está disponible en este sistema (para el motor de Windows, falta instalar el idioma de voz).',
 'voice.err.unknown': 'No se pudo completar la operación de voz.',
 'tab.memory': 'Memoria',
 'memory.lead': 'Lo que Boetos recuerda entre conversaciones. Cada recuerdo tiene una categoría, vive al menos 30 días y puede quedar para siempre. Podés agregar, relacionar y borrar.',
@@ -629,6 +629,7 @@ export const es = {
 'triggers.deleteAsk': '¿Eliminar esta automatización?',
 'voice.forgetAsk': '¿Borrar la clave guardada de este motor?',
 'settings.cred.deleteAsk': '¿Borrar la clave guardada?',
+'voice.systemSttHelp': 'Usa el reconocimiento de voz de Windows, sin red ni claves: el audio no sale de esta computadora. Necesita el idioma de voz instalado en Windows (Configuración › Hora e idioma › Idioma y región › el idioma › Opciones › Voz). Su precisión es menor que la de Whisper.',
 } as const;
 
 export type MessageKey = keyof typeof es;
