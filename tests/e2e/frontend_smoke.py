@@ -1081,10 +1081,15 @@ with sync_playwright() as playwright:
     expect(avatar_native.get_by_test_id("avatar-fx")).to_have_count(0, timeout=4000)
     avatar_native.evaluate("""(() => {
       window.__osc = 0;
+      window.__hz = [];
       const node = () => ({connect() { return node(); }});
       window.AudioContext = class {
         constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
-        createOscillator() { window.__osc++; return {frequency: {}, connect() { return node(); }, start() {}, stop() {}}; }
+        createOscillator() {
+          window.__osc++;
+          const frequency = {set value(hz) { window.__hz.push(hz); }};
+          return {frequency, connect() { return node(); }, start() {}, stop() {}};
+        }
         createGain() { return {gain: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() { return node(); }}; }
         resume() {}
       };
@@ -1098,6 +1103,8 @@ with sync_playwright() as playwright:
     expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
     avatar_native.wait_for_function("window.__osc > 0")
+    # Ninguna nota baja de un tono audible, con el pitch que tenga el tema.
+    assert min(avatar_native.evaluate("window.__hz")) >= 180, "sonido demasiado grave para oírse"
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
     avatar_native.evaluate("localStorage.setItem('boetos.sfx', JSON.stringify({on: false, volume: 0.5})); window.__osc = 0")
     avatar_native.wait_for_timeout(500)

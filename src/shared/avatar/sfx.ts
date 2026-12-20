@@ -48,8 +48,9 @@ const SOUNDS: Partial<Record<AnimationId, Note[]>> = {
   error: [[196, 0, 0.18, 'sawtooth'], [147, 0.16, 0.26, 'sawtooth']],
   warning: [[587, 0, 0.1, 'square'], [587, 0.16, 0.1, 'square']],
   tap: [[880, 0, 0.06], [1175, 0.05, 0.08]],
-  grabbed: [[330, 0, 0.07, 'triangle']],
-  landing: [[110, 0, 0.12, 'sine']],
+  dragged: [[440, 0, 0.09, 'triangle']],
+  grabbed: [[392, 0, 0.1, 'triangle'], [523, 0.07, 0.1, 'triangle']],
+  landing: [[247, 0, 0.1, 'triangle'], [185, 0.07, 0.16, 'triangle']],
   standby: [[523, 0, 0.12, 'triangle'], [392, 0.14, 0.12, 'triangle'], [294, 0.28, 0.2, 'triangle']],
 };
 
@@ -96,6 +97,17 @@ export function playEffectSound(effect: 'appear' | 'vanish') {
   play(EFFECTS[effect]);
 }
 
+/**
+ * Frecuencia mínima (Hz) tras aplicar el `pitch` del tema. Por debajo, una onda `sine` o
+ * `triangle` (sin armónicos) casi no sale por parlantes pequeños y el sonido parece mudo.
+ */
+const MIN_HZ = 180;
+
+/**
+ * Suena una melodía si los sonidos están encendidos y pasó al menos `GAP_MS` desde la anterior.
+ * Cada frecuencia se multiplica por el `pitch` del tema y se sube a `MIN_HZ` si queda más grave.
+ * Nunca lanza: sin audio disponible no suena y no pasa nada.
+ */
 function play(notes: Note[]) {
   const prefs = loadSfx();
   const nowMs = performance.now();
@@ -110,7 +122,7 @@ function play(notes: Note[]) {
       const osc = context.createOscillator();
       const gain = context.createGain();
       osc.type = tone.wave || wave;
-      osc.frequency.value = hz * tone.pitch;
+      osc.frequency.value = Math.max(MIN_HZ, hz * tone.pitch);
       const start = base + at;
       gain.gain.setValueAtTime(0.0001, start);
       gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + 0.015);
