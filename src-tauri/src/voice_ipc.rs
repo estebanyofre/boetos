@@ -212,6 +212,17 @@ fn default_config() -> VoiceConfig {
 fn registry() -> VoiceRegistry {
     #[allow(unused_mut)]
     let mut registry = VoiceRegistry::with_defaults();
+    #[cfg(target_os = "windows")]
+    registry.register_stt(
+        EngineInfo {
+            id: "system",
+            label: "Sistema (Windows)",
+            needs_credential: false,
+            default_model: "",
+            default_voice: "",
+        },
+        system_stt::factory,
+    );
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     registry.register_tts(
         EngineInfo {
@@ -605,6 +616,151 @@ mod system {
             if let Ok(mut tts) = self.0.lock() {
                 let _ = tts.stop();
             }
+        }
+    }
+}
+
+/// Reconocimiento nativo de Windows (SAPI) sin red: corre un guion de PowerShell 5.1 con el WAV.
+#[cfg(target_os = "windows")]
+mod system_stt {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    use async_trait::async_trait;
+    use boetos_voice::{
+        CancellationToken, EngineSettings, SpeechToText, SttRequest, Transcript, VoiceError,
+    };
+
+    /// Guion que reconoce el WAV; se copia a la carpeta temporal al usarlo.
+    const SCRIPT: &str = include_str!("../resources/system_stt.ps1");
+    /// Tiempo máximo de una transcripción.
+    const MAX_SECS: u64 = 60;
+    /// Código de salida del guion cuando no hay reconocedor para el idioma.
+    const NO_RECOGNIZER: i32 = 3;
+
+    struct SystemStt;
+
+    /// Fábrica del motor del sistema.
+    pub(super) fn factory(_: &EngineSettings) -> Result<Arc<dyn SpeechToText>, VoiceError> {
+        Ok(Arc::new(SystemStt))
+    }
+
+    /// Idioma de dos letras apto para pasarlo como argumento; vacío si no es válido.
+    pub(super) fn language_arg(language: Option<&str>) -> String {
+        language
+            .map(|l| l.trim().to_ascii_lowercase())
+            .filter(|l| l.len() == 2 && l.chars().all(|c| c.is_ascii_lowercase()))
+            .unwrap_or_default()
+    }
+
+    #[async_trait]
+    impl SpeechToText for SystemStt {
+        async fn transcribe(
+            &self,
+            request: SttRequest,
+            cancel: &CancellationToken,
+        ) -> Result<Transcript, VoiceError> {
+            let mime = request.clip.mime.split(';').next().unwrap_or("");
+            if !matches!(mime, "audio/wav" | "audio/x-wav" | "audio/wave")
+                || request.clip.bytes.is_empty()
+            {
+                return Err(VoiceError::InvalidInput);
+            }
+            let language = language_arg(request.language.as_deref());
+            let bytes = request.clip.bytes;
+            let cancel = cancel.clone();
+            tauri::async_runtime::spawn_blocking(move || run(&bytes, &language, &cancel))
+                .await
+                .map_err(|_| VoiceError::Unavailable)?
+        }
+    }
+
+    /// Escribe el WAV y el guion en la carpeta temporal, los ejecuta y limpia.
+    fn run(
+        bytes: &[u8],
+        language: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Transcript, VoiceError> {
+        let dir = std::env::temp_dir().join(format!("boetos-stt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).map_err(|_| VoiceError::Unavailable)?;
+        let outcome = (|| {
+            let wav = dir.join("audio.wav");
+            let script = dir.join("system_stt.ps1");
+            std::fs::write(&wav, bytes).map_err(|_| VoiceError::Unavailable)?;
+            std::fs::write(&script, SCRIPT).map_err(|_| VoiceError::Unavailable)?;
+            let mut child = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
+                .arg(&script)
+                .args(["-Wav"])
+                .arg(&wav)
+                .args(["-Language", language])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .spawn()
+                .map_err(|error| {
+                    log_warn!("voz del sistema (reconocimiento): no se pudo lanzar: {error}");
+                    VoiceError::Unavailable
+                })?;
+            let deadline = Instant::now() + Duration::from_secs(MAX_SECS);
+            let status = loop {
+                if cancel.is_cancelled() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(VoiceError::Cancelled);
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => break status,
+                    Ok(None) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(VoiceError::Timeout);
+                    }
+                }
+            };
+            match status.code() {
+                Some(0) => {}
+                Some(NO_RECOGNIZER) => return Err(VoiceError::Unsupported),
+                _ => return Err(VoiceError::Unavailable),
+            }
+            let mut text = String::new();
+            if let Some(mut out) = child.stdout.take() {
+                std::io::Read::read_to_string(&mut out, &mut text)
+                    .map_err(|_| VoiceError::Unavailable)?;
+            }
+            Ok(Transcript {
+                text: text.trim().to_owned(),
+            })
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        outcome
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::language_arg;
+
+        #[test]
+        fn only_two_letter_languages_reach_the_script() {
+            assert_eq!(language_arg(Some("ES")), "es");
+            assert_eq!(language_arg(Some("en")), "en");
+            assert_eq!(language_arg(Some("es; calc")), "");
+            assert_eq!(language_arg(Some("spa")), "");
+            assert_eq!(language_arg(None), "");
         }
     }
 }

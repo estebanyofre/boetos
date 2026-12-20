@@ -116,6 +116,7 @@ En **Ajustes › Voz** elegís, por separado, el motor de **reconocimiento** (vo
 
 - **En la nube**: OpenAI y Gemini (necesitan clave; se guarda cifrada).
 - **Locales** (sin enviar tu voz a ningún lado): *whisper.cpp* y *faster-whisper* (hay que indicar el ejecutable y el modelo, o instalar `faster-whisper` en Python).
+- **Del sistema (Windows)**: reconocimiento nativo, sin red ni claves; necesita el idioma de voz instalado en Windows (Configuración › Hora e idioma › Idioma y región).
 - **Del navegador**: *Web Speech* (usa el reconocimiento integrado del sistema web).
 - **Voz del sistema** para la síntesis.
 

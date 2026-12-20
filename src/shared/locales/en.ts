@@ -489,7 +489,7 @@ export const en: Record<MessageKey, string> = {
 'voice.err.provider_unavailable': 'The voice provider did not respond.',
 'voice.err.invalid_input': 'The audio or text is not valid for the engine.',
 'voice.err.invalid_configuration': 'The voice configuration is not valid. Check the engine, program and model in Settings › Voice.',
-'voice.err.unsupported': 'This engine is not available on this system.',
+'voice.err.unsupported': 'This engine is not available on this system (for the Windows engine, the speech language is not installed).',
 'voice.err.unknown': 'The voice operation could not be completed.',
 'tab.memory': 'Memory',
 'memory.lead': 'What Boetos remembers between conversations. Each memory has a category, lives at least 30 days and can be kept forever. You can add, relate and delete.',
@@ -617,4 +617,5 @@ export const en: Record<MessageKey, string> = {
 'triggers.deleteAsk': 'Delete this automation?',
 'voice.forgetAsk': 'Delete the saved key for this engine?',
 'settings.cred.deleteAsk': 'Delete the saved key?',
+'voice.systemSttHelp': 'Uses Windows speech recognition, with no network or keys: audio never leaves this computer. It needs the speech language installed in Windows (Settings › Time & language › Language & region › the language › Options › Speech). It is less accurate than Whisper.',
 };

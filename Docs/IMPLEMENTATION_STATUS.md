@@ -147,3 +147,5 @@ ew_chat y speak; un schedule terminado deja su resultado en un chat nuevo y un a
 - Push-to-talk global (Ctrl+Mayús+M) y instalador MSI con scripts/build-installer.ps1 (#24). Efectos visuales y sonoros del avatar al aparecer/desaparecer (#23) y sonidos con interruptor (#22).
 
 - OAuth 2.0 con PKCE por navegador (loopback), configurable por plataforma en Ajustes; tokens en el almacén del SO y usados como Bearer por el chat (#25). Falta la prueba con una plataforma real (registrar la app y su client ID).
+
+- Reconocimiento de voz nativo de Windows (motor `system`, SAPI por PowerShell, sin red): implementado y registrado detrás de la interfaz de voz a texto (#32). Requiere el idioma de voz instalado en Windows; sin él avisa en el panel. No verificado con un reconocedor real (este equipo no tiene ninguno); macOS pendiente.
