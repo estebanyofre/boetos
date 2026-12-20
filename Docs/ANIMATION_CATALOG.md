@@ -163,4 +163,6 @@ Cada personaje es un **tema**: una carpeta con `theme.json` y `character.svg` ([
 
 `viewBox="0 0 200 200"` y un elemento de clase `body-rig` (ancla de todas las poses). Las demás clases son opcionales y se animan si existen: `left-arm`, `right-arm`, `head`, `face`, `eyes` (parpadeo), `typing` (tecleo en `executing`), `stars` (éxito), `dust` (aterrizaje), `gear` (pensando, herramienta), `clock` (deteniendo), `waves` (escuchando) y `sleep` (reposo). Cada grupo que gira fija su `transform-origin` en el propio dibujo (`style="transform-origin: 62px 117px"`). Un elemento con `data-eyes="happy sad wide focus sleep neutral"` solo se ve con esas expresiones, y uno con `data-pose="success success_soft"` solo en esas poses.
 
+Los temas integrados pueden traer su propio `character.svg` (el robot teal es la excepción: lo dibuja `Robot.svelte`) y se validan igual. Como todos los dibujos comparten documento, los `id` de degradado deben llevar un prefijo propio del personaje (`ab-`, `an-`…).
+
 El host **rechaza** el archivo entero si contiene `<script>`, atributos `on*`, `<foreignObject>`, `<image>`, `data:`, `@import` o referencias (`href`, `url()`) que no apunten a un id interno `#…`. Un tema inválido se omite con un aviso en Ajustes y en el registro.

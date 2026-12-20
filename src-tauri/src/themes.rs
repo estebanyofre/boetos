@@ -33,12 +33,20 @@ const MAX_NAME_CHARS: usize = 60;
 const MAX_PARTICLES: u32 = 24;
 const MAX_SILHOUETTE: usize = 12;
 
-/// Temas empaquetados: `(id, theme.json)`. El personaje integrado se dibuja en el
-/// frontend, por eso no traen `character.svg`.
-const BUILTIN: &[(&str, &str)] = &[(
-    FALLBACK_ID,
-    include_str!("../themes/boetos-robot/theme.json"),
-)];
+/// Temas empaquetados: `(id, theme.json, character.svg)`. El robot integrado lo dibuja
+/// el frontend y no trae SVG; los demás personajes sí, y se validan igual que los de la persona.
+const BUILTIN: &[(&str, &str, Option<&str>)] = &[
+    (
+        FALLBACK_ID,
+        include_str!("../themes/boetos-robot/theme.json"),
+        None,
+    ),
+    (
+        "alien-burbuja",
+        include_str!("../themes/alien-burbuja/theme.json"),
+        Some(include_str!("../themes/alien-burbuja/character.svg")),
+    ),
+];
 
 /// Efecto de presencia disponible; el conjunto es fijo (no hay código de terceros).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -365,16 +373,20 @@ fn load_dir(id: &str, dir: &Path) -> Result<Theme, String> {
 pub(crate) fn builtin_themes() -> (Vec<Theme>, Vec<Warning>) {
     let mut themes = Vec::new();
     let mut warnings = Vec::new();
-    for (id, json) in BUILTIN {
+    for (id, json, svg) in BUILTIN {
         let parsed = serde_json::from_str::<Manifest>(json)
             .map_err(|e| e.to_string())
-            .and_then(|m| validate_manifest(&m).map(|()| m));
+            .and_then(|m| validate_manifest(&m).map(|()| m))
+            .and_then(|m| match svg {
+                Some(svg) => validate_svg(svg).map(|()| (m, Some((*svg).to_owned()))),
+                None => Ok((m, None)),
+            });
         match parsed {
-            Ok(manifest) => themes.push(Theme {
+            Ok((manifest, svg)) => themes.push(Theme {
                 id: (*id).to_owned(),
                 builtin: true,
                 manifest,
-                svg: None,
+                svg,
             }),
             Err(reason) => warnings.push(Warning {
                 id: (*id).to_owned(),
@@ -425,7 +437,7 @@ pub(crate) fn user_themes(data: &Path, taken: &[String]) -> (Vec<Theme>, Vec<War
 /// Integrados primero, luego los de la persona; con los avisos de ambos.
 pub(crate) fn all_themes(data: &Path) -> (Vec<Theme>, Vec<Warning>) {
     let (mut themes, mut warnings) = builtin_themes();
-    let taken: Vec<String> = BUILTIN.iter().map(|(id, _)| (*id).to_owned()).collect();
+    let taken: Vec<String> = BUILTIN.iter().map(|(id, ..)| (*id).to_owned()).collect();
     let (user, more) = user_themes(data, &taken);
     themes.extend(user);
     warnings.extend(more);
@@ -460,7 +472,7 @@ pub(crate) fn write_default(data: &Path, id: &str) -> Result<(), String> {
 /// Borra el tema de la persona `id`. Los integrados no se pueden borrar. Si era el
 /// tema por defecto, la selección vuelve al integrado.
 pub(crate) fn delete_user_theme(data: &Path, id: &str) -> Result<(), String> {
-    if !valid_id(id) || BUILTIN.iter().any(|(b, _)| *b == id) {
+    if !valid_id(id) || BUILTIN.iter().any(|(b, ..)| *b == id) {
         return Err("no se puede borrar".into());
     }
     let root = data.join(THEMES_DIR);
@@ -519,11 +531,11 @@ mod tests {
         put(&data, "naranja", MANIFEST, SVG);
         let (themes, warnings) = all_themes(&data);
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(
-            themes.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
-            [FALLBACK_ID, "naranja"]
-        );
-        assert!(!themes[1].builtin && themes[1].svg.is_some());
+        let last = themes.last().unwrap();
+        assert_eq!(last.id, "naranja");
+        assert!(!last.builtin && last.svg.is_some());
+        assert_eq!(themes.len(), BUILTIN.len() + 1);
+        assert!(themes[..BUILTIN.len()].iter().all(|t| t.builtin));
     }
 
     #[test]
@@ -534,7 +546,7 @@ mod tests {
         put(&data, "color", &MANIFEST.replace("#f80", "rojo"), SVG);
         put(&data, "Mayus", MANIFEST, SVG);
         let (themes, warnings) = all_themes(&data);
-        assert_eq!(themes.len(), 2);
+        assert_eq!(themes.len(), BUILTIN.len() + 1);
         assert_eq!(warnings.len(), 3);
     }
 
@@ -543,7 +555,7 @@ mod tests {
         let data = scratch("shadow");
         put(&data, FALLBACK_ID, MANIFEST, SVG);
         let (themes, warnings) = all_themes(&data);
-        assert_eq!(themes.len(), 1);
+        assert_eq!(themes.len(), BUILTIN.len());
         assert!(themes[0].builtin);
         assert_eq!(warnings.len(), 1);
     }
@@ -620,5 +632,139 @@ mod tests {
         assert!(delete_user_theme(&data, FALLBACK_ID).is_err());
         assert!(delete_user_theme(&data, "../x").is_err());
         assert!(delete_user_theme(&data, "no-existe").is_err());
+    }
+
+    // ---- Contrato de calidad de los personajes integrados ----
+
+    fn channel(c: u8) -> f64 {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    /// Luminancia relativa WCAG de `#rgb` o `#rrggbb`.
+    fn luminance(hex: &str) -> f64 {
+        let h = hex.trim_start_matches('#');
+        let full: String = if h.len() == 3 {
+            h.chars().flat_map(|c| [c, c]).collect()
+        } else {
+            h.to_owned()
+        };
+        let v = |i: usize| channel(u8::from_str_radix(&full[i..i + 2], 16).unwrap());
+        0.2126 * v(0) + 0.7152 * v(2) + 0.0722 * v(4)
+    }
+
+    fn contrast(a: &str, b: &str) -> f64 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn every_builtin_palette_is_legible() {
+        let (themes, warnings) = builtin_themes();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        for theme in &themes {
+            let p = &theme.manifest.palette;
+            for (fg, bg, min, what) in [
+                (&p.ink, &p.base, 7.0, "texto sobre el fondo"),
+                (&p.ink, &p.surface, 7.0, "texto sobre las tarjetas"),
+                (
+                    &p.muted,
+                    &p.surface,
+                    4.5,
+                    "texto atenuado sobre las tarjetas",
+                ),
+                (&p.accent_ink, &p.accent, 4.5, "texto sobre el acento"),
+                (&p.accent, &p.base, 4.5, "acento sobre el fondo"),
+            ] {
+                let ratio = contrast(fg, bg);
+                assert!(ratio >= min, "{}: {what} {ratio:.2} < {min}", theme.id);
+            }
+        }
+    }
+
+    #[test]
+    fn every_builtin_character_meets_the_drawing_contract() {
+        let (themes, _) = builtin_themes();
+        let mut ids = std::collections::BTreeSet::new();
+        for theme in themes.iter().filter(|t| t.svg.is_some()) {
+            let svg = theme.svg.as_deref().unwrap();
+            for class in [
+                "body-rig",
+                "head",
+                "left-arm",
+                "right-arm",
+                "eyes",
+                "typing",
+                "gear",
+                "stars",
+                "sleep",
+                "waves",
+                "clock",
+                "dust",
+            ] {
+                assert!(svg.contains(class), "{}: falta la clase {class}", theme.id);
+            }
+            for eyes in ["neutral", "happy", "sad", "wide", "focus", "sleep"] {
+                assert!(
+                    svg.split("data-eyes=\"").skip(1).any(|r| r
+                        .split('"')
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .any(|w| w == eyes)),
+                    "{}: falta la expresión {eyes}",
+                    theme.id
+                );
+            }
+            for pose in [
+                "thinking",
+                "success",
+                "standby",
+                "tooling",
+                "listening",
+                "stopping",
+                "landing",
+                "error",
+                "warning",
+                "success_soft",
+            ] {
+                assert!(
+                    svg.split("data-pose=\"").skip(1).any(|r| r
+                        .split('"')
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .any(|w| w == pose)),
+                    "{}: falta el accesorio de la pose {pose}",
+                    theme.id
+                );
+            }
+            // Los ids de degradado no pueden repetirse entre personajes: comparten documento.
+            for id in svg
+                .split(" id=\"")
+                .skip(1)
+                .map(|r| r.split('"').next().unwrap().to_owned())
+            {
+                assert!(ids.insert(id.clone()), "{}: id repetido {id}", theme.id);
+            }
+            let m = &theme.manifest;
+            assert!(!m.silhouette.is_empty(), "{}: falta la silueta", theme.id);
+            for e in &m.silhouette {
+                assert!(
+                    e.x >= 0.0 && e.y >= 0.0 && e.x + e.width <= 200.0 && e.y + e.height <= 200.0,
+                    "{}: silueta fuera del dibujo",
+                    theme.id
+                );
+            }
+            assert!(
+                m.greeting.contains_key("es") && m.greeting.contains_key("en"),
+                "{}: falta el saludo",
+                theme.id
+            );
+        }
     }
 }

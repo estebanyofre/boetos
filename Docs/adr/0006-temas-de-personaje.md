@@ -20,7 +20,7 @@ Opción 3. Un tema es `<id>/theme.json` (nombre y saludo por idioma, paleta, VFX
 - **Sin código de terceros.** Los efectos son un conjunto fijo (`ring`, `burst`, `bubbles`, `glitch`, `fade`) parametrizado por color, partículas y duración; el sonido, por un multiplicador de tono y una forma de onda.
 - **El host valida y rechaza, no reescribe.** El SVG con `<script>`, atributos `on*`, `foreignObject`, `<image>`, `data:` o referencias externas se rechaza entero; también el que no tenga `viewBox` o un elemento `.body-rig`. Límites: manifiesto 16 KiB, SVG 512 KiB, 50 temas, ids `[a-z0-9-]{1,40}`. Un tema inválido se omite con un aviso y no impide arrancar.
 - **Contrato del dibujo.** Las clases `.body-rig`, `.left-arm`, `.right-arm`, `.head`, `.eyes`, `.typing`, `.stars`, `.dust`, `.gear`, `.clock`, `.waves` y `.sleep` son las que animan las poses; `data-eyes` y `data-pose` muestran partes según la expresión o la pose.
-- El personaje integrado sigue dibujándose en Svelte (`Robot.svelte`), con sus poses por estado.
+- El robot teal integrado sigue dibujándose en Svelte (`Robot.svelte`), con sus poses por estado. *(Actualización #33: los demás integrados traen su `character.svg` y se validan igual.)*
 
 ## Consecuencias
 

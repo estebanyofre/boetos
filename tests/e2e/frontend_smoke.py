@@ -1091,6 +1091,39 @@ with sync_playwright() as playwright:
     expect(avatar_native.locator(".fx .spark")).to_have_count(12)
     expect(avatar_native.locator(".fx .ring")).to_have_count(0)
     avatar_native.screenshot(path=shots / "avatar-theme-orange.png")
+    # Personajes integrados con dibujo propio: cada uno se renderiza con la tubería real (ThemeCharacter),
+    # muestra una expresión por pose, conserva su zona clicable y se ve en reposo, éxito, error y pensando.
+    optional = ["bar", "hover", "active", "raised", "raised_hover", "outline", "field"]
+    for theme_dir in sorted((ROOT / "src-tauri" / "themes").iterdir()):
+        svg_file = theme_dir / "character.svg"
+        if not svg_file.exists():
+            continue
+        manifest = json.loads((theme_dir / "theme.json").read_text(encoding="utf-8"))
+        view = {
+            "id": theme_dir.name, "builtin": True, "name": manifest["name"], "greeting": manifest["greeting"],
+            "palette": {**{k: None for k in optional}, **manifest["palette"]},
+            "appear": manifest["vfx"]["appear"], "vanish": manifest["vfx"]["vanish"],
+            "pitch": manifest["sound"]["pitch"], "wave": manifest["sound"]["wave"],
+            "silhouette": manifest["silhouette"], "svg": svg_file.read_text(encoding="utf-8"),
+        }
+        avatar_native.evaluate(
+            f"window.mockTheme = {json.dumps(view)}; hitMasks.length = 0; mockEvent('theme_changed', null)")
+        avatar_native.wait_for_function("hitMasks.length > 0")
+        assert len(avatar_native.evaluate("hitMasks[hitMasks.length - 1]")) == len(manifest["silhouette"]), theme_dir.name
+        expect(avatar_native.locator(".theme-character .body-rig")).to_have_count(1)
+        assert avatar_native.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--aqua').trim()") == manifest["palette"]["accent"]
+        for name, state in (("ready", "idle"), ("success", "completed"), ("error", "failed"), ("thinking", "queued")):
+            avatar_native.evaluate(f"mockEvent('demo_activity', {{state: '{state}', stage: null}})")
+            avatar_native.wait_for_timeout(450)
+            # Exactamente una expresión de ojos visible a la vez, y el dibujo ocupa su espacio.
+            shown = avatar_native.evaluate(
+                "new Set([...document.querySelectorAll('.theme-character [data-eyes]')]"
+                ".filter((e) => e.style.display !== 'none' && e.closest('.eyes')).map((e) => e.dataset.eyes)).size")
+            assert shown == 1, (theme_dir.name, name, shown)
+            box = avatar_native.locator(".theme-character svg").bounding_box()
+            assert box and box["width"] > 100 and box["height"] > 100, (theme_dir.name, name, box)
+            avatar_native.screenshot(path=shots / f"avatar-theme-{theme_dir.name}-{name}.png")
+        avatar_native.evaluate("mockEvent('demo_activity', {state: 'idle', stage: null})")
     # Los puntos extremos del dibujo (unidades del viewBox 200) caen dentro de alguna elipse:
     # sin estos, `SetWindowRgn` recortaría antenas, orejas, manos o pies en la ventana real.
     extremities = [

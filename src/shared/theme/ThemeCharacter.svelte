@@ -61,6 +61,7 @@
   });
 
   $effect(() => {
+    void markup; // un dibujo nuevo reaplica pose y expresión
     const root = drawing();
     if (!root) return;
     root.dataset.pose = pose;
@@ -98,6 +99,7 @@
   });
 
   $effect(() => {
+    void markup;
     const swing = visible && !reduced ? tilt : 0;
     // El dibujo mide 200 × 200 unidades: el origen del péndulo va en porcentaje del contenedor.
     host.style.transformOrigin = grip ? `${grip.x / 2}% ${grip.y / 2}%` : '50% 24.5%';
