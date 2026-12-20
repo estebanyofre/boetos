@@ -234,7 +234,7 @@ export class BrowserRecognizer implements SpeechRecognizer {
 
   reset() {
     this.#carry = this.#current = '';
-    if (this.#events && this.#rec) this.#open();
+    if (this.#events) this.#open();
   }
 
   async finish(): Promise<string> {
@@ -289,14 +289,26 @@ export class BrowserRecognizer implements SpeechRecognizer {
       events.text(this.#session());
     };
     rec.onerror = (event) => {
-      if (event.error === 'no-speech' || event.error === 'aborted') return;
+      // Silencio, corte o fallas pasajeras: el navegador cierra la sesión y `onend` la reabre.
+      if (['no-speech', 'aborted', 'audio-capture'].includes(event.error)) return;
+      console.warn(`web speech: ${event.error}`);
       events.error(event.error === 'not-allowed' ? 'mic_denied' : 'speech_unavailable');
     };
     rec.onend = () => {
       if (this.#rec !== rec) return;
       this.#carry = this.#session();
       this.#current = '';
-      try { rec.start(); } catch { events.error('speech_unavailable'); }
+      // Reabrir justo al cerrar a veces falla una vez: se reintenta antes de rendirse.
+      const reopen = (attempt: number) => {
+        if (this.#rec !== rec) return;
+        try {
+          rec.start();
+        } catch {
+          if (attempt >= 4) events.error('speech_unavailable');
+          else setTimeout(() => reopen(attempt + 1), 250);
+        }
+      };
+      reopen(0);
     };
     this.#rec = rec;
     try {
