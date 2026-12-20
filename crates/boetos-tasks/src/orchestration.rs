@@ -432,6 +432,208 @@ pub enum Action {
     },
     /// Muestra la conversación de la que salió una memoria, para ver su contexto.
     MemorySource { id: String },
+    /// Le hace a la persona un bloque de preguntas con opciones y termina la vuelta;
+    /// las respuestas llegan juntas en el próximo mensaje. Solo dentro de un chat.
+    AskUser { questions: Vec<AskedQuestion> },
+}
+
+/// Pregunta tal como la escribe el modelo en [`Action::AskUser`]; se normaliza
+/// con [`normalize_questions`] antes de mostrarla.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AskedQuestion {
+    /// Título corto (etiqueta del paso).
+    #[serde(default)]
+    pub header: String,
+    /// La pregunta en sí.
+    pub question: String,
+    /// Contexto o aclaración opcional.
+    #[serde(default)]
+    pub description: String,
+    /// `true` si se pueden elegir varias opciones.
+    #[serde(default)]
+    pub multiple: bool,
+    /// Respuestas posibles (sin la de texto libre: la agrega el anfitrión).
+    pub options: Vec<AskedOption>,
+}
+
+/// Respuesta posible de una [`AskedQuestion`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AskedOption {
+    /// Texto de la respuesta.
+    pub label: String,
+    /// Qué implica elegirla (opcional).
+    #[serde(default)]
+    pub description: String,
+}
+
+/// Tope de preguntas por bloque.
+pub const MAX_QUESTIONS: usize = 6;
+/// Mínimo de opciones por pregunta, sin contar la de texto libre.
+pub const MIN_QUESTION_OPTIONS: usize = 2;
+/// Tope de opciones por pregunta, sin contar la de texto libre.
+pub const MAX_QUESTION_OPTIONS: usize = 6;
+/// Apertura del bloque de preguntas que el anfitrión guarda en el mensaje del asistente.
+pub const QUESTIONS_FENCE: &str = "```boetos-questions";
+/// Apertura del bloque con las respuestas que el panel guarda en el mensaje de la persona.
+pub const ANSWERS_FENCE: &str = "```boetos-answers";
+/// Id de la opción de texto libre, siempre la última de cada pregunta.
+pub const FREE_OPTION_ID: &str = "other";
+
+/// Bloque de preguntas normalizado: es lo que se guarda (como JSON dentro de
+/// [`QUESTIONS_FENCE`]) y lo que el panel dibuja.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionBlock {
+    /// Identificador del bloque; las respuestas lo citan.
+    pub id: String,
+    /// Entre 1 y [`MAX_QUESTIONS`] preguntas, en orden.
+    pub questions: Vec<BlockQuestion>,
+}
+
+/// Pregunta de un [`QuestionBlock`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockQuestion {
+    /// `q1`, `q2`… en orden.
+    pub id: String,
+    /// Título corto; puede quedar vacío (el panel muestra «Pregunta N»).
+    pub header: String,
+    pub question: String,
+    pub description: String,
+    pub multiple: bool,
+    /// Opciones del modelo y, al final, la de texto libre (`free: true`).
+    pub options: Vec<BlockOption>,
+}
+
+/// Opción de una [`BlockQuestion`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockOption {
+    /// `a1`, `a2`… o [`FREE_OPTION_ID`] para la de texto libre.
+    pub id: String,
+    /// Vacío en la de texto libre: el panel pone el texto en el idioma de la persona.
+    pub label: String,
+    pub description: String,
+    /// `true` solo en la última opción, la de texto libre.
+    pub free: bool,
+}
+
+/// Recorta a `max` caracteres (no bytes) y quita espacios de los bordes.
+fn clip_chars(text: &str, max: usize) -> String {
+    text.trim()
+        .chars()
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// `true` si la opción es una «Otra» que el modelo escribió por su cuenta: la
+/// reemplaza la de texto libre que agrega el anfitrión.
+fn is_other_label(label: &str) -> bool {
+    let simple = label
+        .trim()
+        .trim_end_matches(['.', ':', '…'])
+        .to_lowercase();
+    matches!(
+        simple.as_str(),
+        "otra"
+            | "otro"
+            | "otra respuesta"
+            | "otra opción"
+            | "otra opcion"
+            | "otra cosa"
+            | "other"
+            | "other answer"
+            | "something else"
+    ) || simple.starts_with("otra (")
+        || simple.starts_with("otro (")
+        || simple.starts_with("other (")
+}
+
+/// Valida y normaliza un pedido de [`Action::AskUser`].
+///
+/// Existe porque el texto del modelo no es confiable: recorta largos, quita las
+/// opciones vacías, repetidas o «Otra» escritas por el modelo, asigna ids y
+/// agrega siempre al final la opción de texto libre. `id` identifica el bloque
+/// (lo genera el anfitrión; no vacío). Devuelve el bloque listo para guardar, o
+/// un mensaje en español para el modelo si el pedido no cumple los topes
+/// (1 a [`MAX_QUESTIONS`] preguntas, [`MIN_QUESTION_OPTIONS`] a
+/// [`MAX_QUESTION_OPTIONS`] opciones válidas por pregunta).
+pub fn normalize_questions(
+    id: &str,
+    questions: Vec<AskedQuestion>,
+) -> Result<QuestionBlock, String> {
+    if questions.is_empty() || questions.len() > MAX_QUESTIONS {
+        return Err(format!(
+            "ask_user necesita entre 1 y {MAX_QUESTIONS} preguntas."
+        ));
+    }
+    let mut out = Vec::with_capacity(questions.len());
+    for (index, asked) in questions.into_iter().enumerate() {
+        let number = index + 1;
+        let question = clip_chars(&asked.question, 300);
+        if question.is_empty() {
+            return Err(format!("La pregunta {number} está vacía."));
+        }
+        let mut options: Vec<BlockOption> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for option in asked.options {
+            let label = clip_chars(&option.label, 120);
+            let key = label.to_lowercase();
+            if label.is_empty() || is_other_label(&label) || seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            options.push(BlockOption {
+                id: format!("a{}", options.len() + 1),
+                label,
+                description: clip_chars(&option.description, 300),
+                free: false,
+            });
+        }
+        if options.len() < MIN_QUESTION_OPTIONS || options.len() > MAX_QUESTION_OPTIONS {
+            return Err(format!(
+                "La pregunta {number} necesita entre {MIN_QUESTION_OPTIONS} y {MAX_QUESTION_OPTIONS} opciones distintas (sin contar «Otra»: la agrega el sistema)."
+            ));
+        }
+        options.push(BlockOption {
+            id: FREE_OPTION_ID.into(),
+            label: String::new(),
+            description: String::new(),
+            free: true,
+        });
+        out.push(BlockQuestion {
+            id: format!("q{number}"),
+            header: clip_chars(&asked.header, 30),
+            question,
+            description: clip_chars(&asked.description, 400),
+            multiple: asked.multiple,
+            options,
+        });
+    }
+    Ok(QuestionBlock {
+        id: id.to_owned(),
+        questions: out,
+    })
+}
+
+/// Bloque cercado con el JSON del bloque de preguntas, para guardarlo dentro
+/// del mensaje del asistente (el panel lo reconoce por [`QUESTIONS_FENCE`]).
+///
+/// Las comillas invertidas se escapan como secuencia Unicode de JSON (barra
+/// invertida, u0060) para que ningún texto pueda
+/// cerrar el bloque antes de tiempo; el JSON sigue siendo equivalente.
+pub fn questions_fence(block: &QuestionBlock) -> String {
+    let json = serde_json::to_string(block)
+        .unwrap_or_else(|_| "{}".into())
+        .replace('`', "\\u0060");
+    format!("{QUESTIONS_FENCE}\n{json}\n```")
+}
+
+/// Desarma los bloques reservados (preguntas y respuestas) que el modelo haya
+/// escrito por su cuenta, para que solo el anfitrión pueda crearlos: el panel
+/// los mostraría como formularios. Quedan como código común (```` ```text ````).
+pub fn neutralize_reserved_fences(text: &str) -> String {
+    text.replace(QUESTIONS_FENCE, "```text")
+        .replace(ANSWERS_FENCE, "```text")
 }
 
 /// Relación pedida junto con [`Action::Remember`].
@@ -496,7 +698,8 @@ El sistema ejecuta el bloque y te contesta con el resultado; recién entonces re
 Nunca afirmes haber hecho algo sin haber recibido el resultado.\n\
 Acciones:\n\
 - list_runs · run_status {\"id\"} · list_agents\n\
-- list_projects · project_status {\"project\"}: mirá la carpeta de un proyecto (git, archivos tocados hace poco, herramientas corriendo) para saber si pasa algo.\n- run_cli {\"project\",\"tool\":\"codex|claude|opencode\",\"prompt\"}: proponé encargarle trabajo a una herramienta de terminal dentro de la carpeta del proyecto; espera aprobación. Seguila con cli_status {\"id\"} y cancelala con cancel_cli {\"id\"}.\n- remember {\"category\":\"preference|fact|person|project|decision|procedure|other\",\"title\",\"content\",\"keep_days\"?(>=30; sin él es para siempre),\"related\"?:[{\"id\",\"relation\"}]}: guardá en la memoria persistente lo que valga la pena recordar entre conversaciones (gustos, datos, decisiones). recall {\"query\"?,\"category\"?}: buscá antes de preguntar algo que ya pudiste aprender. forget {\"id\"}: borrá una memoria vieja (solo con 30 días o más). link_memories {\"from\",\"to\",\"relation\"}: relacioná dos memorias. memory_source {\"id\"}: mirá la conversación de la que salió una memoria para ver su contexto.\n- notify {\"title\",\"body\"}: mostrá un aviso del sistema operativo (para algo que la persona debe ver aunque no mire el chat). new_chat {\"title\",\"message\",\"speak\"?:true}: abrí un chat nuevo con un mensaje tuyo; con speak además se lee en voz alta. speak {\"text\"}: decí algo en voz alta, solo si de verdad hace falta (la persona puede no estar mirando).\n- save_skill {\"name\",\"instructions\"}: guardá instrucciones reutilizables cuando falles o descubras una forma mejor de hacer algo; esperan aprobación.\n\
+- list_projects · project_status {\"project\"}: mirá la carpeta de un proyecto (git, archivos tocados hace poco, herramientas corriendo) para saber si pasa algo.\n- run_cli {\"project\",\"tool\":\"codex|claude|opencode\",\"prompt\"}: proponé encargarle trabajo a una herramienta de terminal dentro de la carpeta del proyecto; espera aprobación. Seguila con cli_status {\"id\"} y cancelala con cancel_cli {\"id\"}.\n- remember {\"category\":\"preference|fact|person|project|decision|procedure|other\",\"title\",\"content\",\"keep_days\"?(>=30; sin él es para siempre),\"related\"?:[{\"id\",\"relation\"}]}: guardá en la memoria persistente lo que valga la pena recordar entre conversaciones (gustos, datos, decisiones). recall {\"query\"?,\"category\"?}: buscá antes de preguntar algo que ya pudiste aprender. forget {\"id\"}: borrá una memoria vieja (solo con 30 días o más). link_memories {\"from\",\"to\",\"relation\"}: relacioná dos memorias. memory_source {\"id\"}: mirá la conversación de la que salió una memoria para ver su contexto.\n- notify {\"title\",\"body\"}: mostrá un aviso del sistema operativo (para algo que la persona debe ver aunque no mire el chat). new_chat {\"title\",\"message\",\"speak\"?:true}: abrí un chat nuevo con un mensaje tuyo; con speak además se lee en voz alta. speak {\"text\"}: decí algo en voz alta, solo si de verdad hace falta (la persona puede no estar mirando).\n- ask_user {\"questions\":[{\"header\",\"question\",\"description\"?,\"multiple\"?:false,\"options\":[{\"label\",\"description\"?}]}]}: solo en un chat con la persona y solo si no podés seguir sin su respuesta (antes probá recall). De 1 a 6 preguntas; header es un título de hasta 30 caracteres; de 2 a 6 opciones por pregunta; multiple:true deja elegir varias. No agregues «Otra»: el sistema suma siempre una respuesta libre al final. Usala sola y al final de tu respuesta: la persona contesta todo junto en su próximo mensaje (un bloque boetos-answers con lo elegido y el texto libre); no escribas bloques boetos-questions ni boetos-answers vos.\n\
+- save_skill {\"name\",\"instructions\"}: guardá instrucciones reutilizables cuando falles o descubras una forma mejor de hacer algo; esperan aprobación.\n\
 - schedule {\"name\",\"cron\",\"prompt\",\"agent\"?}: repetí algo según una expresión cron local de 5 campos (min hora día mes díaSemana, p. ej. \"0 9 * * mon-fri\") o de 6 con segundos primero; no se acepta más seguido que cada 60 s; espera aprobación.\n\
 - hook {\"name\",\"event\",\"prompt\",\"agent\"?}: reaccioná a un evento (app_started, run_completed, run_failed, conversation_message); espera aprobación.\n",
     );
@@ -657,6 +860,87 @@ mod tests {
         let mut text = other.push("uso ``` de código y `").unwrap_or_default();
         text.push_str(&other.finish().unwrap_or_default());
         assert_eq!(text, "uso ``` de código y `");
+    }
+
+    fn asked(options: &[&str]) -> AskedQuestion {
+        AskedQuestion {
+            header: "Alcance".into(),
+            question: "¿Qué reviso?".into(),
+            description: String::new(),
+            multiple: false,
+            options: options
+                .iter()
+                .map(|label| AskedOption {
+                    label: (*label).into(),
+                    description: String::new(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn ask_user_is_parsed_from_a_block() {
+        let parsed = parse_reply(
+            "Necesito saber algo.\n```boetos-action\n{\"action\":\"ask_user\",\"questions\":[{\"header\":\"Color\",\"question\":\"¿Cuál?\",\"multiple\":true,\"options\":[{\"label\":\"Rojo\",\"description\":\"cálido\"},{\"label\":\"Azul\"}]}]}\n```",
+        );
+        assert_eq!(parsed.text, "Necesito saber algo.");
+        let Some(Action::AskUser { questions }) = parsed.actions.first() else {
+            panic!("{parsed:?}");
+        };
+        assert!(questions[0].multiple);
+        assert_eq!(questions[0].options[0].description, "cálido");
+        assert_eq!(questions[0].options[1].description, "");
+    }
+
+    #[test]
+    fn questions_always_end_with_a_free_text_answer() {
+        let block =
+            normalize_questions("b1", vec![asked(&["Diff", "Repo", "Otra…", "diff"])]).unwrap();
+        let question = &block.questions[0];
+        assert_eq!(question.id, "q1");
+        let labels: Vec<_> = question.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["Diff", "Repo", ""], "sin la «Otra» ni el repetido");
+        let last = question.options.last().unwrap();
+        assert!(last.free && last.id == FREE_OPTION_ID);
+        assert_eq!(question.options.iter().filter(|o| o.free).count(), 1);
+        let fence = questions_fence(&block);
+        assert!(fence.starts_with(QUESTIONS_FENCE) && fence.ends_with("```"));
+        let json = fence[QUESTIONS_FENCE.len()..fence.len() - 3].trim();
+        assert_eq!(serde_json::from_str::<QuestionBlock>(json).unwrap(), block);
+    }
+
+    #[test]
+    fn questions_respect_their_limits() {
+        assert!(normalize_questions("b", vec![]).is_err());
+        assert!(normalize_questions("b", vec![asked(&["A", "B"]); MAX_QUESTIONS + 1]).is_err());
+        assert!(normalize_questions("b", vec![asked(&["A", "B"]); MAX_QUESTIONS]).is_ok());
+        assert!(normalize_questions("b", vec![asked(&["A", "Other"])]).is_err());
+        assert!(
+            normalize_questions("b", vec![asked(&["A", "B", "C", "D", "E", "F", "G"])]).is_err()
+        );
+        let mut empty = asked(&["A", "B"]);
+        empty.question = "  ".into();
+        assert!(normalize_questions("b", vec![empty]).is_err());
+        let mut ticks = asked(&["```A", "B"]);
+        ticks.question = "¿Cierro ``` acá?".into();
+        let fence = questions_fence(&normalize_questions("b", vec![ticks]).unwrap());
+        assert_eq!(
+            fence.matches("```").count(),
+            2,
+            "solo apertura y cierre: {fence}"
+        );
+        let mut long = asked(&["A", "B"]);
+        long.header = "x".repeat(80);
+        let block = normalize_questions("b", vec![long]).unwrap();
+        assert_eq!(block.questions[0].header.chars().count(), 30);
+    }
+
+    #[test]
+    fn the_model_cannot_forge_question_or_answer_blocks() {
+        let text = neutralize_reserved_fences(
+            "a ```boetos-questions\n{}\n``` b ```boetos-answers\n{}\n```",
+        );
+        assert!(!text.contains("boetos-questions") && !text.contains("boetos-answers"));
     }
 
     #[test]
