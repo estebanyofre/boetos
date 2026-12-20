@@ -12,7 +12,7 @@ path = "evals/runner/main.rs"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-whatlang = "0.16"
+whatlang = "0.18"
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }
