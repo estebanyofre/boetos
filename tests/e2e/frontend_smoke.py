@@ -100,6 +100,23 @@ THEME_ORANGE = {
            '</g></svg>',
 }
 # IPC nativo simulado. El estado vive en `window.backend` para que cada prueba lo controle.
+def builtin_theme_views():
+    """Los personajes integrados con dibujo propio, tal como los entrega el host al frontend."""
+    optional = ["bar", "hover", "active", "raised", "raised_hover", "outline", "field"]
+    views = []
+    for theme_dir in sorted((ROOT / "src-tauri" / "themes").iterdir()):
+        if not (theme_dir / "character.svg").exists():
+            continue
+        manifest = json.loads((theme_dir / "theme.json").read_text(encoding="utf-8"))
+        views.append({
+            "id": theme_dir.name, "builtin": True, "name": manifest["name"], "greeting": manifest["greeting"],
+            "palette": {**{k: None for k in optional}, **manifest["palette"]},
+            "appear": manifest["vfx"]["appear"], "vanish": manifest["vfx"]["vanish"],
+            "pitch": manifest["sound"]["pitch"], "wave": manifest["sound"]["wave"],
+            "silhouette": manifest["silhouette"], "svg": (theme_dir / "character.svg").read_text(encoding="utf-8"),
+        })
+    return views
+
 NATIVE_MOCK = """
 window.isTauri = true;
 const callbacks = [];
@@ -1659,6 +1676,21 @@ with sync_playwright() as playwright:
     expect(cards).to_have_count(1)
     page.wait_for_function("getComputedStyle(document.documentElement).getPropertyValue('--aqua').trim() === '#a9f4dd'")
     assert args_of(page, "theme_manage", 2)["request"] == {"action": "delete", "id": "naranja"}
+    page.close()
+
+    # Selector con los personajes integrados reales: una tarjeta por personaje y su paleta al elegirlo.
+    page = native_panel(browser, snapshot_of(1))
+    real = builtin_theme_views()
+    page.evaluate(f"backend.themes.list = backend.themes.list.slice(0, 1).concat({json.dumps(real)});")
+    settings_tab(page, "avatar")
+    page.get_by_test_id("theme-reload").click()
+    expect(page.get_by_test_id("theme-card")).to_have_count(1 + len(real))  # el robot + los integrados con dibujo propio
+    for view in real:
+        page.locator(f"[data-theme-id='{view['id']}']").get_by_test_id("theme-use").click()
+        page.wait_for_function("([c]) => getComputedStyle(document.documentElement).getPropertyValue('--aqua').trim() === c", arg=[view["palette"]["accent"]])
+        expect(page.locator(f"[data-theme-id='{view['id']}']").locator(".theme-character svg")).to_have_count(1)
+    page.locator("[data-testid='themes']").scroll_into_view_if_needed()
+    page.screenshot(path=shots / "themes-picker.png")
     page.close()
 
     # Orquestación: actividad de subagentes, agente principal configurable, automatizaciones y skills propuestas.

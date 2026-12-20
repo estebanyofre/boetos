@@ -56,6 +56,11 @@ const BUILTIN: &[(&str, &str, Option<&str>)] = &[
         include_str!("../themes/criatura-rosa/theme.json"),
         Some(include_str!("../themes/criatura-rosa/character.svg")),
     ),
+    (
+        "robot-verde",
+        include_str!("../themes/robot-verde/theme.json"),
+        Some(include_str!("../themes/robot-verde/character.svg")),
+    ),
 ];
 
 /// Efecto de presencia disponible; el conjunto es fijo (no hay código de terceros).
