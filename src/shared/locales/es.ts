@@ -611,6 +611,10 @@ export const es = {
 'path.pickFolder': 'Elegir carpeta…',
 'path.pickFile': 'Elegir archivo…',
 'path.error': 'No se pudo abrir el explorador del sistema; escribí la ruta a mano.',
+'confirm.title': '¿Estás seguro?',
+'triggers.deleteAsk': '¿Eliminar esta automatización?',
+'voice.forgetAsk': '¿Borrar la clave guardada de este motor?',
+'settings.cred.deleteAsk': '¿Borrar la clave guardada?',
 } as const;
 
 export type MessageKey = keyof typeof es;

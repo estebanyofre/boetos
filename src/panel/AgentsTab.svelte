@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte';
   import { onMount } from 'svelte';
   import Btn from '../shared/Btn.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
@@ -9,7 +10,6 @@
 
   let draft = $state<AgentInput>();
   let main = $state(false);
-  let removing = $state<string>();
   let busy = $state(false);
 
   const agents = $derived(orchestra.view?.agents ?? []);
@@ -40,8 +40,9 @@
   }
 
   async function remove(id: string) {
+    if (!(await confirmAction(t('agents.removeAsk')))) return;
     busy = true;
-    if (await act({ action: 'delete_agent', id })) { removing = undefined; if (draft?.id === id) draft = undefined; }
+    if (await act({ action: 'delete_agent', id }) && draft?.id === id) draft = undefined;
     busy = false;
   }
 </script>
@@ -66,17 +67,10 @@
           <span class="grow"></span>
           <Btn icon="edit" label={t('profiles.edit')} variant="outline" disabled={busy} data-testid="agent-edit" onclick={() => edit(agent)} />
           {#if agent.role !== 'main'}
-            <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="agent-delete" onclick={() => removing = agent.id} />
+            <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="agent-delete" onclick={() => remove(agent.id)} />
           {/if}
         </div>
         <p class="line">{agent.system_prompt.split('\n')[0]}</p>
-        {#if removing === agent.id}
-          <div class="row" role="group" aria-label={t('agents.removeAsk')}>
-            <span>{t('agents.removeAsk')}</span>
-            <Btn icon="check" label={t('profiles.delete')} variant="danger" data-testid="agent-delete-yes" onclick={() => remove(agent.id)} />
-            <Btn icon="close" label={t('profiles.cancel')} variant="outline" onclick={() => removing = undefined} />
-          </div>
-        {/if}
       </li>
     {/each}
   </ul>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import Btn from '../shared/Btn.svelte';
@@ -24,7 +25,6 @@
   let content = $state('');
   let keep = $state('');
   let selected = $state<string>();
-  let removing = $state<string>();
   let linkTo = $state('');
   let relation = $state('');
   let busy = $state(false);
@@ -124,7 +124,7 @@
             <span class="grow"></span>
             <Btn icon="share" label={t('memory.relations')} variant="outline" data-testid="memory-select"
               onclick={() => selected = selected === memory.id ? undefined : memory.id} />
-            <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="memory-delete" onclick={() => removing = memory.id} />
+            <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="memory-delete" onclick={async () => { if (await confirmAction(t('memory.removeAsk'))) await act({ action: 'remove', id: memory.id }); }} />
           </div>
           <p class="content">{memory.content}</p>
           <p class="meta">
@@ -145,14 +145,6 @@
               </button>
             {/if}
           </p>
-          {#if removing === memory.id}
-            <div class="row" role="group" aria-label={t('memory.removeAsk')}>
-              <span>{t('memory.removeAsk')}</span>
-              <Btn icon="check" label={t('profiles.delete')} variant="danger" data-testid="memory-delete-yes"
-                onclick={async () => { if (await act({ action: 'remove', id: memory.id })) removing = undefined; }} />
-              <Btn icon="close" label={t('profiles.cancel')} variant="outline" onclick={() => removing = undefined} />
-            </div>
-          {/if}
         </li>
       {/each}
     </ul>

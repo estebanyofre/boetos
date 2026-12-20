@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte';
   import { onMount } from 'svelte';
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
@@ -59,7 +60,7 @@
               <Btn icon={trigger.enabled ? 'pause' : 'play'} label={t(trigger.enabled ? 'triggers.pause' : 'triggers.resume')} variant="outline" data-testid="trigger-toggle"
                 onclick={() => act({ action: 'set_trigger', id: trigger.id, enabled: !trigger.enabled, approve: false })} />
             {/if}
-            <Btn icon="trash" label={t('profiles.delete')} variant="danger" data-testid="trigger-delete" onclick={() => act({ action: 'delete_trigger', id: trigger.id })} />
+            <Btn icon="trash" label={t('profiles.delete')} variant="danger" data-testid="trigger-delete" onclick={async () => { if (await confirmAction(t('triggers.deleteAsk'))) await act({ action: 'delete_trigger', id: trigger.id }); }} />
           </div>
           <p class="meta">{when(trigger)} · {trigger.agent_name}
             {#if trigger.next_run_at && trigger.enabled && trigger.approved} · {t('triggers.next', { at: clock(trigger.next_run_at) })}{/if}</p>

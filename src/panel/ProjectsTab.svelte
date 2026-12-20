@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte';
   import { onMount } from 'svelte';
   import PathInput from './PathInput.svelte';
   import Btn from '../shared/Btn.svelte';
@@ -10,7 +11,6 @@
   let name = $state('');
   let path = $state('');
   let busy = $state(false);
-  let removing = $state<string>();
 
   const projects = $derived(orchestra.view?.projects ?? []);
 
@@ -40,17 +40,9 @@
             <Icon name="folder" size={18} />
             <strong>{project.name}</strong>
             <span class="grow"></span>
-            <Btn icon="trash" label={t('projects.remove')} variant="danger" data-testid="project-remove" onclick={() => removing = project.id} />
+            <Btn icon="trash" label={t('projects.remove')} variant="danger" data-testid="project-remove" onclick={async () => { if (await confirmAction(t('projects.removeAsk'))) await act({ action: 'remove_project', id: project.id }); }} />
           </div>
           <p class="path">{project.path}</p>
-          {#if removing === project.id}
-            <div class="row" role="group" aria-label={t('projects.removeAsk')}>
-              <span>{t('projects.removeAsk')}</span>
-              <Btn icon="check" label={t('projects.remove')} variant="danger" data-testid="project-remove-yes"
-                onclick={async () => { if (await act({ action: 'remove_project', id: project.id })) removing = undefined; }} />
-              <Btn icon="close" label={t('profiles.cancel')} variant="outline" onclick={() => removing = undefined} />
-            </div>
-          {/if}
         </li>
       {/each}
     </ul>

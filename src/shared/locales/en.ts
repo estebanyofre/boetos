@@ -613,4 +613,8 @@ export const en: Record<MessageKey, string> = {
 'path.pickFolder': 'Choose folder…',
 'path.pickFile': 'Choose file…',
 'path.error': 'The system file browser could not be opened; type the path by hand.',
+'confirm.title': 'Are you sure?',
+'triggers.deleteAsk': 'Delete this automation?',
+'voice.forgetAsk': 'Delete the saved key for this engine?',
+'settings.cred.deleteAsk': 'Delete the saved key?',
 };

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte';
   import PathInput from './PathInput.svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -50,6 +51,7 @@
   }
 
   async function forget(id: string) {
+    if (!(await confirmAction(t('voice.forgetAsk')))) return;
     busy = true;
     try { apply(await invoke<VoiceConfigView>('voice_delete_credential', { engine: id })); } catch (code) { fail(code); }
     busy = false;

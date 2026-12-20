@@ -3,6 +3,7 @@
   import { onMount, tick } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { t, locale } from '../shared/i18n.svelte';
+  import { confirmAction } from './confirm.svelte';
   import type { CatalogItemView, ProfilesView, ProfileInput, ProfileView } from '../shared/ipc.generated';
 
   let { back }: { back?: () => void } = $props();
@@ -21,7 +22,6 @@
   let failed = $state(false);
   let invalid = $state(false);
   let saved = $state(false);
-  let pending = $state<'delete' | CatalogItemView>();
   let heading = $state<HTMLHeadingElement>();
   let nameField = $state<HTMLInputElement>();
 
@@ -101,10 +101,9 @@
   }
 
   /** Aplica la operación destructiva que el usuario acaba de confirmar. */
-  function confirmChange() {
-    const target = pending;
-    if (!target) return;
-    pending = undefined;
+  async function change(target: 'delete' | CatalogItemView) {
+    const question = target === 'delete' ? t('profiles.remove', { name: current?.name ?? '' }) : t('profiles.clear', { name: target.name });
+    if (!(await confirmAction(question))) return;
     void run(async () => {
       if (target === 'delete') await invoke('delete_profile', { id: selected });
       else await invoke('revoke_catalog_item_everywhere', { itemId: target.id });
@@ -126,7 +125,7 @@
   {#if back}<button class="link" disabled={busy} onclick={back}>‹ {t('settings.title')}</button>{/if}
   <div class="row">
     <h1 id="profiles-title" tabindex="-1" bind:this={heading}>{t('profiles.title')}</h1>
-    {#if !draft && !pending}
+    {#if !draft}
       <Btn icon="plus" label={t('profiles.new')} variant="solid" disabled={busy || !data.options.length} data-testid="profile-new" onclick={() => begin()} />
     {/if}
   </div>
@@ -188,12 +187,6 @@
         </div>
       </fieldset>
     </form>
-  {:else if pending}
-    <p>{pending === 'delete' ? t('profiles.remove', { name: current?.name ?? '' }) : t('profiles.clear', { name: pending.name })}</p>
-    <div class="row">
-      <Btn icon="close" label={t('profiles.cancel')} variant="outline" onclick={() => pending = undefined} />
-      <Btn icon="check" label={t('profiles.confirm')} variant="danger" data-testid="profile-confirm" onclick={confirmChange} />
-    </div>
   {:else}
     {#if !data.options.length && !busy && !failed}<p>{t('profiles.none')}</p>{/if}
     {#if current}
@@ -212,7 +205,7 @@
         </div>
         {#if current.kind !== 'predefined'}
           <Btn icon="edit" label={t('profiles.edit')} variant="outline" disabled={busy || failed || !data.options.length} data-testid="profile-edit" onclick={() => begin(current)} />
-          <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="profile-delete" onclick={() => pending = 'delete'} />
+          <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="profile-delete" onclick={() => change('delete')} />
         {/if}
       </div>
       {#if !available && data.options.length}<p>{t('profiles.missing')}</p>{/if}
@@ -228,7 +221,7 @@
           <Btn icon={active || !available ? 'ban' : 'link'} variant="outline" data-testid="profile-toggle" disabled={busy || failed}
             label={t(active || !available ? 'profiles.revoke' : 'profiles.assign')}
             aria-pressed={available ? active : undefined} onclick={() => toggle(tool.id)} />
-          <Btn icon="ban" label={t('profiles.global')} variant="danger" disabled={busy} data-testid="profile-global" onclick={() => pending = tool} />
+          <Btn icon="ban" label={t('profiles.global')} variant="danger" disabled={busy} data-testid="profile-global" onclick={() => change(tool)} />
         </div>
       {/each}
     {/if}

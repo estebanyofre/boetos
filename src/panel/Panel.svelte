@@ -14,6 +14,8 @@
   import { ConversationSync } from './conversations.svelte';
   import Activity from './Activity.svelte';
   import { orchestra, startOrchestra } from './orchestra.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
+  import { confirmAction } from './confirm.svelte';
   import ResizeGrips from './ResizeGrips.svelte';
   import ReviewPane from './ReviewPane.svelte';
   import { nativeReviewApi, type ReviewApi } from './review-api';
@@ -45,7 +47,6 @@
   let chatField: HTMLTextAreaElement | undefined = $state();
   let historyOpen = $state(false);
   let historyButton: HTMLButtonElement | undefined = $state();
-  let confirming = $state<string>();
   let convFailure = $state('');
   const voice = new VoiceController();
   let wasReplying = false;
@@ -64,6 +65,9 @@
 
   /** Identificador de la confirmación hablada de la escucha activa. */
   const ACK_ID = 'listen-ack';
+  /** Margen tras terminar de hablar en el que aún puede quedar eco o audio en cola. */
+  const ECHO_TAIL_MS = 900;
+  let spokeAt = 0;
   const listener = new Listener();
   /** Lo que había escrito en el campo cuando empezó el mensaje dictado; lo dictado se agrega detrás. */
   let dictationBase = '';
@@ -75,7 +79,10 @@
       playChime();
       if (native) signalWake();
       // «Te estoy escuchando» en el idioma de la voz, salvo que se haya apagado.
-      if (listenPrefs.ack && voice.view) void voice.speak(ackPhrase(voice.view.config.language), ACK_ID);
+      if (listenPrefs.ack && voice.view) {
+        spokeAt = Date.now();
+        void voice.speak(ackPhrase(voice.view.config.language), ACK_ID);
+      }
     },
     begin() { dictationBase = chat.trim(); },
     text(value) { chat = [dictationBase, value].filter(Boolean).join(' '); },
@@ -85,8 +92,12 @@
       void sendMessage();
     },
     error(code) { voice.error = code; },
-    // La confirmación («te estoy escuchando») no cuenta como ocupada: no hay que perder lo que se dice enseguida.
-    busy: () => (voice.speaking && voice.speakingId !== ACK_ID) || (conversations?.replying ?? false),
+    // Mientras la app habla (también la confirmación «te estoy escuchando») y un instante después, el
+    // micrófono podría captarla: no se escucha, para que no se dicte lo que dice la propia app.
+    busy: () => {
+      if (voice.speaking) spokeAt = Date.now();
+      return voice.speaking || Date.now() - spokeAt < ECHO_TAIL_MS || (conversations?.replying ?? false);
+    },
     engine: () => voice.view?.config.stt.engine ?? 'openai',
     language: () => (voice.view?.config.language === 'en' ? 'en-US' : 'es-AR'),
   };
@@ -266,7 +277,6 @@
 
   async function startConversation() {
     historyOpen = false;
-    confirming = undefined;
     convFailure = '';
     await conversations?.create();
     await navigate('chat');
@@ -275,7 +285,6 @@
 
   async function pickConversation(id: string) {
     historyOpen = false;
-    confirming = undefined;
     convFailure = '';
     await conversations?.select(id);
     await navigate('chat');
@@ -288,14 +297,13 @@
 
   async function removeConversation(id: string) {
     convFailure = '';
+    if (!(await confirmAction(t('conv.deleteConfirm')))) return;
     const failure = await conversations?.remove(id, false);
-    confirming = undefined;
     if (failure) convFailure = failure;
   }
 
   function toggleHistory() {
     historyOpen = !historyOpen;
-    confirming = undefined;
     convFailure = '';
   }
 
@@ -327,6 +335,8 @@
 
   function escape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
+    // Con una confirmación abierta, Escape solo la cancela.
+    if (document.querySelector('dialog:modal')) return;
     if (historyOpen) {
       historyOpen = false;
       historyButton?.focus();
@@ -340,7 +350,7 @@
   function outside(event: PointerEvent) {
     if (!historyOpen) return;
     const target = event.target as Element;
-    if (!target.closest('.history-panel') && !target.closest('[data-history-toggle]')) historyOpen = false;
+    if (!target.closest('.history-panel') && !target.closest('[data-history-toggle]') && !target.closest('dialog')) historyOpen = false;
   }
 </script>
 
@@ -383,14 +393,7 @@
         <ul class="conv-list" data-testid="panel:conversation-list">
           {#each conversations.items as conversation (conversation.id)}
             <li>
-              {#if confirming === conversation.id}
-                <span class="conv-confirm">{t('conv.deleteConfirm')}</span>
-                <button type="button" class="icon-btn danger" title={t('conv.deleteYes')} aria-label={t('conv.deleteYes')}
-                  data-testid="panel:conversation-delete-yes" onclick={() => removeConversation(conversation.id)}><Icon name="check" /></button>
-                <button type="button" class="icon-btn" title={t('conv.deleteNo')} aria-label={t('conv.deleteNo')}
-                  onclick={() => confirming = undefined}><Icon name="close" /></button>
-              {:else}
-                <button type="button" class="conv-open" aria-current={conversation.id === conversations?.selected ? 'true' : undefined}
+                              <button type="button" class="conv-open" aria-current={conversation.id === conversations?.selected ? 'true' : undefined}
                   aria-label={t('conv.open', { title: conversation.title })} onclick={() => pickConversation(conversation.id)}>
                   <span class="history-title">{conversation.title}</span>
                 </button>
@@ -398,8 +401,7 @@
                   aria-label={conversation.pinned ? t('conv.unpin') : t('conv.pin')} aria-pressed={conversation.pinned}
                   data-testid="panel:conversation-pin" onclick={() => togglePin(conversation.id, !conversation.pinned)}><Icon name="pin" size={16} /></button>
                 <button type="button" class="icon-btn" title={t('conv.delete')} aria-label={t('conv.delete')}
-                  data-testid="panel:conversation-delete" onclick={() => confirming = conversation.id}><Icon name="trash" size={16} /></button>
-              {/if}
+                  data-testid="panel:conversation-delete" onclick={() => removeConversation(conversation.id)}><Icon name="trash" size={16} /></button>
             </li>
           {/each}
         </ul>
@@ -518,4 +520,5 @@
       </div>
     {/if}
   </main>
+  <ConfirmDialog />
 </div>

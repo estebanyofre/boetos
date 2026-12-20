@@ -909,7 +909,7 @@ with sync_playwright() as playwright:
     # Borrar con confirmación: la conversación desaparece y las tareas quedan en el historial.
     panel.get_by_test_id("panel:history-toggle").click()
     panel.get_by_test_id("panel:conversation-delete").click()
-    panel.get_by_test_id("panel:conversation-delete-yes").click()
+    panel.get_by_test_id("confirm-yes").click()
     expect(panel.get_by_text("Todavía no hay conversaciones.")).to_be_visible()
     expect(panel.locator(".messages")).to_have_count(0)
     panel.keyboard.press("Escape")
@@ -1432,8 +1432,12 @@ with sync_playwright() as playwright:
     page.get_by_test_id("voice-wake").fill("hola boetos")
     page.get_by_test_id("voice-wake").dispatch_event("change")
     page.evaluate("""() => { window.SpeechRecognition = window.webkitSpeechRecognition = class {
-      start() { this.t = setTimeout(() => this.onresult && this.onresult({results: [[{transcript: 'hola boetos mandame un saludo'}]]}), 400); }
-      stop() {} abort() { clearTimeout(this.t); } }; }""")
+      // Dice la frase y, ya terminada la confirmación hablada de la app, el mensaje (lo que suene antes no cuenta).
+      start() {
+        const say = (text, ms) => setTimeout(() => this.onresult && this.onresult({results: [[{transcript: text}]]}), ms);
+        this.t = [say('hola boetos', 400), say('mandame un saludo', 4500)];
+      }
+      stop() {} abort() { (this.t || []).forEach(clearTimeout); } }; }""")
     chat_view(page)
     before = len([i for i in page.evaluate("invocations") if i["command"] == "append_message"])
     page.get_by_test_id("panel:chat-listen").click()
@@ -1499,7 +1503,7 @@ with sync_playwright() as playwright:
     page.get_by_test_id("memory-unlink").first.click()
     expect(page.get_by_test_id("memory-edge")).to_have_count(1)
     page.get_by_test_id("memory-delete").last.click()
-    page.get_by_test_id("memory-delete-yes").click()
+    page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("memory-list").locator("li")).to_have_count(3)
     page.close()
     # Skills: se instalan como texto, se listan y se eliminan con confirmación.
@@ -1516,8 +1520,8 @@ with sync_playwright() as playwright:
     assert args_of(page, "skill_manage", 1)["request"]["action"] == "install"
     page.screenshot(path=shots / "skills-list.png")
     page.get_by_test_id("skill-remove").click()
-    expect(page.get_by_test_id("skill-remove-yes")).to_be_visible()
-    page.get_by_test_id("skill-remove-yes").click()
+    expect(page.get_by_test_id("confirm-yes")).to_be_visible()
+    page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("skill-empty")).to_be_visible()
     page.close()
 
@@ -1581,7 +1585,7 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-save").click()
     expect(page.get_by_test_id("agent-list")).to_contain_text("Revisor")
     page.get_by_test_id("agent-delete").last.click()
-    page.get_by_test_id("agent-delete-yes").click()
+    page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("agent-list")).not_to_contain_text("Revisor")
 
     settings_tab(page, "system")
@@ -1622,7 +1626,7 @@ with sync_playwright() as playwright:
     page.get_by_test_id("project-save").click()
     expect(page.get_by_test_id("project-list")).to_contain_text("D:/trabajo/mi-app")
     page.get_by_test_id("project-remove").last.click()
-    page.get_by_test_id("project-remove-yes").click()
+    page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("project-list")).not_to_contain_text("mi-app")
     settings_tab(page, "triggers")
     expect(page.get_by_test_id("trigger-pending")).to_contain_text("no se ejecuta hasta que lo apruebes")
@@ -1653,7 +1657,14 @@ with sync_playwright() as playwright:
     saved = args_of(page, "orchestra_manage", page.evaluate("invocations.filter((i) => i.command === 'orchestra_manage').length") - 1)
     assert saved["request"]["trigger"]["cron"] == "1 0 1 * * *", saved
     page.get_by_test_id("trigger-toggle").first.click()
+    triggers_before = page.get_by_test_id("trigger-delete").count()
     page.get_by_test_id("trigger-delete").last.click()
+    expect(page.get_by_test_id("confirm")).to_be_visible()
+    page.screenshot(path=shots / "confirm.png")
+    page.get_by_test_id("confirm-no").click()
+    expect(page.get_by_test_id("trigger-delete")).to_have_count(triggers_before)
+    page.get_by_test_id("trigger-delete").last.click()
+    page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("trigger-list")).not_to_contain_text("Chequeo horario")
 
     page.evaluate("backend.skills.push({id: 'skill-ag', name: 'Evitar timeouts', instructions: 'Pedile menos pasos al modelo.', origin: 'agent', approved: false})")
@@ -1782,7 +1793,7 @@ with sync_playwright() as playwright:
     expect(toggle).to_have_attribute("aria-pressed", "true")
     assert args_of(page, "assign_catalog_item", 1) == {"profileId": "predefined-rapido", "itemId": "fs-mcp"}
     page.get_by_test_id("profile-global").first.click()
-    page.get_by_test_id("profile-confirm").click()
+    page.get_by_test_id("confirm-yes").click()
     wait_command(page, "revoke_catalog_item_everywhere")
     expect(toggle).to_have_attribute("aria-pressed", "false")
     assert args_of(page, "revoke_catalog_item_everywhere") == {"itemId": "fs-mcp"}
@@ -1820,13 +1831,13 @@ with sync_playwright() as playwright:
     # Baja con confirmación: el temporal desaparece del selector; después, el permanente.
     select.select_option(temporary["id"])
     page.get_by_test_id("profile-delete").click()
-    page.get_by_test_id("profile-confirm").click()
+    page.get_by_test_id("confirm-yes").click()
     wait_command(page, "delete_profile")
     assert args_of(page, "delete_profile") == {"id": temporary["id"]}
     expect(select.locator(f"option[value='{temporary['id']}']")).to_have_count(0)
     select.select_option(created["id"])
     page.get_by_test_id("profile-delete").click()
-    page.get_by_test_id("profile-confirm").click()
+    page.get_by_test_id("confirm-yes").click()
     wait_command(page, "delete_profile", 2)
     assert args_of(page, "delete_profile", 1) == {"id": created["id"]}
     assert select.evaluate("el => [...el.options].map((o) => o.value)") == \
@@ -1884,7 +1895,7 @@ with sync_playwright() as playwright:
     # Borrar desde el historial, con confirmación; las tareas quedan.
     page.get_by_test_id("panel:history-toggle").click()
     page.get_by_test_id("panel:conversation-delete").first.click()
-    page.get_by_test_id("panel:conversation-delete-yes").click()
+    page.get_by_test_id("confirm-yes").click()
     assert args_of(page, "delete_conversation", 0) == {"conversationId": "c2", "deleteTasks": False}
     page.keyboard.press("Escape")
     expect(page.locator(".messages")).to_have_count(0)

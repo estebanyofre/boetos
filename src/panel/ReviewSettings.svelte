@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte';
   import Btn from '../shared/Btn.svelte';
   import type { AppSettings, AppSettingsView } from '../shared/ipc.generated';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
@@ -87,6 +88,7 @@
 
   async function removeKey() {
     if (busy || !reference) return;
+    if (!(await confirmAction(t('settings.cred.deleteAsk')))) return;
     busy = true;
     error = '';
     message = '';

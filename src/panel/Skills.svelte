@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { confirmAction } from './confirm.svelte';
   import Btn from '../shared/Btn.svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -13,7 +14,6 @@
   let adding = $state(false);
   let name = $state('');
   let instructions = $state('');
-  let removing = $state<SkillView>();
   let busy = $state(false);
   let error = $state('');
   let heading: HTMLHeadingElement;
@@ -34,7 +34,6 @@
         adding = false;
         name = instructions = '';
       }
-      removing = undefined;
     } catch (failure) {
       error = lookup(`skills.${failure}`, {}, t('profiles.error'));
     } finally {
@@ -79,18 +78,9 @@
             {#if skill.origin === 'agent'}<span class="badge" data-pending={!skill.approved}>{t(skill.approved ? 'skills.byAgent' : 'skills.pending')}</span>{/if}
             <span class="grow"></span>
             {#if !skill.approved}<Btn icon="check" label={t('triggers.approve')} variant="solid" disabled={busy} data-testid="skill-approve" onclick={() => manage({ action: 'approve', id: skill.id })} />{/if}
-            <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="skill-remove" onclick={() => removing = skill} />
+            <Btn icon="trash" label={t('profiles.delete')} variant="danger" disabled={busy} data-testid="skill-remove" onclick={async () => { if (await confirmAction(t('skills.removeAsk'))) await manage({ action: 'remove', id: skill.id }); }} />
           </div>
           <pre>{skill.instructions}</pre>
-          {#if removing?.id === skill.id}
-            <div class="confirm" role="group" aria-label={t('skills.removeAsk')}>
-              <p>{t('skills.removeAsk')}</p>
-              <div class="row">
-                <Btn icon="trash" label={t('profiles.delete')} variant="outline" disabled={busy} data-testid="skill-remove-yes" onclick={() => manage({ action: 'remove', id: skill.id })} />
-                <Btn icon="close" label={t('profiles.cancel')} variant="outline" disabled={busy} onclick={() => removing = undefined} />
-              </div>
-            </div>
-          {/if}
         </li>
       {/each}
     </ul>
@@ -117,7 +107,6 @@
   .list li { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   pre { white-space: pre-wrap; margin: 0; font: .86rem/1.5 Consolas, monospace; background: var(--base); border-left: 2px solid var(--line); padding: 10px; max-height: 22vh; overflow: auto; }
-  .confirm { display: grid; gap: 6px; }
   .grow { flex: 1; }
   .badge { font-size: .7rem; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; color: var(--muted); }
   .badge[data-pending='true'] { color: #0f3440; background: #ffd58a; border-color: #ffd58a; }
