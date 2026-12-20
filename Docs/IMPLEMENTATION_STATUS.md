@@ -39,6 +39,11 @@
 - **Rendimiento:** los números de [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md) son referencias de pasadas cortas. No hay presupuestos acordados. El humo nativo no mide memoria ni CPU en reposo.
 - **Skills sin asignación efectiva:** el orquestador inyecta todas las skills aprobadas en cada ejecución; la asignación de skills a perfiles se guarda, pero hoy no cambia el prompt de ningún agente.
 
+## Versiones mayores no adoptadas (TK #43, 2026-12-20)
+
+- **npm:** `@types/node` se mantiene en 24.x (24.19.5) para que TypeScript valide las API de Node 24.21.0, fijado en [`.node-version`](../.node-version). Los tipos 26.x podrían dar por disponibles API que Node 24 no ofrece.
+- **Rust:** las últimas versiones estables de las 36 dependencias directas externas del workspace en crates.io están dentro de los rangos declarados en los `Cargo.toml`, incluidas las dependencias de desarrollo, compilación y plataforma.
+
 ## Decisiones que necesita el proyecto
 
 1. **Equipo macOS** para probar la parte gráfica nativa y medir el rendimiento.
