@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Spring } from 'svelte/motion';
-  import Robot from '../shared/avatar/Robot.svelte';
+  import Character from '../shared/avatar/Character.svelte';
+  import { active, watchTheme } from '../shared/theme/theme.svelte';
   import { avatarProjection, ready } from '../shared/avatar/projection';
   import { listen } from '@tauri-apps/api/event';
   import { playEffectSound, playPoseSound } from '../shared/avatar/sfx';
@@ -14,13 +15,15 @@
   // lo dibujado a la unión de estas elipses, así que deben cubrir el robot completo en
   // todas las poses (antenas, orejas, brazos rotados hasta ±131° y salto de ±8px),
   // con margen para que los bordes de las elipses no corten manos ni pies.
-  const silhouette = [
+  const robotSilhouette = [
     { x: 42, y: 6, width: 28, height: 34 },    // antena izquierda (salto: sube hasta y≈8)
     { x: 130, y: 6, width: 28, height: 34 },   // antena derecha
     { x: 16, y: 18, width: 168, height: 100 }, // cabeza + orejas + manos levantadas (saludo, held)
     { x: 16, y: 82, width: 168, height: 92 },  // torso + brazos abiertos y manos abajo
     { x: 48, y: 140, width: 104, height: 42 }, // pies (aterrizaje y arrastre)
   ];
+  /** Zona clicable: la del tema si la define; si no, la del robot integrado. */
+  let silhouette = $derived(active.theme.silhouette.length ? active.theme.silhouette : robotSilhouette);
   const pendulum = new Spring(0, spring.gentle);
   let surface: HTMLDivElement;
   let visual = $state(ready);
@@ -29,13 +32,19 @@
   /** Efecto de presencia en curso: aparece, se desvanece o ninguno. */
   let fx = $state<'appear' | 'vanish' | ''>('');
   let fxTimer: number | undefined;
-  const sparks = Array.from({ length: 10 }, (_, i) => i * 36 + (i % 2 ? 9 : 0));
+  /** Efecto del tema para el movimiento en curso (aparecer, o desvanecerse). */
+  let presence = $derived(fx === 'vanish' ? active.theme.vanish : active.theme.appear);
+  /** Ángulos de las partículas, repartidos por igual; los pares se corren un poco para que no formen un reloj. */
+  let sparks = $derived(Array.from({ length: presence.particles },
+    (_, i) => i * (360 / presence.particles) + (i % 2 ? 360 / presence.particles / 4 : 0)));
   /** Dispara un efecto de presencia (visual y sonoro); el visual dura `ms` y vuelve a la nada. */
   function runFx(effect: 'appear' | 'vanish', ms: number) {
     clearTimeout(fxTimer);
     fx = effect;
     playEffectSound(effect);
-    if (effect === 'appear') fxTimer = window.setTimeout(() => { fx = ''; }, ms);
+    if (effect === 'appear') {
+      fxTimer = window.setTimeout(() => { fx = ''; }, Math.max(ms, active.theme.appear.duration_ms + 300));
+    }
   }
   let stopSounds: (() => void) | undefined;
   let reduced = $state(false);
@@ -135,6 +144,11 @@
       error: console.error,
     });
     const stopScale = watchAvatarScale(() => syncMask());
+    const stopTheme = watchTheme();
+    const stopSilhouette = $effect.root(() => {
+      // Con otro personaje cambia la zona clicable: la máscara nativa se recalcula.
+      $effect(() => { void silhouette; syncMask(); });
+    });
     const stopMotion = watchReducedMotion((value) => {
       reduced = value;
       if (value) void pendulum.set(0, { instant: true });
@@ -163,6 +177,8 @@
       cancelAnimationFrame(maskFrame);
       resize.disconnect();
       void stopScale.then((stop) => stop());
+      stopTheme();
+      stopSilhouette();
       stopMotion();
       stopListening();
       stopWake();
@@ -177,14 +193,16 @@
 </script>
 
 <div class="surface" bind:this={surface}>
-  <div class="body" data-fx={fx || undefined} data-testid="avatar-body">
-    <Robot pose={visual.pose} {visible} {reduced} greeting={visual.greeting} replay={visual.replay}
+  <div class="body" data-fx={fx || undefined} data-kind={presence.kind} data-testid="avatar-body"
+    style:--fx-ms="{presence.duration_ms}ms" style:--fx-color={presence.color}>
+    <Character pose={visual.pose} {visible} {reduced} greeting={visual.greeting} replay={visual.replay}
       {beat} {gaze} {grip} tilt={pendulum.current} badge={visual.badge}/>
   </div>
   {#if fx}
-    <div class="fx" data-fx={fx} aria-hidden="true" data-testid="avatar-fx">
+    <div class="fx" data-fx={fx} data-kind={presence.kind} aria-hidden="true" data-testid="avatar-fx"
+      style:--fx-ms="{presence.duration_ms}ms" style:--fx-color={presence.color}>
       {#if !reduced}
-        <span class="ring"></span>
+        {#if presence.kind === 'ring'}<span class="ring"></span>{/if}
         {#each sparks as angle (angle)}<span class="spark" style:--a="{angle}deg"></span>{/each}
       {/if}
     </div>
@@ -212,10 +230,15 @@
   @media (prefers-reduced-motion: reduce) { .mic-badge { animation: none; } }
   .surface { container-type: size; }
   .body { position: absolute; inset: 0; }
+  /* Efectos de presencia: los parametriza el tema (`data-kind`, `--fx-color`, `--fx-ms`). */
   /* Materializarse: nace brillante y desenfocado, y se asienta con un pequeño rebote. */
-  .body[data-fx='appear'] { animation: materialize .8s cubic-bezier(.2, .9, .3, 1.25) both; }
+  .body[data-fx='appear'] { animation: materialize var(--fx-ms, .8s) cubic-bezier(.2, .9, .3, 1.25) both; }
   /* Desvanecerse: se encoge hacia el centro con un destello. */
-  .body[data-fx='vanish'] { animation: dematerialize .85s cubic-bezier(.5, 0, .75, .4) forwards; }
+  .body[data-fx='vanish'] { animation: dematerialize var(--fx-ms, .85s) cubic-bezier(.5, 0, .75, .4) forwards; }
+  .body[data-fx][data-kind='fade'] { animation-name: fade-in; animation-timing-function: ease-out; }
+  .body[data-fx='vanish'][data-kind='fade'] { animation-name: fade-out; }
+  .body[data-fx][data-kind='glitch'] { animation-name: glitch-in; animation-timing-function: steps(14, end); }
+  .body[data-fx='vanish'][data-kind='glitch'] { animation-name: glitch-out; }
   @keyframes materialize {
     0% { opacity: 0; transform: scale(.55); filter: blur(8px) brightness(2.6) saturate(1.6); }
     55% { opacity: 1; transform: scale(1.06); filter: blur(0) brightness(1.5); }
@@ -226,18 +249,43 @@
     35% { opacity: 1; transform: scale(1.05); filter: brightness(1.8); }
     100% { opacity: 0; transform: scale(.35); filter: blur(8px) brightness(2.6) saturate(1.6); }
   }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+  @keyframes glitch-in {
+    0% { opacity: 0; transform: translateX(-6%) skewX(12deg); filter: hue-rotate(90deg) saturate(3); }
+    30% { opacity: 1; transform: translateX(5%) skewX(-8deg); filter: hue-rotate(-60deg) saturate(2.4); }
+    60% { opacity: .6; transform: translateX(-2%); filter: hue-rotate(40deg); }
+    100% { opacity: 1; transform: none; filter: none; }
+  }
+  @keyframes glitch-out {
+    0% { opacity: 1; transform: none; filter: none; }
+    40% { opacity: .7; transform: translateX(6%) skewX(-10deg); filter: hue-rotate(-70deg) saturate(3); }
+    100% { opacity: 0; transform: translateX(-8%) skewX(14deg); filter: hue-rotate(90deg) saturate(3); }
+  }
   .fx { position: absolute; inset: 0; pointer-events: none; }
-  .ring { position: absolute; left: 50%; top: 52%; width: 52cqw; aspect-ratio: 1; margin: -26cqw 0 0 -26cqw; border-radius: 50%; border: 3px solid #a6fff2; box-shadow: 0 0 14px #53e0d0, inset 0 0 14px #53e0d0; opacity: 0; }
-  .fx[data-fx='appear'] .ring { animation: ring-out .8s ease-out .1s both; }
-  .fx[data-fx='vanish'] .ring { animation: ring-in .8s ease-in both; }
+  .ring { position: absolute; left: 50%; top: 52%; width: 52cqw; aspect-ratio: 1; margin: -26cqw 0 0 -26cqw; border-radius: 50%; border: 3px solid var(--fx-color, #a6fff2); box-shadow: 0 0 14px var(--fx-color, #53e0d0), inset 0 0 14px var(--fx-color, #53e0d0); opacity: 0; }
+  .fx[data-fx='appear'] .ring { animation: ring-out var(--fx-ms, .8s) ease-out .1s both; }
+  .fx[data-fx='vanish'] .ring { animation: ring-in var(--fx-ms, .8s) ease-in both; }
   @keyframes ring-out { 0% { transform: scale(.3); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }
   @keyframes ring-in { 0% { transform: scale(1.5); opacity: 0; } 30% { opacity: .9; } 100% { transform: scale(.2); opacity: 0; } }
-  .spark { position: absolute; left: 50%; top: 52%; width: 5cqw; aspect-ratio: 1; margin: -2.5cqw 0 0 -2.5cqw; border-radius: 50%; background: #e9fffb; box-shadow: 0 0 8px 2px #53e0d0; opacity: 0; transform: rotate(var(--a)) translateX(var(--from)); }
-  .fx[data-fx='appear'] .spark { --from: 36cqw; --to: 4cqw; animation: spark-move .75s ease-out both; }
-  .fx[data-fx='vanish'] .spark { --from: 4cqw; --to: 36cqw; animation: spark-move .8s ease-out both; }
+  .spark { position: absolute; left: 50%; top: 52%; width: 5cqw; aspect-ratio: 1; margin: -2.5cqw 0 0 -2.5cqw; border-radius: 50%; background: #e9fffb; box-shadow: 0 0 8px 2px var(--fx-color, #53e0d0); opacity: 0; transform: rotate(var(--a)) translateX(var(--from)); }
+  .fx[data-fx='appear'] .spark { --from: 36cqw; --to: 4cqw; animation: spark-move var(--fx-ms, .75s) ease-out both; }
+  .fx[data-fx='vanish'] .spark { --from: 4cqw; --to: 36cqw; animation: spark-move var(--fx-ms, .8s) ease-out both; }
   @keyframes spark-move { 0% { opacity: 0; transform: rotate(var(--a)) translateX(var(--from)) scale(.4); } 25% { opacity: 1; } 100% { opacity: 0; transform: rotate(var(--a)) translateX(var(--to)) scale(1); } }
-  @media (prefers-reduced-motion: reduce) { .body[data-fx] { animation-duration: .2s; } }
-  .pointer-surface { position: absolute; inset: 0; touch-action: none; }
+  /* Estallido: las chispas salen (o entran) desde más lejos y más grandes, sin anillo. */
+  .fx[data-kind='burst'] .spark { width: 7cqw; margin: -3.5cqw 0 0 -3.5cqw; background: var(--fx-color, #e9fffb); }
+  .fx[data-kind='burst'][data-fx='appear'] .spark { --from: 6cqw; --to: 46cqw; }
+  .fx[data-kind='burst'][data-fx='vanish'] .spark { --from: 46cqw; --to: 4cqw; }
+  /* Burbujas: esferas translúcidas que suben y se abren alrededor del personaje. */
+  .fx[data-kind='bubbles'] .spark { width: 8cqw; margin: -4cqw 0 0 -4cqw; background: radial-gradient(circle at 32% 30%, #fff9, color-mix(in srgb, var(--fx-color, #cfe) 35%, transparent)); border: 1.5px solid var(--fx-color, #cfe); box-shadow: none; transform: none; translate: 0 0; }
+  .fx[data-kind='bubbles'][data-fx='appear'] .spark { animation: bubble-up var(--fx-ms, .9s) ease-out both; }
+  .fx[data-kind='bubbles'][data-fx='vanish'] .spark { animation: bubble-up var(--fx-ms, .9s) ease-in reverse both; }
+  @keyframes bubble-up {
+    0% { opacity: 0; scale: .3; translate: 0 6cqw; }
+    30% { opacity: .95; }
+    100% { opacity: 0; scale: 1.1; translate: calc(cos(var(--a)) * 34cqw) calc(sin(var(--a)) * 30cqw - 16cqw); }
+  }
+  @media (prefers-reduced-motion: reduce) { .body[data-fx], .body[data-fx][data-kind] { animation-duration: .2s; } }  .pointer-surface { position: absolute; inset: 0; touch-action: none; }
   .browser-keyboard { position: absolute; top: 8px; left: 8px; padding: 8px; color: #edfaf8; background: #10252f; }
   .browser-keyboard:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 </style>

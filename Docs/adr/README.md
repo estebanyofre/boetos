@@ -9,5 +9,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0003](0003-acceso-a-sqlite.md) | Acceso a SQLite y modelo de escritura | Aceptada | Fase 1 |
 | [0004](0004-componentes-intercambiables.md) | Componentes externos detrás de puertas intercambiables (strategy) | Aceptada | TK #1 |
 | [0005](0005-whisper-local.md) | Reconocimiento de voz local con whisper.cpp como proceso aparte | Aceptada | TK #1 |
+| [0006](0006-temas-de-personaje.md) | Temas de personaje como carpetas de datos | Aceptada | TK #31 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

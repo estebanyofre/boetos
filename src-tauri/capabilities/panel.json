@@ -52,6 +52,8 @@
     "allow-skill-manage",
     "allow-get-autostart",
     "allow-set-autostart",
+    "allow-get-active-theme",
+    "allow-theme-manage",
     "allow-memory-manage",
     "allow-voice-get-config",
     "allow-voice-set-config",

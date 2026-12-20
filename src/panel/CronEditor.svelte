@@ -113,7 +113,7 @@
   .cron { display: grid; gap: 8px; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; }
   legend { padding: 0 6px; color: var(--aqua); font-size: .86rem; }
   label { display: grid; gap: 4px; font-size: .86rem; }
-  input, select { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input, select { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .02em; }
   .hint { margin: 0; color: var(--muted); font-size: .8rem; }
   .bad { color: #ffbbaa; font-size: .84rem; }

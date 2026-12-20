@@ -65,7 +65,11 @@ El avatar cambia de animación según lo que pasa:
 - **Frase de activación oída**: el avatar hace una reacción corta, suena un aviso y dice «Te estoy escuchando».
 - **Sonidos y efectos**: hay sonidos al cambiar de animación y al aparecer o desaparecer. Se apagan o regulan en [Ajustes › Sistema](#15-ajustes-del-sistema-inicio-tamaño-y-sonidos).
 
-En **Ajustes › Avatar** hay una galería con todas las animaciones y su descripción. Con «movimiento reducido» activado en tu sistema, las animaciones se simplifican.
+### Personajes y temas
+
+En **Ajustes › Avatar › Personajes y temas** elegís el asistente que preferís. Cada tema cambia el personaje, los colores de toda la app, el efecto con el que aparece al iniciar y el sonido. Tocá la tilde para dejarlo **por defecto**: el cambio se ve al instante. Los temas son carpetas: con *Abrir carpeta de temas* llegás a `themes` dentro de la carpeta de datos de Boetos; ahí podés copiar un tema nuevo, editar el `theme.json` de uno existente (colores, efecto, sonido) o borrar su carpeta, y después tocar *Recargar*. Los temas integrados no se pueden borrar; si un tema propio tiene un error, se omite y se avisa en la lista sin afectar al resto. El formato está explicado en el [catálogo de animaciones](../ANIMATION_CATALOG.md#temas-de-personaje).
+
+En **Ajustes › Avatar** hay también una galería con todas las animaciones y su descripción. Con «movimiento reducido» activado en tu sistema, las animaciones se simplifican.
 
 ## 3. El panel y los atajos
 

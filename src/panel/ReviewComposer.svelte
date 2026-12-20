@@ -221,7 +221,7 @@
   h3 { margin: 0; font-size: 1rem; }
   h4 { margin: 10px 0 2px; font-size: .86rem; }
   .patch, .text-field {
-    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66;
+    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--outline);
     border-radius: 8px; padding: 8px; font: inherit;
   }
   .patch { font-family: ui-monospace, Consolas, monospace; font-size: .8rem; resize: vertical; }
@@ -229,7 +229,7 @@
   .file-button { cursor: pointer; position: relative; }
   .file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
   .file-button:focus-within { outline: 2px solid var(--aqua); outline-offset: 3px; }
-  .privacy { display: grid; gap: 6px; border: 1px solid #3a5c66; border-radius: 10px; padding: 14px; background: #0f2530; }
+  .privacy { display: grid; gap: 6px; border: 1px solid var(--outline); border-radius: 10px; padding: 14px; background: var(--field); }
   .privacy-lead, .note { margin: 0; font-size: .82rem; color: var(--muted); }
   .destination { margin: 4px 0; display: grid; }
   .destination[data-kind='remote'] strong { color: #ffdc91; }

@@ -78,7 +78,7 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 | Catálogo de animaciones | El tecleo de `executing` sigue la llegada real de fragmentos | El avatar solo recibe estado y etapa; el tecleo responde a los fragmentos solo en la demo del navegador. |
 | Movimiento | Tokens `spring.snappy` y entrada `attention`; reposo tras «un tiempo configurable» o «modo silencioso» | Solo existe `spring.gentle`; no hay entrada `attention`; el reposo llega a los 5 minutos fijos y no hay modo silencioso. |
 | Movimiento, UX-05 | Menú contextual con «ajustes»; bandeja y atajo mueven a esquinas o al centro; el personaje queda con al menos el 60 % visible | El menú contextual no tiene ajustes; el atajo solo centra; la ventana queda siempre completa dentro del área útil. |
-| Catálogo de animaciones | `character.json` y paquetes de personajes | No existen: el único personaje es `Robot.svelte` y su catálogo es `catalog.ts`; faltan las animaciones de ampliación. |
+| Catálogo de animaciones | `character.json` y paquetes de personajes | Existen como [temas de personaje](#temas-de-personaje-31) (`theme.json` + `character.svg`); `character.json` con segmentos y entradas por animación sigue sin existir. El único tema integrado es el robot (`Robot.svelte`); faltan las animaciones de ampliación. |
 | [Experiencia visual y voz](VOICE_AND_AVATAR.md) | Personaje del MVP «propuesto: naranja o azul», redibujado por capas a 2–3× la resolución; elección final en la revisión estética de la fase 0 | El personaje es un robot con cara de pantalla dibujado como SVG por capas (`src/shared/avatar/Robot.svelte`), que escala sin perder con el DPI; no hay registro de la revisión estética. |
 | [Rendimiento](PERFORMANCE.md), PERF-02 | El CI controla bundle, benchmarks y arranque, y una regresión bloquea | El CI solo mide el bundle y solo informa; los benchmarks y el arranque son herramientas locales. |
 | [Arquitectura](ARCHITECTURE.md), TASK-02 | Límites de tiempo configurables | Solo al componer el servicio, por código; no hay ajuste de usuario. |
@@ -86,6 +86,14 @@ Leídas en el código de `develop`. No son errores de código: son puntos donde 
 | Coordinador, subagentes y catálogo, CAT-01 | Skills asignadas por perfil | Todas las skills aprobadas entran en el prompt de todos los agentes. |
 | [Seguridad](SECURITY_MODEL.md) | Vista previa antes de enviar; resultados delimitados | La conversación, los subagentes y las automatizaciones envían sin vista previa; los resultados de acciones vuelven al modelo sin delimitadores. |
 | Seguridad, Coordinador, subagentes y catálogo | Ejecución autónoma de MCP con aislamiento | El lanzador aislado existe, pero ninguna vía de la app lo usa. |
+
+## Temas de personaje (#31)
+
+Según el código y las pruebas locales descritas abajo; ver [ADR-0006](adr/0006-temas-de-personaje.md) y el [formato](ANIMATION_CATALOG.md#temas-de-personaje).
+
+- **Existe:** un tema es una carpeta `theme.json` + `character.svg`. Integrados en el binario (`src-tauri/themes/`, hoy solo el robot `boetos-robot`) y de la persona en `<datos>\themes\`. El host (`themes.rs`, `theme_ipc.rs`) valida el manifiesto, rechaza SVG con scripts, `on*` o referencias externas, omite temas inválidos con un aviso y guarda el tema por defecto en `<datos>\theme.default`. Cada tema controla la paleta de la app, el efecto de aparecer y desaparecer (`ring`, `burst`, `bubbles`, `glitch`, `fade`), el tono y la onda de los sonidos y la silueta clicable. Ajustes › Avatar lista los temas con miniatura, elige el predeterminado, abre la carpeta, recarga y borra los de la persona. El cambio aplica en vivo en avatar y panel.
+- **Verificado:** `cargo test -p boetos --lib themes --locked` (8 pruebas), `export_ipc --check`, `npm run check`, `npm run build` y `npm run test:e2e` (cambio de colores en vivo, borrado con confirmación, avatar con otro dibujo, silueta y VFX). **No verificado:** la app nativa (carpeta de temas real, `explorer`, máscara de clic con otra silueta) ni macOS.
+- **Falta:** los otros cuatro personajes de la lámina de concepto (alien burbuja, astronauta de gelatina naranja, criatura rosa y robot verde), uno por TK; firma y distribución de temas; que las poses del avatar con un SVG de tercero se vean bien depende de que cumpla el contrato de clases.
 
 ## Inicio con el sistema (#14)
 

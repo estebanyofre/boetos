@@ -271,7 +271,7 @@
   .row h1 { flex:1 1 210px; align-self:center; }
   label { flex:1 1 160px; min-width:0; }
   p, label, small, code { color:var(--muted); font-size:.88rem; margin:0; }
-  input, select, textarea { display:block; width:100%; margin-top:4px; padding:8px; font:inherit; font-size:1rem; color:var(--ink); background:var(--surface); border:1px solid #3a5c66; border-radius:8px; }
+  input, select, textarea { display:block; width:100%; margin-top:4px; padding:8px; font:inherit; font-size:1rem; color:var(--ink); background:var(--surface); border:1px solid var(--outline); border-radius:8px; }
   textarea, pre, code { font: .86rem/1.5 Consolas, monospace; unicode-bidi:plaintext; }
   textarea { resize:vertical; }
   pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--base); border-left:2px solid var(--line); padding:10px; max-height:28vh; overflow:auto; }
@@ -283,7 +283,7 @@
   .entry { display:grid; gap:3px; padding-bottom:10px; }
   .entry span { color:var(--muted); font-size:.9rem; }
   .entry span.success { color:var(--aqua); }
-  dialog { width:min(440px,92vw); padding:20px; max-height:90dvh; color:var(--ink); background:var(--surface); border:1px solid #3a5c66; border-radius:12px; overflow-wrap:anywhere; }
+  dialog { width:min(440px,92vw); padding:20px; max-height:90dvh; color:var(--ink); background:var(--surface); border:1px solid var(--outline); border-radius:12px; overflow-wrap:anywhere; }
   dialog:modal { overscroll-behavior:contain; }
   dialog::backdrop { background:#061017cf; overflow:hidden; overscroll-behavior:contain; }
   dialog h1 { margin-bottom:14px; }

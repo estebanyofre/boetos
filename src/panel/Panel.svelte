@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte';
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
-  import Robot from '../shared/avatar/Robot.svelte';
+  import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
   import type { AppSettingsView } from '../shared/ipc.generated';
@@ -449,7 +449,7 @@
               {/if}
             </ul>
           {:else}
-            <div class="empty-chat" aria-hidden="true"><Robot pose={animationFor(idle)} visible={false} reduced/></div>
+            <div class="empty-chat" aria-hidden="true"><Character pose={animationFor(idle)} visible={false} reduced/></div>
           {/if}
         </div>
 

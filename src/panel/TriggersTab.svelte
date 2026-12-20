@@ -122,7 +122,7 @@
   label { display: grid; gap: 4px; font-size: .86rem; }
   .kinds { display: flex; gap: 16px; }
   .kinds label { display: flex; align-items: center; gap: 6px; }
-  input, textarea, select { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input, textarea, select { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   .kinds input { width: auto; }
   textarea { resize: vertical; }
   .row { display: flex; gap: 8px; }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Btn from '../shared/Btn.svelte';
-  import Robot from '../shared/avatar/Robot.svelte';
+  import Character from '../shared/avatar/Character.svelte';
   import { animation, animationIds, type AnimationId } from '../shared/avatar/catalog';
   import { t } from '../shared/i18n.svelte';
 
@@ -45,7 +45,7 @@
       <!-- svelte-ignore a11y_no_static_element_interactions (pointer previews the decorative gaze) -->
       <div class="exhibit-robot" class:sway={selected === 'held' && playing}
         style:--drawing-size={`${136 * scale}px`} onpointermove={look} onpointerleave={() => gaze = { x: 0, y: 0 }}>
-        <Robot pose={selected} visible={playing} reduced={reduced || staticPose} {replay} greeting {beat} {gaze}/>
+        <Character pose={selected} visible={playing} reduced={reduced || staticPose} {replay} greeting {beat} {gaze}/>
       </div>
     </div>
     <div class="preview-actions">

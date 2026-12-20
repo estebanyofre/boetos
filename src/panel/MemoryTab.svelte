@@ -241,8 +241,8 @@
   .memory { display: grid; gap: 10px; max-width: 680px; }
   .help { margin: 0; color: var(--muted); font-size: .8rem; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #3a5c66; border-radius: 999px; background: transparent; color: var(--muted); font-size: .8rem; }
-  .chip[aria-pressed='true'] { color: var(--ink); background: #173a43; border-color: var(--aqua); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--outline); border-radius: 999px; background: transparent; color: var(--muted); font-size: .8rem; }
+  .chip[aria-pressed='true'] { color: var(--ink); background: var(--active); border-color: var(--aqua); }
   .chip i, .badge i { width: 8px; height: 8px; border-radius: 50%; background: var(--dot, #9fb3bb); display: inline-block; }
   .chip span { color: var(--muted); }
   .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
@@ -250,7 +250,7 @@
   .list li[data-selected='true'] { border-color: var(--aqua); }
   .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .grow { flex: 1; }
-  .badge { display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; padding: 2px 8px; border-radius: 999px; background: #173540; color: var(--ink); }
+  .badge { display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; padding: 2px 8px; border-radius: 999px; background: var(--hover); color: var(--ink); }
   .content { margin: 0; font-size: .88rem; white-space: pre-wrap; }
   .meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: .78rem; }
   .meta select { width: auto; padding: 2px 6px; font-size: .78rem; }
@@ -258,7 +258,7 @@
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   form { display: grid; gap: 10px; }
   label { display: grid; gap: 4px; font-size: .86rem; }
-  input, textarea, select { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input, textarea, select { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   textarea { resize: vertical; }
   .graph { display: grid; gap: 8px; margin-top: 6px; }
   h2 { margin: 0; font-size: 1rem; }

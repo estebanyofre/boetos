@@ -146,7 +146,7 @@
   form { display: grid; gap: 6px; }
   label { display: grid; gap: 4px; font-size: .86rem; }
   input, select {
-    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66;
+    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--outline);
     border-radius: 8px; padding: 8px; font: inherit;
   }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }

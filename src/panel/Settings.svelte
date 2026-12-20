@@ -8,6 +8,7 @@
   import AgentsTab from './AgentsTab.svelte';
   import ChatProvider from './ChatProvider.svelte';
   import Gallery from './Gallery.svelte';
+  import ThemePicker from './ThemePicker.svelte';
   import McpTab from './McpTab.svelte';
   import MemoryTab from './MemoryTab.svelte';
   import ProjectsTab from './ProjectsTab.svelte';
@@ -127,6 +128,7 @@
           <a href="./avatar.html" target="boetos-avatar">{t('avatar.open')}</a>
         </section>
       {/if}
+      <ThemePicker />
       <Gallery {visible} {reduced} />
     {:else if tab === 'agents'}
       <AgentsTab />

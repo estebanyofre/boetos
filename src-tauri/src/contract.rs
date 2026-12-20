@@ -1095,3 +1095,100 @@ pub struct OrchestraView {
     /// Los agentes crean y lanzan sin pedir aprobación.
     pub autonomous: bool,
 }
+
+/// Evento (sin carga) a avatar y panel cuando cambia el tema activo o la lista de temas.
+pub const THEME_EVENT: &str = "theme_changed";
+
+/// Un efecto de presencia del tema (aparecer o desaparecer).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeEffectView {
+    /// `ring`, `burst`, `bubbles`, `glitch` o `fade`.
+    pub kind: String,
+    pub color: String,
+    pub particles: u32,
+    pub duration_ms: u32,
+}
+
+/// Colores del tema. Los opcionales, si faltan, los deriva el frontend.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemePaletteView {
+    pub base: String,
+    pub surface: String,
+    pub line: String,
+    pub ink: String,
+    pub muted: String,
+    pub accent: String,
+    pub accent_ink: String,
+    pub bar: Option<String>,
+    pub hover: Option<String>,
+    pub active: Option<String>,
+    pub raised: Option<String>,
+    pub raised_hover: Option<String>,
+    pub outline: Option<String>,
+    /// Fondo de campos de formulario y selectores.
+    pub field: Option<String>,
+}
+
+/// Elipse de la silueta clicable, en el espacio 200 × 200 del dibujo.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeEllipseView {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Un tema de personaje ya validado por el host.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeView {
+    pub id: String,
+    /// Los integrados no se pueden borrar.
+    pub builtin: bool,
+    pub name: std::collections::BTreeMap<String, String>,
+    pub greeting: std::collections::BTreeMap<String, String>,
+    pub palette: ThemePaletteView,
+    pub appear: ThemeEffectView,
+    pub vanish: ThemeEffectView,
+    /// Multiplicador de frecuencia de los sonidos.
+    pub pitch: f32,
+    /// Forma de onda o vacío para conservar la original.
+    pub wave: String,
+    /// Vacía: usar la silueta del robot integrado.
+    pub silhouette: Vec<ThemeEllipseView>,
+    /// SVG validado; `None` en el personaje integrado, que dibuja el frontend.
+    pub svg: Option<String>,
+}
+
+/// Una carpeta de temas que se omitió y por qué.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeWarningView {
+    pub id: String,
+    pub reason: String,
+}
+
+/// Todos los temas disponibles, el predeterminado y los avisos de carpetas omitidas.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeListView {
+    pub themes: Vec<ThemeView>,
+    pub default_id: String,
+    pub warnings: Vec<ThemeWarningView>,
+}
+
+/// Operaciones del panel sobre los temas.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ThemeAction {
+    List,
+    /// Elige el tema por defecto.
+    SetDefault {
+        id: String,
+    },
+    /// Borra un tema de la persona (nunca uno integrado).
+    Delete {
+        id: String,
+    },
+    /// Abre `<datos>\themes` en el explorador del sistema.
+    OpenDir,
+    /// Vuelve a leer la carpeta tras agregar o editar temas.
+    Reload,
+}

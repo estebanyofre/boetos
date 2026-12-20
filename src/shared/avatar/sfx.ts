@@ -59,6 +59,18 @@ const EFFECTS: Record<'appear' | 'vanish', Note[]> = {
   vanish: [[1047, 0, 0.12, 'triangle'], [784, 0.1, 0.12, 'triangle'], [523, 0.2, 0.14, 'triangle'], [330, 0.3, 0.3]],
 };
 
+/** Carácter sonoro del tema vigente: multiplica las frecuencias y, si no está vacía, impone la onda. */
+let tone: { pitch: number; wave: OscillatorType | '' } = { pitch: 1, wave: '' };
+
+/** Fija el carácter sonoro del tema. `pitch` se acota a 0,5–2; una onda desconocida se ignora. */
+export function setSfxTone(pitch: number, wave: string) {
+  const known = ['sine', 'triangle', 'square', 'sawtooth'];
+  tone = {
+    pitch: Math.min(2, Math.max(0.5, Number.isFinite(pitch) ? pitch : 1)),
+    wave: known.includes(wave) ? (wave as OscillatorType) : '',
+  };
+}
+
 /** Mínimo entre dos sonidos, para que un cambio rápido de pose no sea una ráfaga. */
 const GAP_MS = 350;
 
@@ -97,8 +109,8 @@ function play(notes: Note[]) {
     for (const [hz, at, length, wave = 'sine'] of notes) {
       const osc = context.createOscillator();
       const gain = context.createGain();
-      osc.type = wave;
-      osc.frequency.value = hz;
+      osc.type = tone.wave || wave;
+      osc.frequency.value = hz * tone.pitch;
       const start = base + at;
       gain.gain.setValueAtTime(0.0001, start);
       gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + 0.015);

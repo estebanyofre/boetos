@@ -248,7 +248,7 @@
   small, label, p { display: block; color: var(--muted); font-size: .88rem; }
   label { margin-bottom: 4px; }
   fieldset { min-width: 0; border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
-  input, select, textarea { display: block; width: 100%; padding: 8px; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid #3a5c66; border-radius: 8px; }
+  input, select, textarea { display: block; width: 100%; padding: 8px; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--outline); border-radius: 8px; }
   textarea { resize: vertical; }
   :user-invalid { border-color: #ffbbaa; }
   .tool { padding-bottom: 12px; border-bottom: 1px solid var(--line); }

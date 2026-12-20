@@ -117,12 +117,12 @@
   .list li[data-role='main'] { border-color: #3b6c70; }
   .head { display: flex; align-items: center; gap: 8px; }
   .grow { flex: 1; }
-  .badge { font-size: .7rem; color: #0f3440; background: var(--aqua); border-radius: 99px; padding: 1px 8px; }
+  .badge { font-size: .7rem; color: var(--accent-ink); background: var(--aqua); border-radius: 99px; padding: 1px 8px; }
   .line { margin: 0; color: var(--muted); font-size: .84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   form { display: grid; gap: 10px; }
   label { display: grid; gap: 4px; font-size: .86rem; }
   .check { display: flex; align-items: center; gap: 8px; }
-  input, textarea { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input, textarea { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   .check input { width: auto; }
   textarea { resize: vertical; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .86rem; }

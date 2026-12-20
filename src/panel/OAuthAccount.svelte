@@ -118,7 +118,7 @@
   .oauth { margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 8px; }
   summary { cursor: pointer; color: var(--aqua); }
   label { display: grid; gap: 4px; font-size: .86rem; }
-  input { width: 100%; padding: 8px; font: inherit; font-size: .92rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input { width: 100%; padding: 8px; font: inherit; font-size: .92rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   .note { margin: 0; color: var(--muted); font-size: .8rem; }
   .actions, .presets { display: flex; gap: 8px; flex-wrap: wrap; }
 </style>

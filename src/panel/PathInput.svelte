@@ -65,9 +65,9 @@
 
 <style>
   .path-input { display: flex; gap: 6px; align-items: stretch; }
-  .path-input input { flex: 1; min-width: 0; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  .path-input input { flex: 1; min-width: 0; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   .path-input input:focus-visible { outline: 2px solid var(--aqua); outline-offset: 1px; }
-  .browse { flex: none; display: grid; place-items: center; width: 38px; color: var(--aqua); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; cursor: pointer; }
+  .browse { flex: none; display: grid; place-items: center; width: 38px; color: var(--aqua); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; cursor: pointer; }
   .browse:hover:not(:disabled) { background: rgba(120, 220, 230, .12); }
   .browse:disabled { opacity: .5; cursor: progress; }
 </style>

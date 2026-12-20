@@ -31,12 +31,15 @@ src/
   panel/                            # Ventana del panel: conversación, actividad y ajustes por pestañas (con la galería)
   shared/
     avatar/                         # Robot por capas en SVG, catálogo de animaciones y proyección de estados
+    theme/                          # Temas de personaje: paleta, carácter del sonido y dibujo SVG de un tema
     task-ipc/, ipc.generated.ts     # Tipos generados desde Rust (no editar a mano)
     locales/                        # Textos en español (es) e inglés (en)
                                     # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
   src/native/                       # Adaptadores por SO (windows.rs, macos.rs)
   src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
+  src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel
+  themes/                           # Temas integrados (empaquetados en el binario)
   capabilities/                     # Permisos de cada ventana (avatar, panel)
 crates/
   boetos-tasks/                     # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación

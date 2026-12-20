@@ -26,6 +26,8 @@ mod shell;
 mod skill_ipc;
 mod splash;
 mod task_ipc;
+mod theme_ipc;
+mod themes;
 mod voice_ipc;
 
 pub fn run() -> tauri::Result<()> {

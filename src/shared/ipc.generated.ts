@@ -48,6 +48,41 @@ export type VoiceSpeech = { "kind": "audio", mime: string, data: string, } | { "
 export type ChatModelView = { id: string, display_name: string | null, };
 export type ChatFragment = { text: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
+export type ThemeEffectView = {
+/**
+ * `ring`, `burst`, `bubbles`, `glitch` o `fade`.
+ */
+kind: string, color: string, particles: number, duration_ms: number, };
+export type ThemePaletteView = { base: string, surface: string, line: string, ink: string, muted: string, accent: string, accent_ink: string, bar: string | null, hover: string | null, active: string | null, raised: string | null, raised_hover: string | null, outline: string | null,
+/**
+ * Fondo de campos de formulario y selectores.
+ */
+field: string | null, };
+export type ThemeEllipseView = { x: number, y: number, width: number, height: number, };
+export type ThemeView = { id: string,
+/**
+ * Los integrados no se pueden borrar.
+ */
+builtin: boolean, name: { [key in string]: string }, greeting: { [key in string]: string }, palette: ThemePaletteView, appear: ThemeEffectView, vanish: ThemeEffectView,
+/**
+ * Multiplicador de frecuencia de los sonidos.
+ */
+pitch: number,
+/**
+ * Forma de onda o vacío para conservar la original.
+ */
+wave: string,
+/**
+ * Vacía: usar la silueta del robot integrado.
+ */
+silhouette: Array<ThemeEllipseView>,
+/**
+ * SVG validado; `None` en el personaje integrado, que dibuja el frontend.
+ */
+svg: string | null, };
+export type ThemeWarningView = { id: string, reason: string, };
+export type ThemeListView = { themes: Array<ThemeView>, default_id: string, warnings: Array<ThemeWarningView>, };
+export type ThemeAction = { "action": "list" } | { "action": "set_default", id: string, } | { "action": "delete", id: string, } | { "action": "open_dir" } | { "action": "reload" };
 export type MemoryView = { id: string,
 /**
  * `preference`, `fact`, `person`, `project`, `decision`, `procedure` u `other`.

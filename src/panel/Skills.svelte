@@ -97,7 +97,7 @@
   .row h1 { flex: 1 1 210px; }
   label { display: grid; gap: 4px; font-size: .86rem; }
   p, small { color: var(--muted); font-size: .88rem; margin: 0; }
-  input, textarea { width: 100%; padding: 8px; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input, textarea { width: 100%; padding: 8px; font: inherit; font-size: 1rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   textarea { resize: vertical; }
   button { justify-self: start; }
   .link { color: var(--aqua); background: none; padding: 6px 0; border: 0; cursor: pointer; }
@@ -109,5 +109,5 @@
   pre { white-space: pre-wrap; margin: 0; font: .86rem/1.5 Consolas, monospace; background: var(--base); border-left: 2px solid var(--line); padding: 10px; max-height: 22vh; overflow: auto; }
   .grow { flex: 1; }
   .badge { font-size: .7rem; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; color: var(--muted); }
-  .badge[data-pending='true'] { color: #0f3440; background: #ffd58a; border-color: #ffd58a; }
+  .badge[data-pending='true'] { color: var(--accent-ink); background: #ffd58a; border-color: #ffd58a; }
 </style>

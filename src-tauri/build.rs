@@ -46,6 +46,8 @@ fn main() {
         "skill_manage",
         "get_autostart",
         "set_autostart",
+        "get_active_theme",
+        "theme_manage",
         "memory_manage",
         "voice_get_config",
         "voice_set_config",

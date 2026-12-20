@@ -78,7 +78,7 @@
   .path { margin: 0; font: .8rem Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
   form { display: grid; gap: 10px; }
   label { display: grid; gap: 4px; font-size: .86rem; }
-  input { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .86rem; }
   [role=alert] { color: #ffbbaa; margin: 0; }
 </style>

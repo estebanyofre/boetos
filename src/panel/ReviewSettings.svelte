@@ -206,7 +206,7 @@
   form { display: grid; gap: 6px; }
   .credential { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 4px; }
   input, select {
-    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66;
+    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--outline);
     border-radius: 8px; padding: 8px; font: inherit;
   }
   input:disabled { opacity: .5; }

@@ -65,7 +65,11 @@ The avatar changes animation depending on what is happening:
 - **Wake phrase heard**: the avatar makes a short reaction, a chime plays and it says "I'm listening to you".
 - **Sounds and effects**: there are sounds when the animation changes and when it appears or disappears. Turn them off or adjust them in [Settings › System](#15-system-settings-startup-size-and-sounds).
 
-**Settings › Avatar** has a gallery with every animation and its description. With "reduced motion" enabled in your system, animations are simplified.
+### Characters and themes
+
+In **Settings › Avatar › Characters and themes** you pick the assistant you prefer. Each theme changes the character, the colors of the whole app, the effect it appears with at startup and the sound. Press the check mark to make it the **default**: the change shows immediately. Themes are folders: *Open themes folder* takes you to `themes` inside Boetos' data folder; there you can copy in a new theme, edit an existing `theme.json` (colors, effect, sound) or delete its folder, then press *Reload*. Built-in themes cannot be deleted; if one of yours has an error it is skipped and listed without affecting the others. The format is described in the [animation catalog](../ANIMATION_CATALOG.md#temas-de-personaje) (in Spanish).
+
+**Settings › Avatar** also has a gallery with every animation and its description. With "reduced motion" enabled in your system, animations are simplified.
 
 ## 3. The panel and shortcuts
 

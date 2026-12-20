@@ -158,7 +158,7 @@
   fieldset { display: grid; gap: 8px; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; }
   legend { padding: 0 6px; color: var(--aqua); font-size: .86rem; }
   label { display: grid; gap: 4px; font-size: .86rem; }
-  input:not([type='checkbox']) { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 8px; }
+  input:not([type='checkbox']) { width: 100%; padding: 8px; font: inherit; font-size: .95rem; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; }
   .check { display: flex; align-items: center; gap: 8px; }
   .check input { width: auto; }
   .help { margin: 0; color: var(--muted); font-size: .8rem; }

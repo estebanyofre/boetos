@@ -22,7 +22,7 @@
 </dialog>
 
 <style>
-  dialog { width: min(440px, 92vw); padding: 20px; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66; border-radius: 12px; overflow-wrap: anywhere; }
+  dialog { width: min(440px, 92vw); padding: 20px; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 12px; overflow-wrap: anywhere; }
   dialog::backdrop { background: #061017cf; }
   h1 { margin: 0 0 12px; font-size: 1.2rem; }
   p { margin: 0; }

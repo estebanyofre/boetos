@@ -54,6 +54,8 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:window|set_size':
       case 'plugin:window|start_resize_dragging':
         return null;
+      case 'get_active_theme':
+        return window.mockTheme ?? null;
       case 'get_shell_snapshot':
         return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
       case 'set_avatar_hit_mask':
@@ -70,6 +72,33 @@ window.__TAURI_INTERNALS__ = {
 };
 """
 
+# Temas de prueba: el integrado (sin SVG) y uno de la persona con SVG, silueta y efecto propios.
+THEME_ROBOT = {
+    "id": "boetos-robot", "builtin": True,
+    "name": {"es": "Boetos (robot teal)", "en": "Boetos (teal robot)"}, "greeting": {},
+    "palette": {"base": "#0b1a24", "surface": "#10252f", "line": "#28414c", "ink": "#edfaf8",
+                "muted": "#a4bfca", "accent": "#a9f4dd", "accent_ink": "#0f3440", "bar": "#0e222c",
+                "hover": "#173540", "active": "#173a43", "raised": "#1b3641", "raised_hover": "#244753",
+                "outline": "#3b5c67", "field": "#132f3a"},
+    "appear": {"kind": "ring", "color": "#a6fff2", "particles": 10, "duration_ms": 800},
+    "vanish": {"kind": "ring", "color": "#a6fff2", "particles": 10, "duration_ms": 850},
+    "pitch": 1.0, "wave": "", "silhouette": [], "svg": None,
+}
+THEME_ORANGE = {
+    "id": "naranja", "builtin": False,
+    "name": {"es": "Naranja de prueba", "en": "Test orange"}, "greeting": {},
+    "palette": {"base": "#24120a", "surface": "#341c10", "line": "#5a3320", "ink": "#fff1e6",
+                "muted": "#d9b9a3", "accent": "#ff9a1f", "accent_ink": "#2a1200",
+                "bar": None, "hover": None, "active": None, "raised": None, "raised_hover": None, "outline": None, "field": None},
+    "appear": {"kind": "burst", "color": "#ffb347", "particles": 12, "duration_ms": 700},
+    "vanish": {"kind": "fade", "color": "#ffb347", "particles": 0, "duration_ms": 500},
+    "pitch": 1.25, "wave": "triangle",
+    "silhouette": [{"x": 40, "y": 30, "width": 120, "height": 140}, {"x": 60, "y": 150, "width": 80, "height": 30}],
+    "svg": '<svg viewBox="0 0 200 200"><g class="body-rig" style="transform-origin:100px 170px">'
+           '<circle id="orange-body" cx="100" cy="100" r="60" fill="#ff9a1f"/>'
+           '<g class="eyes"><circle cx="80" cy="90" r="6" fill="#2a1200"/><circle cx="120" cy="90" r="6" fill="#2a1200"/></g>'
+           '</g></svg>',
+}
 # IPC nativo simulado. El estado vive en `window.backend` para que cada prueba lo controle.
 NATIVE_MOCK = """
 window.isTauri = true;
@@ -87,6 +116,7 @@ window.backend = {
   started: {task_id: 't-new', attempt_id: 'a-new'},
   plans: [],
   skills: [],
+  themes: {default: 'boetos-robot', warnings: [], list: __THEMES__},
   oauth: {configured: false, connected: false, client_id: '', has_client_secret: false, auth_url: '', token_url: '', scopes: [], expires_at: null},
   chat: {config: null, saved: false, hold: false, release: null, models: [{id: 'gemini-2.5-flash', display_name: 'Gemini 2.5 Flash'}, {id: 'gemini-2.5-pro', display_name: null}]},
   conversations: [],
@@ -413,6 +443,26 @@ window.__TAURI_INTERNALS__ = {
         return {kind: 'native'};
       case 'voice_stop':
         return null;
+      case 'get_active_theme': {
+        const b = window.backend.themes;
+        return clone(b.list.find((x) => x.id === b.default));
+      }
+      case 'theme_manage': {
+        const b = window.backend.themes;
+        const r = args.request;
+        if (r.action === 'set_default') {
+          if (!b.list.some((x) => x.id === r.id)) throw 'invalid';
+          b.default = r.id;
+          window.mockEvent('theme_changed', null);
+        } else if (r.action === 'delete') {
+          const at = b.list.findIndex((x) => x.id === r.id);
+          if (at < 0 || b.list[at].builtin) throw 'invalid';
+          b.list.splice(at, 1);
+          if (b.default === r.id) b.default = 'boetos-robot';
+          window.mockEvent('theme_changed', null);
+        }
+        return clone({themes: b.list, default_id: b.default, warnings: b.warnings});
+      }
       case 'get_autostart':
         return !!window.backend.autostart;
       case 'set_autostart':
@@ -599,6 +649,7 @@ window.__TAURI_INTERNALS__ = {
   },
 };
 """
+NATIVE_MOCK = NATIVE_MOCK.replace("__THEMES__", json.dumps([THEME_ROBOT, THEME_ORANGE]))
 
 page_errors: list[str] = []
 
@@ -1029,6 +1080,16 @@ with sync_playwright() as playwright:
     expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "vanish")
     avatar_native.wait_for_timeout(350)
     avatar_native.screenshot(path=shots / "avatar-vanish.png")
+    # Tema de la persona: otro dibujo, otra zona clicable y otro efecto de inicio, sin reiniciar.
+    avatar_native.evaluate(f"window.mockTheme = {json.dumps(THEME_ORANGE)}; hitMasks.length = 0; mockEvent('theme_changed', null)")
+    avatar_native.wait_for_function("hitMasks.length > 0")
+    assert len(avatar_native.evaluate("hitMasks[hitMasks.length - 1]")) == 2
+    expect(avatar_native.locator("#orange-body")).to_have_count(1)
+    avatar_native.evaluate("mockEvent('window_visibility', {visible: false}); mockEvent('window_visibility', {visible: true})")
+    expect(avatar_native.get_by_test_id("avatar-body")).to_have_attribute("data-kind", "burst")
+    expect(avatar_native.locator(".fx .spark")).to_have_count(12)
+    expect(avatar_native.locator(".fx .ring")).to_have_count(0)
+    avatar_native.screenshot(path=shots / "avatar-theme-orange.png")
     # Los puntos extremos del dibujo (unidades del viewBox 200) caen dentro de alguna elipse:
     # sin estos, `SetWindowRgn` recortaría antenas, orejas, manos o pies en la ventana real.
     extremities = [
@@ -1523,6 +1584,29 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("confirm-yes")).to_be_visible()
     page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("skill-empty")).to_be_visible()
+    page.close()
+
+    # Temas de personaje: elegir el predeterminado cambia los colores de la app en vivo; borrar uno propio pide confirmación.
+    page = native_panel(browser, snapshot_of(1))
+    settings_tab(page, "avatar")
+    cards = page.get_by_test_id("theme-card")
+    expect(cards).to_have_count(2)
+    expect(page.locator("[data-theme-id='boetos-robot']").get_by_test_id("theme-default")).to_be_visible()
+    # El integrado no se puede borrar; el de la persona sí.
+    expect(page.locator("[data-theme-id='boetos-robot']").get_by_test_id("theme-delete")).to_have_count(0)
+    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--aqua').trim()") == "#a9f4dd"
+    page.locator("[data-theme-id='naranja']").get_by_test_id("theme-use").click()
+    expect(page.locator("[data-theme-id='naranja']").get_by_test_id("theme-default")).to_be_visible()
+    page.wait_for_function("getComputedStyle(document.documentElement).getPropertyValue('--aqua').trim() === '#ff9a1f'")
+    assert page.evaluate("document.documentElement.dataset.theme") == "naranja"
+    # Los derivados que el tema no define se calculan a partir de su paleta.
+    assert page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bar').trim()").startswith("#")
+    page.screenshot(path=shots / "theme-orange.png")
+    page.locator("[data-theme-id='naranja']").get_by_test_id("theme-delete").click()
+    page.get_by_test_id("confirm-yes").click()
+    expect(cards).to_have_count(1)
+    page.wait_for_function("getComputedStyle(document.documentElement).getPropertyValue('--aqua').trim() === '#a9f4dd'")
+    assert args_of(page, "theme_manage", 2)["request"] == {"action": "delete", "id": "naranja"}
     page.close()
 
     # Orquestación: actividad de subagentes, agente principal configurable, automatizaciones y skills propuestas.
