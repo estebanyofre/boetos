@@ -1,9 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { VoiceConfigView, VoiceSpeech } from '../shared/ipc.generated';
+import { blocksAsText } from '../shared/questions';
 
-/** Quita lo que no se lee bien en voz alta: bloques de código, enlaces y marcas de Markdown. */
+/**
+ * Quita lo que no se lee bien en voz alta: bloques de código, enlaces y marcas de Markdown.
+ * Un bloque de preguntas se lee como sus preguntas, nunca como JSON.
+ */
 export function speakable(markdown: string): string {
-  return markdown
+  return blocksAsText(markdown)
     // Las notas de herramientas («> ⚙ …») no son parte de lo que dice el agente.
     .replace(/^> \u2699.*$/gm, ' ')
     .replace(/```[\s\S]*?```/g, ' ')

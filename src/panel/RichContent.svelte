@@ -1,11 +1,26 @@
 <script lang="ts">
   import Icon from '../shared/Icon.svelte';
   import Markdown from '../shared/Markdown.svelte';
-  import { splitToolNotes } from '../shared/tool-notes';
+  import { splitBlocks, type AnswerBlock, type BlockStatus, type QuestionBlock } from '../shared/questions';
+  import { splitToolNotes, type Segment } from '../shared/tool-notes';
+  import QuestionFlow from './QuestionFlow.svelte';
 
-  /** Mensaje del agente: su texto en Markdown y, aparte, las herramientas que usó. */
-  let { source, running = false }: { source: string; running?: boolean } = $props();
-  const segments = $derived(splitToolNotes(source));
+  /**
+   * Mensaje del agente: su texto en Markdown, aparte las herramientas que usó y, si preguntó,
+   * el bloque de preguntas interactivo. `statusOf` dice si un bloque ya se respondió o se
+   * descartó; `onanswer` envía las respuestas (devuelve `true` si salieron); `running` marca
+   * el borrador en vivo, que no se puede contestar todavía.
+   */
+  let { source, running = false, statusOf, onanswer }: {
+    source: string;
+    running?: boolean;
+    statusOf?: (blockId: string) => BlockStatus | undefined;
+    onanswer?: (answers: AnswerBlock) => Promise<boolean> | boolean;
+  } = $props();
+
+  type Part = Segment | { kind: 'questions'; block: QuestionBlock };
+  const segments = $derived(splitBlocks(source).flatMap((part): Part[] =>
+    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' ? [part] : []));
 </script>
 
 {#each segments as segment, index (index)}
@@ -14,6 +29,8 @@
       <Icon name={running && index === segments.length - 1 ? 'bolt' : 'terminal'} size={14} />
       <span>{segment.label}</span>
     </div>
+  {:else if segment.kind === 'questions'}
+    <QuestionFlow block={segment.block} status={statusOf?.(segment.block.id)} disabled={running || !onanswer} onsubmit={onanswer} />
   {:else}
     <div class="md"><Markdown source={segment.text}/></div>
   {/if}

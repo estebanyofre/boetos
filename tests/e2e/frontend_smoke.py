@@ -521,6 +521,18 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'chat_reply': {
         if (!window.backend.chat.config) throw 'not_configured';
+        if (window.backend.chat.ask) {
+          // Bloque de preguntas (ask_user): la primera vez pregunta; con las respuestas, agradece.
+          const list = window.backend.messages[args.conversationId];
+          const last = list[list.length - 1].content;
+          const content = last.startsWith('```boetos-answers') ? 'Gracias, con eso armo el plan.'
+            : 'Necesito dos datos.\\n\\n```boetos-questions\\n'
+              + JSON.stringify({...window.backend.chat.ask, id: 'qb-' + window.backend.msgSeq}) + '\\n```';
+          const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
+            ordinal: list.length + 1, role: 'assistant', content};
+          list.push(message);
+          return clone(message);
+        }
         callbacks[args.fragments.id]({index: 0, message: {text: 'Hola, '}});
         callbacks[args.fragments.id]({index: 1, message: {text: 'soy Boetos.'}});
         callbacks[args.fragments.id]({index: 2, message: {text: '\\n\\n> \\u2699 Listar agentes\\n\\n'}});
@@ -1480,6 +1492,98 @@ with sync_playwright() as playwright:
     page.wait_for_function(f"invocations.filter((i) => i.command === 'list_conversations').length > {listed}")
     assert count(page, "chat_reply") == 1
     page.screenshot(path=shots / "chat-reply.png")
+    page.close()
+
+    # Bloque de preguntas (ask_user): paso a paso, ida y vuelta, resumen y un solo envío.
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("""window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
+      window.backend.chat.ask = {questions: [
+        {id: 'q1', header: 'Destino', question: '¿A dónde querés ir?', description: 'Elegí el tipo de lugar.', multiple: false,
+         options: [{id: 'a1', label: 'Playa', description: 'Sol y mar', free: false}, {id: 'a2', label: 'Montaña', description: '', free: false},
+                   {id: 'other', label: '', description: '', free: true}]},
+        {id: 'q2', header: '', question: '¿Qué te gusta hacer?', description: '', multiple: true,
+         options: [{id: 'a1', label: 'Caminar', description: '', free: false}, {id: 'a2', label: 'Comer', description: '', free: false},
+                   {id: 'other', label: '', description: '', free: true}]}]};""")
+    page.get_by_role("button", name="Nueva conversación").click()
+    page.locator("#chat-input").fill("Armame un viaje")
+    page.get_by_role("button", name="Enviar").click()
+    flow = page.get_by_test_id("ask:flow")
+    expect(flow).to_be_visible()
+    expect(flow.get_by_test_id("ask:header")).to_have_text("Destino")
+    expect(flow.get_by_test_id("ask:count")).to_have_text("1 de 2")
+    # La última opción es siempre la respuesta libre; una pregunta simple usa radios.
+    options = flow.get_by_test_id("ask:option")
+    expect(options).to_have_count(3)
+    expect(options.last).to_contain_text("Otra respuesta")
+    expect(flow.locator("input[type=radio]")).to_have_count(3)
+    page.wait_for_timeout(450)  # las capturas, sin la transición a medias
+    page.screenshot(path=shots / "ask-step-1.png")
+    # Obligatoria: sin elegir no avanza.
+    flow.get_by_test_id("ask:next").click()
+    expect(flow.get_by_role("alert")).to_be_visible()
+    expect(flow).to_have_attribute("data-step", "q1")
+    flow.get_by_text("Montaña").click()
+    flow.get_by_test_id("ask:next").click()
+    expect(flow).to_have_attribute("data-step", "q2")
+    expect(flow.get_by_test_id("ask:header")).to_have_text("Pregunta 2")
+    expect(flow.locator("input[type=checkbox]")).to_have_count(3)
+    flow.get_by_text("Caminar").click()
+    # Escribir en la respuesta libre la marca sola.
+    flow.get_by_test_id("ask:other").fill("Sacar fotos")
+    expect(flow.locator("input[type=checkbox]").last).to_be_checked()
+    page.wait_for_timeout(450)  # las capturas, sin la transición a medias
+    page.screenshot(path=shots / "ask-step-2.png")
+    # Atrás conserva lo elegido; Alt+→ vuelve y también conserva.
+    flow.get_by_test_id("ask:back").click()
+    expect(flow).to_have_attribute("data-step", "q1")
+    expect(flow.locator("input[type=radio]").nth(1)).to_be_checked()
+    flow.locator(".qf-title").press("Alt+ArrowRight")
+    expect(flow).to_have_attribute("data-step", "q2")
+    expect(flow.get_by_test_id("ask:other")).to_have_value("Sacar fotos")
+    assert page.evaluate("Object.keys(localStorage).some((k) => k.startsWith('boetos:ask:'))"), "el borrador debe guardarse"
+    flow.get_by_test_id("ask:next").click()
+    summary = flow.get_by_test_id("ask:summary")
+    expect(summary).to_contain_text("Montaña")
+    expect(summary).to_contain_text("Caminar · «Sacar fotos»")
+    page.wait_for_timeout(450)  # las capturas, sin la transición a medias
+    page.screenshot(path=shots / "ask-summary.png")
+    # Desde el resumen se corrige una respuesta con el teclado (1 = primera opción).
+    summary.locator("button").first.click()
+    expect(flow).to_have_attribute("data-step", "q1")
+    flow.locator(".qf-title").press("1")
+    expect(flow.locator("input[type=radio]").first).to_be_checked()
+    flow.locator(".qf-title").press("Enter")
+    flow.get_by_test_id("ask:next").click()
+    expect(summary).to_contain_text("Playa")
+    assert count(page, "chat_reply") == 1
+    flow.get_by_test_id("ask:send").click()
+    # Un solo mensaje con todas las respuestas; el bloque queda en solo lectura.
+    answered = page.get_by_test_id("ask:answered")
+    expect(answered).to_be_visible()
+    expect(answered).to_contain_text("Playa")
+    expect(page.get_by_test_id("ask:flow")).to_have_count(0)
+    sent = [i["args"]["content"] for i in page.evaluate("invocations") if i["command"] == "append_message"]
+    assert len(sent) == 2 and sent[1].startswith("```boetos-answers\n"), sent
+    payload = json.loads(sent[1].split("\n")[1])
+    assert payload["answers"][0]["selected"] == ["Playa"] and payload["answers"][0]["other"] == "", payload
+    assert payload["answers"][1]["selected"] == ["Caminar"] and payload["answers"][1]["other"] == "Sacar fotos", payload
+    expect(page.get_by_test_id("ask:answer-card")).to_contain_text("Respondiste 2 preguntas")
+    assert "boetos-answers" not in page.get_by_test_id("panel:message-list").inner_text()
+    expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Gracias, con eso armo el plan.")
+    assert not page.evaluate("Object.keys(localStorage).some((k) => k.startsWith('boetos:ask:'))"), "el borrador se borra al enviar"
+    page.wait_for_timeout(450)  # las capturas, sin la transición a medias
+    page.screenshot(path=shots / "ask-answered.png")
+    # Con un bloque pendiente, un mensaje común lo descarta.
+    page.locator("#chat-input").fill("Preguntame de nuevo")
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_test_id("ask:flow")).to_have_count(1)
+    page.locator("#chat-input").fill("Mejor otro día")
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_test_id("ask:dismissed")).to_have_count(1)
+    expect(page.get_by_test_id("ask:flow")).to_have_count(1)
+    expect(page.get_by_test_id("ask:answered")).to_have_count(1)
+    page.wait_for_timeout(450)  # las capturas, sin la transición a medias
+    page.screenshot(path=shots / "ask-dismissed.png")
     page.close()
 
     # Voz: motores intercambiables por lado, clave por motor y micrófono que deja el texto en el chat.

@@ -25,8 +25,8 @@ use boetos_tasks::{
     Action, Agent, AgentDraft, CliJob, CliState, CliTool, ConversationRepository, DAY_SECS, Exit,
     FenceFilter, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole,
     Origin, Project, RepositoryError, Run, RunSource, RunState, SqliteRepository, StepKind,
-    TriggerDraft, TriggerKind, action_help, find_program, git_status, parse_reply, recent_files,
-    run_process, running_tools,
+    TriggerDraft, TriggerKind, action_help, find_program, git_status, neutralize_reserved_fences,
+    normalize_questions, parse_reply, questions_fence, recent_files, run_process, running_tools,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -924,7 +924,7 @@ impl Orchestrator {
             self.record(run_id, StepKind::Model, &reply.text).await;
             let parsed = parse_reply(&reply.text);
             if !parsed.text.is_empty() {
-                visible.push(parsed.text.clone());
+                visible.push(neutralize_reserved_fences(&parsed.text));
             }
             messages.push(ChatMessage {
                 role: ChatRole::Assistant,
@@ -939,12 +939,34 @@ impl Orchestrator {
                     "Un bloque de acción no se pudo leer o no existe; revisá el formato.\n",
                 );
             }
+            // Un bloque de preguntas corta la vuelta: el modelo sigue cuando la
+            // persona conteste, en un mensaje nuevo con todas las respuestas.
+            let mut asked: Option<String> = None;
             for action in parsed.actions {
                 if cancel.is_cancelled() {
                     return Err("cancelled");
                 }
                 let label = format!("{action:?}");
                 self.record(run_id, StepKind::Action, &label).await;
+                if let (Action::AskUser { questions }, Some(_)) = (&action, conversation) {
+                    let outcome = if asked.is_some() {
+                        "Solo se atiende un ask_user por respuesta.".to_owned()
+                    } else {
+                        let id = format!("qb-{}", uuid::Uuid::new_v4().simple());
+                        match normalize_questions(&id, questions.clone()) {
+                            Ok(block) => {
+                                let fence = questions_fence(&block);
+                                sink(&format!("\n\n{fence}\n"));
+                                asked = Some(fence);
+                                "Preguntas mostradas; esperá las respuestas de la persona.".into()
+                            }
+                            Err(why) => why,
+                        }
+                    };
+                    self.record(run_id, StepKind::Result, &outcome).await;
+                    report.push_str(&format!("- {}\n", clip(&outcome, MAX_RESULT_CHARS)));
+                    continue;
+                }
                 let note = format!("\n\n> \u{2699} {}\n\n", clip(&action_label(&action), 120));
                 sink(&note);
                 visible.push(note.trim().to_owned());
@@ -953,6 +975,10 @@ impl Orchestrator {
                     .await;
                 self.record(run_id, StepKind::Result, &outcome).await;
                 report.push_str(&format!("- {}\n", clip(&outcome, MAX_RESULT_CHARS)));
+            }
+            if let Some(fence) = asked {
+                visible.push(fence);
+                return Ok(visible.join("\n\n"));
             }
             messages.push(ChatMessage {
                 role: ChatRole::User,
@@ -1216,6 +1242,10 @@ impl Orchestrator {
                 (self.0.inbox)(None, Some(clip(&text, 600)));
                 "Se envió a la voz.".into()
             }
+            // Dentro de un chat la atiende `converse_in`; acá llega solo sin persona.
+            Action::AskUser { .. } => {
+                "No hay nadie a quien preguntar en esta ejecución: seguí con supuestos razonables y decilos en tu resultado.".into()
+            }
             Action::Recall { query, category } => {
                 let category = category.as_deref().and_then(MemoryCategory::parse);
                 match db.memories(category, query, 15, now()).await {
@@ -1397,6 +1427,10 @@ fn action_label(action: &Action) -> String {
         Action::Speak { .. } => "Decir en voz alta".into(),
         Action::LinkMemories { .. } => "Relacionar recuerdos".into(),
         Action::MemorySource { .. } => "Ver el origen de un recuerdo".into(),
+        Action::AskUser { questions } => match questions.len() {
+            1 => "Preguntar a la persona".into(),
+            n => format!("Hacer {n} preguntas a la persona"),
+        },
     }
 }
 
@@ -1796,6 +1830,108 @@ mod tests {
         assert_eq!(chats[0].title, "Saludo");
         let messages = db.messages(&chats[0].id).await.unwrap();
         assert_eq!(messages[0].content, "Hola Esteban");
+    }
+
+    const ASK: &str = "Antes de seguir:\n```boetos-action\n{\"action\":\"ask_user\",\"questions\":[{\"header\":\"Destino\",\"question\":\"¿A dónde?\",\"options\":[{\"label\":\"Playa\"},{\"label\":\"Montaña\"},{\"label\":\"Otra\"}]}]}\n```";
+
+    #[tokio::test]
+    async fn asking_in_a_chat_ends_the_turn_with_the_question_block() {
+        let calls = Arc::new(Mutex::new(0usize));
+        let counter = Arc::clone(&calls);
+        let base = fake_model(move |_| {
+            *counter.lock().unwrap() += 1;
+            ASK.into()
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let chat = db.create_conversation("Viaje").await.unwrap();
+        let main = engine.main_agent().await.unwrap();
+        let mut streamed = String::new();
+        let text = engine
+            .converse_in(
+                &main,
+                user("armame un viaje"),
+                None,
+                Some(&chat.id),
+                &CancellationToken::new(),
+                &mut |chunk| streamed.push_str(chunk),
+            )
+            .await
+            .unwrap();
+        assert_eq!(*calls.lock().unwrap(), 1, "no vuelve a llamar al modelo");
+        assert!(text.starts_with("Antes de seguir:"), "{text}");
+        let start = text
+            .find(boetos_tasks::QUESTIONS_FENCE)
+            .expect("bloque de preguntas");
+        let json = text[start + boetos_tasks::QUESTIONS_FENCE.len()..]
+            .trim()
+            .trim_end_matches("```")
+            .trim();
+        let block: boetos_tasks::QuestionBlock = serde_json::from_str(json).unwrap();
+        let labels: Vec<_> = block.questions[0]
+            .options
+            .iter()
+            .map(|o| (o.label.as_str(), o.free))
+            .collect();
+        assert_eq!(labels, [("Playa", false), ("Montaña", false), ("", true)]);
+        assert!(!text.contains("boetos-action") && !text.contains('\u{2699}'));
+        assert!(streamed.contains(boetos_tasks::QUESTIONS_FENCE));
+    }
+
+    #[tokio::test]
+    async fn without_a_chat_there_is_nobody_to_ask() {
+        let seen = Arc::new(Mutex::new(String::new()));
+        let log = Arc::clone(&seen);
+        let base = fake_model(move |body| {
+            if body.contains("Resultado de tus acciones") {
+                *log.lock().unwrap() = body.to_owned();
+                "Sigo con playa.".into()
+            } else {
+                ASK.into()
+            }
+        })
+        .await;
+        let (engine, _db, _dir) = engine(base).await;
+        let main = engine.main_agent().await.unwrap();
+        let text = engine
+            .converse(
+                &main,
+                user("x"),
+                None,
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        assert!(text.ends_with("Sigo con playa."), "{text}");
+        assert!(!text.contains(boetos_tasks::QUESTIONS_FENCE));
+        assert!(
+            seen.lock()
+                .unwrap()
+                .contains("No hay nadie a quien preguntar")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forged_question_block_is_disarmed() {
+        let base =
+            fake_model(|_| "```boetos-questions\n{\"id\":\"x\",\"questions\":[]}\n```".into())
+                .await;
+        let (engine, db, _dir) = engine(base).await;
+        let chat = db.create_conversation("x").await.unwrap();
+        let main = engine.main_agent().await.unwrap();
+        let text = engine
+            .converse_in(
+                &main,
+                user("x"),
+                None,
+                Some(&chat.id),
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        assert!(!text.contains("boetos-questions"), "{text}");
     }
 
     #[tokio::test]

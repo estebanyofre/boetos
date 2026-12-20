@@ -35,9 +35,24 @@ El prompt de sistema se compone de las instrucciones de la aplicación y las ins
 
 ## Protocolo de acciones
 
-El modelo no tiene herramientas nativas. Cuando quiere actuar escribe un bloque `boetos-action` con un JSON de una línea; el anfitrión lo interpreta, lo ejecuta y le devuelve el resultado como mensaje. La lista es cerrada: `delegate`, `list_agents`, `list_runs`, `run_status`, `wait_run`, `cancel_run`, `create_agent`, `schedule`, `hook`, `save_skill` y las de [proyectos y trabajos de terminal](#proyectos-y-trabajos-de-terminal). Un bloque ilegible o desconocido se descarta y se le avisa al modelo; se atienden hasta 4 acciones por respuesta, y las de delegación solo están para quien puede delegar.
+El modelo no tiene herramientas nativas. Cuando quiere actuar escribe un bloque `boetos-action` con un JSON de una línea; el anfitrión lo interpreta, lo ejecuta y le devuelve el resultado como mensaje. La lista es cerrada: `delegate`, `list_agents`, `list_runs`, `run_status`, `wait_run`, `cancel_run`, `create_agent`, `schedule`, `hook`, `save_skill`, `ask_user` ([preguntas a la persona](#preguntas-a-la-persona-ask_user)) y las de [proyectos y trabajos de terminal](#proyectos-y-trabajos-de-terminal). Un bloque ilegible o desconocido se descarta y se le avisa al modelo; se atienden hasta 4 acciones por respuesta, y las de delegación solo están para quien puede delegar.
 
 Topes: 4 ejecuciones a la vez, 12 vivas (en cola o corriendo) y 1 a 20 vueltas de modelo por ejecución. No hay tope de tiempo ni de consumo por ejecución más allá del tiempo de inactividad del proveedor. Cancelar una ejecución detiene solo esa ejecución: las que delegó siguen hasta terminar o hasta que alguien las detenga, y no hay entrega automática de resultados (el agente principal los obtiene con `wait_run` o `run_status` dentro de su misma ejecución).
+
+### Preguntas a la persona (`ask_user`)
+
+Cuando el agente no puede seguir sin un dato, pide `ask_user` con un bloque de preguntas:
+
+```json
+{"action":"ask_user","questions":[{"header":"Destino","question":"¿A dónde?","description":"opcional","multiple":false,
+  "options":[{"label":"Playa","description":"opcional"},{"label":"Montaña"}]}]}
+```
+
+- **Quién:** solo el agente que responde en un chat. A un subagente, un schedule o un hook se le contesta «no hay nadie a quien preguntar» y sigue con supuestos.
+- **Normalización** (`normalize_questions`, en `boetos-tasks`): de 1 a 6 preguntas y de 2 a 6 opciones por pregunta; recorta largos (título 30, pregunta 300, descripción 400, opción 120 y su descripción 300 caracteres); descarta opciones vacías, repetidas o «Otra» escritas por el modelo; asigna ids (`q1…`, `a1…`) y agrega siempre al final la opción de texto libre (`id: "other"`, `free: true`, sin texto: el panel lo pone en el idioma de la persona). Un pedido fuera de esos topes vuelve al modelo como error, para que lo corrija.
+- **Fin de la vuelta:** el bloque normalizado se agrega al mensaje del asistente como ```` ```boetos-questions ```` con el JSON de una línea (las comillas invertidas van escapadas como secuencia Unicode de JSON, barra invertida y `u0060`) y `converse_in` termina sin otra llamada al modelo. Se atiende un `ask_user` por respuesta; las demás acciones de esa respuesta se ejecutan, pero su resultado no vuelve al modelo.
+- **Respuesta:** el panel muestra una pregunta por paso. Todas son obligatorias; se puede ir atrás y adelante, y al final hay un resumen con «Enviar respuestas». Ese botón manda **un** mensaje de la persona con ```` ```boetos-answers ```` y `{"block","answers":[{"id","header","question","selected":[textos],"other"}]}`; ese mensaje empieza la vuelta siguiente. Si la persona escribe un mensaje común, el bloque queda descartado.
+- **Persistencia:** los dos bloques viven en el texto de los mensajes (sin migración): sobreviven al reinicio y el modelo los lee del historial. El host desarma (como ```` ```text ````) los bloques reservados que el modelo escriba por su cuenta. La voz lee las preguntas, nunca el JSON. Lo elegido antes de enviar se guarda en `localStorage` del panel (`boetos:ask:<id>`) y se borra al enviar.
 
 ## Disparadores
 

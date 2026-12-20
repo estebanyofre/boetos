@@ -2,6 +2,8 @@
   import { onMount, tick } from 'svelte';
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
+  import AnswerCard from './AnswerCard.svelte';
+  import { answersMessage, answersOf, blockStatuses, type AnswerBlock } from '../shared/questions';
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
@@ -307,6 +309,18 @@
     convFailure = '';
   }
 
+  /** Estado (pendiente, respondido o descartado) de cada bloque de preguntas del chat abierto. */
+  const blockStatus = $derived(blockStatuses(conversations?.messages ?? []));
+
+  /**
+   * Envía de una vez las respuestas de un bloque de preguntas como mensaje de la persona;
+   * el agente sigue a partir de ellas. Devuelve `false` si no se pudo (respuesta en curso o error).
+   */
+  async function sendAnswers(answers: AnswerBlock): Promise<boolean> {
+    if (!conversations || conversations.sending || conversations.replying) return false;
+    return conversations.send(answersMessage(answers));
+  }
+
   async function sendMessage(event?: SubmitEvent) {
     event?.preventDefault();
     const text = chat;
@@ -421,7 +435,8 @@
               {#each conversations?.messages ?? [] as message (message.id)}
                 <li data-role={message.role}>
                   {#if message.role === 'assistant'}
-                    <div class="content md"><RichContent source={message.content}/></div>
+                    <div class="content md"><RichContent source={message.content} statusOf={(id) => blockStatus.get(id)}
+                      onanswer={conversations?.replying ? undefined : sendAnswers}/></div>
                     {#if native && voice.view}
                       <div class="bubble-tools">
                         <button type="button" class="icon-btn mini" data-testid="panel:message-play"
@@ -433,6 +448,8 @@
                         </button>
                       </div>
                     {/if}
+                  {:else if answersOf(message.content)}
+                    <AnswerCard answers={answersOf(message.content)!} />
                   {:else}
                     <p class="content">{message.content}</p>
                   {/if}
