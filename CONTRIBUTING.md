@@ -1,0 +1,67 @@
+# Cómo contribuir
+
+Gracias por ayudar. Este documento define cómo reportar problemas, qué evidencia hace falta y cómo se integran los cambios. Las reglas internas de desarrollo (TK, comandos, documentación) están en [AGENTS.md](AGENTS.md).
+
+## Quién puede hacer qué
+
+| Quién | Ramas `main` y `develop` | Otras ramas | Pull requests |
+|---|---|---|---|
+| Mantenedor (`@estebanyofre`) | Push directo | Sí | Los decide |
+| Cualquier otra persona | **Sin push** | Solo en su rama o fork (`tk/<número>-<resumen>`) | Sí, hacia `develop` |
+
+- Los PR se abren contra `develop`. El mantenedor decide a qué rama se integra cada uno (`develop`, `main` u otra) y puede cambiarle la rama destino.
+- Nadie, salvo el mantenedor, mergea en `main` ni en `develop`.
+- Cada PR necesita la aprobación del mantenedor (lo exige `CODEOWNERS`) y debe pasar las validaciones locales de [AGENTS.md](AGENTS.md) (sección «Comandos»).
+
+> Nota para el mantenedor: estas restricciones se aplican en GitHub, no con archivos. Configurá un *ruleset* (Settings → Rules) sobre `main` y `develop` que exija PR y permita el bypass solo a tu usuario; sin eso, estas reglas son una convención.
+
+## Reportar un problema
+
+1. **Buscá antes**: revisá issues abiertos y cerrados. Si ya existe, sumá tu entorno y evidencia como comentario en vez de abrir otro.
+2. Usá la plantilla **Reporte de error**. Los issues en blanco están deshabilitados.
+3. Un issue = un problema. Si ves dos cosas, abrí dos issues.
+4. Escribí en español o en inglés.
+5. Si es una vulnerabilidad de seguridad, **no abras un issue público**: escribí al mantenedor por GitHub (aviso privado de seguridad) y consultá [Seguridad](Docs/SECURITY_MODEL.md).
+6. Las ideas y mejoras se discuten en un issue antes de escribir código. Una tarea de desarrollo (TK) la crea el mantenedor; no empieces a implementar sin su visto bueno.
+
+### Cómo describirlo
+
+- **Título**: concreto, con lo que falla y dónde («El panel no recibe foco al abrir con el atajo en monitor secundario»). Evitá «no anda» o «bug».
+- **Pasos para reproducir**: numerados, mínimos, desde la app recién abierta.
+- **Esperado vs. obtenido**: separados, con el texto exacto de los errores.
+- **Frecuencia**: siempre, a veces (y cuándo) o una vez. Si empezó tras un cambio, cuál.
+- **Hechos, no hipótesis**: si sospechás la causa, ponelo aparte.
+
+### Evidencia que hay que adjuntar
+
+- **Captura o grabación corta** (menos de 30 s) de la ventana afectada, no del escritorio completo. Para fallos de foco, gestos o animación, la grabación vale más que la captura.
+- **Log** de `<datos>\logs\boetos.log` (carpeta de datos de la app; respeta `BOETOS_DATA_DIR`). Para más detalle, arrancá con `BOETOS_LOG=debug`, reproducí y recortá las líneas alrededor del error. El registro no debe contener secretos, pero revisalo igual.
+- **Cierres inesperados**: hora aproximada y última acción realizada.
+- Si probaste con datos aislados (`BOETOS_DATA_DIR` a una carpeta temporal), decilo: descarta que sea un problema de tus datos.
+- Si no podés aportar algo, explicá por qué. Un issue sin pasos ni entorno se cierra pidiendo esos datos.
+
+### Qué datos del equipo informar
+
+Sirven para saber si pasa en otros equipos o solo en el tuyo.
+
+- **Boetos**: versión o commit SHA, origen (instalador MSI o compilación propia), proveedor de IA y modelo, si la voz local está activada.
+- **Sistema operativo**: nombre, versión y build exacta, arquitectura (x64/ARM64), idioma y región.
+- **Hardware**: CPU, RAM, GPU y versión de driver.
+- **Pantallas**: cantidad, resolución, escala (%), frecuencia y cuál es la principal. Muchos fallos de ventana, foco y tamaño dependen de esto.
+- **Software relacionado**: versión de WebView2 (Windows), antivirus, VPN y utilidades que interceptan atajos o ventanas.
+
+### Privacidad
+
+Nunca publiques claves, tokens, rutas con nombres de personas ni contenido de personas (mensajes, archivos, repositorios privados). Reemplazalos por `<redactado>` en texto, logs y capturas. Si el mantenedor detecta un secreto en un issue, lo edita y pide rotar la clave.
+
+## Proponer cambios (pull requests)
+
+1. Esperá a que el issue esté aprobado por el mantenedor.
+2. Creá una rama `tk/<número>-<resumen>` desde `develop` (en tu fork si no tenés acceso de escritura).
+3. Cada commit referencia el issue: `(#N)`.
+4. Corré las validaciones locales de [AGENTS.md](AGENTS.md) (sección «Comandos»). El CI de GitHub está pausado por ahora.
+5. Abrí el PR hacia `develop` con la plantilla completa: qué cambia, issue, cómo se probó y entorno de las pruebas manuales.
+6. Cambios de UI, foco o gestos: adjuntá evidencia según [Pruebas gráficas locales](Docs/LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
+7. Actualizá en el mismo PR los documentos que el cambio invalide.
+8. Un PR = un cambio. No mezcles refactors ajenos al issue.
+9. El mantenedor revisa y decide dónde integrarlo; puede pedir cambios o redirigirlo.

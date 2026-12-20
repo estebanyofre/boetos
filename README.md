@@ -205,4 +205,4 @@ Docs/                                      # Especificación, manuales, ADR y re
 
 ## Contribuir
 
-Leé [AGENTS.md](AGENTS.md) (flujo de TK y ramas, comandos, convenciones de documentación) y el [Plan de desarrollo](Docs/DEVELOPMENT_PLAN.md). Cada cambio que invalide un documento lo actualiza en el mismo commit.
+Para reportar errores, aportar evidencia y abrir PR, leé [CONTRIBUTING.md](CONTRIBUTING.md). Para el desarrollo, leé [AGENTS.md](AGENTS.md) (flujo de TK y ramas, comandos, convenciones de documentación) y el [Plan de desarrollo](Docs/DEVELOPMENT_PLAN.md). Cada cambio que invalide un documento lo actualiza en el mismo commit.

@@ -13,6 +13,7 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` 
 ## Flujo de trabajo (TK y ramas)
 
 - Todo desarrollo (feature, arreglo o refactor) necesita un TK: issue en GitHub creado **antes** de escribir código, con la plantilla [.github/ISSUE_TEMPLATE/tk.md](.github/ISSUE_TEMPLATE/tk.md) (Problema, Reproducción, Criterios de aceptación, Plan, Unit tests con comando exacto, Pruebas manuales por plataforma; los issues en blanco están deshabilitados). Rama `tk/<número>-<resumen>`; cada commit referencia el TK (`(#N)`); «Closes #N» en un commit que llega a `main` lo cierra.
+- Personas externas: reportan con [.github/ISSUE_TEMPLATE/bug.md](.github/ISSUE_TEMPLATE/bug.md) y abren PR a `develop` desde su rama; solo el mantenedor hace push a `main` y `develop` y decide a qué rama va cada PR. Reglas completas en [CONTRIBUTING.md](CONTRIBUTING.md). Un bug aprobado se convierte en TK antes de implementarse.
 - Crear un TK **no** implica implementarlo: queda planificado y no se escribe código para ese TK hasta que se pida explícitamente («implementá el TK #N»). Pedir crear TKs no autoriza a empezar ninguna implementación.
 - CI de GitHub Actions pausado por ahora. Validá localmente con los comandos de abajo. Al rehabilitarlo, `ci.yml` se ejecuta en `main` y `develop` (pushes y PRs que las apuntan) o por `workflow_dispatch`.
 
