@@ -139,6 +139,8 @@ export class Listener {
   #segmentStart = 0;
   #finishing = false;
   #generation = 0;
+  /** `true` mientras la app hablaba en el tick anterior: el reconocedor se limpia una sola vez por tramo. */
+  #wasBusy = false;
 
   /** `true` si hay algo escuchando (en cualquier modo). */
   get active() {
@@ -184,6 +186,7 @@ export class Listener {
     this.#recognizer = undefined;
     this.#session = this.#base = '';
     this.#finishing = false;
+    this.#wasBusy = false;
     this.mode = 'off';
     this.status = 'off';
   }
@@ -271,13 +274,18 @@ export class Listener {
     const now = Date.now();
     const quiet = now - this.#lastVoice;
     if (this.#hooks.busy()) {
-      // La app habla o responde: lo que suene es ella. Se descarta y se sigue esperando.
-      if (this.mode === 'wake') {
+      // La app habla o responde: lo que suene es ella (incluido «te estoy escuchando»). Se descarta
+      // una vez, con la frase de activación incluida, y lo que se diga después empieza limpio.
+      if (!this.#wasBusy) {
+        this.#wasBusy = true;
         this.#session = '';
+        this.#strip = false;
         this.#recognizer?.reset();
+        if (this.mode === 'dictate') this.#showText();
       }
       return;
     }
+    this.#wasBusy = false;
     if (this.mode === 'wake') {
       this.status = this.#heard && quiet < 800 ? 'hearing' : 'wake';
       // Nada que se parezca a la frase y ya hay silencio: se empieza de cero para no acumular.
