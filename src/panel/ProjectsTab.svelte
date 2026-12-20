@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import PathInput from './PathInput.svelte';
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
@@ -62,7 +63,7 @@
   {#if adding}
     <form onsubmit={(event) => { event.preventDefault(); void add(); }} data-testid="project-form">
       <label>{t('projects.path')}
-        <input required maxlength="1000" placeholder="D:\proyectos\mi-app" bind:value={path} onblur={suggest} data-testid="project-path" />
+        <PathInput mode="folder" required title={t('projects.path')} placeholder="D:\proyectos\mi-app" bind:value={path} onblur={suggest} testid="project-path" />
       </label>
       <label>{t('profiles.name')}
         <input required maxlength="60" bind:value={name} data-testid="project-name" />

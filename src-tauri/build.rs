@@ -37,6 +37,7 @@ fn main() {
         "chat_list_models",
         "chat_reply",
         "chat_cancel",
+        "pick_path",
         "oauth_get",
         "oauth_save",
         "oauth_login",

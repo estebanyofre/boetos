@@ -420,6 +420,9 @@ window.__TAURI_INTERNALS__ = {
         return args.enabled;
       case 'chat_get_config':
         return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+      case 'pick_path':
+        // El explorador del sistema: devuelve una carpeta o un archivo según el modo pedido.
+        return args.mode === 'folder' ? 'D:\\\\trabajo\\\\elegida' : (args.extensions.includes('exe') ? 'C:\\\\whisper\\\\elegido.exe' : 'C:\\\\whisper\\\\elegido.bin');
       case 'oauth_get':
         return clone(window.backend.oauth);
       case 'oauth_save': {
@@ -1451,6 +1454,10 @@ with sync_playwright() as playwright:
     settings_tab(page, "voice")
     page.get_by_test_id("voice-stt-engine").select_option("whisper-local")
     expect(page.get_by_test_id("voice-stt-key")).to_have_count(0)
+    page.get_by_test_id("voice-stt-executable-browse").click()
+    expect(page.get_by_test_id("voice-stt-executable")).to_have_value("C:\\whisper\\elegido.exe")
+    page.get_by_test_id("voice-stt-model-browse").click()
+    expect(page.get_by_test_id("voice-stt-model")).to_have_value("C:\\whisper\\elegido.bin")
     page.get_by_test_id("voice-stt-executable").fill("C:\\\\whisper\\\\whisper-server.exe")
     page.get_by_test_id("voice-stt-model").fill("C:\\\\whisper\\\\ggml-base.bin")
     page.screenshot(path=shots / "voice-local.png", full_page=True)
@@ -1601,6 +1608,11 @@ with sync_playwright() as playwright:
     settings_tab(page, "projects")
     expect(page.get_by_test_id("project-list")).to_contain_text("D:/PROYECTOS/Agente")
     page.get_by_test_id("project-add").click()
+    # La carpeta se elige con el explorador del sistema, sin escribir la ruta.
+    page.get_by_test_id("project-path-browse").click()
+    expect(page.get_by_test_id("project-path")).to_have_value("D:\\trabajo\\elegida")
+    picked = args_of(page, "pick_path", 0)
+    assert picked["mode"] == "folder", picked
     page.get_by_test_id("project-path").fill("carpeta/relativa")
     page.get_by_test_id("project-name").fill("Relativa")
     page.get_by_test_id("project-save").click()

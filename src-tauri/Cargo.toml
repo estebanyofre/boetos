@@ -30,6 +30,7 @@ uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
 boetos-voice = { version = "0.1.0", path = "../crates/boetos-voice" }
 base64 = "0.22"
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PathInput from './PathInput.svelte';
   import Btn from '../shared/Btn.svelte';
   import { onMount, tick } from 'svelte';
   import { Channel, invoke } from '@tauri-apps/api/core';
@@ -163,7 +164,7 @@
           <label>{t('profiles.name')}<input data-testid="mcp-name" required maxlength="100" bind:value={name} /></label>
           <label>{t('mcp.version')}<input data-testid="mcp-version" required maxlength="50" bind:value={version} /></label>
         </div>
-        <label>{t('mcp.path')}<input data-testid="mcp-path" required maxlength="500" spellcheck="false" bind:value={command} /></label>
+        <label>{t('mcp.path')}<PathInput mode="file" required title={t('mcp.path')} maxlength={500} bind:value={command} testid="mcp-path" /></label>
         <label>{t('mcp.args')}<textarea data-testid="mcp-args" spellcheck="false" rows="3" bind:value={args}></textarea></label>
         <p>{t('mcp.notice')}</p>
         <div class="row">

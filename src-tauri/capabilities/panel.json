@@ -43,6 +43,7 @@
     "allow-chat-list-models",
     "allow-chat-reply",
     "allow-chat-cancel",
+    "allow-pick-path",
     "allow-oauth-get",
     "allow-oauth-save",
     "allow-oauth-login",

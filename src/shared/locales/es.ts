@@ -608,6 +608,9 @@ export const es = {
 'error.exchange': 'La plataforma no entregó el token: revisá el client ID, el secreto y los permisos.',
 'error.browser': 'No se pudo abrir el navegador.',
 'error.app_missing': 'Guardá primero la app registrada.',
+'path.pickFolder': 'Elegir carpeta…',
+'path.pickFile': 'Elegir archivo…',
+'path.error': 'No se pudo abrir el explorador del sistema; escribí la ruta a mano.',
 } as const;
 
 export type MessageKey = keyof typeof es;

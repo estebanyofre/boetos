@@ -28,7 +28,7 @@ use crate::{
     credential_ipc::{self, DesktopCredentials},
     data_dir, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    log, mcp_ipc, memory_ipc, native, oauth_ipc, orchestra_ipc, orchestrator,
+    log, mcp_ipc, memory_ipc, native, oauth_ipc, orchestra_ipc, orchestrator, picker_ipc,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
@@ -104,6 +104,7 @@ pub fn run() -> tauri::Result<()> {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -143,6 +144,7 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::chat_list_models,
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
+            picker_ipc::pick_path,
             oauth_ipc::oauth_get,
             oauth_ipc::oauth_save,
             oauth_ipc::oauth_login,

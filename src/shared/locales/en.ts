@@ -610,4 +610,7 @@ export const en: Record<MessageKey, string> = {
 'error.exchange': 'The platform did not return a token: check the client ID, secret and scopes.',
 'error.browser': 'The browser could not be opened.',
 'error.app_missing': 'Save the registered app first.',
+'path.pickFolder': 'Choose folder…',
+'path.pickFile': 'Choose file…',
+'path.error': 'The system file browser could not be opened; type the path by hand.',
 };

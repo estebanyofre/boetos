@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PathInput from './PathInput.svelte';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import Btn from '../shared/Btn.svelte';
@@ -81,17 +82,17 @@
           {#if cfg.engine === 'whisper-local'}
             <p class="help">{t('voice.localHelp')}</p>
             <label>{t('voice.executable')}
-              <input data-testid="voice-stt-executable" bind:value={cfg.executable} placeholder="C:\whisper\whisper-server.exe" autocomplete="off" spellcheck="false" />
+              <PathInput mode="file" title={t('voice.executable')} extensions={['exe']} bind:value={cfg.executable} placeholder="C:\whisper\whisper-server.exe" testid="voice-stt-executable" />
             </label>
             <label>{t('voice.modelFile')}
-              <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder="C:\whisper\ggml-base.bin" autocomplete="off" spellcheck="false" />
+              <PathInput mode="file" title={t('voice.modelFile')} extensions={['bin', 'gguf']} bind:value={cfg.model} placeholder="C:\whisper\ggml-base.bin" testid={`voice-${part.side}-model`} />
             </label>
           {:else if cfg.engine === 'web-speech'}
             <p class="help">{t('voice.webSpeechHelp')}</p>
           {:else if cfg.engine === 'faster-whisper'}
             <p class="help">{t('voice.fasterHelp')}</p>
             <label>{t('voice.python')}
-              <input data-testid="voice-stt-executable" bind:value={cfg.executable} placeholder="python" autocomplete="off" spellcheck="false" />
+              <PathInput mode="file" title={t('voice.python')} extensions={['exe']} bind:value={cfg.executable} placeholder="python" testid="voice-stt-executable" />
             </label>
             <label>{t('voice.model')}
               <input data-testid={`voice-${part.side}-model`} bind:value={cfg.model} placeholder="base" autocomplete="off" spellcheck="false" />

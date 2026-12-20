@@ -16,6 +16,7 @@ mod native;
 mod oauth_ipc;
 mod orchestra_ipc;
 mod orchestrator;
+mod picker_ipc;
 mod placement;
 mod profile_ipc;
 pub mod review_executor;
