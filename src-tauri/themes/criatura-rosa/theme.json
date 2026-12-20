@@ -1,0 +1,22 @@
+{
+  "name": { "es": "Criatura rosa", "en": "Pink creature" },
+  "greeting": { "es": "Hola, ¡ya traje todo en el bolso!", "en": "Hi, I brought everything in my bag!" },
+  "palette": {
+    "base": "#2a1226",
+    "surface": "#3a1a35",
+    "line": "#63305b",
+    "ink": "#ffeefa",
+    "muted": "#e0b4d6",
+    "accent": "#ff8fd0",
+    "accent_ink": "#2e0f27"
+  },
+  "vfx": {
+    "appear": { "kind": "glitch", "color": "#ff8fd0", "particles": 0, "duration_ms": 900 },
+    "vanish": { "kind": "glitch", "color": "#ff8fd0", "particles": 0, "duration_ms": 700 }
+  },
+  "sound": { "pitch": 1.15, "wave": "square" },
+  "silhouette": [
+    { "x": 34, "y": 24, "width": 136, "height": 108 },
+    { "x": 44, "y": 92, "width": 116, "height": 92 }
+  ]
+}

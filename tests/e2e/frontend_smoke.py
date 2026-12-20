@@ -1112,6 +1112,16 @@ with sync_playwright() as playwright:
         assert len(avatar_native.evaluate("hitMasks[hitMasks.length - 1]")) == len(manifest["silhouette"]), theme_dir.name
         expect(avatar_native.locator(".theme-character .body-rig")).to_have_count(1)
         assert avatar_native.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--aqua').trim()") == manifest["palette"]["accent"]
+        # El efecto de inicio del tema: su tipo llega al avatar y, si es glitch, se ven las barras de interferencia.
+        avatar_native.evaluate("mockEvent('window_visibility', {visible: false}); mockEvent('window_visibility', {visible: true})")
+        expect(avatar_native.get_by_test_id("avatar-body")).to_have_attribute("data-kind", manifest["vfx"]["appear"]["kind"])
+        if manifest["vfx"]["appear"]["kind"] == "glitch":
+            assert "glitch-bar" in avatar_native.evaluate("getComputedStyle(document.querySelector('.fx'), '::before').animationName")
+        # Captura congelada a mitad del efecto, para revisarlo a simple vista.
+        avatar_native.evaluate("document.getAnimations().forEach((a) => { a.pause(); a.currentTime = 330; })")
+        avatar_native.screenshot(path=shots / f"avatar-fx-{theme_dir.name}.png")
+        avatar_native.evaluate("document.getAnimations().forEach((a) => a.play())")
+        avatar_native.wait_for_timeout(1300)
         for name, state in (("ready", "idle"), ("success", "completed"), ("error", "failed"), ("thinking", "queued")):
             avatar_native.evaluate(f"mockEvent('demo_activity', {{state: '{state}', stage: null}})")
             avatar_native.wait_for_timeout(450)

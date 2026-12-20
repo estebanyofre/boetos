@@ -252,15 +252,27 @@
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
   @keyframes glitch-in {
-    0% { opacity: 0; transform: translateX(-6%) skewX(12deg); filter: hue-rotate(90deg) saturate(3); }
-    30% { opacity: 1; transform: translateX(5%) skewX(-8deg); filter: hue-rotate(-60deg) saturate(2.4); }
-    60% { opacity: .6; transform: translateX(-2%); filter: hue-rotate(40deg); }
+    0% { opacity: 0; transform: translateX(-6%) skewX(12deg); filter: hue-rotate(90deg) saturate(3) drop-shadow(5px 0 0 var(--fx-color)) drop-shadow(-5px 0 0 #6ff); }
+    30% { opacity: 1; transform: translateX(5%) skewX(-8deg); filter: hue-rotate(-60deg) saturate(2.4) drop-shadow(-4px 0 0 var(--fx-color)) drop-shadow(4px 0 0 #6ff); }
+    60% { opacity: .6; transform: translateX(-2%); filter: hue-rotate(40deg) drop-shadow(3px 0 0 var(--fx-color)); }
     100% { opacity: 1; transform: none; filter: none; }
   }
   @keyframes glitch-out {
     0% { opacity: 1; transform: none; filter: none; }
-    40% { opacity: .7; transform: translateX(6%) skewX(-10deg); filter: hue-rotate(-70deg) saturate(3); }
-    100% { opacity: 0; transform: translateX(-8%) skewX(14deg); filter: hue-rotate(90deg) saturate(3); }
+    40% { opacity: .7; transform: translateX(6%) skewX(-10deg); filter: hue-rotate(-70deg) saturate(3) drop-shadow(5px 0 0 var(--fx-color)) drop-shadow(-5px 0 0 #6ff); }
+    100% { opacity: 0; transform: translateX(-8%) skewX(14deg); filter: hue-rotate(90deg) saturate(3) drop-shadow(-6px 0 0 var(--fx-color)); }
+  }
+  /* Interferencia: dos barras de color que cruzan al personaje mientras se (des)compone. */
+  .fx[data-kind='glitch']::before, .fx[data-kind='glitch']::after { content: ''; position: absolute; left: 12%; right: 12%; height: 6%; background: var(--fx-color); mix-blend-mode: screen; opacity: 0; box-shadow: 0 0 10px var(--fx-color); }
+  .fx[data-kind='glitch']::before { top: 30%; animation: glitch-bar var(--fx-ms, .9s) steps(9, end) both; }
+  .fx[data-kind='glitch']::after { top: 58%; animation: glitch-bar var(--fx-ms, .9s) steps(7, end) .08s both reverse; }
+  @keyframes glitch-bar {
+    0% { opacity: 0; transform: translateX(-18%) scaleX(.4); }
+    15% { opacity: .85; transform: translateX(14%) scaleX(1); }
+    35% { opacity: 0; }
+    55% { opacity: .7; transform: translateX(-10%) scaleX(1.1); }
+    75% { opacity: 0; }
+    100% { opacity: 0; }
   }
   .fx { position: absolute; inset: 0; pointer-events: none; }
   .ring { position: absolute; left: 50%; top: 52%; width: 52cqw; aspect-ratio: 1; margin: -26cqw 0 0 -26cqw; border-radius: 50%; border: 3px solid var(--fx-color, #a6fff2); box-shadow: 0 0 14px var(--fx-color, #53e0d0), inset 0 0 14px var(--fx-color, #53e0d0); opacity: 0; }
@@ -285,7 +297,10 @@
     30% { opacity: .95; }
     100% { opacity: 0; scale: 1.1; translate: calc(cos(var(--a)) * 34cqw) calc(sin(var(--a)) * 30cqw - 16cqw); }
   }
-  @media (prefers-reduced-motion: reduce) { .body[data-fx], .body[data-fx][data-kind] { animation-duration: .2s; } }  .pointer-surface { position: absolute; inset: 0; touch-action: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .body[data-fx], .body[data-fx][data-kind] { animation-duration: .2s; }
+    .fx::before, .fx::after { animation: none !important; opacity: 0 !important; }
+  }  .pointer-surface { position: absolute; inset: 0; touch-action: none; }
   .browser-keyboard { position: absolute; top: 8px; left: 8px; padding: 8px; color: #edfaf8; background: #10252f; }
   .browser-keyboard:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 </style>

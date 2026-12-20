@@ -155,7 +155,7 @@ Cada personaje es un **tema**: una carpeta con `theme.json` y `character.svg` ([
 |---|---|
 | `name`, `greeting` | Texto por idioma (`es`, `en`). `name` es obligatorio, con al menos un idioma. |
 | `palette` | `base`, `surface`, `line`, `ink`, `muted`, `accent`, `accent_ink` (obligatorios, `#rgb` o `#rrggbb`). Opcionales: `bar`, `hover`, `active`, `raised`, `raised_hover`, `outline`, `field`; si faltan se derivan de los obligatorios. |
-| `vfx.appear`, `vfx.vanish` | `kind` (`ring`, `burst`, `bubbles`, `glitch` o `fade`), `color`, `particles` (0–24) y `duration_ms` (150–2000). |
+| `vfx.appear`, `vfx.vanish` | `kind` (`ring`: anillo y chispas; `burst`: estallido de chispas; `bubbles`: burbujas que suben; `glitch`: división RGB y barras de interferencia; `fade`: solo opacidad), `color`, `particles` (0–24) y `duration_ms` (150–2000). |
 | `sound` | `pitch` (multiplicador de frecuencia, 0,5–2) y `wave` (`sine`, `triangle`, `square`, `sawtooth` o vacío para conservar la original). |
 | `silhouette` | Opcional: hasta 12 elipses `{x, y, width, height}` en el espacio 200 × 200 que definen la zona clicable. Vacía usa la del robot. |
 
