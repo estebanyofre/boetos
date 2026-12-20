@@ -74,7 +74,7 @@
 
   /** Conecta la escucha con el campo de texto y el envío del chat. */
   const hooks: ListenHooks = {
-    echo: () => (voice.speaking && voice.speakingId === ACK_ID && voice.view ? ackPhrase(voice.view.config.language) : undefined),
+    echo: () => (listenPrefs.ack && voice.view ? ackPhrase(voice.view.config.language) : undefined),
     wake() {
       playChime();
       if (native) signalWake();

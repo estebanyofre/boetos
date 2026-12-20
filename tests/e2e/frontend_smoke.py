@@ -1435,7 +1435,9 @@ with sync_playwright() as playwright:
       // Dice la frase y, ya terminada la confirmación hablada de la app, el mensaje (lo que suene antes no cuenta).
       start() {
         const say = (text, ms) => setTimeout(() => this.onresult && this.onresult({results: [[{transcript: text}]]}), ms);
-        this.t = [say('hola boetos', 400), say('mandame un saludo', 4500)];
+        // Las dos primeras sesiones (abrir y entrar en escucha) oyen la frase; la que se abre tras la confirmación oye solo el mensaje.
+        window.sessions = (window.sessions || 0) + 1;
+        this.t = window.sessions <= 2 ? [say('hola boetos', 400)] : [say('mandame un saludo', 4500)];
       }
       stop() {} abort() { (this.t || []).forEach(clearTimeout); } }; }""")
     chat_view(page)
