@@ -1,7 +1,7 @@
 import { animation, animationFor, type AnimationId } from './catalog';
-import { idle, type DemoActivity, type GestureEvent } from '../visual-host';
+import { idle, type ChatPhase, type DemoActivity, type GestureEvent } from '../visual-host';
 
-const work = new Set<AnimationId>(['thinking', 'analyzing', 'executing', 'stopping']);
+const work = new Set<AnimationId>(['thinking', 'analyzing', 'executing', 'tooling', 'stopping']);
 const results = new Set<AnimationId>(['success', 'success_soft', 'error', 'warning']);
 const standbyAfter = 5 * 60_000;
 const greetAfter = 10 * 60_000;
@@ -25,6 +25,8 @@ export function avatarProjection(update: (visual: Visual) => void) {
   let hovered = false;
   let hasGreeting = false;
   let resumeAt = 0;
+  let listening = false;
+  let chat: ChatPhase = 'idle';
 
   function draw(pose: AnimationId, greeting = false, badge = motion.badge) {
     if (pose === motion.pose && greeting === motion.greeting && badge === motion.badge) return;
@@ -41,7 +43,11 @@ export function avatarProjection(update: (visual: Visual) => void) {
     clearTimeout(clock);
     if (!visible || interaction) return;
     const now = performance.now();
-    const target = animationFor(activity);
+    // Sin trabajo de tareas, la respuesta del chat dicta la pose: razonando, escribiendo o con una herramienta.
+    let target = animationFor(activity);
+    if (target === 'ready' && chat !== 'idle') {
+      target = chat === 'thinking' ? 'thinking' : chat === 'writing' ? 'executing' : 'tooling';
+    }
     if (work.has(target)) {
       const stable = changedAt + (work.has(motion.pose) ? 150 : 300);
       const held = work.has(motion.pose) ? presentedAt + 600 : 0;
@@ -73,7 +79,7 @@ export function avatarProjection(update: (visual: Visual) => void) {
       return;
     }
     const asleep = now >= lastInteraction + standbyAfter;
-    const next = asleep ? 'standby' : hovered && !reduced && !hasGreeting ? 'look' : 'ready';
+    const next = listening ? 'listening' : asleep ? 'standby' : hovered && !reduced && !hasGreeting ? 'look' : 'ready';
     const greeting = next === 'ready' && (motion.greeting || (hasGreeting && now >= lastGreet + greetAfter));
     if (greeting && !motion.greeting) lastGreet = now;
     hasGreeting = false;
@@ -131,6 +137,27 @@ export function avatarProjection(update: (visual: Visual) => void) {
         clearTimeout(clock);
         finishGesture();
       }
+    },
+    /** Fase de la respuesta del chat (la manda el panel). */
+    chat(value: ChatPhase) {
+      if (chat === value) return;
+      chat = value;
+      lastInteraction = changedAt = performance.now();
+      if (value !== 'idle') resultSeen = false;
+      if (!interaction) resolve();
+    },
+    /** Se oyó la frase de activación: una reacción corta, salvo que ya haya otra o haya movimiento reducido. */
+    wake() {
+      if (!visible || reduced || interaction) return;
+      lastInteraction = performance.now();
+      interact('tap', finishGesture);
+    },
+    /** Micrófono abierto: con el avatar libre, pasa a la pose «escuchando». */
+    listening(value: boolean) {
+      if (listening === value) return;
+      listening = value;
+      lastInteraction = performance.now();
+      if (!interaction) resolve();
     },
     hover(value: boolean) {
       if (hovered === value) return;

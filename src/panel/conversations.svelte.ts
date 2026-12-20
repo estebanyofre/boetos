@@ -17,6 +17,9 @@ export class ConversationSync {
   ready = $state(false);
   error = $state<string | undefined>();
   sending = $state(false);
+  /** Texto parcial de la respuesta en curso; se descarta al llegar el mensaje final. */
+  draft = $state('');
+  replying = $state(false);
 
   #api: ConversationApi;
   #closed = false;
@@ -38,6 +41,15 @@ export class ConversationSync {
       if (this.items.length) await this.select(this.items[0].id);
     } catch {
       this.error = 'storage';
+    }
+  }
+
+  /** Vuelve a pedir la lista (un agente abrió un chat nuevo); la selección actual no cambia. */
+  async refresh() {
+    try {
+      this.items = await this.#api.list();
+    } catch {
+      /* la lista anterior sigue siendo válida */
     }
   }
 
@@ -74,7 +86,9 @@ export class ConversationSync {
   async create(title?: string): Promise<Conversation | undefined> {
     try {
       const created = await this.#api.create(title?.trim() || t('conv.untitled'));
-      this.items = [created, ...this.items];
+      const firstUnpinned = this.items.findIndex((item) => !item.pinned);
+      const at = firstUnpinned < 0 ? this.items.length : firstUnpinned;
+      this.items = [...this.items.slice(0, at), created, ...this.items.slice(at)];
       this.selected = created.id;
       this.messages = [];
       this.error = undefined;
@@ -82,6 +96,20 @@ export class ConversationSync {
     } catch (failure) {
       this.error = errorCode(failure) ?? 'storage';
       return undefined;
+    }
+  }
+
+  /** Fija o desfija una conversación y reordena el listado: las fijadas van arriba. Devuelve el código de error, si falló. */
+  async pin(conversationId: string, pinned: boolean): Promise<string | undefined> {
+    try {
+      const updated = await this.#api.pin(conversationId, pinned);
+      const items = this.items.map((item) => item.id === conversationId ? updated : item);
+      // Fijadas primero; dentro de cada grupo, la más nueva arriba (igual que el host).
+      this.items = [...items].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)
+        || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+      return undefined;
+    } catch (failure) {
+      return errorCode(failure) ?? 'storage';
     }
   }
 
@@ -97,12 +125,37 @@ export class ConversationSync {
       if (!conversationId) return false;
       const message = await this.#api.append(conversationId, text);
       if (this.selected === conversationId) this.messages = [...this.messages, message];
+      void this.#reply(conversationId);
       return true;
     } catch (failure) {
       this.error = errorCode(failure) ?? 'storage';
       return false;
     } finally {
       this.sending = false;
+    }
+  }
+
+  /** Detiene la respuesta en curso, si la hay. */
+  cancelReply(): void {
+    void this.#api.cancelReply?.().catch(() => {});
+  }
+
+  /** Pide la respuesta al proveedor; un error deja el mensaje del usuario y se muestra sin texto parcial. */
+  async #reply(conversationId: string) {
+    if (!this.#api.reply || this.replying) return;
+    this.replying = true;
+    this.draft = '';
+    try {
+      const message = await this.#api.reply(conversationId, (text) => {
+        if (this.selected === conversationId) this.draft += text;
+      });
+      if (this.selected === conversationId) this.#receive(message);
+    } catch (failure) {
+      const code = errorCode(failure);
+      if (code !== 'cancelled') this.error = code ?? 'unavailable';
+    } finally {
+      this.replying = false;
+      this.draft = '';
     }
   }
 

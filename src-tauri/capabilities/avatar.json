@@ -7,8 +7,10 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-get-shell-snapshot",
+    "allow-get-active-theme",
     "allow-set-avatar-hit-mask",
     "allow-begin-gesture",
-    "allow-show-avatar-menu"
+    "allow-show-avatar-menu",
+    "allow-client-log"
   ]
 }

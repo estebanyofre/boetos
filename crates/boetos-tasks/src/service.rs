@@ -415,7 +415,17 @@ impl TaskService {
                     .await?
                 {
                     match stage {
-                        Stage::Sending | Stage::Streaming => {
+                        // Provider-call stages arm the watchdog at stage entry, so a
+                        // provider that stops answering fails even before any text
+                        // arrives. `Delegating` dispatches subtasks through the
+                        // provider and `Consolidating` merges their results there;
+                        // `Planning` prepares the plan locally without any network
+                        // call, so it falls into the catch-all below and never
+                        // arms the watchdog.
+                        Stage::Sending
+                        | Stage::Streaming
+                        | Stage::Delegating
+                        | Stage::Consolidating => {
                             state.inactivity.get_or_insert_with(|| {
                                 Instant::now() + self.0.limits.provider_inactivity
                             });

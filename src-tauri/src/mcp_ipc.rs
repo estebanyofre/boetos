@@ -1,0 +1,439 @@
+//! Acciones manuales de confianza. El avatar y los proveedores no reciben este puerto.
+use crate::{
+    contract::{
+        McpAction, McpApproval, McpAuditView, McpResult, McpServerView, McpToolView, McpView,
+        PANEL_LABEL,
+    },
+    data_dir,
+    profile_ipc::load_model_options,
+};
+use boetos_provider::CancellationToken;
+use boetos_tasks::{
+    CatalogItem, CatalogKind, GatewayError, McpServerDefinition, McpStdio, SqliteRepository,
+    ToolGateway, ToolPreview,
+};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tauri::{AppHandle, Manager, State, WebviewWindow, ipc::Channel};
+use tokio::sync::oneshot;
+use uuid::Uuid;
+
+type Reply<T> = Result<T, &'static str>;
+pub struct McpService {
+    gateway: ToolGateway,
+    active: Mutex<Option<Call>>,
+}
+struct Call {
+    token: String,
+    approval: Option<oneshot::Sender<bool>>,
+    cancel: CancellationToken,
+}
+
+/// Libera la única llamada incluso si el runtime descarta su futuro.
+struct Lease<'a>(&'a Mutex<Option<Call>>);
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.0.lock() {
+            active.take();
+        }
+    }
+}
+
+/// Comparte el escritor y consulta el catálogo vigente en cada decisión.
+/// El directorio propio evita usar el del proyecto; no constituye aislamiento.
+pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
+    let root = data_dir::resolve(app)?;
+    let dir = root.join("mcp");
+    std::fs::create_dir_all(&dir)?;
+    let models = root.join("modelos.json");
+    app.manage(McpService {
+        gateway: ToolGateway::new(
+            db,
+            McpStdio::new(dir),
+            move || load_model_options(&models),
+            || {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(u64::MAX, |d| d.as_secs())
+            },
+        ),
+        active: Mutex::default(),
+    });
+    Ok(())
+}
+
+/// Segunda barrera además de la capability: la etiqueta proviene de Tauri.
+fn panel(label: &str) -> Reply<()> {
+    if label == PANEL_LABEL {
+        Ok(())
+    } else {
+        Err("denied")
+    }
+}
+
+/// Proyecta errores estables sin copiar rutas, argumentos ni mensajes remotos.
+fn failure(error: GatewayError) -> &'static str {
+    log_warn!("mcp: operación rechazada o fallida: {error:?}");
+    match error {
+        GatewayError::Denied => "denied",
+        GatewayError::Declined => "declined",
+        GatewayError::Cancelled => "cancelled",
+        GatewayError::Transport => "transport",
+        GatewayError::Store(_) => "storage",
+    }
+}
+
+/// Administra servidores registrados por el usuario y devuelve el estado persistido.
+/// Solo Discover inicia un proceso; los identificadores nuevos los genera el host.
+#[tauri::command]
+pub async fn mcp_manage(
+    window: WebviewWindow,
+    service: State<'_, McpService>,
+    request: McpAction,
+) -> Reply<McpView> {
+    panel(window.label())?;
+    manage(&service.gateway, request).await
+}
+
+/// Aplica una operación ya autorizada y devuelve servidores e historial sin depender de una ventana.
+async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
+    match request {
+        McpAction::List => {}
+        McpAction::Register {
+            name,
+            version,
+            command,
+            args,
+        } => {
+            if name.chars().count() > 100
+                || version.chars().count() > 50
+                || name.chars().chain(version.chars()).any(char::is_control)
+            {
+                return Err("invalid");
+            }
+            gateway
+                .register(
+                    CatalogItem {
+                        id: Uuid::new_v4().to_string(),
+                        name: name.trim().into(),
+                        version: version.trim().into(),
+                        kind: CatalogKind::McpServer,
+                        read_only: false,
+                    },
+                    McpServerDefinition { command, args },
+                )
+                .await
+                .map_err(|_| "invalid")?;
+        }
+        McpAction::Discover { id } => {
+            gateway
+                .refresh(id, &CancellationToken::new())
+                .await
+                .map_err(failure)?;
+        }
+        McpAction::Enable {
+            id,
+            descriptor,
+            enabled,
+        } => {
+            gateway
+                .set_enabled(
+                    id,
+                    serde_json::from_str(&descriptor).map_err(|_| "invalid")?,
+                    enabled,
+                )
+                .await
+                .map_err(|_| "stale")?;
+        }
+        McpAction::Remove { id } => gateway.remove(id).await.map_err(|_| "stale")?,
+    }
+    let mut servers = Vec::new();
+    for (item, definition) in gateway.servers().await.map_err(|_| "storage")? {
+        let mut tools = Vec::new();
+        for (d, enabled) in gateway
+            .tools(item.id.clone())
+            .await
+            .map_err(|_| "storage")?
+        {
+            tools.push(McpToolView {
+                descriptor: serde_json::to_string(&d).map_err(|_| "storage")?,
+                schema: serde_json::to_string_pretty(&d.input_schema).map_err(|_| "storage")?,
+                name: d.name,
+                description: d.description,
+                enabled,
+            });
+        }
+        servers.push(McpServerView {
+            id: item.id,
+            name: item.name,
+            version: item.version,
+            command: definition.command,
+            args: definition.args,
+            tools,
+        });
+    }
+    let audit = gateway
+        .audit(50)
+        .await
+        .map_err(|_| "storage")?
+        .into_iter()
+        .map(|r| McpAuditView {
+            id: r.id,
+            profile_id: r.profile_id,
+            item_id: r.item_id,
+            version: r.version,
+            tool: r.tool,
+            state: r.state,
+            approved: r.approved,
+            started_at: r.started_at,
+        })
+        .collect();
+    Ok(McpView { servers, audit })
+}
+
+impl Call {
+    /// Consume la confirmación una vez. Tras aprobar, solo acepta cancelar con el mismo token.
+    fn respond(&mut self, token: &str, approve: bool) -> Reply<()> {
+        if token != self.token {
+            return Err("stale");
+        }
+        if let Some(reply) = self.approval.take() {
+            reply.send(approve).map_err(|_| "stale")
+        } else if !approve {
+            self.cancel.cancel();
+            Ok(())
+        } else {
+            Err("stale")
+        }
+    }
+}
+
+/// Resuelve el desafío sin aceptar argumentos nuevos ni permisos reutilizables.
+#[tauri::command]
+pub fn mcp_respond(
+    window: WebviewWindow,
+    service: State<'_, McpService>,
+    token: String,
+    approve: bool,
+) -> Reply<()> {
+    panel(window.label())?;
+    service
+        .active
+        .lock()
+        .map_err(|_| "storage")?
+        .as_mut()
+        .ok_or("stale")?
+        .respond(&token, approve)
+}
+
+/// Ejecuta una llamada explícita con JSON de hasta 64 KiB. El canal recibe la
+/// vista exacta del núcleo. Sin respuesta en 90 s o sin canal, se rechaza.
+#[tauri::command]
+pub async fn mcp_run(
+    window: WebviewWindow,
+    service: State<'_, McpService>,
+    profile_id: String,
+    item_id: String,
+    tool: String,
+    arguments: String,
+    preview: Channel<McpApproval>,
+) -> Reply<McpResult> {
+    panel(window.label())?;
+    run(&service, profile_id, item_id, tool, arguments, preview).await
+}
+
+/// Reserva la llamada hasta que el núcleo resuelva la aprobación o cancele la operación.
+/// El texto JSON se valida antes de reservar el canal; un segundo envío devuelve `busy`.
+async fn run(
+    service: &McpService,
+    profile_id: String,
+    item_id: String,
+    tool: String,
+    arguments: String,
+    preview: Channel<McpApproval>,
+) -> Reply<McpResult> {
+    if arguments.len() > 65536 {
+        return Err("invalid");
+    }
+    let args: serde_json::Value = serde_json::from_str(&arguments).map_err(|_| "invalid")?;
+    if !args.is_object() {
+        return Err("invalid");
+    }
+    let token = Uuid::new_v4().to_string();
+    let cancel = CancellationToken::new();
+    let (send, receive) = oneshot::channel();
+    {
+        let mut active = service.active.lock().map_err(|_| "storage")?;
+        if active.is_some() {
+            return Err("busy");
+        }
+        *active = Some(Call {
+            token: token.clone(),
+            approval: Some(send),
+            cancel: cancel.clone(),
+        });
+    }
+    let _lease = Lease(&service.active);
+    let result = service
+        .gateway
+        .invoke(
+            profile_id,
+            item_id,
+            tool,
+            args,
+            &cancel,
+            async move |p: ToolPreview| {
+                let message = McpApproval {
+                    token,
+                    profile_id: p.profile_id,
+                    name: p.item.name,
+                    version: p.item.version,
+                    command: p.definition.command,
+                    args: p.definition.args,
+                    tool: p.descriptor.name,
+                    arguments: p.arguments.to_string(),
+                };
+                preview.send(message).is_ok()
+                    && matches!(
+                        tokio::time::timeout(Duration::from_secs(90), receive).await,
+                        Ok(Ok(true))
+                    )
+            },
+        )
+        .await
+        .map_err(failure)?;
+    Ok(McpResult {
+        text: result.text(),
+        is_error: result.is_error,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use boetos_tasks::{CatalogRepository, ModelOption, PREDEFINED_FAST_ID, ReasoningLevel};
+
+    #[tokio::test]
+    async fn local_process_requires_a_real_channel_decision() {
+        let dir = std::env::temp_dir().join(format!("boetos-mcp-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(SqliteRepository::open(dir.join("tasks.db")).await.unwrap());
+        let service = McpService {
+            gateway: ToolGateway::new(
+                db.clone(),
+                McpStdio::new(&dir),
+                || {
+                    vec![ModelOption {
+                        provider_id: "local".into(),
+                        model: "test".into(),
+                        reasoning: vec![ReasoningLevel::Medium],
+                    }]
+                },
+                || 100,
+            ),
+            active: Mutex::default(),
+        };
+        let node = std::process::Command::new("node")
+            .args(["-p", "process.execPath"])
+            .output()
+            .unwrap();
+        let request = McpAction::Register {
+            name: "Eco".into(),
+            version: "1".into(),
+            command: String::from_utf8(node.stdout).unwrap().trim().into(),
+            args: vec![
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../crates/boetos-tasks/tests/mcp_fixture.cjs"
+                )
+                .into(),
+                "ok".into(),
+            ],
+        };
+        let view = manage(&service.gateway, request).await.unwrap();
+        let id = view.servers[0].id.clone();
+        assert!(view.servers[0].tools.is_empty());
+        let view = manage(&service.gateway, McpAction::Discover { id: id.clone() })
+            .await
+            .unwrap();
+        let tool = &view.servers[0].tools[0];
+        assert!(!tool.enabled);
+        assert_eq!(tool.name, "echo");
+        manage(
+            &service.gateway,
+            McpAction::Enable {
+                id: id.clone(),
+                descriptor: tool.descriptor.clone(),
+                enabled: true,
+            },
+        )
+        .await
+        .unwrap();
+        db.assign_item(PREDEFINED_FAST_ID, &id, 100).await.unwrap();
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        let channel = Channel::new(move |body| {
+            let tauri::ipc::InvokeResponseBody::Json(text) = body else {
+                panic!("expected JSON")
+            };
+            send.send(serde_json::from_str::<serde_json::Value>(&text).unwrap())
+                .unwrap();
+            Ok(())
+        });
+        let call = run(
+            &service,
+            PREDEFINED_FAST_ID.into(),
+            id,
+            "echo".into(),
+            r#"{"text":"hola"}"#.into(),
+            channel,
+        );
+        let approve = async {
+            let msg = receive.recv().await.unwrap();
+            assert_eq!(msg["arguments"], r#"{"text":"hola"}"#);
+            assert_eq!(msg["tool"], "echo");
+            assert_eq!(service.gateway.audit(1).await.unwrap()[0].state, "pending");
+            service
+                .active
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .respond(msg["token"].as_str().unwrap(), true)
+                .unwrap();
+        };
+        let (response, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(call, approve)
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.unwrap().text, "hola");
+        assert!(service.active.lock().unwrap().is_none());
+        let view = manage(&service.gateway, McpAction::List).await.unwrap();
+        assert_eq!(view.audit[0].state, "succeeded");
+        assert!(view.audit[0].approved);
+        drop(service);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn only_panel_can_answer_once() {
+        assert!(panel("avatar").is_err());
+        assert!(panel("panel").is_ok());
+        let (tx, mut rx) = oneshot::channel();
+        let mut call = Call {
+            token: "one".into(),
+            approval: Some(tx),
+            cancel: CancellationToken::new(),
+        };
+        assert!(call.respond("other", true).is_err());
+        assert!(rx.try_recv().is_err());
+        call.respond("one", true).unwrap();
+        assert!(rx.try_recv().unwrap());
+        assert!(call.respond("one", true).is_err());
+        assert!(!call.cancel.is_cancelled());
+        call.respond("one", false).unwrap();
+        assert!(call.cancel.is_cancelled());
+    }
+}

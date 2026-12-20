@@ -1,4 +1,6 @@
-# Plan para construir Brújula
+# Plan para construir Boetos
+
+Seguimiento: [issue #1 de Boetos](https://github.com/estebanyofre/boetos/issues/1). Al verificar un entregable, marcá su casilla y registrá la evidencia y lo que falta para cerrar la fase.
 
 Cada entrega cierra con una demo funcional, evidencia de pruebas y una decisión de avance. Los criterios del MVP están en [Requisitos](REQUIREMENTS.md); la [Arquitectura](ARCHITECTURE.md) y el [DER](DER.md) definen el diseño de partida. La calidad de respuesta ([Calidad](QUALITY_AND_EVALS.md)), el movimiento ([Movimiento](MOTION.md)) y el rendimiento ([Rendimiento](PERFORMANCE.md)) se trabajan desde la fase 0, no al final.
 

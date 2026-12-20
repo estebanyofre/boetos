@@ -141,4 +141,28 @@ Al terminar una animación de mayor prioridad, se aplica el último estado recib
 
 ## Manifiesto del personaje
 
+> **Estado actual:** el manifiesto vigente es `theme.json` de un [tema de personaje](#temas-de-personaje); `character.json` queda como diseño futuro para declarar segmentos y entradas por animación.
+
 El `character.json` declara, por cada ID del catálogo, los segmentos disponibles, las entradas que usa (por ejemplo, amplitud de voz o ritmo de fragmentos) y, si falta, se aplica el respaldo de esta tabla. Un paquete que no incluye las animaciones obligatorias se rechaza al instalarlo.
+
+## Temas de personaje
+
+Cada personaje es un **tema**: una carpeta con `theme.json` y `character.svg` ([ADR-0006](adr/0006-temas-de-personaje.md)). Los integrados viajan en el binario (`src-tauri/themes/`) y no se borran; los de la persona viven en `<datos>\themes\<id>\` (con `BOETOS_DATA_DIR`, bajo esa ruta). Se eligen en Ajustes › Avatar, el elegido se guarda en `<datos>\theme.default` y cambiar de tema aplica en vivo.
+
+### `theme.json`
+
+| Campo | Contenido |
+|---|---|
+| `name`, `greeting` | Texto por idioma (`es`, `en`). `name` es obligatorio, con al menos un idioma. |
+| `palette` | `base`, `surface`, `line`, `ink`, `muted`, `accent`, `accent_ink` (obligatorios, `#rgb` o `#rrggbb`). Opcionales: `bar`, `hover`, `active`, `raised`, `raised_hover`, `outline`, `field`; si faltan se derivan de los obligatorios. |
+| `vfx.appear`, `vfx.vanish` | `kind` (`ring`: anillo y chispas; `burst`: estallido de chispas; `bubbles`: burbujas que suben; `glitch`: división RGB y barras de interferencia; `fade`: solo opacidad), `color`, `particles` (0–24) y `duration_ms` (150–2000). |
+| `sound` | `pitch` (multiplicador de frecuencia, 0,5–2) y `wave` (`sine`, `triangle`, `square`, `sawtooth` o vacío para conservar la original). |
+| `silhouette` | Opcional: hasta 12 elipses `{x, y, width, height}` en el espacio 200 × 200 que definen la zona clicable. Vacía usa la del robot. |
+
+### `character.svg`
+
+`viewBox="0 0 200 200"` y un elemento de clase `body-rig` (ancla de todas las poses). Las demás clases son opcionales y se animan si existen: `left-arm`, `right-arm`, `head`, `face`, `eyes` (parpadeo), `typing` (tecleo en `executing`), `stars` (éxito), `dust` (aterrizaje), `gear` (pensando, herramienta), `clock` (deteniendo), `waves` (escuchando) y `sleep` (reposo). Cada grupo que gira fija su `transform-origin` en el propio dibujo (`style="transform-origin: 62px 117px"`). Un elemento con `data-eyes="happy sad wide focus sleep neutral"` solo se ve con esas expresiones, y uno con `data-pose="success success_soft"` solo en esas poses.
+
+Los temas integrados pueden traer su propio `character.svg` (el robot teal es la excepción: lo dibuja `Robot.svelte`) y se validan igual. Como todos los dibujos comparten documento, los `id` de degradado deben llevar un prefijo propio del personaje (`ab-`, `an-`…).
+
+El host **rechaza** el archivo entero si contiene `<script>`, atributos `on*`, `<foreignObject>`, `<image>`, `data:`, `@import` o referencias (`href`, `url()`) que no apunten a un id interno `#…`. Un tema inválido se omite con un aviso en Ajustes y en el registro.

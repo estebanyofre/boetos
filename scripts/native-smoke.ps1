@@ -16,7 +16,7 @@ param(
     [int] $StartupTimeoutSec = 45,
     [int] $PanelTimeoutSec = 10,
     [string] $TypedText = 'hola',
-    [int] $AvatarSize = 256,
+    [int] $AvatarSize = 128,
     # Posición del primer campo de texto, como fracción del área cliente del panel.
     [double] $FieldX = 0.30,
     [double] $FieldY = 0.72,
@@ -62,6 +62,7 @@ $report = [ordered]@{
     timeline = @()
 }
 $process = $null
+$expectPrecreatedPanel = $env:BOETOS_LAZY_PANEL -ne '1'
 try {
     $process = Start-Boetos $Exe $stdout $stderr
 
@@ -82,7 +83,8 @@ try {
         if (@($windows | ForEach-Object { $_.Handle }) -contains [BoetosNative.Native]::Foreground()) {
             $report.app_took_focus_during_startup = $true
         }
-        if (($null -ne $avatar) -and $avatar.Visible -and ($null -ne $panel) -and ($watch.ElapsedMilliseconds -gt 1500)) { break }
+        $panelReady = ($null -ne $panel) -or -not $expectPrecreatedPanel
+        if (($null -ne $avatar) -and $avatar.Visible -and $panelReady -and ($watch.ElapsedMilliseconds -gt 1500)) { break }
         Start-Sleep -Milliseconds 250
     }
     $report.ready = [int] $watch.ElapsedMilliseconds
@@ -119,7 +121,8 @@ try {
         }
         finally { $beforeTyping.Dispose() }
     }
-    if ($TypedText -and -not ($report.typed_text_changed_panel -eq $true)) {
+    if ($report.panel_opened -and $report.panel_focused -and $TypedText -and
+        -not ($report.typed_text_changed_panel -eq $true)) {
         # Segunda prueba: si el texto no entró solo, se hace clic en el primer campo
         # de texto y se repite. Distingue «la detección no funciona» de «el panel no
         # enfoca el campo al abrirse».

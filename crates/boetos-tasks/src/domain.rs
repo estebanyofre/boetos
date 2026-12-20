@@ -46,6 +46,9 @@ impl AttemptState {
     }
 }
 
+/// Observable phase of a running attempt. Stages never change the transition
+/// rules: they project what the executor is doing onto the UI and the avatar,
+/// and they are persisted only while the attempt is `running`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
@@ -54,6 +57,17 @@ pub enum Stage {
     Streaming,
     Verifying,
     Repairing,
+    /// Supervised delegation (fase 4): the coordinator prepares the delegation
+    /// plan locally, without any provider call. It never arms the provider
+    /// inactivity watchdog.
+    Planning,
+    /// Subtasks are dispatched to delegated agents through the provider. A
+    /// provider-call stage: the watchdog arms at stage entry, before the first
+    /// fragment, so a silent provider fails the attempt.
+    Delegating,
+    /// The coordinator merges the subagent results through a provider call. A
+    /// provider-call stage like `Delegating`.
+    Consolidating,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -336,6 +350,9 @@ impl ActivityEvent {
                 Some(Stage::Streaming) => "streaming",
                 Some(Stage::Verifying) => "verifying",
                 Some(Stage::Repairing) => "repairing",
+                Some(Stage::Planning) => "planning",
+                Some(Stage::Delegating) => "delegating",
+                Some(Stage::Consolidating) => "consolidating",
                 None => "running",
             },
             EventType::TaskDeleted => "deleted",

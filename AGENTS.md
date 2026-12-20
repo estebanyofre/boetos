@@ -1,74 +1,72 @@
 # Boetos
 
-Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (todavía aparece en títulos de docs y del glosario).
+Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (queda en el nombre de la investigación original, `proyecto_brujula_investigacion_y_base_de_diseno.md`).
 
-## Estado y fuentes de verdad
+La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en tres crates (`boetos-tasks`, `boetos-review`, `boetos-provider`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
 
-- Implementación inicial en curso (fase 0: prototipo visual). Índice de la especificación vigente: [Docs/README.md](Docs/README.md); donde la investigación original u otro documento contradiga el índice o el código, prevalece lo verificable. Terminología del dominio: [GLOSSARY.md](GLOSSARY.md).
-- La estructura real difiere del árbol «a crear» de [Docs/ARCHITECTURE.md](Docs/ARCHITECTURE.md): la raíz del repo es el proyecto npm (entradas `avatar.html` y `panel.html`), y el dominio vive en tres crates (`boetos-tasks`, `boetos-review`, `boetos-provider`), no en `crates/brujula-core`.
-- Para implementar, seguí el primer incremento de [Docs/DEVELOPMENT_PLAN.md](Docs/DEVELOPMENT_PLAN.md): prototipo visual y pruebas nativas en Windows y macOS antes del flujo de tareas.
-- Toolchains fijados: Node 24 (`.node-version`) y Rust 1.100.0 con clippy y rustfmt (`rust-toolchain.toml`). No subir de canal.
-- ADR-0001/0002/0003 siguen «Propuesta»: se aceptan al cerrar la fase 0 con mediciones adjuntas. Un ADR aceptado no se edita; se reemplaza con uno nuevo ([Docs/adr/README.md](Docs/adr/README.md)).
+## Fuentes de verdad
+
+- Índice de la especificación vigente: [Docs/README.md](Docs/README.md). Estado real (qué existe/qué falta): [Docs/IMPLEMENTATION_STATUS.md](Docs/IMPLEMENTATION_STATUS.md); criterios de salida por fase: [Docs/DEVELOPMENT_PLAN.md](Docs/DEVELOPMENT_PLAN.md); términos del dominio: [GLOSSARY.md](GLOSSARY.md). Donde un doc contradiga el código o el CI, prevalece lo verificable.
+- Toolchains fijados: Node 24.21.0 (`.node-version`) y Rust 1.100.0 con clippy y rustfmt (`rust-toolchain.toml`); el CI los lee de ahí. No subir de canal ni pisarlos con `stable` (el `engines >=22.12` de `package.json` es solo un piso).
+- ADR-0001/0002/0003 siguen «Propuesta» ([Docs/adr/README.md](Docs/adr/README.md)): se aceptan al cerrar la fase indicada en esa tabla, con mediciones adjuntas. Un ADR aceptado no se edita en lo sustancial; se reemplaza con uno nuevo.
 
 ## Flujo de trabajo (TK y ramas)
 
-- Todo desarrollo (feature, arreglo o refactor) necesita un TK: un issue en GitHub creado ANTES de escribir código, con la estructura de abajo (`.github/ISSUE_TEMPLATE/tk.md` la precarga al crearlo; los issues en blanco están deshabilitados). La rama de trabajo se llama `tk/<número>-<resumen>` y cada commit referencia el TK (`(#N)`); «Closes #N» en un commit que llega a `main` lo cierra.
-- CI/CD solo en `main` y `develop`: ci.yml corre para pushes a esas ramas y PRs que las apuntan (más corridas manuales con `workflow_dispatch`). Las ramas `tk/*` no disparan CI: la validación ahí es local, con el espejo de comandos de la sección siguiente.
-- Estructura obligatoria de un TK:
-  1. **Problema** — qué está roto o qué falta, y su impacto.
-  2. **Reproducción** — pasos exactos, entorno y esperado vs. obtenido («N/A» en features).
-  3. **Criterios de aceptación** — lista verificable que define «terminado».
-  4. **Plan** — enfoque de arreglo o implementación, archivos/módulos tocados y decisiones de diseño.
-  5. **Unit tests** — pruebas nuevas a crear y existentes a correr, con el comando exacto.
-  6. **Pruebas manuales** — procedimiento paso a paso para lo que el CI no cubre (UI, foco, gestos), por plataforma y con la evidencia esperada según [Docs/LOCAL_GRAPHICAL_TESTING.md](Docs/LOCAL_GRAPHICAL_TESTING.md).
+- Todo desarrollo (feature, arreglo o refactor) necesita un TK: issue en GitHub creado **antes** de escribir código, con la plantilla [.github/ISSUE_TEMPLATE/tk.md](.github/ISSUE_TEMPLATE/tk.md) (Problema, Reproducción, Criterios de aceptación, Plan, Unit tests con comando exacto, Pruebas manuales por plataforma; los issues en blanco están deshabilitados). Rama `tk/<número>-<resumen>`; cada commit referencia el TK (`(#N)`); «Closes #N» en un commit que llega a `main` lo cierra.
+- Crear un TK **no** implica implementarlo: queda planificado y no se escribe código para ese TK hasta que se pida explícitamente («implementá el TK #N»). Pedir crear TKs no autoriza a empezar ninguna implementación.
+- CI de GitHub Actions pausado por ahora. Validá localmente con los comandos de abajo. Al rehabilitarlo, `ci.yml` se ejecuta en `main` y `develop` (pushes y PRs que las apuntan) o por `workflow_dispatch`.
 
 ## Comandos (espejo de [.github/workflows/ci.yml](.github/workflows/ci.yml))
 
-- `npm ci` (nunca instalar sin lock); `npm run check` (svelte-check); `npm run build` (check + `vite build` → `dist/`).
-- `npm run test:e2e`: pruebas de navegador del frontend (avatar, panel y galería con IPC simulado). Corre `python -I tests/e2e/frontend_smoke.py` con Playwright sobre Edge en modo headless; requiere `npm run build` previo y el paquete Python `playwright`. Todavía no corre en CI.
-- `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --release --workspace --locked`.
-- Orden: el frontend corre antes que Rust porque `tauri-build` exige que exista `frontendDist` (`../dist`). Si no hay `dist/`, buildeá el frontend primero.
-- Los comandos cargo que resuelven dependencias llevan `--locked`: un `Cargo.lock` desactualizado falla el CI a propósito (no se resuelve contra la red).
-- Un solo paquete o prueba: `cargo test -p boetos-tasks --test migrations --locked`, `cargo run --locked -p boetos --bin export_ipc`.
-- Evaluación con respuestas grabadas (sin red ni claves): `cargo run --locked -p boetos-review --bin review-evals`; si existe `crates/boetos-review/evals/baseline.json`, una regresión contra esa línea base bloquea el CI. El canal completo (preparación, streaming, validación, reparación, consolidación) se repite con `cargo run --locked -p boetos-provider --bin real-evals -- --replay`. La evaluación con proveedor real es `real-evals -- --i-accept-billing --model <id> --context-window <tokens>` con la clave en `BOETOS_EVAL_API_KEY`: es facturable y sólo se corre a mano.
+- `npm ci` (nunca instalar sin lock); `npm run check` (svelte-check); `npm run build` (check + `vite build` → `dist/`). **El frontend va primero**: `tauri-build` exige que exista `frontendDist` (`../dist`); sin `dist/`, buildeá el frontend antes que Rust.
+- `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --release --workspace --locked --features boetos/custom-protocol` (incluye el frontend empaquetado). Los `cargo` que resuelven dependencias llevan `--locked`: un `Cargo.lock` desactualizado debe fallar, no resolverse contra la red.
+- Un solo paquete/prueba: `cargo test -p boetos-tasks --test migrations --locked`.
+- Instalador MSI (solo Windows, necesita red la primera vez para WiX): `pwsh -File scripts\build-installer.ps1` (`-SkipFrontend` reutiliza `dist/`); deja el `.msi` y su SHA-256 en `installer/` (gitignored).
+- Bundle por ventana (PERF-02, siempre se informa; solo bloquea si existe `.github/workflows/bundle-budgets.json`, que hoy no existe — no inventar presupuestos): `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel`.
+- E2E de frontend: `npm run test:e2e` — requiere `npm run build` previo y el paquete Python `playwright`; corre Playwright sobre Edge headless con IPC simulado (sin host nativo). Todavía no corre en CI.
+- E2E nativa (solo Windows): `npm run test:native` — requiere `npm run build` previo; lanza la app real con ventanas reales, proveedor stub local (`127.0.0.1`, sin red ni claves) y datos aislados en un `BOETOS_DATA_DIR` temporal; si falta el ejecutable, lo compila en debug. **Ojo: cierra cualquier otra instancia de Boetos abierta** (shell de instancia única).
+- Evaluaciones con respuestas grabadas (sin red ni claves, como en CI): `cargo run --locked -p boetos-review --bin review-evals` (con `--baseline crates/boetos-review/evals/baseline.json` si existe, una regresión bloquea) y el canal completo con `cargo run --locked -p boetos-provider --bin real-evals -- --replay`. La evaluación con proveedor real (`real-evals -- --i-accept-billing --model <id> --context-window <tokens>`, clave en `BOETOS_EVAL_API_KEY`) es facturable y solo se corre a mano; es bloqueante para cada release y para cualquier cambio de prompt, modelo o parámetros ([Docs/QUALITY_AND_EVALS.md](Docs/QUALITY_AND_EVALS.md)).
 
 ## Contrato IPC generado
 
-- Fuente única: `src-tauri/src/contract.rs` (ts-rs). Regenerar con `cargo run --locked -p boetos --bin export_ipc` → `src/shared/ipc.generated.ts`; no editar el archivo generado a mano (el CI verifica el drift con `-- --check`). Los tipos de tareas se generan con `cargo run --locked -p boetos-tasks --bin export-types -- src/shared/task-ipc` (directorio exclusivo de generados, incluida su subcarpeta `serde_json/`); el CI verifica el drift con `-- --check src/shared/task-ipc`.
-- Protocolo de eventos: suscribirse a `task_activity` y `task_activity_resync` ANTES de pedir el snapshot (`get_activity`); ante un salto de secuencia, pedir el snapshot de nuevo. Los fragmentos de `stream` son efímeros.
+- Fuente única shell: `src-tauri/src/contract.rs` (ts-rs). Regenerar (la ruta de salida es **obligatoria**): `cargo run --locked -p boetos --bin export_ipc -- src/shared/ipc.generated.ts`; verificar drift como el CI: `cargo run --locked -p boetos --bin export_ipc -- --check src/shared/ipc.generated.ts`. No editar el generado a mano.
+- Tipos de tareas: `cargo run --locked -p boetos-tasks --bin export-types -- src/shared/task-ipc` (directorio exclusivo de generados, incluida su subcarpeta `serde_json/`); drift: `cargo run --locked -p boetos-tasks --bin export-types -- --check src/shared/task-ipc`.
+- Protocolo de eventos: suscribirse a `task_activity` y `task_activity_resync` **antes** de pedir el snapshot (`get_activity`); ante un salto de secuencia, pedir el snapshot de nuevo. Los fragmentos de `stream` son efímeros.
+
+## Skills del agente de código
+
+No son las skills del producto (ver [GLOSSARY.md](GLOSSARY.md)): son instrucciones para quien programa en este repo.
+
+- Viven en `.agents/skills/` y se versionan con el repo; `skills-lock.json` fija fuente, commit y hash de cada una. Son copias de terceros: no editarlas a mano ni agregar dependencias por su causa.
+- Siempre a nivel proyecto: `npx skills add <owner/repo> --skill <nombre> -y --no-gitignore`, `npx skills update` o `npx skills remove <nombre>`; nunca `-g`.
+- Antes de agregar una: leer su contenido (tiene que funcionar como `SKILL.md` suelto, sin plugins, scripts ni subagentes de otro harness), licencia explícita, auditorías de skills.sh sin alertas críticas y que no repita una existente.
+- Orientan, no mandan: si una skill propone valores o una librería (duraciones, curvas, un motor de animación), prevalecen los docs. `rive` es del proveedor y empuja hacia su motor, y [ADR-0002](Docs/adr/README.md) sigue en propuesta; `better-icons` se usa con `npx` y prefijo `lucide:`, el set de `src/shared/Icon.svelte`.
 
 ## Desarrollo local
 
-- Dev con recarga: `npm run dev` (Vite fijo en el puerto 1420, `strictPort`) + `cargo run` desde `src-tauri/`. Ojo: `src-tauri/README.md` menciona `npm run tauri dev`, pero ese script no existe en `package.json`.
-- El shell es de instancia única (`tauri-plugin-single-instance`): cerrá instancias previas antes de cada prueba.
-- Variables para escenarios del prototipo: `BOETOS_PANEL_SHORTCUT` y `BOETOS_MOVE_SHORTCUT` (atajos; por defecto `Ctrl+Mayús+Espacio` / `⌘+Mayús+Espacio`), `BOETOS_LAZY_PANEL=1` (panel diferido), `BOETOS_TRAY_ONLY=1` (avatar oculto).
+- Dev con recarga: `npm run dev` (Vite fijo en el puerto 1420, `strictPort`) + `cargo run` desde `src-tauri/`.
+- El shell es de instancia única (`tauri-plugin-single-instance`): cerrá instancias previas antes de cada prueba manual.
+- Si un build falla con `LNK1104` al abrir `target\debug\build\*\out\*.dll`, no es código ni disco: rust-analyzer (VS Code) deja cargados esos proc-macros y Windows no deja reenlazarlos. Reiniciá el servidor («rust-analyzer: Restart Server»). Para que no repita: `"rust-analyzer.cargo.targetDir": true` en `.vscode/settings.json` (gitignored). Si lo agregás con la ventana abierta, recargala después («Developer: Reload Window»): en esa sesión, un servidor que se reinicia arranca con la configuración anterior y vuelve a cargar de `target\debug`. Los `.dll` que ya tenía cargados quedan retenidos hasta que su servidor de macros se reinicie.
+- Variables de escenario (ver `src-tauri/README.md`): `BOETOS_PANEL_SHORTCUT` / `BOETOS_MOVE_SHORTCUT` / `BOETOS_TALK_SHORTCUT` (atajos del panel, de movimiento y de push-to-talk; por defecto `Ctrl+Mayús+Espacio` / `⌘+Mayús+Espacio` y `Ctrl+Mayús+Alt+Espacio` / `⌘+Mayús+Alt+Espacio`), `BOETOS_LAZY_PANEL=1` (panel diferido), `BOETOS_TRAY_ONLY=1` (avatar oculto), `BOETOS_LOG=error|warn|info|debug` (nivel del registro, por defecto `info`; el archivo es `<datos>\logs\boetos.log` con rotación de 5 × 2 MiB, también en la consola del depurador, e incluye errores del frontend, pánicos y los tiempos de arranque y de carga de páginas; nunca registrar secretos ni contenido de personas) y `BOETOS_DATA_DIR=<ruta>` (redirige base, ajustes, catálogo y posiciones a esa ruta —creándola— sin tocar el almacén de credenciales del SO; usarla para pruebas aisladas).
 - Las pruebas visuales, de foco y de gesto son manuales por plataforma (el CI no tiene sesión gráfica): procedimiento y política de evidencia en [Docs/LOCAL_GRAPHICAL_TESTING.md](Docs/LOCAL_GRAPHICAL_TESTING.md); medición PERF-01 en [Docs/LOCAL_MEASUREMENT_PHASE_0.md](Docs/LOCAL_MEASUREMENT_PHASE_0.md) con `scripts/summarize-latency.ps1`.
 
 ## Arquitectura que no se deduce de los archivos
 
-- El dominio es código puro (sin Tauri, Tokio ni SQLite); dominio y adaptadores conviven por módulos dentro de cada crate (p. ej. `boetos-tasks`: `domain.rs`, `sqlite.rs`, `service.rs`) y `src-tauri` compone e inyecta al arrancar.
-- Perfiles explícitos: producción (SQLite + credenciales del SO), demo (ejecutor simulado), pruebas (memoria + respuestas grabadas).
+- Las reglas de dominio (`domain.rs`, `repository.rs`) y el crate de calidad no importan Tauri, Tokio ni SQLite; dominio y adaptadores conviven por módulos dentro de cada crate (p. ej. `boetos-tasks`: `domain.rs`, `service.rs` —async sobre Tokio—, `sqlite.rs`, `mcp.rs`) y `src-tauri` compone e inyecta al arrancar. Perfiles explícitos: producción (SQLite + credenciales del SO), demo (ejecutor simulado), pruebas (memoria + respuestas grabadas). Las credenciales viven en el almacén del SO por referencia de proveedor y nunca vuelven a la UI ni a SQLite.
 - Migraciones SQLite en `crates/boetos-tasks/migrations/`, verificadas por separado; cada prueba usa una base temporal.
-- Las ventanas las crea el shell (`windows: []` en `tauri.conf.json`): avatar no activable y click-through. El gesto del avatar pertenece al host (`gesture.rs`, `src-tauri/src/native/`); la UI proyecta la actividad persistida sin controlar el ciclo de vida de las tareas.
-
-## Calidad y rendimiento
-
-- La evaluación con proveedor real es bloqueante para cada release y para cualquier cambio de prompt, modelo o parámetros: [Docs/QUALITY_AND_EVALS.md](Docs/QUALITY_AND_EVALS.md). Para el resto del trabajo, CI usa respuestas grabadas.
-- PERF-02: el tamaño de bundle por ventana se informa siempre; solo bloquea si existe `.github/workflows/bundle-budgets.json`. Todavía no hay presupuestos acordados: no inventarlos.
+- Los personajes son **temas** (`theme.json` + `character.svg`): integrados en `src-tauri/themes/` y de la persona en `<datos>\themes\` (respeta `BOETOS_DATA_DIR`), validados por `src-tauri/src/themes.rs` ([ADR-0006](Docs/adr/0006-temas-de-personaje.md)). Los colores de la UI van en variables CSS (`--base`, `--aqua`…), nunca en literales, para seguir al tema; los temas de prueba del e2e están en `tests/e2e/frontend_smoke.py`.
+- Las ventanas las crea el shell (`windows: []` en `tauri.conf.json`): avatar no activable y click-through. El gesto del avatar pertenece al host (`gesture.rs`, `src-tauri/src/native/`); la UI proyecta la actividad persistida sin controlar el ciclo de vida de las tareas. Detalle por SO de hit-test, foco y tamaños: [src-tauri/README.md](src-tauri/README.md).
 
 ## Documentación (se mantiene junto con el código)
 
-- Al agregar o modificar una función, documentá junto a su declaración por qué existe, qué objetivo cumple, qué espera de cada parámetro (unidades o restricciones cuando correspondan) y qué devuelve o qué efecto produce. Incluí los errores que el llamador deba manejar. Usá el formato del lenguaje (`///` en Rust, JSDoc en TypeScript) y explicá lo que la firma no cuenta.
-- Un cambio que invalida lo que dice un doc se hace en el mismo cambio: la tabla de [Docs/README.md](Docs/README.md) mapea cada tema con su documento (arquitectura, calidad, movimiento, DER, seguridad, plan, protocolo de agentes...).
-- Término nuevo del dominio → [GLOSSARY.md](GLOSSARY.md). Decisión costosa de revertir → ADR nuevo: copiar la plantilla existente, numerar consecutivo y sumarlo a la tabla de [Docs/adr/README.md](Docs/adr/README.md).
-- Evidencia de pruebas gráficas: `Docs/assets/evidencia/fase-0/` (la carpeta se crea al usarla), con fecha/plataforma/SHA en el nombre según LOCAL_GRAPHICAL_TESTING.md.
-- `Docs.zip` es un backup manual de Docs/: no es fuente, no lo edites ni lo cites. Ojo: Docs/README.md referencia la investigación original y ese archivo no está en el repo.
-- Este archivo también es documentación: si cambian comandos, estructura o toolchains, actualizalo en el mismo cambio.
+- Al agregar o modificar una función, documentá junto a su declaración por qué existe, qué cumple, qué espera de cada parámetro (unidades/restricciones), qué devuelve o produce y qué errores debe manejar el llamador (`///` en Rust, JSDoc en TypeScript): lo que la firma no cuenta.
+- Un cambio que invalida un doc se hace en el mismo cambio: la tabla de [Docs/README.md](Docs/README.md) mapea cada tema con su documento. Término nuevo del dominio → [GLOSSARY.md](GLOSSARY.md). Decisión costosa de revertir → ADR nuevo (copiar plantilla, numerar consecutivo, sumar a [Docs/adr/README.md](Docs/adr/README.md)). Si cambian comandos, estructura o toolchains, actualizá este archivo en el mismo cambio.
+- Guardá la evidencia gráfica fuera de Git según la [política de evidencia](Docs/LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
+- `Docs.zip` es un backup manual de `Docs/` (gitignored): no es fuente, no lo edites ni lo cites. Ojo: `Docs/README.md` enlaza la investigación original, pero ese archivo no está en el repo.
+- `opencode.json` (config MCP local, con token) está gitignored y excluido vía `.git/info/exclude`: no commitearlo ni quitar la exclusión.
 
 ## rsc-brain
 
-- At the start of a task, call brain_resolve with the output of `git remote get-url origin` (or use the brain "boetos"), then mem_context.
-- Search with mem_search before you decide. Save decisions, discoveries and corrections with mem_save as you work.
-- Before you finish, close your brain session with mem_session_summary: goal, done, discovered, decided, pending.
-
-`opencode.json` (config MCP de este proyecto) vive solo en esta máquina — excluido del repo vía `.git/info/exclude` — y contiene un token: no commitearlo ni quitar la exclusión.
+- Al empezar: `brain_resolve` con la salida de `git remote get-url origin` (si no devuelve brain vinculado, usá el brain `boetos`), abrir sesión con `mem_session_start` y leer `mem_context` con esa sesión.
+- Buscar con `mem_search` antes de decidir; guardar decisiones, descubrimientos y correcciones con `mem_save` (con la sesión abierta) a medida que aparecen.
+- Antes de terminar, cerrar con `mem_session_summary`: objetivo, hecho, descubierto, decidido y pendiente.

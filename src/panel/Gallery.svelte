@@ -1,5 +1,6 @@
 <script lang="ts">
-  import Robot from '../shared/avatar/Robot.svelte';
+  import Btn from '../shared/Btn.svelte';
+  import Character from '../shared/avatar/Character.svelte';
   import { animation, animationIds, type AnimationId } from '../shared/avatar/catalog';
   import { t } from '../shared/i18n.svelte';
 
@@ -44,12 +45,12 @@
       <!-- svelte-ignore a11y_no_static_element_interactions (pointer previews the decorative gaze) -->
       <div class="exhibit-robot" class:sway={selected === 'held' && playing}
         style:--drawing-size={`${136 * scale}px`} onpointermove={look} onpointerleave={() => gaze = { x: 0, y: 0 }}>
-        <Robot pose={selected} visible={playing} reduced={reduced || staticPose} {replay} greeting {beat} {gaze}/>
+        <Character pose={selected} visible={playing} reduced={reduced || staticPose} {replay} greeting {beat} {gaze}/>
       </div>
     </div>
     <div class="preview-actions">
-      <button class="primary" onclick={start} disabled={staticPose || reduced}>{t('gallery.play')}</button>
-      <button class="secondary" onclick={() => paused = true} disabled={!playing}>{t('gallery.pause')}</button>
+      <Btn icon="play" label={t('gallery.play')} variant="solid" onclick={start} disabled={staticPose || reduced} />
+      <Btn icon="pause" label={t('gallery.pause')} variant="outline" onclick={() => paused = true} disabled={!playing} />
       <label class="check-label"><input type="checkbox" bind:checked={staticPose}/> {t('gallery.still')}</label>
     </div>
     {#if reduced}

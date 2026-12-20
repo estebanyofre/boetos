@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-oauth-get"
+description = "Enables the oauth_get command without any pre-configured scope."
+commands.allow = ["oauth_get"]
+
+[[permission]]
+identifier = "deny-oauth-get"
+description = "Denies the oauth_get command without any pre-configured scope."
+commands.deny = ["oauth_get"]

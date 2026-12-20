@@ -68,7 +68,7 @@ La UI renderiza la salida como texto/markdown seguro, sin HTML activo; las refer
 
 ## 4. Versionado
 
-- Los prompts viven en el repositorio con identificador semántico (`diff_summary@1.2.0`) y pruebas propias.
+- Los prompts viven en `crates/boetos-provider/prompts/` con identificador semántico (`diff_summary@1.1.0`; el juez, `judge@1.0.0`) y pruebas propias.
 - Cada intento registra `prompt_version`, proveedor, modelo, parámetros, tokens de entrada/salida, latencia hasta el primer token y duración ([DER](DER.md)).
 - Cambiar prompt, modelo predeterminado o parámetros requiere una evaluación completa con resultados adjuntos en el PR.
 
@@ -110,7 +110,7 @@ Los umbrales se revisan tras la primera ejecución completa; los marcados como f
 | Conformidad final con el esquema | Resultados válidos / intentos | **100 % (fijo)** |
 | Tasa de reparación | Intentos que necesitaron reparar | < 10 % |
 | Cobertura de archivos esperados | Archivos `must_reference` citados | ≥ 90 % |
-| Temas obligatorios mencionados | Según `expected.json`, evaluado por juez | ≥ 90 % |
+| Temas obligatorios mencionados | Frases de `required_topics` halladas por coincidencia literal, sin distinguir mayúsculas: es un piso, no una evaluación semántica | ≥ 90 % |
 | Afirmaciones prohibidas | Según `expected.json` | 0 |
 | Idioma correcto | Coincidencias / casos | 100 % |
 | Calidad percibida | Juez LLM con rúbrica 1–5 (exactitud, utilidad, concisión) | Media ≥ 4,0 y sin casos < 3 |
@@ -122,7 +122,7 @@ El juez LLM usa un modelo y prompt versionados distintos del evaluado, recibe la
 
 | Ejecución | Proveedor | Qué valida |
 |---|---|---|
-| Cada PR (CI) | Respuestas grabadas | Preparación, numeración, división, validador, reparación, mapeo a rutas y regresiones del runner. Sin red ni claves. |
+| Cada cambio que llega a `main` o `develop`, o en local antes de entregar (el CI de GitHub Actions está pausado) | Respuestas grabadas | Preparación, numeración, división, validador, reparación, mapeo a rutas y regresiones del runner. Sin red ni claves. |
 | Cambio de prompt, modelo o parámetros | Real | Suite completa; comparar con línea base; adjuntar informe. |
 | Antes de cada release | Real | Suite completa con umbrales bloqueantes. |
 | Periódica (opcional) | Real | Detectar cambios silenciosos del proveedor; límite de costo por ejecución. |

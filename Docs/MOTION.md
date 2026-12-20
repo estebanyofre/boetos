@@ -1,6 +1,6 @@
 # Movimiento y animación
 
-Objetivo: que Brújula se sienta vivo y pulido sin distraer ni consumir recursos en reposo. Cada animación proyecta un hecho real del núcleo. Cubre UX-02, UX-03 y UX-04 de [Requisitos](REQUIREMENTS.md); la dirección visual general está en [Experiencia visual y voz](VOICE_AND_AVATAR.md) y el motor del avatar en [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
+Objetivo: que Boetos se sienta vivo y pulido sin distraer ni consumir recursos en reposo. Cada animación proyecta un hecho real del núcleo. Cubre UX-02, UX-03 y UX-04 de [Requisitos](REQUIREMENTS.md); la dirección visual general está en [Experiencia visual y voz](VOICE_AND_AVATAR.md) y el motor del avatar en [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
 
 ## Principios
 
@@ -12,7 +12,7 @@ Objetivo: que Brújula se sienta vivo y pulido sin distraer ni consumir recursos
 
 ## Tokens de movimiento
 
-Definidos una vez en `apps/desktop/src/shared/motion` y usados por avatar y panel. Valores iniciales, a ajustar en la revisión estética de la fase 0.
+Definidos una vez en `src/shared/motion.ts` y usados por avatar y panel. Valores iniciales, a ajustar en la revisión estética de la fase 0.
 
 | Token | Valor | Uso |
 |---|---|---|
@@ -38,9 +38,10 @@ La lista completa de animaciones, con descripción, props, respaldos y prioridad
 |---|---|---|
 | Sin tarea activa | `ready` (saludo una vez) | Ninguno; micro-animaciones ocasionales |
 | Sin interacción durante un tiempo configurable | `standby` | Tres ciclos de Zzz y luego estático |
-| `queued`, `sending` | `thinking` | Ligero |
-| `preparing_input`, `verifying`, `repairing` | `analyzing` | Ligero; texto de la etapa en el panel |
+| `queued`, `sending`, `planning` | `thinking` | Ligero |
+| `preparing_input`, `verifying`, `repairing`, `consolidating` | `analyzing` | Ligero; texto de la etapa en el panel |
 | `streaming` | `executing` | Ligero, sincronizado con la llegada de fragmentos |
+| `delegating` | `delegating`; hasta que el personaje la incluya, su respaldo `executing` | Ligero; una subtarea por vez (ver [Adaptador interno de revisión](AGENT_PROTOCOL.md#adaptador-interno-de-revisión)) |
 | `cancelling` | `stopping` | Ligero; indica detención pendiente |
 | `completed` | `success` | Una vez; luego `ready` sin saludo |
 | `completed` con advertencias | `success_soft` | Una vez; badge visible |

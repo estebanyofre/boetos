@@ -1,0 +1,329 @@
+//! Cliente stdio con lanzamiento aislado explícito o ejecución manual de confianza.
+#[cfg(windows)]
+mod sandbox;
+use crate::{
+    McpServerDefinition, ToolContent, ToolDescriptor, ToolOutcome, ToolTransport,
+    TransportError as Error, is_tool_name,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    process::Command,
+    time::timeout,
+};
+use tokio_util::sync::CancellationToken;
+
+const LIMIT: usize = 1024 * 1024;
+
+/// Transporte sin permisos propios. Cada operación abre una sesión independiente.
+pub struct McpStdio {
+    isolated: bool,
+    dir: PathBuf,
+    init: Duration,
+    request: Duration,
+}
+
+struct Channel {
+    input: Box<dyn AsyncWrite + Unpin + Send>,
+    output: BufReader<Box<dyn AsyncRead + Unpin + Send>>,
+}
+
+/// Evita propagar respuestas, argumentos o diagnósticos privados en errores locales.
+fn invalid() -> Error {
+    Error::Protocol("mensaje MCP inválido o canal cerrado".into())
+}
+
+impl Channel {
+    /// Envía un mensaje delimitado por LF; rechaza más de 1 MiB o un canal roto.
+    async fn send(&mut self, msg: Value) -> Result<(), Error> {
+        let mut bytes = serde_json::to_vec(&msg).map_err(|_| invalid())?;
+        if bytes.len() > LIMIT {
+            return Err(invalid());
+        }
+        bytes.push(b'\n');
+        self.input.write_all(&bytes).await.map_err(|_| invalid())?;
+        self.input.flush().await.map_err(|_| invalid())
+    }
+
+    /// Espera el ID exacto sin aceptar solicitudes de capacidades del servidor.
+    /// Devuelve el resultado JSON o un error de protocolo/remoto.
+    async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
+        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .await?;
+        loop {
+            let mut bytes = Vec::new();
+            (&mut self.output)
+                .take((LIMIT + 1) as u64)
+                .read_until(b'\n', &mut bytes)
+                .await
+                .map_err(|_| invalid())?;
+            if bytes.pop() != Some(b'\n') {
+                return Err(invalid());
+            }
+            if bytes.is_empty() || bytes == b"\r" {
+                continue;
+            }
+            let msg: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            if msg["jsonrpc"] != "2.0" {
+                return Err(invalid());
+            }
+            if let Some(method) = msg.get("method") {
+                if !method.is_string() || msg.get("result").is_some() || msg.get("error").is_some()
+                {
+                    return Err(invalid());
+                }
+                if let Some(key) = msg.get("id") {
+                    self.send(json!({"jsonrpc":"2.0","id":key,"error":{"code":-32601,"message":"Method not found"}})).await?;
+                }
+                continue;
+            }
+            if msg["id"] != id {
+                return Err(invalid());
+            }
+            return match (msg.get("result"), msg.get("error")) {
+                (Some(result), None) if result.is_object() => Ok(result.clone()),
+                (None, Some(err)) => Err(Error::Remote {
+                    code: err["code"].as_i64().ok_or_else(invalid)?,
+                    message: err["message"].as_str().ok_or_else(invalid)?.into(),
+                }),
+                _ => Err(invalid()),
+            };
+        }
+    }
+
+    /// Negocia versiones compatibles con herramientas; falla antes de enviar datos de usuario.
+    async fn initialize(&mut self) -> Result<(), Error> {
+        let result=self.rpc(1,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"boetos","version":env!("CARGO_PKG_VERSION")}})).await?;
+        if !matches!(
+            result["protocolVersion"].as_str(),
+            Some("2025-06-18" | "2025-03-26" | "2024-11-05")
+        ) || !result["capabilities"]["tools"].is_object()
+        {
+            return Err(invalid());
+        }
+        self.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .await
+    }
+
+    /// Reúne hasta 16 páginas; una lista ambigua o truncada invalida el descubrimiento.
+    async fn list(&mut self) -> Result<Vec<ToolDescriptor>, Error> {
+        let mut params = json!({});
+        let mut names = HashSet::new();
+        let mut tools = Vec::new();
+        for id in 2..18 {
+            let mut page = self.rpc(id, "tools/list", params).await?;
+            let items: Vec<ToolDescriptor> =
+                serde_json::from_value(page["tools"].take()).map_err(|_| invalid())?;
+            for item in items {
+                if !is_tool_name(&item.name)
+                    || !names.insert(item.name.clone())
+                    || item.input_schema["type"] != "object"
+                {
+                    return Err(invalid());
+                }
+                tools.push(item);
+            }
+            match page.get("nextCursor") {
+                None => return Ok(tools),
+                Some(Value::String(cursor)) if !cursor.is_empty() => {
+                    params = json!({"cursor":cursor})
+                }
+                _ => return Err(invalid()),
+            }
+        }
+        Err(invalid())
+    }
+
+    /// Preserva bloques desconocidos como datos; rechaza textos y estados mal formados.
+    async fn call(&mut self, name: &str, args: &Value) -> Result<ToolOutcome, Error> {
+        let result = self
+            .rpc(18, "tools/call", json!({"name":name,"arguments":args}))
+            .await?;
+        let is_error = match result.get("isError") {
+            None => false,
+            Some(v) => v.as_bool().ok_or_else(invalid)?,
+        };
+        let mut content = Vec::new();
+        for block in result["content"].as_array().ok_or_else(invalid)? {
+            let kind = block["type"].as_str().ok_or_else(invalid)?;
+            content.push(if kind == "text" {
+                ToolContent::Text {
+                    text: block["text"].as_str().ok_or_else(invalid)?.into(),
+                }
+            } else {
+                let mut data = block.as_object().ok_or_else(invalid)?.clone();
+                data.remove("type");
+                ToolContent::Other {
+                    kind: kind.into(),
+                    data: Value::Object(data),
+                }
+            });
+        }
+        Ok(ToolOutcome { is_error, content })
+    }
+}
+
+impl McpStdio {
+    /// Exige aislamiento para toda la sesión, incluido el descubrimiento. Usa `dir`
+    /// como raíz privada del host. Sin soporte del SO, falla sin ejecutar el servidor.
+    pub fn isolated(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            isolated: true,
+            ..Self::new(dir)
+        }
+    }
+
+    /// Usa un directorio existente y plazos de 10 s para negociar y 60 s para operar.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self::with_timeouts(dir, Duration::from_secs(10), Duration::from_secs(60))
+    }
+
+    /// Fija plazos independientes; el de petición cubre todas las páginas juntas.
+    pub fn with_timeouts(dir: impl Into<PathBuf>, init: Duration, request: Duration) -> Self {
+        Self {
+            isolated: false,
+            dir: dir.into(),
+            init,
+            request,
+        }
+    }
+
+    /// Comprueba el descriptor en el mismo proceso que recibe los argumentos.
+    /// El host revalida el permiso tras negociar. Si falla, no envía tools/call.
+    pub(crate) async fn checked_call(
+        &self,
+        server: &McpServerDefinition,
+        expected: &ToolDescriptor,
+        args: &Value,
+        cancel: &CancellationToken,
+        authorize: impl AsyncFnOnce(bool) -> bool,
+    ) -> Result<ToolOutcome, Error> {
+        self.run(server, cancel, async |channel| {
+            let matches = channel.list().await?.iter().any(|item| item == expected);
+            if !authorize(matches).await || !matches || cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            channel.call(&expected.name, args).await
+        })
+        .await
+    }
+
+    /// Negocia y ejecuta bajo los mismos plazos en ambos transportes. Cancelar o
+    /// soltar el futuro descarta el canal y la guarda de proceso del llamador.
+    async fn exchange<R>(
+        &self,
+        mut channel: Channel,
+        cancel: &CancellationToken,
+        op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        tokio::select! {
+            biased;
+            _=cancel.cancelled()=>Err(Error::Cancelled),
+            result=async{
+                timeout(self.init,channel.initialize()).await.map_err(|_|Error::Timeout)??;
+                timeout(self.request,op(&mut channel)).await.map_err(|_|Error::Timeout)?
+            }=>result,
+        }
+    }
+
+    /// Abre un ejecutable absoluto sin heredar el entorno. La rama de confianza
+    /// solo controla al hijo directo y nunca se usa como recuperación de errores.
+    async fn run<R>(
+        &self,
+        server: &McpServerDefinition,
+        cancel: &CancellationToken,
+        op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let path = Path::new(&server.command);
+        if server.validate().is_err() || !path.is_absolute() {
+            return Err(Error::Spawn("se requiere una ruta absoluta válida".into()));
+        }
+        if self.isolated {
+            #[cfg(not(windows))]
+            return Err(Error::Spawn("aislamiento no disponible".into()));
+            #[cfg(windows)]
+            {
+                let dir = self.dir.clone();
+                let definition = server.clone();
+                let token = cancel.child_token();
+                let _stop = token.clone().drop_guard();
+                let launch =
+                    tokio::task::spawn_blocking(move || sandbox::launch(&dir, &definition, &token));
+                let (channel, _job) = tokio::select! {
+                    biased;
+                    _=cancel.cancelled()=>return Err(Error::Cancelled),
+                    result=timeout(self.init,launch)=>result.map_err(|_|Error::Timeout)?
+                        .map_err(|_|Error::Spawn("falló el lanzador".into()))?
+                        .map_err(|e|Error::Spawn(e.to_string()))?,
+                };
+                return self.exchange(channel, cancel, op).await;
+            }
+        }
+        let mut cmd = Command::new(path);
+        cmd.env_clear();
+        #[cfg(windows)]
+        {
+            if !path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+            {
+                return Err(Error::Spawn("se requiere un ejecutable .exe".into()));
+            }
+            cmd.creation_flags(0x08000000);
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                cmd.env("SystemRoot", root);
+            }
+        }
+        let mut child = cmd
+            .args(&server.args)
+            .current_dir(&self.dir)
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| Error::Spawn(e.to_string()))?;
+        let channel = Channel {
+            input: Box::new(child.stdin.take().ok_or_else(invalid)?),
+            output: BufReader::new(Box::new(child.stdout.take().ok_or_else(invalid)?)),
+        };
+        let result = self.exchange(channel, cancel, op).await;
+        let _ = child.kill().await;
+        result
+    }
+}
+
+#[async_trait::async_trait]
+impl ToolTransport for McpStdio {
+    async fn list_tools(
+        &self,
+        server: &McpServerDefinition,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolDescriptor>, Error> {
+        self.run(server, cancel, Channel::list).await
+    }
+    async fn call_tool(
+        &self,
+        server: &McpServerDefinition,
+        tool: &str,
+        arguments: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<ToolOutcome, Error> {
+        if !is_tool_name(tool) || !arguments.is_object() {
+            return Err(invalid());
+        }
+        self.run(server, cancel, async |channel| {
+            channel.call(tool, arguments).await
+        })
+        .await
+    }
+}

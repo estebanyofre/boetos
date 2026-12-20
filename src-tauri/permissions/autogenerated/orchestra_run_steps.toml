@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-orchestra-run-steps"
+description = "Enables the orchestra_run_steps command without any pre-configured scope."
+commands.allow = ["orchestra_run_steps"]
+
+[[permission]]
+identifier = "deny-orchestra-run-steps"
+description = "Denies the orchestra_run_steps command without any pre-configured scope."
+commands.deny = ["orchestra_run_steps"]

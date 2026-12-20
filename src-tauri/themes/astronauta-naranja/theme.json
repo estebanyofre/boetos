@@ -1,0 +1,22 @@
+{
+  "name": { "es": "Astronauta naranja", "en": "Orange astronaut" },
+  "greeting": { "es": "Todo listo para despegar. Yo me encargo.", "en": "Ready for liftoff. I've got this." },
+  "palette": {
+    "base": "#24120a",
+    "surface": "#341c10",
+    "line": "#5a3320",
+    "ink": "#fff1e6",
+    "muted": "#dcb99f",
+    "accent": "#ffa43a",
+    "accent_ink": "#2a1200"
+  },
+  "vfx": {
+    "appear": { "kind": "burst", "color": "#ffb347", "particles": 16, "duration_ms": 800 },
+    "vanish": { "kind": "burst", "color": "#ffb347", "particles": 16, "duration_ms": 750 }
+  },
+  "sound": { "pitch": 0.85, "wave": "triangle" },
+  "silhouette": [
+    { "x": 38, "y": 26, "width": 124, "height": 100 },
+    { "x": 28, "y": 96, "width": 144, "height": 86 }
+  ]
+}

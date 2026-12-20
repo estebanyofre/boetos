@@ -1,8 +1,9 @@
 use std::{fmt::Write, sync::Arc};
 
 use boetos_provider::{
-    CallKind, CancellationToken, PROMPT_VERSION, ProviderError, RecordedProvider, RecordingStep,
-    ReviewConfig, ReviewCoordinator, ReviewError, ReviewEvent,
+    AgentCall, AgentExecutor, CallKind, CancellationToken, PROMPT_VERSION, ProviderError,
+    RecordedProvider, RecordingStep, ReviewConfig, ReviewCoordinator, ReviewDraft, ReviewError,
+    ReviewEvent,
 };
 use boetos_review::{Language, OmissionReason};
 use serde_json::{Value, json};
@@ -25,6 +26,63 @@ fn patch() -> String {
 }
 
 const LOCKFILE: &str = "diff --git a/Cargo.lock b/Cargo.lock\n--- a/Cargo.lock\n+++ b/Cargo.lock\n@@ -1 +1 @@\n-old\n+new\n";
+
+/// A test grant covering the first group only; every dispatch must ask again.
+struct FirstGroupOnly(std::sync::Mutex<Vec<usize>>);
+
+#[async_trait::async_trait]
+impl AgentExecutor for FirstGroupOnly {
+    async fn execute(
+        &self,
+        call: AgentCall<'_>,
+        parent: &CancellationToken,
+        emit: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> Result<ReviewDraft, ProviderError> {
+        self.0.lock().unwrap().push(call.index());
+        if call.index() != 0 {
+            return Err(ProviderError::ContentRejected);
+        }
+        assert!(call.group().scope().resolve("F1:H1").is_some());
+        assert!(call.group().scope().resolve("F2:H1").is_none());
+        call.send(&parent.child_token(), emit).await
+    }
+}
+
+#[tokio::test]
+async fn repair_rechecks_the_same_grant_and_denial_stops_consolidation() {
+    let coordinator = coordinator(vec![
+        step("group", "not-json"),
+        step("group_repair", &response(&["F1:H1"]).to_string()),
+    ]);
+    let plan = coordinator.prepare(&patch()).unwrap();
+    let agent = FirstGroupOnly(Default::default());
+    let mut verified = vec![];
+    let result = plan
+        .run_supervised(&CancellationToken::new(), &agent, |event| {
+            if let ReviewEvent::Verifying(metrics) = event {
+                verified.push(metrics.call);
+            }
+        })
+        .await;
+    assert!(matches!(
+        result,
+        Err(ReviewError::Provider(ProviderError::ContentRejected))
+    ));
+    assert_eq!(*agent.0.lock().unwrap(), [0, 0, 1]);
+    assert_eq!(
+        verified,
+        [
+            CallKind::Group {
+                index: 0,
+                repair: false
+            },
+            CallKind::Group {
+                index: 0,
+                repair: true
+            },
+        ]
+    );
+}
 const SUMMARY: &str = "The change updates the label shown to readers. It keeps the existing format for the surrounding text.";
 
 fn response(refs: &[&str]) -> Value {

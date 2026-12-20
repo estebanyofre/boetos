@@ -77,7 +77,7 @@ pub async fn catch_up(app: &AppHandle) {
     if let Some(service) = app.try_state::<ConversationService>()
         && let Err(error) = service.catch_up().await
     {
-        eprintln!("Boetos: no se pudo completar la conversación al resincronizar: {error:?}");
+        log_warn!("no se pudo completar la conversación al resincronizar: {error:?}");
     }
 }
 
@@ -92,7 +92,7 @@ pub async fn announce_terminal(app: &AppHandle, task_id: &str, attempt_id: &str)
         }
         Ok(None) => (),
         Err(error) => {
-            eprintln!("Boetos: no se pudo registrar el resultado en la conversación: {error:?}")
+            log_warn!("no se pudo registrar el resultado en la conversación: {error:?}")
         }
     }
 }
@@ -134,6 +134,18 @@ impl ConversationService {
         conversation_id: &str,
     ) -> Result<Vec<Message>, ConversationIpcError> {
         Ok(self.repository.messages(conversation_id).await?)
+    }
+
+    /// Fija o desfija una conversación; NotFound si no existe.
+    pub(crate) async fn set_pinned(
+        &self,
+        conversation_id: &str,
+        pinned: bool,
+    ) -> Result<Conversation, ConversationIpcError> {
+        Ok(self
+            .repository
+            .set_conversation_pinned(conversation_id, pinned)
+            .await?)
     }
 
     pub(crate) async fn create(&self, title: &str) -> Result<Conversation, ConversationIpcError> {
@@ -329,6 +341,16 @@ pub async fn create_conversation(
     title: String,
 ) -> Result<Conversation, ConversationIpcError> {
     service.create(&title).await
+}
+
+/// Fija (pinned = true) o desfija una conversación para ordenar el listado.
+#[tauri::command]
+pub async fn set_conversation_pinned(
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+    pinned: bool,
+) -> Result<Conversation, ConversationIpcError> {
+    service.set_pinned(&conversation_id, pinned).await
 }
 
 #[tauri::command]

@@ -168,7 +168,7 @@ pub fn show_context_menu(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-pub fn displays(_window: &WebviewWindow) -> Result<Vec<Display>, String> {
+pub fn displays(window: &WebviewWindow) -> Result<Vec<Display>, String> {
     let main =
         MainThreadMarker::new().ok_or("Las pantallas de AppKit requieren el hilo principal")?;
     Ok(NSScreen::screens(main)
@@ -213,6 +213,7 @@ pub fn displays(_window: &WebviewWindow) -> Result<Vec<Display>, String> {
                 },
                 scale: 1.0,
                 interval: Duration::from_secs_f64(1.0 / refresh as f64),
+                window: crate::native::window_extent(window, 1.0),
             }
         })
         .collect())

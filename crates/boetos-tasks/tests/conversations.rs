@@ -41,6 +41,61 @@ async fn sqlite_keeps_messages_in_order_after_reopening() {
     assert_eq!(texts, [(1, "one"), (2, "two"), (3, "three")]);
 }
 
+/// Fijar una conversación la sube al principio y sobrevive a reabrir la base.
+async fn pinning(store: &(impl ConversationRepository + ?Sized)) {
+    let old = store.create_conversation("Vieja").await.unwrap();
+    let mid = store.create_conversation("Media").await.unwrap();
+    let new = store.create_conversation("Nueva").await.unwrap();
+    let order =
+        |list: Vec<boetos_tasks::Conversation>| list.into_iter().map(|c| c.id).collect::<Vec<_>>();
+    assert_eq!(
+        order(store.list_conversations().await.unwrap()),
+        [new.id.clone(), mid.id.clone(), old.id.clone()]
+    );
+    assert!(
+        store
+            .set_conversation_pinned(&old.id, true)
+            .await
+            .unwrap()
+            .pinned
+    );
+    assert_eq!(
+        order(store.list_conversations().await.unwrap()),
+        [old.id.clone(), new.id.clone(), mid.id.clone()]
+    );
+    assert!(
+        !store
+            .set_conversation_pinned(&old.id, false)
+            .await
+            .unwrap()
+            .pinned
+    );
+    assert_eq!(
+        order(store.list_conversations().await.unwrap()),
+        [new.id, mid.id, old.id]
+    );
+    assert!(matches!(
+        store.set_conversation_pinned("no-existe", true).await,
+        Err(RepositoryError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn memory_pins_conversations() {
+    pinning(&MemoryRepository::default()).await;
+}
+
+#[tokio::test]
+async fn sqlite_pins_conversations() {
+    let dir = tempfile::tempdir().unwrap();
+    pinning(
+        &SqliteRepository::open(dir.path().join("tasks.sqlite"))
+            .await
+            .unwrap(),
+    )
+    .await;
+}
+
 async fn finished_task(store: &(impl TaskStore + ?Sized), request: &str) -> (String, String) {
     let ids = store
         .register(request, &StartTaskInput::new("Summarize"))

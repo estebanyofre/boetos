@@ -1,19 +1,19 @@
 # Seguridad y privacidad
 
-En el MVP, el host Rust media toda operación sensible. El modelo recibe únicamente el diff revisado por el usuario y devuelve texto estructurado; no dispone de herramientas, ejecución de comandos, acceso al repositorio ni escritura en disco. Su salida se valida en Rust antes de confirmarse ([Calidad](QUALITY_AND_EVALS.md)).
+En el MVP, el host Rust media toda operación sensible. En la revisión, el modelo recibe únicamente el diff revisado por el usuario y devuelve texto estructurado; no dispone de herramientas, ejecución de comandos, acceso al repositorio ni escritura en disco, y su salida se valida en Rust antes de confirmarse ([Calidad](QUALITY_AND_EVALS.md)). En la conversación, el agente principal recibe además el historial, las skills aprobadas y los resultados de sus acciones; esas acciones no tocan archivos, red ni procesos, salvo las herramientas de terminal de la sección [Estado](#estado-de-la-integracion-de-agentes-externos).
 
 | Riesgo | Control de diseño |
 |---|---|
-| Enviar contenido privado inadvertidamente | Mostrar proveedor, destino, selección y archivos excluidos antes de enviar; limitar tamaño e indicar omisiones y truncamiento. Si se cambia de local a cloud, confirmar de nuevo. |
-| Instrucciones en diffs, correos o documentos | Tratarlos como datos no confiables dentro de delimitadores. No pueden conceder permisos ni cambiar el destino. El golden set incluye casos de inyección. |
+| Enviar contenido privado inadvertidamente | Mostrar proveedor, destino, selección y archivos excluidos antes de enviar; limitar tamaño e indicar omisiones y truncamiento. Si se cambia de local a cloud, confirmar de nuevo. La vista previa aplica a la revisión: conversación, subagentes y automatizaciones envían al proveedor de conversación sin vista previa, y el estado de un proyecto (git, archivos recientes, procesos) sale al proveedor como resultado de una acción. |
+| Instrucciones en diffs, correos o documentos | Tratarlos como datos no confiables dentro de delimitadores. No pueden conceder permisos ni cambiar el destino. El golden set incluye casos de inyección. En la conversación, los resultados de acciones y de subagentes vuelven al modelo como mensaje de usuario, recortados y sin delimitadores; no otorgan permisos. |
 | Respuesta que inventa o manipula referencias | El modelo cita IDs; Rust valida contra el manifiesto enviado y resuelve rutas. Una referencia no verificada nunca se confirma. |
 | Contenido activo en la salida | Renderizar resultados como texto/markdown seguro, sin HTML ni scripts; no abrir enlaces automáticamente. Los enlaces a archivos los genera Rust. |
 | Exposición de credenciales | Keychain/Credential Manager; nunca devolverlas al frontend ni incluirlas en prompts, logs, `params_json`, grabaciones de evaluación o exportaciones. |
 | Confundir suscripción con facturación por API | Mostrar el modo de autenticación y consumo seleccionado. Usar el login oficial del agente para cuentas personales; evitar importar cookies o tokens de otras aplicaciones y cualquier fallback automático a API con costo. |
-| IPC de escritorio demasiado amplio | Capacidades Tauri mínimas por ventana (el avatar solo accede a comandos de gesto, visibilidad y apertura del panel, no a comandos de tareas ni ajustes); el seguimiento global del cursor y del teclado existe solo durante un gesto iniciado sobre el avatar y únicamente detecta la suelta del botón y Escape, sin registrar ni transmitir otras entradas; validar comandos y parámetros en Rust; no cargar contenido remoto en ventanas con IPC. |
+| IPC de escritorio demasiado amplio | Capacidades Tauri mínimas por ventana (el avatar solo accede a comandos de gesto, visibilidad, apertura del panel y registro de errores del frontend, no a comandos de tareas ni ajustes); el seguimiento global del cursor y del teclado existe solo durante un gesto iniciado sobre el avatar y únicamente detecta la suelta del botón y Escape, sin registrar ni transmitir otras entradas; validar comandos y parámetros en Rust; no cargar contenido remoto en ventanas con IPC. |
 | API privada de macOS para transparencia | `macOSPrivateApi` se limita a lo necesario para la ventana transparente; se documenta la exclusión de la Mac App Store ([ADR-0001](adr/0001-shell-de-escritorio.md)). |
 | Estado engañoso al cancelar | Distinguir solicitud, confirmación y pérdida de contacto. Explicar que cancelar no retira contenido ya enviado. |
-| Historial sensible | Borrado y retención configurables; evitar copiar entradas completas en auditoría. Documentar cómo se protegen o eliminan exportaciones y copias. |
+| Historial sensible | Borrado y retención configurables; evitar copiar entradas completas en auditoría. Documentar cómo se protegen o eliminan exportaciones y copias. Las ejecuciones de agentes guardan objetivo, resultado y el texto de cada paso (acciones con sus argumentos incluidas): se eliminan con el agente y no tienen retención configurable. Un hook sobre `conversation_message` guarda un recorte del mensaje de la persona como objetivo de otra ejecución, y la cola de salida de un trabajo de terminal también queda en la base. |
 | Casos de evaluación con datos reales | El golden set del repositorio solo contiene código propio o de licencia compatible. Exportar un caso del usuario es una acción explícita que muestra qué se copiará, se guarda localmente y no se envía a ningún servicio sin otra confirmación. |
 
 ## Antes de integrar acciones o agentes externos
@@ -23,3 +23,15 @@ En el MVP, el host Rust media toda operación sensible. El modelo recibe únicam
 - Auditar decisión, alcance y resultado con datos redactados. Revocar permisos impide acciones futuras; verificar qué ocurre con ejecuciones ya iniciadas y con procesos descendientes.
 - Para comunicaciones externas, empezar con lectura o borradores; mostrar destinatarios y contenido exacto antes de permitir un envío. Evitar reintentos automáticos de efectos externos si su resultado es desconocido.
 - Cuando existan acciones con efectos, limitar el atajo de "límite de tiempo → `failed`" del MVP: el intento debe detener o confirmar el efecto antes de pasar a un estado terminal.
+
+## Estado de la integración de agentes externos
+
+Qué controles están aplicados hoy, para que la tabla anterior no se lea como si todo existiera:
+
+| Integración | Aislamiento efectivo |
+|---|---|
+| Servidores MCP en ejecución autónoma | La ejecución autónoma no está habilitada. Existe un lanzador aislado para Windows (`McpStdio::isolated`: AppContainer sin capacidades dentro de un Job Object, [detalle](AGENT_PROTOCOL.md#panel-de-herramientas-mcp-y-skills)), pero ningún camino de la app lo usa todavía. |
+| Servidores MCP desde el panel | Modo de confianza: corren con los permisos de la persona. Cada llamada se aprueba una sola vez, con un token que vence a los 90 segundos; la pasarela vuelve a verificar perfil, asignación y habilitación cada 100 ms y antes de entregar el resultado. Solo se termina el proceso directo. |
+| Herramientas de terminal (Codex, Claude Code, OpenCode) | Ninguno: corren con los permisos de la persona dentro de la carpeta de un proyecto registrado ([protocolo](AGENT_PROTOCOL.md#proyectos-y-trabajos-de-terminal)). |
+
+Sobre las herramientas de terminal, los controles que sí existen son la lista cerrada de herramientas, la ausencia de intérprete de comandos, el pedido como argumento único, la aprobación de la persona cuando lo propone un agente, la cancelación del árbol de procesos y la cola de salida acotada. Falta el permiso mínimo y el aislamiento que exige la sección anterior: la carpeta de trabajo es fija, pero un directorio de trabajo no limita lo que el proceso puede alcanzar. Hasta contar con ese aislamiento, cada lanzamiento queda en decisión de la persona.

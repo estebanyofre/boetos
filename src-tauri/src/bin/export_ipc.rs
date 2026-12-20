@@ -7,8 +7,9 @@ use std::{env, fs, io, path::PathBuf};
 use boetos::review_executor::{
     ReviewCallKind, ReviewCallMetrics, ReviewChange, ReviewChangeKind, ReviewEmptyBody,
     ReviewGroupsBody, ReviewLanguage, ReviewLineRange, ReviewOmission, ReviewOmissionReason,
-    ReviewOutputBody, ReviewReference, ReviewResultBody, ReviewRisk, ReviewTokenUsage,
-    ReviewValidation, ReviewValidationIssue, ReviewValidationReport, ReviewValidationWarning,
+    ReviewOutputBody, ReviewReference, ReviewResultBody, ReviewRisk, ReviewSubtask,
+    ReviewTokenUsage, ReviewValidation, ReviewValidationIssue, ReviewValidationReport,
+    ReviewValidationWarning,
 };
 use boetos_tasks::{
     ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ErrorCode, EventType, Stage,
@@ -27,6 +28,11 @@ use contract::{
     ReviewPlanView, ShellSnapshot, TaskIpcError, WindowVisibility,
 };
 use contract::{CatalogEntryView, CatalogMetricsView};
+use contract::{
+    CatalogItemView, CatalogKindView, ProfileInput, ProfileIpcError, ProfileKindView,
+    ProfileModelOptionView, ProfileView, ProfilesView, ReasoningLevelView, RevokedItemView,
+    RevokedItemsView,
+};
 use ts_rs::{Config, TS};
 
 fn main() -> io::Result<()> {
@@ -40,6 +46,49 @@ fn main() -> io::Result<()> {
     })?;
     let config = Config::default();
     let declarations = [
+        contract::ChatProviderKind::decl(&config),
+        contract::ChatConfig::decl(&config),
+        contract::ChatConfigView::decl(&config),
+        contract::VoiceEngineView::decl(&config),
+        contract::VoiceSideConfig::decl(&config),
+        contract::VoiceConfig::decl(&config),
+        contract::VoiceConfigView::decl(&config),
+        contract::VoiceSpeech::decl(&config),
+        contract::ChatModelView::decl(&config),
+        contract::ChatFragment::decl(&config),
+        contract::SkillAction::decl(&config),
+        contract::ThemeEffectView::decl(&config),
+        contract::ThemePaletteView::decl(&config),
+        contract::ThemeEllipseView::decl(&config),
+        contract::ThemeView::decl(&config),
+        contract::ThemeWarningView::decl(&config),
+        contract::ThemeListView::decl(&config),
+        contract::ThemeAction::decl(&config),
+        contract::MemoryView::decl(&config),
+        contract::MemoryLinkView::decl(&config),
+        contract::MemoryBoard::decl(&config),
+        contract::MemoryAction::decl(&config),
+        contract::SkillView::decl(&config),
+        contract::AgentView::decl(&config),
+        contract::AgentInput::decl(&config),
+        contract::RunView::decl(&config),
+        contract::RunStepView::decl(&config),
+        contract::TriggerView::decl(&config),
+        contract::CronPreview::decl(&config),
+        contract::OAuthView::decl(&config),
+        contract::OAuthInput::decl(&config),
+        contract::ProjectView::decl(&config),
+        contract::CliJobView::decl(&config),
+        contract::TriggerInput::decl(&config),
+        contract::OrchestraAction::decl(&config),
+        contract::OrchestraView::decl(&config),
+        contract::McpAction::decl(&config),
+        contract::McpToolView::decl(&config),
+        contract::McpServerView::decl(&config),
+        contract::McpAuditView::decl(&config),
+        contract::McpView::decl(&config),
+        contract::McpApproval::decl(&config),
+        contract::McpResult::decl(&config),
         DemoState::decl(&config),
         DemoStage::decl(&config),
         DemoActivity::decl(&config),
@@ -87,6 +136,17 @@ fn main() -> io::Result<()> {
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),
         CatalogEntryView::decl(&config),
+        ReasoningLevelView::decl(&config),
+        ProfileKindView::decl(&config),
+        CatalogKindView::decl(&config),
+        ProfileView::decl(&config),
+        ProfileInput::decl(&config),
+        ProfileModelOptionView::decl(&config),
+        ProfilesView::decl(&config),
+        CatalogItemView::decl(&config),
+        RevokedItemView::decl(&config),
+        RevokedItemsView::decl(&config),
+        ProfileIpcError::decl(&config),
         ExportFileInfo::decl(&config),
         ExportCaseIpcError::decl(&config),
         ReviewLanguage::decl(&config),
@@ -105,6 +165,7 @@ fn main() -> io::Result<()> {
         ReviewCallKind::decl(&config),
         ReviewTokenUsage::decl(&config),
         ReviewCallMetrics::decl(&config),
+        ReviewSubtask::decl(&config),
         ReviewValidation::decl(&config),
         ReviewOmissionReason::decl(&config),
         ReviewOmission::decl(&config),
@@ -123,8 +184,11 @@ fn main() -> io::Result<()> {
     ));
     for declaration in declarations {
         output.push_str("export ");
-        output.push_str(&declaration);
-        output.push('\n');
+        // ts-rs deja espacios antes de los comentarios de campos documentados.
+        for line in declaration.lines() {
+            output.push_str(line.trim_end());
+            output.push('\n');
+        }
     }
     if check {
         if fs::read_to_string(&path)?.replace("\r\n", "\n") != output {

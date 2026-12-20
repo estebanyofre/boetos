@@ -39,3 +39,7 @@ Activar el motor bajo demanda con push-to-talk. Mostrar cuándo se captura audio
 Las animaciones de voz (`listening` y `speaking` del [catálogo](ANIMATION_CATALOG.md)) y la amplitud para lip-sync se añaden al contrato visual con una nueva versión.
 
 Comparar reconocimiento y síntesis por separado en español e inglés, con equipos reales. Medir latencia, precisión, memoria y tamaño de modelos; probar cambio o pérdida de dispositivo. Informar si sale audio o solo texto antes de usar servicios remotos. Evaluar la calidad de transcripción con un conjunto de audios propio, igual que el golden set de [Calidad](QUALITY_AND_EVALS.md).
+
+## Personajes y temas
+
+El avatar es un **tema de personaje** intercambiable: cada uno trae su dibujo, su paleta (que recolorea toda la app), su efecto de inicio y el carácter de sus sonidos. La persona elige el predeterminado en Ajustes › Avatar y puede agregar, editar o borrar temas propios como archivos en `<datos>\themes\`, sin tocar el programa. Formato y reglas: [Catálogo de animaciones](ANIMATION_CATALOG.md#temas-de-personaje) y [ADR-0006](adr/0006-temas-de-personaje.md). Los cinco personajes de `Docs/assets/personajes-concepto.png` están integrados: el robot teal, el alien burbuja, el astronauta naranja, la criatura rosa y el robot verde.

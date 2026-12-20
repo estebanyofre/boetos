@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-revoke-catalog-item-everywhere"
+description = "Enables the revoke_catalog_item_everywhere command without any pre-configured scope."
+commands.allow = ["revoke_catalog_item_everywhere"]
+
+[[permission]]
+identifier = "deny-revoke-catalog-item-everywhere"
+description = "Denies the revoke_catalog_item_everywhere command without any pre-configured scope."
+commands.deny = ["revoke_catalog_item_everywhere"]

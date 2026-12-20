@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Btn from '../shared/Btn.svelte';
+  import Icon from '../shared/Icon.svelte';
   import { onMount } from 'svelte';
   import type { AppSettingsView, ReviewPlanView } from '../shared/ipc.generated';
   import type { Task } from '../shared/task-ipc/Task';
@@ -119,7 +121,7 @@
     <p class="host-error inline" role="alert">
       {error === 'file' ? t('review.fileError') : lookup(`error.${error}`, undefined, t('error.unknown'))}
       {#if needsSettings}
-        <button type="button" class="link" onclick={onsettings}>{t('action.settings')}</button>
+        <Btn icon="settings" label={t('action.settings')} variant="plain" type="button" onclick={onsettings} />
       {/if}
     </p>
   {/if}
@@ -181,16 +183,15 @@
           {t('privacy.credential.saved')}
         {:else}
           {t('privacy.credential.missing')}
-          <button type="button" class="link" onclick={onsettings}>{t('action.settings')}</button>
+          <Btn icon="settings" label={t('action.settings')} variant="plain" type="button" onclick={onsettings} />
         {/if}
       </p>
       <p class="note">{expired ? t('privacy.expired') : t('privacy.expires', { n: Math.max(1, Math.round(plan.expires_in_secs / 60)) })}</p>
 
       <div class="actions">
-        <button type="button" data-testid="panel:start-task" class="primary" disabled={!canSend} onclick={send}>
-          <span data-testid="panel:send-review">{sync.pending ? t('privacy.sending') : t('privacy.send')}</span>
-        </button>
-        <button type="button" data-testid="panel:discard-plan" class="secondary" onclick={discard}>{t('privacy.discard')}</button>
+        <Btn icon="send" variant="solid" type="button" data-testid="panel:start-task" disabled={!canSend} onclick={send}
+          label={sync.pending ? t('privacy.sending') : t('privacy.send')} />
+        <Btn icon="close" label={t('privacy.discard')} variant="outline" type="button" data-testid="panel:discard-plan" onclick={discard} />
       </div>
     </div>
   {:else}
@@ -198,18 +199,17 @@
     <textarea id="patch" data-testid="panel:diff-input" class="patch" bind:this={patchField} bind:value={patch} rows="6" spellcheck="false"
       placeholder={t('review.patchPlaceholder')}></textarea>
     <div class="row">
-      <label class="secondary file-button">
-        {t('review.load')}
-        <input type="file" accept=".diff,.patch,.txt,text/plain" onchange={load}/>
+      <label class="icon-btn outline file-button" title={t('review.load')}>
+        <Icon name="upload" />
+        <input type="file" aria-label={t('review.load')} accept=".diff,.patch,.txt,text/plain" onchange={load}/>
       </label>
-      <button type="button" class="secondary" onclick={() => patch = sampleDiff}>{t('review.sample')}</button>
+      <Btn icon="file" label={t('review.sample')} variant="outline" type="button" onclick={() => patch = sampleDiff} />
     </div>
     <label for="objective">{t('review.objective')}</label>
     <input id="objective" data-testid="panel:objective-input" class="text-field" type="text" bind:value={objective} maxlength="300" autocomplete="off"/>
     <div class="actions">
-      <button type="button" data-testid="panel:prepare-review" class="primary" disabled={!patch.trim() || preparing || blocked} onclick={prepare}>
-        {preparing ? t('review.preparing') : blocked ? t('review.busy') : t('review.prepare')}
-      </button>
+      <Btn icon="eye" variant="solid" type="button" data-testid="panel:prepare-review" disabled={!patch.trim() || preparing || blocked} onclick={prepare}
+        label={preparing ? t('review.preparing') : blocked ? t('review.busy') : t('review.prepare')} />
     </div>
     <p class="note">{t('review.note')}</p>
   {/if}
@@ -221,7 +221,7 @@
   h3 { margin: 0; font-size: 1rem; }
   h4 { margin: 10px 0 2px; font-size: .86rem; }
   .patch, .text-field {
-    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid #3a5c66;
+    width: 100%; color: var(--ink); background: var(--surface); border: 1px solid var(--outline);
     border-radius: 8px; padding: 8px; font: inherit;
   }
   .patch { font-family: ui-monospace, Consolas, monospace; font-size: .8rem; resize: vertical; }
@@ -229,7 +229,7 @@
   .file-button { cursor: pointer; position: relative; }
   .file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
   .file-button:focus-within { outline: 2px solid var(--aqua); outline-offset: 3px; }
-  .privacy { display: grid; gap: 6px; border: 1px solid #3a5c66; border-radius: 10px; padding: 14px; background: #0f2530; }
+  .privacy { display: grid; gap: 6px; border: 1px solid var(--outline); border-radius: 10px; padding: 14px; background: var(--field); }
   .privacy-lead, .note { margin: 0; font-size: .82rem; color: var(--muted); }
   .destination { margin: 4px 0; display: grid; }
   .destination[data-kind='remote'] strong { color: #ffdc91; }
@@ -247,5 +247,4 @@
   .omitted .path { color: var(--muted); }
   .credential { margin: 6px 0 0; font-size: .82rem; }
   .credential[data-saved='false'] { color: #ffdc91; }
-  .link { background: none; border: 0; padding: 0; color: var(--aqua); text-decoration: underline; cursor: pointer; font-size: inherit; }
 </style>

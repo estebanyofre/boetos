@@ -26,13 +26,16 @@ const VELOCITY_INTERVAL: Duration = Duration::from_nanos(16_666_667);
 
 /// Margen (px lógicos) para salir de la silueta: al cursor ya sobre el avatar
 /// hay que alejarse un poco más para dejarlo, y así el borde no parpadea.
+#[cfg(any(target_os = "windows", test))]
 const HYSTERESIS_PX: f64 = 4.0;
 
 /// Tamaños del avatar, en porcentaje de la base. 50 % por defecto.
 pub const AVATAR_SIZES: [u32; 4] = [25, 50, 75, 100];
 pub const DEFAULT_SIZE_PERCENT: u32 = 50;
 
-/// Lado de la ventana en px lógicos para un porcentaje dado.
+/// Convierte `percent`, relativo al tamaño base, al lado de la ventana en
+/// píxeles lógicos. Usar el mismo cálculo al arrancar y al redimensionar
+/// evita que el tamaño elegido cambie tras reiniciar o al cambiar de DPI.
 pub fn size_css(percent: u32) -> f64 {
     shell::AVATAR_SIZE * f64::from(percent) / 100.0
 }
@@ -82,9 +85,11 @@ impl AvatarRuntime {
 }
 
 /// Vista del estado del avatar para el sondeo del puntero (ver `native`).
+#[cfg(any(target_os = "windows", test))]
 #[derive(Clone)]
 pub struct PointerSnapshot {
     pub visible: bool,
+    #[cfg(target_os = "windows")]
     pub holding: bool,
     pub mask: Vec<HitRegion>,
     pub scale: f64,
@@ -188,8 +193,13 @@ fn contains(mask: &[HitRegion], point: AvatarPoint) -> bool {
     contains_loose(mask, point, 0.0)
 }
 
-/// ¿Está el cursor (pantalla, píxeles físicos) sobre la silueta? Con
-/// histéresis: una vez dentro, hay que alejarse `HYSTERESIS_PX` para salir.
+/// Decide si el cursor debe interactuar con el avatar sin recortar su dibujo.
+///
+/// `snapshot` aporta el origen, la escala y la máscara de la ventana; `cursor`
+/// está en píxeles físicos de pantalla. `was_over` amplía el margen de salida
+/// para evitar alternar el paso de clics repetidamente en el borde.
+/// Devuelve `false` si el avatar está oculto o la escala no es utilizable.
+#[cfg(any(target_os = "windows", test))]
 pub fn over_silhouette(snapshot: &PointerSnapshot, cursor: Point, was_over: bool) -> bool {
     if !snapshot.visible || snapshot.scale <= 0.0 {
         return false;
@@ -217,6 +227,7 @@ pub fn current_size_percent(window: &WebviewWindow) -> u32 {
 }
 
 /// Estado para el sondeo del puntero; barato de clonar a 30 Hz.
+#[cfg(target_os = "windows")]
 pub fn pointer_snapshot(window: &WebviewWindow) -> Option<PointerSnapshot> {
     let avatar = window.try_state::<Avatar>()?;
     let runtime = avatar.runtime.lock().ok()?;
@@ -245,6 +256,12 @@ pub fn update_window_metrics(window: &WebviewWindow) -> Result<(), String> {
 /// Cambia el tamaño del avatar desde la bandeja: redimensiona la ventana,
 /// ajusta la posición al monitor, avisa a la interfaz (el arte escala completo)
 /// y persiste la elección en la sección `shell` de las preferencias.
+///
+/// `window` es la ventana del avatar y `percent` debe ser uno de
+/// [`AVATAR_SIZES`]. Cancela el agarre antes de cambiar de tamaño para no
+/// reutilizar un punto de agarre de la escala anterior. Devuelve un error ante
+/// un porcentaje inválido o un fallo al redimensionar o recolocar la ventana;
+/// el guardado es asíncrono y sus fallos se registran por separado.
 pub fn set_avatar_size(window: &WebviewWindow, percent: u32) -> Result<(), String> {
     if !AVATAR_SIZES.contains(&percent) {
         return Err(format!("Tamaño del avatar inválido: {percent}%"));
@@ -266,7 +283,7 @@ pub fn set_avatar_size(window: &WebviewWindow, percent: u32) -> Result<(), Strin
     native::move_window(window, placement::constrain(&display, position))?;
     update_window_metrics(window)?;
     if let Err(error) = window.emit(AVATAR_SCALE_EVENT, AvatarScaleEvent { percent, size }) {
-        eprintln!("Boetos: evento {AVATAR_SCALE_EVENT}: {error}");
+        log_warn!("evento {AVATAR_SCALE_EVENT}: {error}");
     }
     persist_size(window.app_handle(), percent);
     shell::sync_avatar_size_menu(window.app_handle(), percent);
@@ -296,11 +313,16 @@ fn persist_size(app: &tauri::AppHandle, percent: u32) {
             .update(&patch)
             .await
         {
-            eprintln!("Boetos: no se pudo guardar el tamaño del avatar: {error}");
+            log_warn!("no se pudo guardar el tamaño del avatar: {error}");
         }
     });
 }
 
+/// Guarda las regiones interactivas del avatar sin aplicarlas al render.
+///
+/// `mask` describe el área de clic en coordenadas lógicas locales de `window`.
+/// Una lista vacía deja pasar los clics fuera de un gesto activo. Devuelve un
+/// error si la geometría no es válida o no se puede actualizar el estado.
 pub fn set_mask(window: &WebviewWindow, mask: Vec<HitRegion>) -> Result<(), String> {
     if mask.len() > 32
         || mask.iter().any(|region| {
@@ -407,6 +429,10 @@ pub fn begin(
     Ok(())
 }
 
+/// Avanza el agarre de `window` en el hilo del shell: mantiene el ancla lógica
+/// bajo el cursor físico con el DPI vigente del avatar. El monitor del cursor
+/// determina la frecuencia y el límite de colocación; al soltar, guarda la
+/// posición válida. Escape, cursor inaccesible o fallos de movimiento cancelan.
 fn tick(window: &WebviewWindow) {
     let (pressed, escape) = native::buttons();
     let (Ok(cursor), false) = (native::cursor(), escape) else {
@@ -418,6 +444,8 @@ fn tick(window: &WebviewWindow) {
         let Ok(mut runtime) = avatar.runtime.lock() else {
             return;
         };
+        // Al cruzar el borde, el cursor puede cambiar de monitor antes que el HWND.
+        let window_scale = runtime.scale;
         let Some(gesture) = runtime.gesture.as_mut() else {
             return;
         };
@@ -441,8 +469,8 @@ fn tick(window: &WebviewWindow) {
             .interval
             .store(display.interval.as_nanos() as u64, Ordering::Relaxed);
         let point = (phase != Phase::Pressed).then_some(Point {
-            x: cursor.x - gesture.grip.x * display.scale,
-            y: cursor.y - gesture.grip.y * display.scale,
+            x: cursor.x - gesture.grip.x * window_scale,
+            y: cursor.y - gesture.grip.y * window_scale,
         });
         if let Some(point) = point {
             gesture.last_valid = placement::constrain(display, point);
@@ -476,7 +504,7 @@ fn tick(window: &WebviewWindow) {
     } else if let Some(point) = point
         && let Err(error) = native::move_window(window, point)
     {
-        eprintln!("Boetos: movimiento del avatar: {error}");
+        log_warn!("movimiento del avatar: {error}");
         cancel(window);
     }
 }
@@ -501,7 +529,7 @@ fn finish(window: &WebviewWindow, release: Option<Point>) {
         event = GESTURE_CLICK;
     } else if gesture.phase != Phase::Pressed {
         if let Err(error) = native::move_window(window, gesture.last_valid) {
-            eprintln!("Boetos: posición final del avatar: {error}");
+            log_warn!("posición final del avatar: {error}");
         } else if let Some(cursor) = release
             && let Some(display) = placement::display_at(&gesture.displays, cursor)
         {
@@ -509,7 +537,7 @@ fn finish(window: &WebviewWindow, release: Option<Point>) {
             if let Ok(mut positions) = avatar.positions.lock()
                 && let Err(error) = positions.save(display, gesture.last_valid)
             {
-                eprintln!("Boetos: no se guardó la posición del avatar: {error}");
+                log_warn!("no se guardó la posición del avatar: {error}");
             }
         }
     }
@@ -518,13 +546,13 @@ fn finish(window: &WebviewWindow, release: Option<Point>) {
     if event == GESTURE_CLICK
         && let Err(error) = shell::open_panel(window.app_handle())
     {
-        eprintln!("Boetos: no se pudo abrir el panel: {error}");
+        log_warn!("no se pudo abrir el panel: {error}");
     }
 }
 
 fn send_event(window: &WebviewWindow, event: &str, grip: AvatarPoint) {
     if let Err(error) = window.emit_to(window.label(), event, GestureEvent { grip }) {
-        eprintln!("Boetos: evento {event}: {error}");
+        log_warn!("evento {event}: {error}");
     }
 }
 
@@ -568,6 +596,7 @@ mod tests {
     fn the_silhouette_test_holds_the_cursor_inside_with_hysteresis() {
         let snapshot = PointerSnapshot {
             visible: true,
+            #[cfg(target_os = "windows")]
             holding: false,
             mask: vec![HitRegion {
                 x: 64.0,
@@ -587,32 +616,17 @@ mod tests {
             y: 588.0,
         };
         assert!(over_silhouette(&snapshot, center, false));
-        // Justo al borde: entra sin histéresis, pero dentro no se sale.
-        let edge_x = 1000.0 + 64.0 + 128.0; // borde derecho de la elipse
-        assert!(!over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 1.0,
-                y: 588.0
-            },
-            false
-        ));
-        assert!(over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 2.0,
-                y: 588.0
-            },
-            true
-        ));
-        assert!(!over_silhouette(
-            &snapshot,
-            Point {
-                x: edge_x + 10.0,
-                y: 588.0
-            },
-            true
-        ));
+        // Borde derecho de la elipse, en el eje central (histéresis radial de 4 px).
+        let edge_x = 1000.0 + 64.0 + 128.0;
+        let edge = |offset: f64| Point {
+            x: edge_x + offset,
+            y: 500.0 + 128.0, // eje central de la elipse
+        };
+        assert!(!over_silhouette(&snapshot, edge(1.0), false));
+        // Ya dentro: +2 px fuera del borde no suelta el avatar...
+        assert!(over_silhouette(&snapshot, edge(2.0), true));
+        // ...pero +8 px sí.
+        assert!(!over_silhouette(&snapshot, edge(8.0), true));
         // Oculto nunca recibe; sin escala tampoco.
         assert!(!over_silhouette(
             &PointerSnapshot {

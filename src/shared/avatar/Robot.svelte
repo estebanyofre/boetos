@@ -35,9 +35,9 @@
   let eyes = $derived(
     pose === 'standby' ? 'sleep' :
     pose === 'success' || pose === 'success_soft' || pose === 'landing' ? 'happy' :
-    ['grabbed', 'held', 'dragged', 'falling', 'tap', 'warning'].includes(pose) ? 'wide' :
+    ['grabbed', 'held', 'dragged', 'falling', 'tap', 'warning', 'listening'].includes(pose) ? 'wide' :
     pose === 'error' ? 'sad' :
-    ['thinking', 'analyzing', 'executing'].includes(pose) ? 'focus' : 'neutral',
+    ['thinking', 'analyzing', 'executing', 'tooling'].includes(pose) ? 'focus' : 'neutral',
   );
 
   $effect(() => {

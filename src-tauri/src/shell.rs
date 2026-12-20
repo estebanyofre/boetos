@@ -18,26 +18,50 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
+    autostart_ipc, chat_ipc,
     contract::{
-        AVATAR_LABEL, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity, DemoState, GestureVelocity,
-        HitRegion, PANEL_LABEL, SCHEMA_VERSION, ShellSnapshot, WINDOW_VISIBILITY_EVENT,
-        WindowVisibility,
+        AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
+        DemoState, GestureVelocity, HitRegion, PANEL_LABEL, PUSH_TO_TALK_EVENT, SCHEMA_VERSION,
+        ShellSnapshot, WINDOW_VISIBILITY_EVENT, WindowVisibility,
     },
     conversation_ipc,
     credential_ipc::{self, DesktopCredentials},
-    export_case_ipc, feedback_ipc,
+    data_dir, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    native,
+    log, mcp_ipc, memory_ipc, native, oauth_ipc, orchestra_ipc, orchestrator, picker_ipc,
     placement::Destination,
+    profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
-    review_ipc,
+    review_ipc, skill_ipc, splash,
     task_ipc::{self, DesktopTasks},
+    theme_ipc, voice_ipc,
 };
 
 pub const AVATAR_SIZE: f64 = 256.0;
 const TRAY_ID: &str = "boetos";
+
+/// Permite sonar sin un gesto previo en la página: la ventana del avatar no recibe clics (es
+/// transparente a ellos), así que sin esto el navegador embebido le bloquearía sus sonidos.
+/// WebView2 exige los mismos argumentos en todas las ventanas que comparten datos, por eso
+/// se aplica a las tres. Son los argumentos por defecto de Tauri más la política de audio.
+pub(crate) fn with_audio_policy<'a, R: tauri::Runtime, M: Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    #[cfg(windows)]
+    {
+        builder.additional_browser_args(
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required",
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        builder
+    }
+}
 const PANEL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
 const MOVE_SHORTCUT: &str = "CommandOrControl+Shift+Alt+Space";
+/// Mantener apretado para dictar (push-to-talk); al soltar, el mensaje se envía.
+const TALK_SHORTCUT: &str = "CommandOrControl+Shift+M";
 pub const PLACES: [(&str, &str); 6] = [
     ("top-left", "Arriba a la izquierda"),
     ("top-right", "Arriba a la derecha"),
@@ -73,11 +97,18 @@ struct AvatarSizeMenu {
 }
 
 pub fn run() -> tauri::Result<()> {
+    log::init();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             report(open_panel(app));
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .manage(Shell::default())
         .invoke_handler(tauri::generate_handler![
             get_shell_snapshot,
@@ -105,7 +136,47 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::create_conversation,
             conversation_ipc::append_message,
             conversation_ipc::delete_conversation,
+            conversation_ipc::set_conversation_pinned,
             conversation_ipc::attach_task,
+            profile_ipc::list_profiles,
+            chat_ipc::chat_get_config,
+            chat_ipc::chat_set_config,
+            chat_ipc::chat_list_models,
+            chat_ipc::chat_reply,
+            chat_ipc::chat_cancel,
+            picker_ipc::pick_path,
+            oauth_ipc::oauth_get,
+            oauth_ipc::oauth_save,
+            oauth_ipc::oauth_login,
+            oauth_ipc::oauth_cancel,
+            oauth_ipc::oauth_logout,
+            skill_ipc::skill_manage,
+            autostart_ipc::get_autostart,
+            autostart_ipc::set_autostart,
+            theme_ipc::get_active_theme,
+            theme_ipc::theme_manage,
+            memory_ipc::memory_manage,
+            voice_ipc::voice_get_config,
+            voice_ipc::voice_set_config,
+            voice_ipc::voice_delete_credential,
+            voice_ipc::voice_transcribe,
+            voice_ipc::voice_speak,
+            voice_ipc::voice_stop,
+            orchestra_ipc::orchestra_manage,
+            orchestra_ipc::orchestra_run_steps,
+            orchestra_ipc::cron_preview,
+            log::client_log,
+            mcp_ipc::mcp_manage,
+            mcp_ipc::mcp_run,
+            mcp_ipc::mcp_respond,
+            profile_ipc::create_profile,
+            profile_ipc::update_profile,
+            profile_ipc::delete_profile,
+            profile_ipc::list_catalog,
+            profile_ipc::effective_catalog_items,
+            profile_ipc::assign_catalog_item,
+            profile_ipc::revoke_catalog_item,
+            profile_ipc::revoke_catalog_item_everywhere,
             feedback_ipc::save_feedback,
             feedback_ipc::get_feedback,
             export_case_ipc::preview_export_case,
@@ -126,7 +197,16 @@ pub fn run() -> tauri::Result<()> {
                 if !state.shutting_down.swap(true, Ordering::AcqRel) {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
+                        log_info!("cierre solicitado");
+                        // El avatar se desvanece antes de cerrar (efecto visual y sonido).
+                        if app.emit_to(AVATAR_LABEL, AVATAR_VANISH_EVENT, ()).is_ok() {
+                            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                        }
                         report(app.state::<DesktopTasks>().shutdown().await);
+                        if let Some(voice) = app.try_state::<voice_ipc::VoiceService>() {
+                            voice.shutdown().await;
+                        }
+                        log_info!("cierre completo");
                         app.state::<Shell>()
                             .shutdown_complete
                             .store(true, Ordering::Release);
@@ -146,11 +226,45 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // avatar para que nazca con el tamaño guardado y sin parpadeo de escala.
     let plan_limits = PlanLimits::default();
     let reviews = Arc::new(ReviewExecutor::new(plan_limits));
-    let repository = DesktopTasks::setup(app.handle(), Arc::clone(&reviews))?;
-    review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))?;
-    conversation_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    // Review setup reads the credential state immediately, before any window opens.
+    if let Err(error) = data_dir::resolve(app).map(|dir| log::attach(&dir)) {
+        log_warn!("no se pudo resolver el directorio de registro: {error}");
+    }
+    log_info!("setup: inicio");
+    if let Err(error) = splash::show(app.handle(), !env_flag("BOETOS_LAZY_PANEL")) {
+        log_warn!("no se pudo mostrar la pantalla de bienvenida: {error}");
+    }
+    app.manage(log::stage("credenciales", DesktopCredentials::native)?);
+    let repository = log::stage("base de tareas", || {
+        DesktopTasks::setup(app.handle(), Arc::clone(&reviews))
+    })?;
+    log::stage("revisión", || {
+        review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))
+    })?;
+    log::stage("conversaciones", || {
+        conversation_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
+    log::stage("perfiles", || {
+        profile_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
+    log::stage("mcp", || {
+        mcp_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
+    log::stage("chat", || {
+        oauth_ipc::setup(app.handle())?;
+        chat_ipc::setup(app.handle(), Arc::clone(&repository))
+    })?;
+    voice_ipc::setup(app.handle())?;
+    memory_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    theme_ipc::setup(app.handle())?;
+    log::stage("orquestaci�n", || {
+        orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
+        orchestrator::setup(app.handle(), Arc::clone(&repository))
+    })?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
+    log_info!("setup: módulos listos, creando ventanas");
     let size_percent = {
         let preferences = app.state::<DesktopTasks>().preferences();
         let stored = tauri::async_runtime::block_on(preferences.load())?;
@@ -158,25 +272,33 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     };
     let avatar_size = gesture::size_css(size_percent);
 
-    let avatar =
-        WebviewWindowBuilder::new(app, AVATAR_LABEL, WebviewUrl::App("avatar.html".into()))
-            .on_navigation(allow_desktop_navigation)
-            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-            .title("Boetos · Avatar")
-            .inner_size(avatar_size, avatar_size)
-            .decorations(false)
-            .shadow(false)
-            .visible(false)
-            .focused(false)
-            .focusable(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .maximizable(false)
-            .minimizable(false)
-            .accept_first_mouse(true)
-            .transparent(true)
-            .build()?;
+    let avatar = with_audio_policy(WebviewWindowBuilder::new(
+        app,
+        AVATAR_LABEL,
+        WebviewUrl::App("avatar.html".into()),
+    ))
+    .on_page_load(trace_page_load)
+    .on_navigation(allow_desktop_navigation)
+    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    .title("Boetos · Avatar")
+    .inner_size(avatar_size, avatar_size)
+    .decorations(false)
+    .shadow(false)
+    .visible(false)
+    .focused(false)
+    .focusable(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .accept_first_mouse(true)
+    .transparent(true)
+    .build()?;
+    // Win32 puede ensanchar el HWND al crearlo hasta el mínimo del sistema.
+    // Reaplicar el tamaño cliente con la ventana oculta, antes de medirla.
+    #[cfg(target_os = "windows")]
+    avatar.set_size(tauri::LogicalSize::new(avatar_size, avatar_size))?;
     avatar.set_ignore_cursor_events(true)?;
     app.manage(Avatar::new(&avatar)?);
     native::install(&avatar)?;
@@ -200,7 +322,6 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         gesture::set_visible(&avatar, true)?;
     }
     build_tray(app.handle())?;
-    app.manage(DesktopCredentials::native()?);
     if !env_flag("BOETOS_LAZY_PANEL") {
         build_panel(app.handle())?;
     }
@@ -214,6 +335,19 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                 if event.state() == ShortcutState::Pressed {
                     report(open_panel(app));
                 }
+            }),
+    );
+    let talk_shortcut = env::var("BOETOS_TALK_SHORTCUT").unwrap_or_else(|_| TALK_SHORTCUT.into());
+    // Push-to-talk: el panel (aunque esté oculto) empieza a dictar al apretar y envía al soltar.
+    report(
+        app.global_shortcut()
+            .on_shortcut(talk_shortcut.as_str(), |app, _, event| {
+                let pressed = event.state() == ShortcutState::Pressed;
+                report(app.emit_to(
+                    PANEL_LABEL,
+                    PUSH_TO_TALK_EVENT,
+                    serde_json::json!({ "pressed": pressed }),
+                ));
             }),
     );
     report(
@@ -236,7 +370,7 @@ fn env_flag(name: &str) -> bool {
 
 pub fn report(result: Result<(), impl std::fmt::Display>) {
     if let Err(error) = result {
-        eprintln!("Boetos: {error}");
+        log_error!("{error}");
     }
 }
 
@@ -248,22 +382,42 @@ fn allow_desktop_navigation(url: &tauri::Url) -> bool {
         && (url.scheme(), url.host_str(), url.port()) == ("http", Some("localhost"), Some(1420)))
 }
 
+/// Anota el inicio y el fin de la carga de cada página; permite ver demoras de WebView2.
+fn trace_page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
+    if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+        splash::page_loaded(window.app_handle(), window.label());
+    }
+    log_info!(
+        "{}: página {:?} {}",
+        window.label(),
+        payload.event(),
+        payload.url()
+    );
+}
+
 fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
-    let panel = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel.html".into()))
-        .on_navigation(allow_desktop_navigation)
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .title("Boetos")
-        // The web header is the panel's title bar, including its hide control.
-        .decorations(false)
-        // Without the native shadow: with it, tao only resizes undecorated
-        // windows from the top edge, and its insets offset the client rect.
-        .shadow(false)
-        .inner_size(820.0, 670.0)
-        .min_inner_size(400.0, 420.0)
-        .center()
-        .visible(false)
-        .focused(false)
-        .build()?;
+    let panel = with_audio_policy(WebviewWindowBuilder::new(
+        app,
+        PANEL_LABEL,
+        WebviewUrl::App("panel.html".into()),
+    ))
+    .on_navigation(allow_desktop_navigation)
+    .on_page_load(trace_page_load)
+    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    .title("Boetos")
+    // The web header is the panel's title bar, including its hide control.
+    .decorations(false)
+    // Without the native shadow: with it, tao only resizes undecorated
+    // windows from the top edge, and its insets offset the client rect.
+    .shadow(false)
+    // 14 px de margen por lado alojan la sombra de la tarjeta (CSS); la ventana es transparente.
+    .transparent(true)
+    .inner_size(848.0, 698.0)
+    .min_inner_size(428.0, 448.0)
+    .center()
+    .visible(false)
+    .focused(false)
+    .build()?;
     let window = panel.clone();
     panel.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {

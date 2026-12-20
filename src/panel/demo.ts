@@ -9,7 +9,16 @@ export type ScenarioKey = DemoState | DemoStage | 'completed_warnings';
 export const scenarios: { key: ScenarioKey; activity: DemoActivity }[] = [
   { key: 'idle', activity: { state: 'idle', stage: null } },
   { key: 'queued', activity: { state: 'queued', stage: null } },
-  ...(['preparing_input', 'sending', 'streaming', 'verifying', 'repairing'] as DemoStage[]).map((stage) => ({
+  ...([
+    'preparing_input',
+    'sending',
+    'streaming',
+    'verifying',
+    'repairing',
+    'planning',
+    'delegating',
+    'consolidating',
+  ] as DemoStage[]).map((stage) => ({
     key: stage as ScenarioKey,
     activity: { state: 'running', stage } as DemoActivity,
   })),

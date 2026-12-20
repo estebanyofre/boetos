@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import {
   SCHEMA_VERSION,
   type AvatarPoint,
+  type AvatarScaleEvent,
   type DemoActivity,
   type GestureEvent as GesturePayload,
   type GestureVelocity,
@@ -11,7 +12,7 @@ import {
   type WindowVisibility,
 } from './ipc.generated';
 
-export type { DemoStage, DemoState, DemoActivity, AvatarPoint as Point } from './ipc.generated';
+export type { DemoStage, DemoState, DemoActivity, AvatarPoint as Point, AvatarScaleEvent } from './ipc.generated';
 
 const gestureEvents = [
   'gesture_click', 'gesture_drag_started', 'gesture_hang_started', 'gesture_released', 'gesture_cancelled',
@@ -22,6 +23,9 @@ export const idle: DemoActivity = { state: 'idle', stage: null };
 export const native = isTauri();
 const browserEvent = 'boetos:demo-activity';
 const motionEvent = 'boetos:reduced-motion';
+const listeningEvent = 'boetos:listening';
+const wakeEvent = 'boetos:wake';
+const chatPhaseEvent = 'boetos:chat-phase';
 const fragmentEvent = 'boetos:demo-fragment';
 
 type ShellListeners = {
@@ -141,6 +145,63 @@ export function watchReducedMotion(update: (value: boolean) => void) {
   };
 }
 
+/** Qué hace el agente en la respuesta del chat que se está dando. */
+export type ChatPhase = 'idle' | 'thinking' | 'writing' | 'tool';
+
+/**
+ * Fase de una respuesta en curso a partir del borrador visible: vacío = razonando;
+ * si lo último es la nota de una acción (`> ? …`) = usando una herramienta; si no, escribiendo.
+ */
+export function chatPhaseOf(draft: string): Exclude<ChatPhase, 'idle'> {
+  const text = draft.trimEnd();
+  if (!text) return 'thinking';
+  return text.slice(text.lastIndexOf('\n') + 1).startsWith('> \u2699') ? 'tool' : 'writing';
+}
+
+/** El panel avisa en qué fase está la respuesta del chat: el avatar la refleja. */
+export function setChatPhase(value: ChatPhase) {
+  if (localStorage.getItem(chatPhaseEvent) !== value) localStorage.setItem(chatPhaseEvent, value);
+}
+
+/** Sigue la fase de la respuesta del chat; al arrancar siempre parte en reposo. */
+export function watchChatPhase(update: (value: ChatPhase) => void) {
+  localStorage.setItem(chatPhaseEvent, 'idle');
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === chatPhaseEvent) update((event.newValue as ChatPhase | null) ?? 'idle');
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+/** El panel avisa que el micrófono está abierto (o no): el avatar cambia a «escuchando». */
+export function setListening(value: boolean) {
+  localStorage.setItem(listeningEvent, String(value));
+}
+
+/** Sigue el aviso de micrófono abierto; al arrancar siempre parte apagado. */
+export function watchListening(update: (value: boolean) => void) {
+  localStorage.setItem(listeningEvent, 'false');
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === listeningEvent) update(event.newValue === 'true');
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+/** El panel avisa que se oyó la frase de activación: el avatar reacciona una vez. */
+export function signalWake() {
+  localStorage.setItem(wakeEvent, String(Date.now()));
+}
+
+/** Sigue el aviso de frase de activación oída (no dispara al arrancar). */
+export function watchWake(react: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === wakeEvent && event.newValue) react();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
 export function setReducedMotion(value: boolean) {
   localStorage.setItem(motionEvent, String(value));
   window.dispatchEvent(new CustomEvent(motionEvent, { detail: value }));
@@ -152,6 +213,17 @@ export function getReducedMotion() {
 
 export function setHitMask(regions: HitRegion[]) {
   return native ? invoke('set_avatar_hit_mask', { regions }) : Promise.resolve();
+}
+
+/**
+ * Escala vigente del avatar (presets de la bandeja del host): `percent` (25/50/75/100) y
+ * `size`, el lado de la ventana en px lógicos. En el navegador no hay eventos del shell:
+ * devuelve un desuscriptor sin efecto para que el llamador no bifurque por entorno.
+ */
+export function watchAvatarScale(onScale: (value: AvatarScaleEvent) => void): Promise<() => void> {
+  if (!native) return Promise.resolve(() => {});
+  return listen<AvatarScaleEvent>('avatar_scale', ({ payload }) => onScale(payload),
+    { target: { kind: 'WebviewWindow', label: 'avatar' } });
 }
 
 export function beginGesture(grip: AvatarPoint, sample: (value: GestureVelocity) => void) {

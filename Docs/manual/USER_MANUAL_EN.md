@@ -1,0 +1,250 @@
+# Boetos User Manual
+
+> Versión en español: [MANUAL_USUARIO_ES.md](MANUAL_USUARIO_ES.md)
+
+Boetos is your desktop assistant: an always-at-hand avatar and a chat panel. You ask it for things ("Leave it to me"), it coordinates its agents, uses tools, remembers what matters and lets you know when there is news.
+
+## Contents
+
+1. [Installation and first launch](#1-installation-and-first-launch)
+2. [The avatar](#2-the-avatar)
+3. [The panel and shortcuts](#3-the-panel-and-shortcuts)
+4. [Talking to Boetos](#4-talking-to-boetos)
+5. [Choosing the model: key or account (OAuth)](#5-choosing-the-model-key-or-account-oauth)
+6. [Voice: dictation, active listening and spoken replies](#6-voice-dictation-active-listening-and-spoken-replies)
+7. [Agents and activity](#7-agents-and-activity)
+8. [Automations (cron and hooks)](#8-automations-cron-and-hooks)
+9. [Projects and terminal tools](#9-projects-and-terminal-tools)
+10. [Memory](#10-memory)
+11. [Skills](#11-skills)
+12. [MCP servers](#12-mcp-servers)
+13. [Model profiles](#13-model-profiles)
+14. [Change review](#14-change-review)
+15. [System settings: startup, size and sounds](#15-system-settings-startup-size-and-sounds)
+16. [Privacy and security](#16-privacy-and-security)
+17. [Shortcuts and environment variables](#17-shortcuts-and-environment-variables)
+18. [Troubleshooting](#18-troubleshooting)
+
+---
+
+## 1. Installation and first launch
+
+**Install.** Run the installer `Boetos_<version>_x64_es-ES.msi` (double-click, or `msiexec /i Boetos_0.1.0_x64_es-ES.msi`). To uninstall, use Windows "Apps". If you build the app yourself, the installer is generated with `pwsh -File scripts\build-installer.ps1`. The installer wizard is in Spanish; the app can be used in Spanish or English.
+
+**First launch.** A small welcome screen appears and closes by itself once the avatar and the panel are ready. Then you see the avatar on your desktop and a Boetos icon in the system tray.
+
+**Before chatting** you must choose which model Boetos talks to: open the panel, go to **Settings** (the sliders icon) and fill in the **Provider** tab ([section 5](#5-choosing-the-model-key-or-account-oauth)).
+
+The app is **single-instance**: if it is already running, opening it again does not start a second copy.
+
+## 2. The avatar
+
+The avatar is a 2D robot that lives above your windows without getting in the way: it never takes focus and lets clicks pass through wherever it is not drawn.
+
+- **Short click** on the avatar: opens the panel (the avatar reacts with a little startled jump).
+- **Press and drag**: you pick it up and move it; when released it falls and lands.
+- **Right click**: avatar menu (*Open panel*, *Move avatar* to a corner or the center, and *Hide avatar*).
+- **Tray icon**: *Open panel*, *Show or hide avatar*, *Move avatar* (corners or center), *Avatar size* and *Quit Boetos*. It also shows the state of the current task and lets you cancel it.
+- **Appears and disappears with effects**: when the app opens it "materializes" with a flash; when it closes it fades away.
+
+### What the avatar tells you
+
+The avatar changes animation depending on what is happening:
+
+| Animation | When |
+|---|---|
+| Idle / look | It is free; it follows your cursor with its eyes when you hover over it |
+| Listening (waves at the sides) | The microphone is open |
+| Thinking | The agent is reasoning about a reply |
+| Typing / executing | It is writing the reply or working on a task |
+| Tool (wrench and gear) | It is using a tool |
+| Success / warning / error | It finished well, something needs a look, or it failed |
+| Asleep | You have not interacted for a while |
+
+- **Red microphone badge** (bottom right): clearly visible whenever the microphone is active.
+- **Wake phrase heard**: the avatar makes a short reaction, a chime plays and it says "I'm listening to you".
+- **Sounds and effects**: there are sounds when the animation changes and when it appears or disappears. Turn them off or adjust them in [Settings › System](#15-system-settings-startup-size-and-sounds).
+
+### Characters and themes
+
+In **Settings › Avatar › Characters and themes** you pick the assistant you prefer. Each theme changes the character, the colors of the whole app, the effect it appears with at startup and the sound. Press the check mark to make it the **default**: the change shows immediately. Themes are folders: *Open themes folder* takes you to `themes` inside Boetos' data folder; there you can copy in a new theme, edit an existing `theme.json` (colors, effect, sound) or delete its folder, then press *Reload*. Built-in themes cannot be deleted; if one of yours has an error it is skipped and listed without affecting the others. The format is described in the [animation catalog](../ANIMATION_CATALOG.md#temas-de-personaje) (in Spanish).
+
+**Settings › Avatar** also has a gallery with every animation and its description. With "reduced motion" enabled in your system, animations are simplified.
+
+## 3. The panel and shortcuts
+
+The panel is the chat window. It is always ready (pre-created), so it opens instantly.
+
+- **Open/hide**: `Ctrl+Shift+Space` (on macOS `⌘+Shift+Space`), a click on the avatar, or *Open panel* in the tray. When it opens, the text field is ready to type.
+- **Move the avatar to the center**: `Ctrl+Shift+Alt+Space`.
+- **Dictate without opening anything (push-to-talk)**: hold `Ctrl+Shift+M`, speak and release to send.
+- **Resize**: drag the edges and corners, or use the *Small / Normal / Large* buttons in Settings › System. The size is remembered.
+- **Close**: the X in the header (it only hides the panel; the app keeps running).
+
+At the top you have: *New conversation*, *History*, *Agent activity* (with a counter of what is going on) and *Settings*.
+
+## 4. Talking to Boetos
+
+Type in the bottom field and send with Enter or the send button. Boetos streams its reply (you can watch it write).
+
+- **History**: the clock icon. Each conversation keeps its messages. You can **pin** important ones (they stay on top) and delete them.
+- **Listen to a reply**: under each reply there is a play ▶ button; it reads it aloud again (with the selected voice engine).
+- **Tool notes**: when Boetos uses a tool (delegate, search memory, schedule something…) you see it as a separate pill, for example "List agents". It is information about what it did, not part of what it says; **it is not read aloud**.
+- **Errors**: they appear inside the panel, never as pop-up windows.
+- **Long tasks**: if the request is a task, you see it progress in the activity view and Boetos tells you when it ends. You can cancel it from the tray or the activity view.
+
+By default Boetos acts **without asking for approval**: it delegates, schedules and saves things on its own, always within limits (for example, a maximum number of simultaneous runs and of automatic firings per hour). If you prefer to approve what agents create, turn autonomy off in Settings › Agents.
+
+## 5. Choosing the model: key or account (OAuth)
+
+In **Settings › Provider** you choose which model Boetos talks to.
+
+1. **Family**: OpenAI, Anthropic, Gemini, Ollama (local) or OpenAI-compatible.
+2. **Address (URL)**: each family comes with its official one; you can change it (for example, your own server). *Reset* brings the official one back.
+3. **Key**: paste it and save. It is stored **encrypted in your system's credential store** and is never shown again.
+4. **Model**: tap *Load models* to fetch the provider's list and pick one. If the provider does not answer, you can type the name by hand.
+5. **Save**.
+
+### Use your account instead of a key (OAuth)
+
+Below the form there is **Platform account (OAuth)**. It lets you sign in on the platform's website and have Boetos use that account:
+
+1. On the platform, register a *desktop app* and copy its **Client ID** (and the secret, if required).
+2. Paste the Client ID (and secret), the sign-in and token addresses, and the scopes. A button fills in Google's details; check the scopes before saving.
+3. **Save**, then **Sign in**. The browser opens: you sign in there (your password never goes through Boetos) and come back.
+4. While signed in, the chat uses that token (it renews itself). **Sign out** deletes it.
+
+## 6. Voice: dictation, active listening and spoken replies
+
+In **Settings › Voice** you choose, separately, the **recognition** engine (speech to text) and the **synthesis** engine (text to speech). They are all interchangeable:
+
+- **Cloud**: OpenAI and Gemini (they need a key, stored encrypted).
+- **Local** (your voice is not sent anywhere): *whisper.cpp* and *faster-whisper* (you must point to the executable and model, or install `faster-whisper` in Python).
+- **System (Windows)**: native recognition, no network or keys; needs the speech language installed in Windows (Settings › Time & language › Language & region).
+- **Browser**: *Web Speech* (uses the recognition built into the web engine).
+- **System voice** for synthesis.
+
+After choosing, **Save**. You can also pick the voice language (Spanish or English).
+
+### Three ways to talk to it
+
+1. **Microphone button** (in the text field): starts dictating; tap it again to finish. What you dictate stays in the field so you can fix it before sending. With *write what I say as I speak* you see the text appear live.
+2. **Active listening** (headphones button): Boetos listens continuously and only opens a message when it hears your **wake phrase** (default "hola boetos"). When it does, a chime plays, the avatar reacts and it says "I'm listening to you". What you say next is the message. It turns itself off when the panel is hidden. *With a cloud engine, everything you say while it is on is sent to that engine: a local engine is recommended.*
+3. **Global push-to-talk**: hold `Ctrl+Shift+M` from any application, speak and release: the message is sent.
+
+### Sending on silence and spoken replies
+
+- **Send automatically after N seconds of silence** (default 3; 0 = never send by itself).
+- **Active-listening phrase**: can be changed (empty = no active listening).
+- **Say "I'm listening to you"**: can be turned off.
+- **Read replies aloud**: enable it in the Voice tab, or play a single reply with ▶.
+
+While Boetos is speaking or replying it does not listen (so it does not hear itself).
+
+## 7. Agents and activity
+
+**Settings › Agents.** *Boetos* is the agent you talk to: it coordinates the others, hands them tasks and supervises them. You can:
+
+- Change its **instructions**, its **model** (picked from the provider's list) and its maximum number of turns.
+- Create specialized **sub-agents** (for example an "Investigator") with their own instructions and model. Agents can create them too.
+- Choose whether what agents create **takes effect immediately or waits for your approval**.
+
+**Agent activity** (icon with a counter, at the top). It shows live runs: who started them, the goal, the state and the **step-by-step log**. You can stop a run. A switch toggles between agent activity and **terminal tool** activity.
+
+Agents can also **notify you**: show a system notification, open a **new chat** with a message and, if needed, **say it aloud**.
+
+## 8. Automations (cron and hooks)
+
+**Settings › Automations.** There are two kinds:
+
+- **Schedule**: wakes an agent at times you define.
+- **Hook**: wakes it when something happens (`app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_stalled`…).
+
+When creating a schedule you use the **cron writer**: choose the frequency (every N minutes, every hour, every day, Monday to Friday, one day of the week, one day of the month) and the time, or type the expression by hand. Below it you see **the next 3 firings**. Times are your computer's **local** time.
+
+Cron format: 5 fields `minute hour day month weekday`, or 6 with **seconds first**.
+
+| Expression | Meaning |
+|---|---|
+| `0 9 * * mon-fri` | Monday to Friday at 09:00 |
+| `*/15 * * * *` | Every 15 minutes |
+| `24 17 * * *` | Every day at 17:24 |
+| `1 0 1 * * *` | Every day at 01:00:01 |
+| `0 0 1 * *` | The 1st of every month at midnight |
+
+It accepts `*`, lists (`1,15`), ranges (`1-5`), steps (`*/10`) and names (`mon`, `jan`). **Firings more frequent than every 60 seconds are not accepted.**
+
+When a schedule finishes successfully, Boetos leaves the result in a **new chat** and shows a **system notification** (unless the agent already notified you itself). An hourly cap prevents bursts. What an agent creates may wait for your approval.
+
+## 9. Projects and terminal tools
+
+**Settings › Projects.** A project is a working folder. Register the folders you want Boetos to help with.
+
+Boetos can **inspect a project** (git status, recently touched files, running tools) and **launch terminal tools** inside the folder: `codex`, `claude` and `opencode`. They are restricted to that list, with no command shell. You see them in the activity view; if a tool goes **5 minutes without any sign of life** it is marked as *stalled* and you get a system notification. They can be cancelled.
+
+## 10. Memory
+
+**Settings › Memory.** What Boetos remembers between conversations. Each memory has:
+
+- a **category** (preference, fact, person, project, decision, procedure, other);
+- a **lifetime**: at least 30 days, or forever;
+- **relations** to other memories (they form a graph);
+- the **source chat**, so you can see where it came from.
+
+You can add, relate and delete. Boetos can also save, search and forget memories on its own when appropriate.
+
+## 11. Skills
+
+**Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can propose new ones, which **stay pending until you approve them** (if autonomy is off).
+
+## 12. MCP servers
+
+**Settings › MCP servers.** Connect MCP-protocol servers to give agents additional tools. Each server runs isolated and only with what you grant it; you can revoke access at any time.
+
+## 13. Model profiles
+
+**Settings › Profiles.** A profile groups provider, model and reasoning level for a kind of work. There are predefined profiles and you can create your own, permanent or temporary, and assign them to agents.
+
+## 14. Change review
+
+**Settings › Change review** (optional). Paste a code change (*diff*) and Boetos prepares a **summary with risks and references** to the lines. You can rate the result and export the case. It is not needed to chat.
+
+## 15. System settings: startup, size and sounds
+
+**Settings › System** (the power icon):
+
+- **Start Boetos with the system**: it opens when you sign in, so the avatar and automations are at hand.
+- **Panel size**: *Small*, *Normal* or *Large*; or drag the edges.
+- **Sounds**: master switch and **volume**. When off, nothing makes a sound (including the listening chime). Turn them off if they bother you.
+
+## 16. Privacy and security
+
+- **Keys and tokens** (provider, voice, OAuth): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen.
+- **Your data** (conversations, memory, settings) lives on your computer. With a cloud engine, what you dictate or say is sent to that provider; with local engines it never leaves your computer.
+- **Bounded autonomy**: agents act on their own but within fixed limits, and everything is recorded in the activity log.
+- **Terminal tools**: closed list, inside the project folder, no command shell.
+- The app log (`boetos.log`) does not store secrets or the content of your conversations.
+
+## 17. Shortcuts and environment variables
+
+| Action | Windows/Linux | macOS |
+|---|---|---|
+| Open/hide the panel | `Ctrl+Shift+Space` | `⌘+Shift+Space` |
+| Move the avatar to the center | `Ctrl+Shift+Alt+Space` | `⌘+Shift+Alt+Space` |
+| Push-to-talk (hold) | `Ctrl+Shift+M` | `⌘+Shift+M` |
+
+They can be changed with `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BOETOS_TALK_SHORTCUT`. Other variables: `BOETOS_LOG=error|warn|info|debug` (log level), `BOETOS_TRAY_ONLY=1` (start with the avatar hidden), `BOETOS_LAZY_PANEL=1` (create the panel on first use) and `BOETOS_DATA_DIR=<path>` (store data in another folder).
+
+## 18. Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| "You have not chosen a provider yet" | Complete Settings › Provider (family, key and model) |
+| Models do not load | Check the key and address; if the provider does not answer, type the model by hand |
+| No voice | Check Settings › Voice (engine and key) and that sounds are on in Settings › System |
+| Microphone does not work | Grant the system microphone permission; try another recognition engine |
+| Active listening does not react | Speak close to the microphone, check the wake phrase and prefer a local engine |
+| A schedule "did nothing" | Check the cron and next firings; the result arrives as a new chat and a notification (the log uses **UTC** time) |
+| A shortcut does not respond | Another application may be using that combination: change it with the environment variable |
+| A second copy will not start | Expected: Boetos is single-instance |
+| Something fails and you want to report it | Attach the log: `%LOCALAPPDATA%\app.boetos.desktop\logs\boetos.log` |

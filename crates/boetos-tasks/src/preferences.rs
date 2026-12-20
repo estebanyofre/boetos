@@ -20,6 +20,9 @@ pub struct Preferences {
     /// History deletion and retention rules, host-defined (SEC-01).
     #[serde(default = "empty_object")]
     pub retention: Value,
+    /// Conversation provider (kind, base URL, model, credential reference), host-defined.
+    #[serde(default = "empty_object")]
+    pub chat: Value,
 }
 
 fn empty_object() -> Value {
@@ -33,6 +36,7 @@ impl Default for Preferences {
             provider: json!({}),
             shell: json!({}),
             retention: json!({}),
+            chat: json!({}),
         }
     }
 }
@@ -44,6 +48,7 @@ pub struct PreferencesPatch {
     pub provider: Option<Value>,
     pub shell: Option<Value>,
     pub retention: Option<Value>,
+    pub chat: Option<Value>,
 }
 
 /// Port for preferences. Both adapters share one contract test suite.
@@ -63,7 +68,7 @@ impl PreferencesPatch {
         {
             return Err(RepositoryError::InvalidInput);
         }
-        for section in [&self.provider, &self.shell, &self.retention]
+        for section in [&self.provider, &self.shell, &self.retention, &self.chat]
             .into_iter()
             .flatten()
         {
@@ -95,6 +100,7 @@ impl Preferences {
                 "provider" if value.is_object() => preferences.provider = value,
                 "shell" if value.is_object() => preferences.shell = value,
                 "retention" if value.is_object() => preferences.retention = value,
+                "chat" if value.is_object() => preferences.chat = value,
                 _ => (),
             }
         }
@@ -113,6 +119,9 @@ impl Preferences {
         }
         if let Some(retention) = &patch.retention {
             self.retention.clone_from(retention);
+        }
+        if let Some(chat) = &patch.chat {
+            self.chat.clone_from(chat);
         }
     }
 }

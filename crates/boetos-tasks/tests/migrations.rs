@@ -1,8 +1,61 @@
 use boetos_tasks::{
-    ActivityReader, AttemptState, RepositoryError, SqliteRepository, StartTaskInput,
-    TaskRepository, TaskResult, Transition,
+    ActivityReader, Attempt, AttemptState, RepositoryError, SqliteRepository, Stage,
+    StartTaskInput, Task, TaskRepository, TaskResult, Transition,
 };
 use rusqlite::Connection;
+
+#[tokio::test]
+async fn v5_catalog_survives_without_becoming_executable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    {
+        let db = Connection::open(&path).unwrap();
+        for sql in [
+            include_str!("../migrations/0001_tasks.sql"),
+            include_str!("../migrations/0002_metadata_preferences_messages.sql"),
+            include_str!("../migrations/0003_feedback.sql"),
+            include_str!("../migrations/0004_profiles_catalog.sql"),
+            include_str!("../migrations/0005_delegation_stages.sql"),
+        ] {
+            db.execute_batch(sql).unwrap()
+        }
+        db.execute_batch("PRAGMA user_version=5;
+            INSERT INTO profile VALUES('p','Perfil','temporary','local','modelo','medium','instrucciones',500,'2026');
+            INSERT INTO catalog_item VALUES('s','Servidor','mcp_server','2.1',1);
+            INSERT INTO catalog_assignment VALUES('p','s');").unwrap();
+    }
+    let _repo = SqliteRepository::open(&path).await.unwrap();
+    let db = Connection::open(&path).unwrap();
+    let row = db
+        .query_row(
+            "SELECT prompt,expires_at,version,read_only FROM catalog_assignment a
+        JOIN profile p ON a.profile_id=p.id JOIN catalog_item i ON a.item_id=i.id
+        WHERE p.id='p' AND i.id='s'",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, u64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, bool>(3)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(row, ("instrucciones".into(), 500, "2.1".into(), true));
+    assert!(
+        !db.prepare("SELECT 1 FROM mcp_server")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    assert!(
+        !db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+}
 
 #[tokio::test]
 async fn opening_a_database_with_a_newer_schema_is_rejected() {
@@ -96,7 +149,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 12);
 }
 
 #[tokio::test]
@@ -135,5 +188,152 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 12);
+}
+
+#[tokio::test]
+async fn upgrading_a_version_3_database_keeps_its_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(include_str!("../migrations/0001_tasks.sql"))
+            .unwrap();
+        old.execute_batch(include_str!(
+            "../migrations/0002_metadata_preferences_messages.sql"
+        ))
+        .unwrap();
+        old.execute_batch(include_str!("../migrations/0003_feedback.sql"))
+            .unwrap();
+        old.pragma_update(None, "user_version", 3).unwrap();
+        old.execute_batch(
+            "INSERT INTO task (id, request_id, objective, request_fingerprint, created_at)
+                 VALUES ('t1', 'r1', 'Old objective', 'fp', '2026-01-01T00:00:00Z');
+             INSERT INTO attempt (id, task_id, attempt_no, state, created_at, ended_at)
+                 VALUES ('a1', 't1', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
+             INSERT INTO feedback (id, task_id, attempt_id, rating, created_at, updated_at)
+                 VALUES ('f1', 't1', 'a1', 'up', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z');",
+        )
+        .unwrap();
+    }
+    let store = SqliteRepository::open(&path).await.unwrap();
+    // The rating survives; the new tables are usable and start empty.
+    use boetos_tasks::{CatalogRepository, FeedbackRepository, ProfileRepository};
+    let feedback = store.feedback_for_task("t1").await.unwrap();
+    assert_eq!(feedback.len(), 1);
+    assert_eq!(feedback[0].rating, boetos_tasks::FeedbackRating::Up);
+    assert_eq!(store.list_profiles(0).await.unwrap(), Vec::new());
+    assert_eq!(store.catalog_items().await.unwrap(), Vec::new());
+    let version: u32 = Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 12);
+}
+
+#[tokio::test]
+async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(include_str!("../migrations/0001_tasks.sql"))
+            .unwrap();
+        old.execute_batch(include_str!(
+            "../migrations/0002_metadata_preferences_messages.sql"
+        ))
+        .unwrap();
+        old.execute_batch(include_str!("../migrations/0003_feedback.sql"))
+            .unwrap();
+        old.execute_batch(include_str!("../migrations/0004_profiles_catalog.sql"))
+            .unwrap();
+        old.pragma_update(None, "user_version", 4).unwrap();
+        old.execute_batch(
+            "INSERT INTO task (id, request_id, objective, request_fingerprint, created_at)
+                 VALUES ('t1', 'r1', 'Old objective', 'fp', '2026-01-01T00:00:00Z');
+             INSERT INTO attempt (id, task_id, attempt_no, state, stage, model, input_tokens, created_at)
+                 VALUES ('a1', 't1', 1, 'running', 'streaming', 'model-0', 7, '2026-01-01T00:00:00Z');
+             INSERT INTO attempt (id, task_id, attempt_no, state, model, duration_ms, created_at, ended_at)
+                 VALUES ('a2', 't1', 2, 'completed', 'model-9', 4200, '2026-01-01T00:00:00Z', '2026-01-01T00:00:04Z');
+             INSERT INTO task_result (attempt_id, output_schema_version, summary, result_json, references_json, validation_json, omissions_json)
+                 VALUES ('a2', 1, 'Old summary', '{}', '[]', '{}', '[]');
+             INSERT INTO feedback (id, task_id, attempt_id, rating, created_at, updated_at)
+                 VALUES ('f1', 't1', 'a2', 'up', '2026-01-01T00:00:05Z', '2026-01-01T00:00:05Z');
+             INSERT INTO task_event (attempt_id, event_type, schema_version, state, stage, message_key, message_args_json, created_at)
+                 VALUES ('a1', 'stage_changed', 1, 'running', 'streaming', 'task.streaming', '{}', '2026-01-01T00:00:00Z');",
+        )
+        .unwrap();
+    }
+    let store = SqliteRepository::open(&path).await.unwrap();
+
+    // The live attempt survives the table rebuild verbatim, including its
+    // stage and the metadata columns added after 0001.
+    let task = store.get_task("t1").await.unwrap().unwrap();
+    let running = attempt_by_number(&task, 1);
+    assert_eq!(running.state, AttemptState::Running);
+    assert_eq!(running.stage, Some(Stage::Streaming));
+    assert_eq!(running.metadata.model.as_deref(), Some("model-0"));
+    assert_eq!(running.metadata.input_tokens, Some(7));
+
+    // The completed attempt proves the columns the rebuild could have lost:
+    // 0002's duration_ms keeps its measured value, and the result survived the
+    // DROP TABLE that rewrote the parent table they reference.
+    let completed = attempt_by_number(&task, 2);
+    assert_eq!(completed.state, AttemptState::Completed);
+    assert_eq!(completed.metadata.duration_ms, Some(4200));
+    let result = completed.result.as_ref().expect("el resultado completado");
+    assert_eq!(result.output_schema_version, 1);
+    assert_eq!(result.summary, "Old summary");
+
+    // The rating still points at the rebuilt attempt row.
+    use boetos_tasks::FeedbackRepository;
+    let feedback = store.feedback_for_task("t1").await.unwrap();
+    let rating = feedback
+        .iter()
+        .find(|rating| rating.attempt_id == completed.id)
+        .expect("la valoración del intento completado");
+    assert_eq!(rating.rating, boetos_tasks::FeedbackRating::Up);
+
+    // The rebuilt CHECK accepts the delegation stages while running.
+    for stage in [Stage::Planning, Stage::Delegating, Stage::Consolidating] {
+        let event = store
+            .transition("a1", Transition::Stage(stage))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(event.stage, Some(stage));
+    }
+
+    // The migration itself added no events: the cursor sits on the last stage
+    // change, and the pre-migration event kept its sequence.
+    let snapshot = store.snapshot().await.unwrap();
+    assert_eq!(snapshot.tasks.len(), 1);
+    assert_eq!(
+        attempt_by_number(&snapshot.tasks[0], 1).stage,
+        Some(Stage::Consolidating)
+    );
+    assert_eq!(snapshot.cursor, 4);
+
+    // The rebuild left no dangling references behind.
+    let check = Connection::open(&path).unwrap();
+    let violated = check
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .exists([])
+        .unwrap();
+    assert!(!violated, "PRAGMA foreign_key_check must return no rows");
+
+    let version: u32 = Connection::open(&path)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 12);
+}
+
+/// Finds an attempt by its stable number instead of relying on list order.
+fn attempt_by_number(task: &Task, number: u32) -> &Attempt {
+    task.attempts
+        .iter()
+        .find(|attempt| attempt.number == number)
+        .unwrap_or_else(|| panic!("attempt {number} is missing from the history"))
 }

@@ -26,7 +26,7 @@ impl Positions {
             .join("avatar-positions-v1.json");
         let saved = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-                eprintln!("Boetos: posiciones del avatar inválidas: {error}");
+                log_warn!("posiciones del avatar inválidas: {error}");
                 BTreeMap::new()
             }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
@@ -100,9 +100,16 @@ pub fn active_display(window: &WebviewWindow) -> Result<Display, String> {
 
 /// If the entire canvas fits, keep it inside the usable area. On small screens
 /// center the overflow, rather than clamping against an inverted interval.
+/// Fracción del lado de la ventana que puede quedar fuera del área útil (margen transparente).
+const EDGE_BLEED: f64 = 0.05;
+
 pub fn constrain(display: &Display, point: Point) -> Point {
     let size = display.window_size();
+    // El personaje no llena su ventana (tiene un margen transparente): se deja que la ventana
+    // sobresalga ese margen para que el dibujo llegue hasta el borde de la pantalla.
+    let bleed = size * EDGE_BLEED;
     let axis = |start: f64, length: f64, coordinate: f64| {
+        let (start, length) = (start - bleed, length + 2.0 * bleed);
         let end = start + length - size;
         if end >= start {
             coordinate.clamp(start, end)
@@ -137,4 +144,48 @@ pub fn destination(display: &Display, destination: Destination) -> Point {
         },
     };
     constrain(display, point)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn display(window: f64) -> Display {
+        Display {
+            key: "test".into(),
+            origin: Point { x: 0.0, y: 0.0 },
+            size: Point {
+                x: 1920.0,
+                y: 1080.0,
+            },
+            work_origin: Point { x: 0.0, y: 0.0 },
+            work_size: Point {
+                x: 1920.0,
+                y: 1040.0,
+            },
+            scale: 1.0,
+            interval: Duration::from_millis(16),
+            window,
+        }
+    }
+
+    /// Con el avatar al 50 % (ventana de 128 px) debe poder llegar hasta el borde derecho
+    /// y el inferior del área útil; el límite es el lado real de la ventana, no el de la base.
+    #[test]
+    fn a_smaller_avatar_reaches_the_bottom_and_right_edges() {
+        let far = Point {
+            x: 5000.0,
+            y: 5000.0,
+        };
+        for window in [128.0, 256.0] {
+            let bleed = window * EDGE_BLEED;
+            let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+            let end = constrain(&display(window), far);
+            assert!(close(end.x, 1920.0 - window + bleed) && close(end.y, 1040.0 - window + bleed));
+            let start = constrain(&display(window), Point { x: -50.0, y: -50.0 });
+            assert!(close(start.x, -bleed) && close(start.y, -bleed));
+        }
+    }
 }

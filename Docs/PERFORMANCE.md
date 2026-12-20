@@ -1,6 +1,6 @@
 # Rendimiento
 
-Brújula debe poder quedar abierto todo el día sin notarse, responder al instante al atajo y animar con fluidez. Este documento fija **hipótesis iniciales** que la fase 0 debe medir; no son compromisos hasta que se acuerden con datos (PERF-01). PERF-02 convierte los presupuestos acordados en controles de CI.
+Boetos debe poder quedar abierto todo el día sin notarse, responder al instante al atajo y animar con fluidez. Este documento fija **hipótesis iniciales** que la fase 0 debe medir; no son compromisos hasta que se acuerden con datos (PERF-01). PERF-02 convierte los presupuestos acordados en controles de CI.
 
 ## Hipótesis iniciales
 
@@ -26,7 +26,7 @@ Brújula debe poder quedar abierto todo el día sin notarse, responder al instan
 | Ventanas | Avatar no activable y con click-through en zonas transparentes; arrastre mediante el controlador de gesto nativo, sin IPC desde el WebView por cada movimiento del puntero y sin hooks globales fuera del gesto. Durante el gesto, el host envía al avatar como máximo 60 muestras de velocidad por segundo. Panel: medir precreado oculto frente a creado bajo demanda y elegir según latencia y memoria. |
 | Animación | Ver [Movimiento](MOTION.md): pausa por señal del host, temporizadores en reposo, solo `transform`/`opacity`, lienzo acotado. |
 | SQLite | WAL, `synchronous=NORMAL`, statements cacheados, un único escritor y lecturas en conexiones separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)). |
-| Runtime | Sin polling; inicialización diferida de proveedores, credenciales, voz y agentes; liberar recursos al desactivar funciones. |
+| Runtime | Sin polling, salvo el sondeo de puntero del avatar en Windows (30 Hz, decide el click-through); inicialización diferida de proveedores, credenciales, voz y agentes; liberar recursos al desactivar funciones. |
 | Red | Cliente HTTP reutilizado con keep-alive; streaming desde el primer byte. |
 
 ## Protocolo de medición
@@ -39,10 +39,12 @@ Brújula debe poder quedar abierto todo el día sin notarse, responder al instan
 
 ## Controles en CI (PERF-02)
 
-| Control | Umbral |
-|---|---|
-| Tamaño de bundle por ventana | Presupuesto acordado + 5 % |
-| Benchmarks `criterion` del núcleo (transiciones, snapshot, validador, preparación de diffs grandes) | Regresión > 10 % requiere justificación |
-| Tiempo de arranque headless del núcleo | Presupuesto acordado |
+| Control | Umbral | Estado (2026-12-19) |
+|---|---|---|
+| Tamaño de bundle por ventana | Presupuesto acordado + 5 % | En el CI, solo informa; bloquea cuando exista `.github/workflows/bundle-budgets.json`. |
+| Benchmarks `criterion` del núcleo (transiciones, snapshot, validador, preparación de diffs grandes) | Regresión > 10 % requiere justificación | Solo local: `crates/boetos-tasks/benchmarks/perf_02.rs` y `crates/boetos-review/benches/review.rs` (comandos en [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md)). Entran al CI cuando haya presupuesto y línea base. |
+| Tiempo de arranque headless del núcleo | Presupuesto acordado | Solo local: `cargo run --locked --release -p boetos-tasks --example headless_startup -- 20`. |
+
+El CI de GitHub Actions está pausado; la validación es local, con los comandos de [AGENTS.md](../AGENTS.md).
 
 Las mediciones de UI y memoria por SO se registran manualmente en cada entrega hasta disponer de equipos de CI con sesión gráfica.

@@ -100,6 +100,56 @@ impl ReviewCoordinator {
     }
 }
 
+/// One single-use call bound to an immutable plan. The executor cannot substitute
+/// another group, prompt, repair draft, model or destination.
+pub struct AgentCall<'a> {
+    provider: &'a dyn ModelProvider,
+    input: ReviewInput<'a>,
+    index: usize,
+    group: &'a boetos_review::ReviewGroup,
+}
+
+impl AgentCall<'_> {
+    /// Zero-based subtask within this attempt; a repair keeps its original index.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Exact group from the privacy preview, for checking the grant before dispatch.
+    pub fn group(&self) -> &boetos_review::ReviewGroup {
+        self.group
+    }
+
+    /// Dispatch once after authorization. Forwards ephemeral fragments, propagates
+    /// provider errors and discards late output if the child was cancelled.
+    pub async fn send(
+        self,
+        child: &CancellationToken,
+        emit: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> Result<ReviewDraft, ProviderError> {
+        let draft = tokio::select! {
+            biased;
+            () = child.cancelled() => return Err(ProviderError::Cancelled),
+            result = self.provider.review(self.input, child, emit) => result?,
+        };
+        check_cancel(child)?;
+        Ok(draft)
+    }
+}
+
+/// Host boundary for scoped group execution. Consolidation stays in the coordinator.
+#[async_trait::async_trait]
+pub trait AgentExecutor: Send + Sync {
+    /// Authorize this initial or repair call before sending it. Link cancellation
+    /// to `parent`, forward ephemeral text to `emit`, and fail closed on denial.
+    async fn execute(
+        &self,
+        call: AgentCall<'_>,
+        parent: &CancellationToken,
+        emit: &mut (dyn for<'s> FnMut(&'s str) + Send),
+    ) -> Result<ReviewDraft, ProviderError>;
+}
+
 /// Prepared selection, exact sending destination, and the configured validator.
 pub struct ReviewPlan {
     provider: Arc<dyn ModelProvider>,
@@ -127,11 +177,34 @@ impl ReviewPlan {
     pub async fn run(
         &self,
         cancel: &CancellationToken,
+        on_event: impl for<'event> FnMut(ReviewEvent<'event>) + Send,
+    ) -> Result<ReviewRun, ReviewError> {
+        self.run_with(cancel, None, on_event).await
+    }
+
+    /// Execute groups sequentially through `agent`, with the same call budget,
+    /// validation and cancellation semantics as [`Self::run`]. Any denied or
+    /// failed group aborts the attempt before consolidation.
+    pub async fn run_supervised(
+        &self,
+        cancel: &CancellationToken,
+        agent: &dyn AgentExecutor,
+        on_event: impl for<'event> FnMut(ReviewEvent<'event>) + Send,
+    ) -> Result<ReviewRun, ReviewError> {
+        self.run_with(cancel, Some(agent), on_event).await
+    }
+
+    /// Share the validation and repair budget between direct and delegated execution.
+    async fn run_with(
+        &self,
+        cancel: &CancellationToken,
+        agent: Option<&dyn AgentExecutor>,
         mut on_event: impl for<'event> FnMut(ReviewEvent<'event>) + Send,
     ) -> Result<ReviewRun, ReviewError> {
         check_cancel(cancel)?;
         let mut execution = Execution {
             plan: self,
+            agent,
             cancel,
             on_event: &mut on_event,
             calls: Vec::new(),
@@ -299,6 +372,7 @@ impl<'a> Evidence<'a> {
 
 struct Execution<'a> {
     plan: &'a ReviewPlan,
+    agent: Option<&'a dyn AgentExecutor>,
     cancel: &'a CancellationToken,
     on_event: &'a mut (dyn for<'event> FnMut(ReviewEvent<'event>) + Send),
     calls: Vec<CallMetrics>,
@@ -370,10 +444,35 @@ impl Execution<'_> {
                 (self.on_event)(ReviewEvent::Fragment { call, text });
             }
         };
+        let dispatch = async {
+            if let (Some(agent), CallKind::Group { index, .. }) = (self.agent, call) {
+                let group = self
+                    .plan
+                    .prepared
+                    .groups()
+                    .get(index)
+                    .ok_or(ProviderError::InvalidConfiguration)?;
+                if input.prepared_diff != group.input() {
+                    return Err(ProviderError::InvalidConfiguration);
+                }
+                let request = AgentCall {
+                    provider: self.plan.provider.as_ref(),
+                    input,
+                    index,
+                    group,
+                };
+                agent.execute(request, self.cancel, &mut on_fragment).await
+            } else {
+                self.plan
+                    .provider
+                    .review(input, self.cancel, &mut on_fragment)
+                    .await
+            }
+        };
         let draft = tokio::select! {
             biased;
             () = self.cancel.cancelled() => return Err(ProviderError::Cancelled.into()),
-            result = self.plan.provider.review(input, self.cancel, &mut on_fragment) => result?,
+            result = dispatch => result?,
         };
         check_cancel(self.cancel)?;
         let metrics = CallMetrics {

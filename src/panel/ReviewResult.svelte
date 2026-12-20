@@ -60,6 +60,16 @@
     <Markdown source={parsed.summary}/>
   {/if}
 
+  {#if parsed.subtasks.length && !parsed.overBudget}
+    <details class="quiet" data-testid="review-subtasks">
+      <summary>{t('out.subtasks', { n: parsed.subtasks.length })}</summary>
+      <ol>
+        {#each parsed.subtasks as task, index (index)}
+          <li>{task.summary} {@render refs(task.refs)}</li>
+        {/each}
+      </ol>
+    </details>
+  {/if}
   {#if detail}
     <p class="ref-detail" role="status"><code>{detail.id}</code> {where(detail)}{detail.truncated ? ` · ${t('out.refTruncated')}` : ''}</p>
   {/if}
@@ -99,10 +109,12 @@
   li p { margin: 2px 0 0; color: var(--muted); font-size: .84rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   li { overflow-wrap: anywhere; }
   .refs { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 4px; }
-  .ref { font-family: ui-monospace, Consolas, monospace; font-size: .74rem; padding: 0 6px; border: 1px solid #3a5c66; border-radius: 9px; }
-  .ref[aria-expanded='true'] { background: #1b3641; }
+  .ref { font-family: ui-monospace, Consolas, monospace; font-size: .74rem; padding: 0 6px; border: 1px solid var(--outline); border-radius: 9px; }
+  .ref[aria-expanded='true'] { background: var(--raised); }
   .ref-detail { margin: 4px 0 0; font-size: .82rem; border-left: 2px solid var(--aqua); padding-left: 8px; overflow-wrap: anywhere; }
   .quiet { font-size: .8rem; color: var(--muted); }
   .quiet summary { cursor: pointer; }
+  ol { margin: 6px 0; padding-left: 22px; display: grid; gap: 6px; }
+  ol li::marker { color: var(--aqua); }
   code { font-family: ui-monospace, Consolas, monospace; }
 </style>

@@ -28,6 +28,9 @@ opencode.json
 # Backup manual de Docs/: no es fuente (ver AGENTS.md)
 /Docs.zip
 
+# Capturas y grabaciones de pruebas gráficas locales
+/Docs/assets/evidencia/
+
 # Editores
 .vscode/
 .idea/
@@ -36,3 +39,6 @@ opencode.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Instaladores generados por scripts/build-installer.ps1
+installer/

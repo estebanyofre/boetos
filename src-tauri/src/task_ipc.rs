@@ -178,6 +178,9 @@ fn project(state: AttemptState, stage: Option<Stage>) -> DemoActivity {
         Stage::Streaming => DemoStage::Streaming,
         Stage::Verifying => DemoStage::Verifying,
         Stage::Repairing => DemoStage::Repairing,
+        Stage::Planning => DemoStage::Planning,
+        Stage::Delegating => DemoStage::Delegating,
+        Stage::Consolidating => DemoStage::Consolidating,
     });
     DemoActivity {
         state,
@@ -220,7 +223,7 @@ async fn forward_events(app: AppHandle, mut events: broadcast::Receiver<Activity
                 match refresh_projection(&app).await {
                     Ok(new_cursor) => cursor = new_cursor,
                     Err(error) => {
-                        eprintln!("Boetos: no se pudo resincronizar la actividad: {error}")
+                        log_warn!("no se pudo resincronizar la actividad: {error}")
                     }
                 }
                 // Un salto de secuencia pudo esconder un cierre de tarea: completar conversaciones.

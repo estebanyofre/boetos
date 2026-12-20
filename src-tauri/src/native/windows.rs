@@ -158,7 +158,7 @@ pub fn spawn_pointer_poll(window: WebviewWindow) {
             }
         });
     if let Err(error) = spawned {
-        eprintln!("Boetos: no se pudo vigilar el puntero del avatar: {error}");
+        log_warn!("no se pudo vigilar el puntero del avatar: {error}");
     }
 }
 
@@ -209,6 +209,7 @@ pub fn displays(window: &WebviewWindow) -> Result<Vec<Display>, String> {
                     y: f64::from(work.size.height),
                 },
                 scale: monitor.scale_factor(),
+                window: crate::native::window_extent(window, monitor.scale_factor()),
             }
         })
         .collect())

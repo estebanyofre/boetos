@@ -116,7 +116,7 @@ jobs:
           if [ -f "$baseline" ]; then
             args+=(--baseline "$baseline")
           fi
-          cargo run --locked -p boetos-review --bin review-evals "${args[@]}" |
+          cargo run --locked -p boetos-review --bin review-evals -- "${args[@]}" |
             tee "${RUNNER_TEMP}/evals-report.json"
 
       - uses: actions/upload-artifact@v4
@@ -132,4 +132,4 @@ jobs:
         run: cargo run --locked -p boetos-provider --bin real-evals -- --replay
 
       - name: Build release (cargo build)
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace --locked --features boetos/custom-protocol

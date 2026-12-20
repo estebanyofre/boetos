@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skill-manage"
+description = "Enables the skill_manage command without any pre-configured scope."
+commands.allow = ["skill_manage"]
+
+[[permission]]
+identifier = "deny-skill-manage"
+description = "Denies the skill_manage command without any pre-configured scope."
+commands.deny = ["skill_manage"]

@@ -1,29 +1,67 @@
-# Glosario de Brújula
+# Glosario de Boetos
+
+Lenguaje común del dominio. Cuando el código y un documento de diseño usan la misma palabra con sentidos distintos, la fila lo aclara con «no confundir con».
 
 | Término | Significado |
 |---|---|
-| Conversación | Intercambio de mensajes entre el usuario y Brújula. Puede originar varias tareas. |
+| Conversación | Intercambio de mensajes entre el usuario y Boetos. Puede originar varias tareas. |
 | Tarea | Pedido con un objetivo, un estado observable y, si termina correctamente, un resultado. Puede existir sin conversación. |
-| Intento | Una ejecución concreta de una tarea. Reintentar crea un nuevo intento y conserva lo ocurrido en el anterior. |
+| Intento | Una ejecución concreta de una tarea del servicio de tareas. Reintentar crea un nuevo intento y conserva lo ocurrido en el anterior. No es lo mismo que una ejecución de agente. |
 | Estado | Situación del ciclo de vida de un intento (`queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`, `interrupted`). Determina qué transiciones son válidas. |
-| Etapa | Fase observable dentro de un intento `running` (por ejemplo `preparing_input`, `streaming`, `verifying`). Informa qué está ocurriendo sin cambiar las reglas de transición ni inventar porcentajes. |
-| Evento | Registro persistido de un cambio de estado o de etapa, con secuencia global y versión de contrato. La UI y el avatar solo proyectan eventos. |
+| Etapa | Fase observable dentro de un intento `running` (por ejemplo `preparing_input`, `streaming`, `verifying`, `delegating`). Informa qué está ocurriendo sin cambiar las reglas de transición ni inventar porcentajes. |
+| Evento | Registro persistido de un cambio de estado, de etapa o de la baja de una tarea, con secuencia global y versión de contrato. La UI y el avatar solo proyectan eventos. No confundir con los eventos internos que escuchan los hooks ni con los avisos que el host envía al panel. |
+| Tema de personaje | Carpeta (	heme.json + character.svg) que define un asistente: su dibujo, la paleta de la app, el efecto de inicio y el sonido. Los integrados no se borran; los de la persona viven en <datos>\themes\. No confundir con las skills del producto ni con las skills del agente de código. Ver [ADR-0006](Docs/adr/0006-temas-de-personaje.md). |
 | Gesto | Interacción directa con el avatar (clic, arrastre, «colgado», suelta) controlada por el host. Afecta solo la presentación, nunca el estado de las tareas. |
-| Subtarea | Tarea con un objetivo acotado que contribuye a una tarea principal. |
-| Agente | Ejecutor que puede interpretar un objetivo y decidir pasos dentro de sus capacidades autorizadas. |
-| Coordinador | Agente principal y único punto de entrada de las solicitudes del usuario. Resuelve o delega en subagentes y consolida resultados. No confundir con el servicio de tareas. |
+| Grupo | Fragmentos de un diff que viajan juntos en una petición al modelo, con su manifiesto y las únicas referencias que esa respuesta puede citar. |
+| Subtarea | En una revisión dividida, la llamada al proveedor que corresponde a un grupo, dentro de un mismo intento. No es una tarea aparte: se registra en el resultado de validación con la tarea y el intento padres. |
+| Adaptador interno | Ejecución de una subtarea de revisión limitada a un grupo del plan confirmado. No accede a archivos ni comandos: recibe texto delimitado y su respuesta se valida antes de consolidar. |
+| Valoración | Valoración de la persona sobre un resultado confirmado: `up` o `down`, con motivo opcional. Una por intento; guardar de nuevo la reemplaza. Queda local. |
+| Preferencia | Ajuste del host guardado por clave (idioma, proveedor, shell, retención, chat). Un valor ausente o inválido se lee como el predeterminado. |
+| Agente | Agente configurable: nombre, prompt de sistema, modelo, límite de vueltas por ejecución y permiso para delegar. Su rol es `main` o `sub`. |
+| Agente principal | El único agente con rol `main`; habla con la persona y coordina. |
+| Coordinador | Agente principal y único punto de entrada de las solicitudes del usuario. Resuelve o delega en subagentes y consolida resultados. No confundir con el servicio de tareas ni con el coordinador de revisión, que es código: reparte una revisión por grupos dentro de un mismo intento. |
+| Subagente | Agente con rol `sub`: ejecuta lo que le delega otro agente, registrado como ejecución hija. |
+| Ejecución | Una vuelta de un agente sobre un objetivo, con estado propio (`queued`, `running`, `completed`, `failed`, `cancelled`) y origen (`chat`, `schedule`, `hook`, `delegate`). No pasa por el servicio de tareas; una delegación crea una ejecución hija. |
+| Paso | Línea del registro observable de una ejecución: texto del modelo, acción pedida, resultado devuelto por el anfitrión o nota del sistema. |
 | Servicio de tareas | Conjunto de casos de uso Rust que inicia, cancela, recupera y proyecta tareas. Es código determinista, no un agente. |
-| Subagente | Instancia de un perfil que ejecuta una subtarea delegada por el Coordinador. |
-| Perfil | Configuración versionada de un agente: propósito, prompt de sistema, modelo, herramientas, skills y límites. Puede ser permanente o temporal. |
-| Skill | Paquete revisable de instrucciones y recursos asignable a perfiles. No concede permisos ni ejecuta código al instalarse. |
-| Catálogo | Conjunto de servidores MCP, herramientas y skills instalados, con su estado de habilitación y versión. |
+| Perfil | Par proveedor y modelo con un nivel de razonamiento, que recibe asignaciones del catálogo. Clases: predefinido (derivado al arrancar, no se guarda), permanente y temporal (con prompt propio y vencimiento). |
+| Skill | Texto de solo instrucciones que se suma al contexto de un perfil. No contiene código ni concede permisos. La que crea un agente queda pendiente de aprobación. |
+| Catálogo | Conjunto de servidores MCP y skills instalados (ítems del catálogo) y sus asignaciones por perfil. Las herramientas cuelgan de cada servidor y no son ítems. No confundir con catálogo evaluado: los modelos que Boetos probó y puede ofrecer como predeterminados. |
+| Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
-| Herramienta | Operación concreta que un agente puede solicitar. |
-| Permiso | Autorización delimitada para una operación, un recurso y una vigencia. |
-| Aprobación | Decisión del usuario sobre una solicitud concreta. |
+| Servidor MCP | Programa local que Boetos lanza y al que habla por stdin y stdout. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
+| Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
+| Autonomía | Opción por la que lo que crean los agentes rige de inmediato, sin aprobación de la persona. |
+| Memoria | Dato persistente del agente con categoría, vida mínima de 30 días (después temporal o permanente), conversación de origen y relaciones con otras memorias. |
+| Herramienta | Operación que anuncia un servidor MCP y que un perfil puede llamar con asignación, habilitación y confirmación de la persona. Lo que el servidor declara sobre ella es una pista, no una garantía. No confundir con acción ni con herramienta de terminal. |
+| Habilitación | Marca explícita por herramienta: descubrirla no la habilita, y un descriptor cambiado la deshabilita hasta que se revise. |
+| Asignación | Par (perfil, ítem del catálogo). Selecciona una capacidad; no es una autorización de ejecución. |
+| Revocación | Quitar una asignación. Es inmediata y deja sin efecto las llamadas pendientes o en curso de ese par. |
+| Llamada a herramienta | Registro de una llamada: quién la pidió, qué herramienta y en qué versión, si hubo confirmación, estado y tiempos. Nunca guarda argumentos ni respuestas. |
+| Permiso | Autorización delimitada para una operación, un recurso y una vigencia. Hoy se expresa como asignaciones del catálogo y como la decisión que el núcleo toma en cada llamada. |
+| Aprobación | Decisión del usuario sobre una solicitud concreta (por ejemplo, una llamada a herramienta con ciertos argumentos). |
+| Pendiente de aprobación | Estado de un schedule, hook, skill o trabajo de terminal creado por un agente: no se dispara, no se inyecta ni arranca hasta que la persona lo aprueba. |
+| Origen | Quién creó un elemento: la persona (`user`) o un agente (`agent`). |
+| Disparador | Schedule o hook que despierta a un agente con un prompt. |
+| Schedule | Disparador periódico: repite un prompt cada cierto intervalo (mínimo 60 segundos). |
+| Hook | Disparador que reacciona a un evento interno. |
+| Evento de hook | Suceso interno que un hook puede escuchar: `app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_finished`, `cli_failed`, `cli_stalled`. |
+| Acción | Pedido que el modelo escribe en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
+| Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Las herramientas de terminal se lanzan dentro de ella. |
+| Herramienta de terminal | Herramienta externa de una lista cerrada (Codex, Claude Code, OpenCode) que Boetos lanza en su modo no interactivo y sin intérprete de comandos. |
+| Trabajo de terminal | Una corrida de una herramienta de terminal en la carpeta de un proyecto. El de la persona arranca en cola; el que propone un agente queda pendiente de aprobación. Conserva solo la cola de su salida. |
+| Detenido | Trabajo de terminal en curso que lleva 300 segundos sin salida. Es un aviso: no se cancela solo. |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
 | Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
-| Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. |
+| Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. No confundir con el resultado de una ejecución de agente, que es texto del modelo sin validar. |
 | Golden set | Conjunto versionado de casos de evaluación con entradas y expectativas verificables, usado para medir la calidad de las respuestas. |
-| Espacio de trabajo | Recurso o conjunto de recursos que el usuario autoriza para una tarea. |
-| Interrupción | Fin de un intento por pérdida de sesión o ausencia de confirmación del ejecutor. No equivale a una cancelación confirmada. |
+| Espacio de trabajo | Recurso o conjunto de recursos que el usuario autoriza para una tarea. Término previsto: todavía no tiene tipo propio; en la política de delegación se expresa como raíz de aislamiento y alcance concedido. |
+| Interrupción | Fin de un intento por pérdida de sesión o ausencia de confirmación del ejecutor. No equivale a una cancelación confirmada. Las ejecuciones de agente no se interrumpen: al reabrir, las que quedaron a medias pasan a `failed`. |
+| Cron | Expresión de horario de un schedule: 5 campos (`min hora día mes díaSemana`) o 6 con los segundos primero (`1 0 1 * * *`), en hora local. No se acepta más seguido que cada 60 s. |
+| Nota de herramienta | Línea `> ⚙ descripción` que el host agrega a la respuesta cuando el agente usa una acción. El panel la dibuja como una pastilla aparte; no es texto del agente ni se lee en voz alta. |
+| Bloque de preguntas | Preguntas que el agente le hace a la persona en un chat con la acción `ask_user`: de 1 a 6, cada una con título, pregunta, descripción y opciones de selección simple o múltiple; la última opción es siempre la respuesta libre. El host lo guarda dentro del mensaje (bloque `boetos-questions`) y la vuelta del modelo termina ahí. La persona contesta todas juntas en un mensaje con un bloque `boetos-answers`; si escribe otra cosa, el bloque queda descartado. No confundir con la aprobación. |
+| Bandeja del agente (`agent_inbox`) | Entrega al panel de lo que un agente abre o dice por su cuenta: un chat nuevo (`new_chat`) y/o un texto para leer en voz alta (`speak`). Los schedules terminados la usan para dejar su resultado. |
+| Push-to-talk | Atajo global (`BOETOS_TALK_SHORTCUT`, por defecto `Ctrl+Mayús+M`): mantenido, el panel dicta; al soltar, envía lo dicho. |
+| Insignia de micrófono | Círculo rojo con micrófono sobre el avatar mientras el micrófono está abierto. |
+| Sonidos del avatar | Sonidos sintetizados al cambiar de animación o al aparecer/desaparecer; se apagan y regulan en Ajustes › General. |
+| OAuth (inicio de sesión) | Forma de usar un modelo con la cuenta de una plataforma: la persona inicia sesión en su sitio y el token resultante se guarda en el almacén del SO y se envía como Bearer. Usa PKCE y una redirección de loopback. |

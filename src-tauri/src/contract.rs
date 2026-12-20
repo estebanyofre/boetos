@@ -45,6 +45,32 @@
 //! (la respuesta confirmada como grabación) sólo con `confirmed: true`, sólo en el
 //! directorio indicado, sin sobrescribir y sin enviar nada a ningún servicio.
 //! Errores: ExportCaseIpcError.
+//! Perfiles y catálogo MCP/skills (solo panel): `list_profiles()` → ProfilesView
+//! (perfiles vigentes: los predefinidos derivados primero, luego los persistentes,
+//! con las opciones provider/model/reasoning admisibles del catálogo evaluado),
+//! `create_profile({ profile })` → ProfileView,
+//! `update_profile({ id, profile })` → ProfileView,
+//! `delete_profile({ id })` → void,
+//! `list_catalog()` → CatalogItemView[] (por id),
+//! `effective_catalog_items({ profileId })` → CatalogItemView[] (por id),
+//! `assign_catalog_item({ profileId, itemId })` → void (idempotente; exige un
+//! titular real y vigente: un predefinido conocido o un perfil guardado no
+//! vencido), `revoke_catalog_item({ profileId, itemId })` → RevokedItemView,
+//! `revoke_catalog_item_everywhere({ itemId })` → RevokedItemsView.
+//! Errores: ProfileIpcError. Los perfiles se validan en el host contra el
+//! catálogo evaluado (`modelos.json`): solo se admiten pares provider+model
+//! evaluados y niveles de razonamiento que el catálogo declare. Los
+//! predefinidos solo existen mientras el catálogo esté disponible: sin él no
+//! se derivan y sus ids no reciben asignaciones. El tiempo lo mide siempre el
+//! reloj del host; la UI nunca aporta vencimientos vigentes. La baja y la
+//! revocación siguen disponibles aunque el modelo del perfil se retire.
+//! Ningún comando de este grupo acepta ni devuelve secretos: las claves viven
+//! en el almacén del SO y siguen sin cruzar hacia la UI.
+//! MCP local (solo panel): `mcp_manage({ request })` → McpView,
+//! `mcp_run({ profileId, itemId, tool, arguments, preview })` → McpResult.
+//! El canal `preview` recibe McpApproval. `mcp_respond({ token, approve })`
+//! consume la decisión; después de aprobar solo admite cancelar. La configuración
+//! de inicio se almacena en claro y debe estar libre de credenciales.
 //! Eventos dirigidos: `window_visibility` (WindowVisibility),
 //! `demo_activity` (DemoActivity), `avatar_scale` (AvatarScaleEvent) y
 //! `gesture_click`, `gesture_drag_started`,
@@ -90,6 +116,12 @@ pub enum DemoStage {
     Streaming,
     Verifying,
     Repairing,
+    /// El Coordinador prepara el plan de delegación localmente, sin llamar al proveedor.
+    Planning,
+    /// Las subtareas se envían a los agentes delegados a través del proveedor.
+    Delegating,
+    /// El Coordinador consolida los resultados de los subagentes con una llamada al proveedor.
+    Consolidating,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, TS)]
@@ -169,6 +201,99 @@ pub struct CredentialStatus {
     pub saved: bool,
 }
 
+/// Familia de API del proveedor de conversación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatProviderKind {
+    OpenAi,
+    Gemini,
+    Ollama,
+    Anthropic,
+    Compatible,
+}
+
+/// Proveedor de conversación elegido. La clave vive en el almacén del SO.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ChatConfig {
+    pub kind: ChatProviderKind,
+    /// Vacío usa la URL por defecto de la familia.
+    pub base_url: String,
+    pub model: String,
+}
+
+/// Configuración vigente y si hay una clave guardada para ella.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ChatConfigView {
+    pub config: Option<ChatConfig>,
+    pub credential_saved: bool,
+}
+
+/// Motor de voz que se puede elegir.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct VoiceEngineView {
+    pub id: String,
+    pub label: String,
+    pub needs_credential: bool,
+    pub default_model: String,
+    pub default_voice: String,
+}
+
+/// Motor elegido para una de las dos direcciones (reconocer o sintetizar).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoiceSideConfig {
+    pub engine: String,
+    /// Vacío usa el modelo predeterminado del motor.
+    pub model: String,
+    /// Vacío usa la voz predeterminada (solo síntesis).
+    pub voice: String,
+    /// Vacío usa la URL oficial.
+    pub base_url: String,
+    /// Ruta del programa del motor local (whisper-server de whisper.cpp); en model va
+    /// la ruta del modelo ggml-*.bin. Vacía en los motores de nube.
+    #[serde(default)]
+    pub executable: String,
+}
+
+/// Configuración de voz; no contiene secretos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct VoiceConfig {
+    /// Código de idioma de la voz (`es`, `en`).
+    pub language: String,
+    pub stt: VoiceSideConfig,
+    pub tts: VoiceSideConfig,
+    /// Dice en voz alta las respuestas del chat.
+    pub speak_replies: bool,
+}
+
+/// Configuración vigente, motores disponibles y qué motores tienen clave guardada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct VoiceConfigView {
+    pub config: VoiceConfig,
+    pub stt_engines: Vec<VoiceEngineView>,
+    pub tts_engines: Vec<VoiceEngineView>,
+    /// Identificadores de motor con clave en el almacén del SO.
+    pub credentials: Vec<String>,
+}
+
+/// Resultado de sintetizar: audio para reproducir o dicho ya por el sistema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VoiceSpeech {
+    Audio { mime: String, data: String },
+    Native,
+}
+/// Modelo ofrecido por el proveedor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ChatModelView {
+    pub id: String,
+    pub display_name: Option<String>,
+}
+
+/// Trozo de respuesta en curso; es efímero y no se persiste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ChatFragment {
+    pub text: String,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum CredentialIpcError {
@@ -401,5 +526,669 @@ pub enum ReviewIpcError {
     ContextExceeded,
     /// Hay demasiados planes pendientes de confirmar.
     PlansFull,
+    /// La selección requeriría más de 32 subtareas.
+    TooManyGroups,
     Internal,
+}
+
+/// Nivel de razonamiento pedido a un modelo. Solo se admite si el catálogo
+/// evaluado lo declara para el par provider+model del perfil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningLevelView {
+    Low,
+    Medium,
+    High,
+}
+
+/// Origen del perfil. `Predefined` solo aparece en listados: los predefinidos
+/// se derivan en el host y ninguna creación o actualización puede fijarlos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileKindView {
+    Predefined,
+    Permanent,
+    Temporary,
+}
+
+/// Tipo de ítem del catálogo MCP/skills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogKindView {
+    McpServer,
+    Skill,
+}
+
+/// Un perfil vigente. Los temporales llevan `prompt` propio y `expires_at`
+/// (segundos Unix, estrictamente futuro); en las otras clases ambos faltan.
+/// El `prompt` es instrucción de usuario, no material sensible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ProfileView {
+    /// Estable y reutilizable tras la baja: una reutilización nunca hereda
+    /// asignaciones anteriores.
+    pub id: String,
+    pub name: String,
+    pub kind: ProfileKindView,
+    pub provider_id: String,
+    pub model: String,
+    pub reasoning: ReasoningLevelView,
+    /// Prompt propio; presente solo en los temporales.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prompt: Option<String>,
+    /// Vencimiento en segundos Unix; presente solo en los temporales.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub expires_at: Option<u64>,
+}
+
+/// Datos que el panel envía para crear un perfil o reemplazar uno existente.
+/// El host valida todo: ids `[a-z0-9_-]` que no empiecen con `predefined-`,
+/// textos acotados, temporal con prompt propio y vencimiento futuro, y
+/// permanente con prompt y vencimiento nulos.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+pub struct ProfileInput {
+    /// `[a-z0-9_-]` (1..=100), sin empezar con `predefined-`; no puede cambiar
+    /// al actualizar (es la identidad del perfil).
+    pub id: String,
+    /// 1..=200 caracteres tras recortar espacios; se guarda recortado.
+    pub name: String,
+    /// Solo `Permanent` o `Temporary`; `Predefined` se rechaza.
+    pub kind: ProfileKindView,
+    pub provider_id: String,
+    pub model: String,
+    pub reasoning: ReasoningLevelView,
+    /// Obligatorio no vacío en temporales; debe ser nulo en permanentes.
+    #[serde(default)]
+    #[ts(optional)]
+    pub prompt: Option<String>,
+    /// Segundos Unix, estrictamente futuro en temporales; nulo en permanentes.
+    #[serde(default)]
+    #[ts(optional)]
+    #[ts(type = "number")]
+    pub expires_at: Option<u64>,
+}
+
+/// Par provider+model admisible para perfiles, con los niveles de razonamiento
+/// que se le pueden pedir. Hoy cada modelo declara solo `Medium` como
+/// representación de su comportamiento por defecto —las llamadas no llevan
+/// override de razonamiento—; no afirma que la evaluación certificara ese
+/// nivel explícitamente y ningún otro nivel se ofrece sin soporte declarado.
+/// La lista viene de `modelos.json`; sin catálogo no hay opciones ni perfiles
+/// predefinidos derivados.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ProfileModelOptionView {
+    pub provider_id: String,
+    pub model: String,
+    pub reasoning: Vec<ReasoningLevelView>,
+}
+
+/// Perfiles vigentes y opciones admisibles. Los predefinidos derivados van
+/// primero (anclados al primer modelo del catálogo evaluado); después los
+/// persistentes, en orden de alta. El panel vuelve a pedir esta vista después
+/// de cada mutación.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ProfilesView {
+    pub profiles: Vec<ProfileView>,
+    pub options: Vec<ProfileModelOptionView>,
+}
+
+/// Operaciones administrativas del panel. Registrar no inicia el ejecutable.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum McpAction {
+    List,
+    Register {
+        name: String,
+        version: String,
+        command: String,
+        args: Vec<String>,
+    },
+    Discover {
+        id: String,
+    },
+    Enable {
+        id: String,
+        descriptor: String,
+        enabled: bool,
+    },
+    Remove {
+        id: String,
+    },
+}
+
+/// Una memoria persistente tal como la ve el panel.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct MemoryView {
+    pub id: String,
+    /// `preference`, `fact`, `person`, `project`, `decision`, `procedure` u `other`.
+    pub category: String,
+    pub title: String,
+    pub content: String,
+    /// `user` o `agent`.
+    pub origin: String,
+    /// Conversación de la que salió, si todavía existe en el historial.
+    pub source_conversation_id: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: u64,
+    /// Segundos Unix de vencimiento; `null` es para siempre.
+    #[ts(type = "number | null")]
+    pub expires_at: Option<u64>,
+}
+
+/// Relación entre dos memorias.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct MemoryLinkView {
+    pub from_id: String,
+    pub to_id: String,
+    pub relation: String,
+}
+
+/// Memorias vigentes y sus relaciones (el grafo).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct MemoryBoard {
+    pub items: Vec<MemoryView>,
+    pub links: Vec<MemoryLinkView>,
+}
+
+/// Operaciones del panel sobre la memoria.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum MemoryAction {
+    List,
+    /// Agrega una a mano; `keep_days` (mínimo 30) ausente es para siempre.
+    Add {
+        category: String,
+        title: String,
+        content: String,
+        keep_days: Option<u32>,
+    },
+    /// Cambia cuánto vive; `null` la hace permanente.
+    SetKeep {
+        id: String,
+        keep_days: Option<u32>,
+    },
+    Remove {
+        id: String,
+    },
+    Link {
+        from_id: String,
+        to_id: String,
+        relation: String,
+    },
+    Unlink {
+        from_id: String,
+        to_id: String,
+        relation: String,
+    },
+}
+
+/// Operaciones sobre skills de solo instrucciones; instalar no ejecuta nada.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum SkillAction {
+    List,
+    Install {
+        name: String,
+        instructions: String,
+    },
+    /// Aprueba una skill propuesta por un agente.
+    Approve {
+        id: String,
+    },
+    Remove {
+        id: String,
+    },
+}
+
+/// Skill instalada con su texto.
+#[derive(Debug, Serialize, TS)]
+pub struct SkillView {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+    /// "user" o "agent".
+    pub origin: String,
+    /// Sin aprobar no se inyecta en ningún contexto.
+    pub approved: bool,
+}
+/// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
+#[derive(Serialize, TS)]
+pub struct McpToolView {
+    pub name: String,
+    pub description: String,
+    pub schema: String,
+    pub descriptor: String,
+    pub enabled: bool,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpServerView {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub tools: Vec<McpToolView>,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpAuditView {
+    pub id: String,
+    pub profile_id: String,
+    pub item_id: String,
+    pub version: String,
+    pub tool: String,
+    pub state: String,
+    pub approved: bool,
+    #[ts(type = "number")]
+    pub started_at: u64,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpView {
+    pub servers: Vec<McpServerView>,
+    pub audit: Vec<McpAuditView>,
+}
+
+/// Desafío de una sola llamada, enviado únicamente por el canal solicitante.
+#[derive(Serialize, TS)]
+pub struct McpApproval {
+    pub token: String,
+    pub profile_id: String,
+    pub name: String,
+    pub version: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub tool: String,
+    pub arguments: String,
+}
+
+#[derive(Serialize, TS)]
+pub struct McpResult {
+    pub text: String,
+    pub is_error: bool,
+}
+
+/// Un ítem registrado del catálogo MCP/skills.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct CatalogItemView {
+    pub id: String,
+    pub name: String,
+    pub kind: CatalogKindView,
+    /// Versión declarada del ítem (p. ej. `1.2.0`).
+    pub version: String,
+    /// Si el ítem declara ser de solo lectura (relevante para el modo automático).
+    pub read_only: bool,
+}
+
+/// Resultado de revocar la asignación de un ítem a un perfil: `false` si no
+/// estaba asignada (la revocación nunca es error).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+pub struct RevokedItemView {
+    pub revoked: bool,
+}
+
+/// Resultado de la revocación global de un ítem: cuántas asignaciones se
+/// quitaron (0 si no había ninguna).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+pub struct RevokedItemsView {
+    pub revoked: u32,
+}
+
+/// Errores de los comandos de perfiles y catálogo. `RequestConflict` solo lo
+/// producen las creaciones (id ya existente); `NotFound`, perfiles,
+/// actualizaciones y asignaciones con perfil o ítem desconocido.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileIpcError {
+    /// Ya existe un perfil con ese id.
+    RequestConflict,
+    /// No hay un perfil o un ítem de catálogo con ese id.
+    NotFound,
+    /// Regla de admisión incumplida: ids o textos inválidos, modelo no
+    /// evaluado, nivel de razonamiento no declarado, temporal sin prompt o sin
+    /// vencimiento futuro, permanente con prompt o vencimiento, cambio de
+    /// identidad o de clase, titular temporal ya vencido.
+    InvalidInput,
+    /// Persistencia o lectura del catálogo evaluado falló.
+    Storage,
+}
+
+/// Evento (sin carga) al panel cuando cambian ejecuciones, agentes o disparadores.
+pub const ORCHESTRA_EVENT: &str = "orchestra_changed";
+/// Un agente abrió un chat nuevo y/o pide decir algo en voz alta: `{conversation_id, speak}`.
+/// El avatar debe desvanecerse porque la app se está cerrando.
+pub const AVATAR_VANISH_EVENT: &str = "avatar_vanish";
+/// Atajo global de push-to-talk apretado o soltado: `{pressed}`.
+pub const PUSH_TO_TALK_EVENT: &str = "push_to_talk";
+pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
+
+/// Agente configurable; `role` es `"main"` o `"sub"`.
+#[derive(Debug, Serialize, TS)]
+pub struct AgentView {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub system_prompt: String,
+    pub model: String,
+    pub max_steps: u32,
+    pub can_delegate: bool,
+}
+
+/// Datos de un agente a guardar; sin `id` crea un subagente.
+#[derive(Debug, Deserialize, TS)]
+pub struct AgentInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub system_prompt: String,
+    pub model: String,
+    pub max_steps: u32,
+    pub can_delegate: bool,
+}
+
+/// Ejecución de un agente; `state` ∈ queued|running|completed|failed|cancelled.
+#[derive(Debug, Serialize, TS)]
+pub struct RunView {
+    pub id: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub parent_run_id: Option<String>,
+    /// chat|schedule|hook|delegate.
+    pub source: String,
+    pub goal: String,
+    pub state: String,
+    pub result: Option<String>,
+    pub error: Option<String>,
+    pub steps: u32,
+    #[ts(type = "number")]
+    pub created_at: u64,
+    #[ts(type = "number | null")]
+    pub started_at: Option<u64>,
+    #[ts(type = "number | null")]
+    pub finished_at: Option<u64>,
+}
+
+/// Paso del registro; `kind` ∈ model|action|result|note.
+#[derive(Debug, Serialize, TS)]
+pub struct RunStepView {
+    pub ordinal: u32,
+    pub kind: String,
+    pub text: String,
+    #[ts(type = "number")]
+    pub created_at: u64,
+}
+
+/// Schedule o hook; `kind` ∈ schedule|hook y `origin` ∈ user|agent.
+#[derive(Debug, Serialize, TS)]
+pub struct TriggerView {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub prompt: String,
+    /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
+    pub cron: Option<String>,
+    pub event: Option<String>,
+    pub enabled: bool,
+    pub approved: bool,
+    pub origin: String,
+    #[ts(type = "number | null")]
+    pub next_run_at: Option<u64>,
+    #[ts(type = "number | null")]
+    pub last_run_at: Option<u64>,
+}
+
+/// Resultado de revisar una expresión cron: si sirve y cuándo dispararía.
+#[derive(Debug, Serialize, TS)]
+pub struct CronPreview {
+    /// Se pudo leer (5 o 6 campos válidos).
+    pub valid: bool,
+    /// Es válida pero dispara más seguido que cada 60 s, así que no se acepta.
+    pub too_frequent: bool,
+    /// Los próximos disparos (segundos Unix, hora local de la máquina); hasta 3.
+    #[ts(type = "Array<number>")]
+    pub next: Vec<u64>,
+}
+
+/// Resumen del inicio de sesión OAuth: nunca incluye tokens ni el secreto del cliente.
+#[derive(Debug, Serialize, TS)]
+pub struct OAuthView {
+    /// Hay una app registrada (cliente y URLs) guardada.
+    pub configured: bool,
+    /// Hay una sesión iniciada (tokens guardados).
+    pub connected: bool,
+    pub client_id: String,
+    /// Se guardó un secreto de cliente (no se devuelve).
+    pub has_client_secret: bool,
+    pub auth_url: String,
+    pub token_url: String,
+    pub scopes: Vec<String>,
+    /// Cuándo vence el token de acceso (segundos Unix); se renueva solo si hay token de renovación.
+    #[ts(type = "number | null")]
+    pub expires_at: Option<u64>,
+}
+
+/// App registrada en la plataforma; `client_secret` vacío o ausente conserva el guardado.
+#[derive(Debug, Deserialize, TS)]
+pub struct OAuthInput {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    pub auth_url: String,
+    pub token_url: String,
+    pub scopes: Vec<String>,
+}
+
+/// Disparador a crear; `kind` ∈ schedule|hook. Sin `agent_id` despierta al principal.
+#[derive(Debug, Deserialize, TS)]
+pub struct TriggerInput {
+    pub kind: String,
+    pub name: String,
+    pub agent_id: Option<String>,
+    pub prompt: String,
+    /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
+    pub cron: Option<String>,
+    pub event: Option<String>,
+}
+
+/// Carpeta de trabajo registrada.
+#[derive(Debug, Serialize, TS)]
+pub struct ProjectView {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+/// Trabajo de terminal; `tool` ∈ codex|claude|opencode y `state` ∈
+/// pending|queued|running|completed|failed|cancelled.
+#[derive(Debug, Serialize, TS)]
+pub struct CliJobView {
+    pub id: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub tool: String,
+    pub prompt: String,
+    pub state: String,
+    /// user|agent.
+    pub origin: String,
+    pub exit_code: Option<i32>,
+    /// Cola de la salida combinada.
+    pub output: String,
+    /// Sin salida durante el plazo de vigilancia.
+    pub stalled: bool,
+    #[ts(type = "number")]
+    pub created_at: u64,
+    #[ts(type = "number | null")]
+    pub started_at: Option<u64>,
+    #[ts(type = "number | null")]
+    pub last_output_at: Option<u64>,
+    #[ts(type = "number | null")]
+    pub finished_at: Option<u64>,
+}
+
+/// Operaciones de administración de la orquestación.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum OrchestraAction {
+    List,
+    SaveAgent {
+        agent: AgentInput,
+    },
+    DeleteAgent {
+        id: String,
+    },
+    CreateTrigger {
+        trigger: TriggerInput,
+    },
+    SetTrigger {
+        id: String,
+        enabled: bool,
+        approve: bool,
+    },
+    DeleteTrigger {
+        id: String,
+    },
+    StartRun {
+        agent_id: String,
+        goal: String,
+    },
+    CancelRun {
+        id: String,
+    },
+    AddProject {
+        name: String,
+        path: String,
+    },
+    RemoveProject {
+        id: String,
+    },
+    /// La persona lanza una herramienta de terminal en un proyecto (sin aprobación previa).
+    StartCli {
+        project_id: String,
+        tool: String,
+        prompt: String,
+    },
+    /// Aprueba un trabajo propuesto por un agente.
+    ApproveCli {
+        id: String,
+    },
+    /// Detiene un trabajo en curso o rechaza uno pendiente.
+    CancelCli {
+        id: String,
+    },
+    /// Activa o desactiva que los agentes actúen sin pedir aprobación.
+    SetAutonomy {
+        enabled: bool,
+    },
+}
+
+/// Foto de la orquestación para el panel.
+#[derive(Debug, Serialize, TS)]
+pub struct OrchestraView {
+    pub agents: Vec<AgentView>,
+    pub triggers: Vec<TriggerView>,
+    pub runs: Vec<RunView>,
+    pub projects: Vec<ProjectView>,
+    pub cli_jobs: Vec<CliJobView>,
+    /// Los agentes crean y lanzan sin pedir aprobación.
+    pub autonomous: bool,
+}
+
+/// Evento (sin carga) a avatar y panel cuando cambia el tema activo o la lista de temas.
+pub const THEME_EVENT: &str = "theme_changed";
+
+/// Un efecto de presencia del tema (aparecer o desaparecer).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeEffectView {
+    /// `ring`, `burst`, `bubbles`, `glitch` o `fade`.
+    pub kind: String,
+    pub color: String,
+    pub particles: u32,
+    pub duration_ms: u32,
+}
+
+/// Colores del tema. Los opcionales, si faltan, los deriva el frontend.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemePaletteView {
+    pub base: String,
+    pub surface: String,
+    pub line: String,
+    pub ink: String,
+    pub muted: String,
+    pub accent: String,
+    pub accent_ink: String,
+    pub bar: Option<String>,
+    pub hover: Option<String>,
+    pub active: Option<String>,
+    pub raised: Option<String>,
+    pub raised_hover: Option<String>,
+    pub outline: Option<String>,
+    /// Fondo de campos de formulario y selectores.
+    pub field: Option<String>,
+}
+
+/// Elipse de la silueta clicable, en el espacio 200 × 200 del dibujo.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeEllipseView {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Un tema de personaje ya validado por el host.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeView {
+    pub id: String,
+    /// Los integrados no se pueden borrar.
+    pub builtin: bool,
+    pub name: std::collections::BTreeMap<String, String>,
+    pub greeting: std::collections::BTreeMap<String, String>,
+    pub palette: ThemePaletteView,
+    pub appear: ThemeEffectView,
+    pub vanish: ThemeEffectView,
+    /// Multiplicador de frecuencia de los sonidos.
+    pub pitch: f32,
+    /// Forma de onda o vacío para conservar la original.
+    pub wave: String,
+    /// Vacía: usar la silueta del robot integrado.
+    pub silhouette: Vec<ThemeEllipseView>,
+    /// SVG validado; `None` en el personaje integrado, que dibuja el frontend.
+    pub svg: Option<String>,
+}
+
+/// Una carpeta de temas que se omitió y por qué.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeWarningView {
+    pub id: String,
+    pub reason: String,
+}
+
+/// Todos los temas disponibles, el predeterminado y los avisos de carpetas omitidas.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ThemeListView {
+    pub themes: Vec<ThemeView>,
+    pub default_id: String,
+    pub warnings: Vec<ThemeWarningView>,
+}
+
+/// Operaciones del panel sobre los temas.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ThemeAction {
+    List,
+    /// Elige el tema por defecto.
+    SetDefault {
+        id: String,
+    },
+    /// Borra un tema de la persona (nunca uno integrado).
+    Delete {
+        id: String,
+    },
+    /// Abre `<datos>\themes` en el explorador del sistema.
+    OpenDir,
+    /// Vuelve a leer la carpeta tras agregar o editar temas.
+    Reload,
 }

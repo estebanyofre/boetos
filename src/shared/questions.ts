@@ -1,0 +1,175 @@
+/**
+ * Bloques de preguntas del agente a la persona (acción `ask_user`).
+ *
+ * El host guarda las preguntas normalizadas dentro del mensaje del asistente, en un bloque
+ * cercado ```` ```boetos-questions ```` con un JSON de una línea; el panel responde con un
+ * mensaje de la persona que lleva un bloque ```` ```boetos-answers ````. Los dos viajan como
+ * texto del mensaje (sin migración) y el modelo los lee del historial. Formato del lado del
+ * host: `crates/boetos-tasks/src/orchestration.rs` (`QuestionBlock`).
+ */
+
+/** Opción de una pregunta. La última es siempre la de texto libre (`free`), con `label` vacío. */
+export type QuestionOption = { id: string; label: string; description: string; free: boolean };
+/** Pregunta normalizada por el host; `multiple` permite elegir varias opciones. */
+export type Question = { id: string; header: string; question: string; description: string; multiple: boolean; options: QuestionOption[] };
+/** Bloque de 1 a 6 preguntas; `id` lo cita la respuesta. */
+export type QuestionBlock = { id: string; questions: Question[] };
+
+/** Respuesta a una pregunta: textos elegidos (sin la opción libre) y el texto libre, si lo hay. */
+export type Answer = { id: string; header: string; question: string; selected: string[]; other: string };
+/** Respuestas de un bloque, enviadas todas juntas. */
+export type AnswerBlock = { block: string; answers: Answer[] };
+
+/** Elección en curso de una pregunta: ids de opciones marcadas y texto libre escrito. */
+export type Pick = { ids: string[]; other: string };
+
+/** Tramo de un mensaje que no es texto común. */
+export type BlockSegment =
+  | { kind: 'questions'; block: QuestionBlock }
+  | { kind: 'answers'; answers: AnswerBlock };
+
+const FENCE = /```boetos-(questions|answers)\n([\s\S]*?)\n?```/g;
+export const FREE_OPTION_ID = 'other';
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+function isQuestionBlock(value: unknown): value is QuestionBlock {
+  const block = value as QuestionBlock;
+  return !!block && isText(block.id) && Array.isArray(block.questions) && block.questions.length > 0
+    && block.questions.every((q) => isText(q?.id) && isText(q.question) && Array.isArray(q.options)
+      && q.options.length > 0 && q.options.every((o) => isText(o?.id) && isText(o.label)));
+}
+
+function isAnswerBlock(value: unknown): value is AnswerBlock {
+  const block = value as AnswerBlock;
+  return !!block && isText(block.block) && Array.isArray(block.answers)
+    && block.answers.every((a) => isText(a?.id) && Array.isArray(a.selected) && isText(a.other));
+}
+
+function parse(kind: string, json: string): BlockSegment | undefined {
+  try {
+    const value: unknown = JSON.parse(json);
+    if (kind === 'questions' && isQuestionBlock(value)) {
+      return {
+        kind: 'questions', block: {
+          id: value.id,
+          questions: value.questions.map((q) => ({
+            ...q, header: q.header ?? '', description: q.description ?? '', multiple: !!q.multiple,
+            options: ensureFree(q.options.map((o) => ({ ...o, description: o.description ?? '', free: !!o.free }))),
+          })),
+        },
+      };
+    }
+    if (kind === 'answers' && isAnswerBlock(value)) return { kind: 'answers', answers: value };
+  } catch {
+    /* un bloque ilegible se deja como texto */
+  }
+  return undefined;
+}
+
+/** Garantiza la regla del formato: exactamente una opción libre y al final. */
+function ensureFree(options: QuestionOption[]): QuestionOption[] {
+  const fixed = options.filter((option) => !option.free);
+  return [...fixed, { id: FREE_OPTION_ID, label: '', description: '', free: true }];
+}
+
+/**
+ * Separa los bloques de preguntas y respuestas del resto del mensaje, en orden.
+ * Los tramos de texto quedan como `string` (siguen siendo Markdown con notas de herramientas);
+ * un bloque con JSON inválido se deja como texto.
+ */
+export function splitBlocks(content: string): (string | BlockSegment)[] {
+  const out: (string | BlockSegment)[] = [];
+  let last = 0;
+  for (const match of content.matchAll(FENCE)) {
+    const segment = parse(match[1], match[2].trim());
+    if (!segment) continue;
+    if (match.index > last) out.push(content.slice(last, match.index));
+    out.push(segment);
+    last = match.index + match[0].length;
+  }
+  if (last < content.length) out.push(content.slice(last));
+  return out;
+}
+
+/** Primer bloque de preguntas de un mensaje, si lo tiene. */
+export function questionsOf(content: string): QuestionBlock | undefined {
+  for (const segment of splitBlocks(content)) if (typeof segment !== 'string' && segment.kind === 'questions') return segment.block;
+  return undefined;
+}
+
+/** Respuestas que lleva un mensaje de la persona, si las tiene. */
+export function answersOf(content: string): AnswerBlock | undefined {
+  for (const segment of splitBlocks(content)) if (typeof segment !== 'string' && segment.kind === 'answers') return segment.answers;
+  return undefined;
+}
+
+/**
+ * Texto para leer en voz alta o resumir: cambia cada bloque por sus preguntas en prosa
+ * (las preguntas) o por una lista corta (las respuestas), sin JSON.
+ */
+export function blocksAsText(content: string): string {
+  return splitBlocks(content).map((segment) => {
+    if (typeof segment === 'string') return segment;
+    if (segment.kind === 'questions') return segment.block.questions.map((q) => q.question).join('\n');
+    return segment.answers.answers.map((a) => [...a.selected, a.other].filter(Boolean).join(', ')).join('\n');
+  }).join('\n');
+}
+
+/** `true` si la elección cumple: al menos una opción, y si la libre está marcada, con texto. */
+export function isAnswered(pick: Pick | undefined): boolean {
+  if (!pick || pick.ids.length === 0) return false;
+  return !pick.ids.includes(FREE_OPTION_ID) || pick.other.trim().length > 0;
+}
+
+/** Arma las respuestas a partir de lo elegido, con los textos (no los ids) para que el modelo las entienda. */
+export function buildAnswers(block: QuestionBlock, picks: Record<string, Pick>): AnswerBlock {
+  return {
+    block: block.id,
+    answers: block.questions.map((q) => {
+      const pick = picks[q.id] ?? { ids: [], other: '' };
+      return {
+        id: q.id, header: q.header, question: q.question,
+        selected: q.options.filter((o) => !o.free && pick.ids.includes(o.id)).map((o) => o.label),
+        other: pick.ids.includes(FREE_OPTION_ID) ? pick.other.trim() : '',
+      };
+    }),
+  };
+}
+
+/**
+ * Contenido del mensaje de respuesta. Las comillas invertidas se escapan como secuencia Unicode de JSON (barra invertida, u0060) para que
+ * un texto libre no pueda cerrar el bloque antes de tiempo.
+ */
+export function answersMessage(answers: AnswerBlock): string {
+  return '```boetos-answers\n' + JSON.stringify(answers).replace(/`/g, '\\u0060') + '\n```';
+}
+
+/** Estado de un bloque según los mensajes que lo siguen. */
+export type BlockStatus =
+  | { status: 'pending' }
+  | { status: 'answered'; answers: AnswerBlock }
+  | { status: 'dismissed' };
+
+/**
+ * Estado de cada bloque de preguntas de una conversación: respondido si un mensaje posterior de
+ * la persona lo cita, descartado si la persona escribió otra cosa después, pendiente si no.
+ * `messages` va en orden; devuelve un mapa por id de bloque.
+ */
+export function blockStatuses(messages: { role: string; content: string }[]): Map<string, BlockStatus> {
+  const statuses = new Map<string, BlockStatus>();
+  messages.forEach((message, index) => {
+    if (message.role !== 'assistant') return;
+    const block = questionsOf(message.content);
+    if (!block) return;
+    let status: BlockStatus = { status: 'pending' };
+    for (const later of messages.slice(index + 1)) {
+      if (later.role !== 'user') continue;
+      const answers = answersOf(later.content);
+      status = answers?.block === block.id ? { status: 'answered', answers } : { status: 'dismissed' };
+      break;
+    }
+    statuses.set(block.id, status);
+  });
+  return statuses;
+}

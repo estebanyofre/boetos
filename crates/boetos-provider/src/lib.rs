@@ -6,9 +6,12 @@
 #![deny(missing_docs)]
 
 pub mod catalog;
+mod chat;
 mod coordinator;
 pub mod eval;
 pub mod judge;
+mod models;
+pub mod oauth;
 mod openai;
 mod prompt;
 mod recorded;
@@ -20,13 +23,15 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use chat::{ChatMessage, ChatReply, ChatRole, chat};
 pub use coordinator::{
-    CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError, ReviewEvent, ReviewPlan,
-    ReviewRun,
+    AgentCall, AgentExecutor, CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError,
+    ReviewEvent, ReviewPlan, ReviewRun,
 };
 pub use judge::{
     JUDGE_PROMPT_VERSION, JudgeInput, JudgeProvider, Judgement, RecordedJudge, parse_judgement,
 };
+pub use models::{ModelEntry, OAUTH_PREFIX, ProviderKind, list_models};
 pub use openai::{OpenAiCompatible, OpenAiConfig};
 pub use prompt::PROMPT_VERSION;
 pub use recorded::{RecordedProvider, Recording, RecordingStep, RecordingTurn};

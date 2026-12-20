@@ -24,8 +24,14 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use ts_rs::TS;
 
+mod supervised;
+use supervised::SupervisedReviews;
+
 /// Versión del esquema de `TaskResult` producido por este adaptador.
 const OUTPUT_SCHEMA_VERSION: u16 = 1;
+/// Limita el coste incluso con contextos pequeños y respuestas instantáneas.
+/// A los grupos se suman como máximo una reparación y una consolidación.
+const MAX_REVIEW_GROUPS: usize = 32;
 const EMPTY_SELECTION_SUMMARY: &str =
     "La selección sólo contenía archivos omitidos; no se envió nada al proveedor.";
 
@@ -50,6 +56,8 @@ impl Default for PlanLimits {
 /// No se pudo guardar el plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegisterError {
+    /// El plan excede el presupuesto de subtareas; debe reducirse la selección.
+    TooManyGroups,
     /// Se alcanzó el tope de planes pendientes.
     Full,
 }
@@ -82,8 +90,12 @@ impl ReviewExecutor {
         }
     }
 
-    /// Guarda un plan ya aprobado y devuelve su id opaco (UUID v4 aleatorio).
+    /// Reserva un plan para confirmar y devuelve su id opaco (UUID v4 aleatorio).
+    /// Rechaza selecciones de más de 32 grupos o un registro sin capacidad.
     pub fn register(&self, plan: ReviewPlan) -> Result<String, RegisterError> {
+        if plan.prepared().groups().len() > MAX_REVIEW_GROUPS {
+            return Err(RegisterError::TooManyGroups);
+        }
         let now = Instant::now();
         let mut plans = self.lock();
         plans.retain(|_, stored| stored.expires_at > now);
@@ -173,14 +185,21 @@ fn rejected() -> ExecutionOutcome {
 
 /// Evento propio, sin préstamos, para cruzar del callback síncrono al bucle async.
 enum Event {
-    Sending { repair: bool },
+    Sending(Stage),
     Fragment(String),
     Verifying(CallMetrics),
 }
 
-fn is_repair(call: CallKind) -> bool {
+/// Distingue el despacho delegado de una llamada directa y de la reducción.
+/// La única reparación permitida conserva su propia etapa en ambos casos.
+fn sending_stage(call: CallKind, divided: bool) -> Stage {
     match call {
-        CallKind::Group { repair, .. } | CallKind::Consolidation { repair } => repair,
+        CallKind::Group { repair: true, .. } | CallKind::Consolidation { repair: true } => {
+            Stage::Repairing
+        }
+        CallKind::Consolidation { .. } => Stage::Consolidating,
+        CallKind::Group { .. } if divided => Stage::Delegating,
+        CallKind::Group { .. } => Stage::Sending,
     }
 }
 
@@ -240,18 +259,13 @@ impl<'a> Pump<'a> {
     async fn forward(&mut self, event: Event) -> bool {
         self.tally(&event);
         match event {
-            Event::Sending { repair } => {
+            Event::Sending(stage) => {
                 // Cada llamada vuelve a empezar: nuevo borrador y etapa forzada.
                 self.last_stage = None;
                 self.call_bytes.clear();
                 self.shown.clear();
                 self.separate_next = self.emitted_any;
-                self.stage(if repair {
-                    Stage::Repairing
-                } else {
-                    Stage::Sending
-                })
-                .await
+                self.stage(stage).await
             }
             Event::Fragment(text) => {
                 if self.first_token_ms.is_none() {
@@ -304,12 +318,15 @@ fn elapsed_ms(started: Instant) -> u32 {
     u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
 }
 
+/// Consume el plan confirmado. Las subtareas comparten el presupuesto del
+/// intento y la pérdida de sesión cancela el árbol antes de publicar resultados.
 async fn run_plan(
     plan: ReviewPlan,
     request: ExecutionRequest,
     started: Instant,
 ) -> ExecutionOutcome {
     let ExecutionRequest {
+        ids,
         observer,
         cancellation,
         ..
@@ -332,16 +349,26 @@ async fn run_plan(
     // El hijo permite detener al proveedor si se pierde la sesión.
     let token = cancellation.child_token();
     let (sender, mut events) = mpsc::unbounded_channel::<Event>();
-    let run = plan.run(&token, move |event| {
-        let event = match event {
-            ReviewEvent::Sending(call) => Event::Sending {
-                repair: is_repair(call),
-            },
-            ReviewEvent::Fragment { text, .. } => Event::Fragment(text.to_owned()),
-            ReviewEvent::Verifying(metrics) => Event::Verifying(metrics),
+    let divided = plan.prepared().is_divided();
+    if divided && !observer.stage(Stage::Planning).await {
+        return ExecutionOutcome::LostSession;
+    }
+    let supervision = SupervisedReviews::approved(&plan);
+    let run = async {
+        let forward = move |event: ReviewEvent<'_>| {
+            let event = match event {
+                ReviewEvent::Sending(call) => Event::Sending(sending_stage(call, divided)),
+                ReviewEvent::Fragment { text, .. } => Event::Fragment(text.to_owned()),
+                ReviewEvent::Verifying(metrics) => Event::Verifying(metrics),
+            };
+            let _ = sender.send(event);
         };
-        let _ = sender.send(event);
-    });
+        if divided {
+            plan.run_supervised(&token, &supervision, forward).await
+        } else {
+            plan.run(&token, forward).await
+        }
+    };
     tokio::pin!(run);
 
     let mut pump = Pump::new(&observer, started);
@@ -349,6 +376,12 @@ async fn run_plan(
     let result = loop {
         tokio::select! {
             biased;
+            // No esperar a vaciar una cola de fragmentos si el usuario ya
+            // canceló. Al soltar `run` también se suelta el despacho activo.
+            () = cancellation.cancelled() => {
+                token.cancel();
+                break Err(ReviewError::Provider(ProviderError::Cancelled));
+            }
             Some(event) = events.recv(), if !lost => {
                 if !pump.forward(event).await {
                     lost = true;
@@ -363,24 +396,24 @@ async fn run_plan(
         return ExecutionOutcome::LostSession;
     }
     // Un resultado tardío nunca se entrega como completado.
-    let cancelled = cancellation.is_cancelled();
     // Los eventos finales (p. ej. `Verifying`) aún pueden estar en cola.
     while let Ok(event) = events.try_recv() {
-        if cancelled {
+        if cancellation.is_cancelled() {
+            // Nunca proyectar borradores que quedaron en cola al cancelar.
             pump.tally(&event);
         } else if !pump.forward(event).await {
             return ExecutionOutcome::LostSession;
         }
     }
     // Los metadatos de cierre se informan también si el intento falla.
-    if !observer.metadata(pump.closing_metadata()).await && !cancelled {
+    if !observer.metadata(pump.closing_metadata()).await && !cancellation.is_cancelled() {
         return ExecutionOutcome::LostSession;
     }
-    if cancelled {
+    if cancellation.is_cancelled() {
         return ExecutionOutcome::Cancelled;
     }
     match result {
-        Ok(review) => match build_result(&review) {
+        Ok(review) => match build_result(&review, &plan, &ids) {
             Ok(result) => ExecutionOutcome::Completed(result),
             Err(Unrepresentable) => ExecutionOutcome::Failed(ErrorCode::InvalidOutput),
         },
@@ -591,11 +624,27 @@ pub struct ReviewCallMetrics {
 /// Contenido de `TaskResult.validation`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ReviewValidation {
+    /// Ausente en resultados históricos o revisiones directas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subtasks: Option<Vec<ReviewSubtask>>,
     pub repair_used: bool,
     pub groups: Vec<ReviewValidationReport>,
     pub consolidation: Option<ReviewValidationReport>,
     pub consolidation_over_budget: bool,
     pub calls: Vec<ReviewCallMetrics>,
+}
+
+/// Registro de una subtarea validada. Los identificadores de fragmento se
+/// resuelven dentro del intento; no se guardan el diff ni borradores del modelo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ReviewSubtask {
+    pub task_id: String,
+    pub attempt_id: String,
+    pub index: u32,
+    pub allowed_refs: Vec<String>,
+    pub cited_refs: Vec<String>,
+    pub summary: String,
 }
 
 /// Motivo por el que se excluyó contenido de la entrada.
@@ -632,7 +681,37 @@ fn to_value(value: &impl Serialize) -> Result<Value, Unrepresentable> {
     serde_json::to_value(value).map_err(|_| Unrepresentable)
 }
 
-fn build_result(run: &ReviewRun) -> Result<TaskResult, Unrepresentable> {
+/// Serializa la revisión y enlaza cada salida validada con el grupo del plan y
+/// el intento padre. Rechaza discrepancias de cardinalidad o índices fuera de rango.
+fn build_result(
+    run: &ReviewRun,
+    plan: &ReviewPlan,
+    ids: &boetos_tasks::StartedTask,
+) -> Result<TaskResult, Unrepresentable> {
+    let approved = plan.prepared().groups();
+    if approved.len() != run.groups.len() {
+        return Err(Unrepresentable);
+    }
+    let subtasks = if approved.len() > 1 {
+        let mut records = Vec::with_capacity(approved.len());
+        for (index, (group, review)) in approved.iter().zip(&run.groups).enumerate() {
+            records.push(ReviewSubtask {
+                task_id: ids.task_id.clone(),
+                attempt_id: ids.attempt_id.clone(),
+                index: index.try_into().map_err(|_| Unrepresentable)?,
+                allowed_refs: group
+                    .manifest()
+                    .iter()
+                    .flat_map(|file| file.hunks.iter().cloned())
+                    .collect(),
+                cited_refs: review.references().keys().cloned().collect(),
+                summary: review.output().summary.clone(),
+            });
+        }
+        Some(records)
+    } else {
+        None
+    };
     let primary = run.consolidated.as_ref().or(match run.groups.as_slice() {
         [only] => Some(only),
         _ => None,
@@ -679,6 +758,7 @@ fn build_result(run: &ReviewRun) -> Result<TaskResult, Unrepresentable> {
 
     let report = |review: &ValidatedReview| transcode::<ReviewValidationReport>(review.report());
     let validation = ReviewValidation {
+        subtasks,
         repair_used: run
             .groups
             .iter()

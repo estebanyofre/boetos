@@ -11,6 +11,7 @@ export type ReviewRisk = { detail: string; refs: string[] };
 export type ReviewOmission = { path: string; reason: string; reference: string | null };
 export type ReviewWarning = { kind: string; text: string };
 export type ParsedReview = {
+  subtasks: { summary: string; refs: string[] }[];
   summary: string;
   sections: { summary: string; changes: ReviewChange[]; risks: ReviewRisk[] }[];
   references: Record<string, Reference>;
@@ -38,12 +39,14 @@ function section(value: JsonValue | undefined) {
   };
 }
 
+/** Proyecta el JSON persistido, incluso de versiones previas sin subtareas.
+ * Las referencias delegadas se muestran solo si están autorizadas y resueltas. */
 export function parseReview(result: TaskResult): ParsedReview {
   const raw = isObj(result.result) ? result.result : {};
   const groups = list(raw.groups);
   const sections = (groups.length ? groups : [raw]).map(section).filter((s) => s.summary || s.changes.length || s.risks.length);
 
-  const references: Record<string, Reference> = {};
+  const references: Record<string, Reference> = Object.create(null);
   for (const item of list(result.references).filter(isObj)) {
     const id = text(item.id);
     if (!id) continue;
@@ -59,6 +62,14 @@ export function parseReview(result: TaskResult): ParsedReview {
   }));
 
   const validation = isObj(result.validation) ? result.validation : {};
+  const subtasks = list(validation.subtasks).filter(isObj).map((task) => {
+    const allowed = new Set(strings(task.allowed_refs));
+    const cited = new Set(strings(task.cited_refs));
+    return {
+      summary: text(task.summary),
+      refs: [...cited].filter(id => allowed.has(id) && Object.hasOwn(references, id)),
+    };
+  }).filter(task => task.summary);
   const reports = [...list(validation.groups), validation.consolidation ?? null].filter(isObj);
   const warnings: ReviewWarning[] = [];
   for (const report of reports) {
@@ -71,7 +82,7 @@ export function parseReview(result: TaskResult): ParsedReview {
     }
   }
   return {
-    summary: result.summary, sections, references, omissions, warnings,
+    summary: result.summary, sections, references, omissions, warnings, subtasks,
     repairUsed: validation.repair_used === true, overBudget: validation.consolidation_over_budget === true,
   };
 }

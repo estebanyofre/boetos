@@ -1,6 +1,18 @@
 # DER — persistencia local
 
-Modelo físico inicial para SQLite. El DER describe el MVP; voz, conectores, permisos persistentes y DAG requieren migraciones posteriores. El modo de acceso (escritor único, WAL) está en [ADR-0003](adr/0003-acceso-a-sqlite.md).
+Modelo físico de SQLite para tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación y proyectos (migraciones 0001 a 0009). Voz y conectores todavía no tienen tablas, y no hay DAG de tareas: una subtarea es una llamada por grupo dentro de un mismo intento. El modo de acceso (escritor único, WAL) está en [ADR-0003](adr/0003-acceso-a-sqlite.md).
+
+La migración 0004 guarda perfiles personalizados (`profile`), servidores MCP y skills (`catalog_item`) y sus asignaciones (`catalog_assignment`, clave compuesta por perfil e ítem). Los predefinidos se derivan en ejecución, por eso solo el ítem tiene clave foránea. Al eliminar, podar o crear un perfil se limpian las asignaciones de ese id en la misma transacción. Antes de autorizar una acción hay que validar la vigencia del perfil además de consultar la asignación.
+
+La migración 0005 permite `planning`, `delegating` y `consolidating` en `attempt.stage`. Reconstruye la tabla conservando las referencias de eventos, resultados y valoraciones. El escritor suspende las claves foráneas en su conexión durante esa migración, comprueba la integridad antes de confirmar y vuelve a activarlas antes de aceptar tareas. Las revisiones divididas guardan el resumen y las referencias por subtarea en `task_result.validation_json`.
+
+La migración 0006 vincula `mcp_server` a `catalog_item` y guarda en `mcp_tool` el descriptor y la habilitación por servidor y nombre. Las asignaciones previas se conservan sin convertir ítems antiguos en ejecutables. `tool_call` guarda identificadores, versión, aprobación, estado y tiempos Unix; sobrevive a la baja del servidor. No guarda argumentos ni respuestas. Al revocar una asignación, editar un perfil o deshabilitar o borrar una herramienta, los disparadores invalidan las llamadas pendientes y en curso en la misma transacción. Al abrir la base, el host de instancia única marca como interrumpidas las llamadas inconclusas sin repetirlas.
+
+La migración 0007 guarda skills de solo instrucciones: un ítem del catálogo de clase `skill` más su texto (`skill`). No contienen código ni conceden permisos. La baja del ítem elimina la skill y, por cascada, sus asignaciones.
+
+La migración 0008 agrega la orquestación. `agent` guarda agentes configurables: hay exactamente uno con rol `main` (índice único parcial) y los nombres no se repiten. `agent_run` registra una ejecución de un agente sobre un objetivo, con su origen (`chat`, `schedule`, `hook`, `delegate`) y una autorreferencia `parent_run_id` para las delegaciones; `agent_run_step` es su registro observable. `agent_trigger` guarda schedules (periódicos, con intervalo de 60 segundos o más) y hooks (ligados a un evento interno). Disparadores y skills llevan `origin` y `approved`: lo creado por un agente no se dispara ni se inyecta hasta que la persona lo aprueba. Las ejecuciones no se vinculan con tareas ni intentos y no guardan la configuración efectiva de un intento: esa información queda en `ATTEMPT`.
+
+La migración 0009 guarda proyectos (una carpeta de trabajo cada uno) y trabajos de terminal: una herramienta externa (Codex, Claude Code u OpenCode) lanzada dentro de la carpeta de un proyecto. Lo que propone un agente queda pendiente hasta que la persona lo aprueba. Borrar un proyecto se lleva sus trabajos en cascada; la carpeta no se toca. `cli_job.output` conserva solo la cola de la salida (20 000 caracteres), que es contenido producido por una herramienta externa dentro de SQLite.
 
 ```mermaid
 erDiagram
@@ -85,30 +97,162 @@ erDiagram
     }
 ```
 
-- IDs opacos; fechas UTC. Activar claves foráneas en cada conexión. `TASK.conversation_id` es nullable.
+- IDs opacos. Tareas, conversación y perfiles guardan sus fechas de alta en RFC 3339 UTC; el vencimiento de los perfiles temporales y todas las marcas de MCP, skills, orquestación y proyectos son segundos Unix. Activar claves foráneas en cada conexión. `TASK.conversation_id` es nullable.
 - `UNIQUE(conversation_id, ordinal)` y `UNIQUE(task_id, attempt_no)`. Índice único parcial por `task_id` para intentos no terminales (`queued`, `running`, `cancelling`). Estado de tarea derivado del intento de mayor número. Limitar el MVP a una ejecución global desde el servicio de tareas.
 - `ATTEMPT.stage` es la proyección de la última etapa; solo tiene valor mientras el intento está `running`. `error_code` usa la clasificación de [Arquitectura](ARCHITECTURE.md#errores-clasificados). `prompt_version`, `params_json`, tokens y `first_token_ms` permiten reproducir y comparar respuestas (QUAL-05); `params_json` nunca contiene secretos. `first_token_ms` y `duration_ms` se miden desde el inicio de la ejecución (no incluyen la espera en cola); los metadatos se guardan también cuando el intento falla.
-- `TASK.retry_key` es opcional: un discriminante estable que permite reintentar con otro payload efímero si coinciden el objetivo y la clave; sin clave, el reintento exige la misma entrada.
-- `MESSAGE.role` es `user`, `assistant` o `system`. `PREFERENCE` guarda un JSON por clave (`language`, `provider`, `shell`); un valor ausente o con forma inválida se lee como el predeterminado.
-- `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. Si la retención elimina eventos, reconstruir mediante snapshot.
-- `TASK_EVENT.event_type` distingue `state_changed` y `stage_changed`. Los mensajes se guardan como clave localizable con argumentos, no como texto en un idioma fijo.
+- `TASK.retry_key` es opcional: un discriminante estable que permite reintentar con otro payload efímero si coinciden el objetivo y la clave; sin clave, el reintento exige la misma entrada. La columna no tiene restricción única en SQLite.
+- `MESSAGE.role` es `user`, `assistant` o `system`. `PREFERENCE` guarda un JSON por clave (`language`, `provider`, `shell`, `retention`, `chat`); un valor ausente o con forma inválida se lee como el predeterminado.
+- `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. La retención no borra eventos sueltos: elimina tareas sin intentos activos cuyo último intento terminó antes del corte, con todo su historial, y publica una lápida `task_deleted` por tarea.
+- `TASK_EVENT.event_type` distingue `state_changed`, `stage_changed` y `task_deleted` (lápida que se publica al borrar o purgar una tarea; la fila la retira la cascada). Los mensajes se guardan como clave localizable con argumentos, no como texto en un idioma fijo.
 - El resultado se escribe con la transición a `completed` en la misma transacción. Solo una transición terminal es válida por intento. `result_json` guarda la salida validada completa; `references_json` contiene IDs (`F1:H2`) ya resueltos a ruta y rango de líneas; `validation_json` registra comprobaciones, reparación usada y referencias descartadas; `omissions_json` lista archivos o hunks excluidos y el motivo.
 - `FEEDBACK` es opcional (QUAL-06) y no copia contenido. Exportar un caso al golden set es una operación aparte, fuera de esta base, con consentimiento explícito.
 - Al eliminar una conversación, borrar mensajes en cascada y desvincular tareas por defecto (`SET NULL`). Si el usuario incluye las tareas, eliminar también sus intentos, eventos, resultados y feedback en la misma transacción. Una tarea activa debe quedar detenida antes de su eliminación.
 - Guardar el objetivo y referencias mínimas, nunca el diff completo en el historial de tareas por defecto. El reintento de un diff vuelve a pedir selección y revisión del contenido. Las credenciales quedan fuera de SQLite, vinculadas por identificador de proveedor en el almacén del SO.
 
-## Extensión prevista: perfiles y catálogo
+## Perfiles, catálogo, MCP, orquestación y proyectos
+
+Migraciones 0004 y 0006 a 0009. Se omiten las marcas de tiempo de alta y de cierre; figuran solo las que el código usa para decidir.
 
 ```mermaid
 erDiagram
-    TASK o|--o{ TASK : groups_subtasks
-    ATTEMPT ||--o| AGENT_RUN : captures_configuration
-    AGENT_PROFILE o|--o{ AGENT_RUN : configures
-    MCP_SERVER ||--o{ MCP_TOOL : exposes
-    AGENT_PROFILE ||--o{ PROFILE_TOOL : assigns
-    MCP_TOOL ||--o{ PROFILE_TOOL : assigned_to
-    AGENT_PROFILE ||--o{ PROFILE_SKILL : assigns
-    SKILL ||--o{ PROFILE_SKILL : assigned_to
+    CATALOG_ITEM ||--o| MCP_SERVER : item_id
+    CATALOG_ITEM ||--o| SKILL : item_id
+    CATALOG_ITEM ||--o{ CATALOG_ASSIGNMENT : item_id
+    PROFILE o|--o{ CATALOG_ASSIGNMENT : profile_id
+    MCP_SERVER ||--o{ MCP_TOOL : item_id
+    AGENT ||--o{ AGENT_RUN : agent_id
+    AGENT_RUN o|--o{ AGENT_RUN : parent_run_id
+    AGENT_RUN ||--o{ AGENT_RUN_STEP : run_id
+    AGENT ||--o{ AGENT_TRIGGER : agent_id
+    PROJECT ||--o{ CLI_JOB : project_id
+
+    CATALOG_ITEM {
+      TEXT id PK
+      TEXT name
+      TEXT kind
+      TEXT version
+      TEXT read_only
+    }
+    PROFILE {
+      TEXT id PK
+      TEXT name
+      TEXT kind
+      TEXT provider_id
+      TEXT model
+      TEXT reasoning
+      TEXT prompt
+      INTEGER expires_at
+    }
+    CATALOG_ASSIGNMENT {
+      TEXT profile_id PK
+      TEXT item_id PK, FK
+    }
+    MCP_SERVER {
+      TEXT item_id PK, FK
+      TEXT registration UK
+      TEXT definition
+    }
+    MCP_TOOL {
+      TEXT item_id PK, FK
+      TEXT name PK
+      TEXT descriptor
+      TEXT enabled
+    }
+    SKILL {
+      TEXT item_id PK, FK
+      TEXT instructions
+      TEXT origin
+      INTEGER approved
+    }
+    TOOL_CALL {
+      TEXT id PK
+      TEXT profile_id
+      TEXT item_id
+      TEXT version
+      TEXT tool
+      TEXT approved
+      TEXT state
+      INTEGER started_at
+      INTEGER finished_at
+    }
+    AGENT {
+      TEXT id PK
+      TEXT name UK
+      TEXT role
+      TEXT system_prompt
+      TEXT model
+      INTEGER max_steps
+      INTEGER can_delegate
+    }
+    AGENT_RUN {
+      TEXT id PK
+      TEXT agent_id FK
+      TEXT parent_run_id FK
+      TEXT source
+      TEXT goal
+      TEXT state
+      TEXT result
+      TEXT error
+      INTEGER steps
+    }
+    AGENT_RUN_STEP {
+      TEXT run_id PK, FK
+      INTEGER ordinal PK
+      TEXT kind
+      TEXT text
+    }
+    AGENT_TRIGGER {
+      TEXT id PK
+      TEXT kind
+      TEXT name
+      TEXT agent_id FK
+      TEXT prompt
+      INTEGER interval_secs
+      TEXT event
+      TEXT enabled
+      TEXT origin
+      INTEGER approved
+      INTEGER next_run_at
+      INTEGER last_run_at
+    }
+    PROJECT {
+      TEXT id PK
+      TEXT name UK
+      TEXT path UK
+    }
+    CLI_JOB {
+      TEXT id PK
+      TEXT project_id FK
+      TEXT tool
+      TEXT prompt
+      TEXT state
+      TEXT origin
+      INTEGER exit_code
+      TEXT output
+      INTEGER stalled
+    }
 ```
 
-`AGENT_PROFILE` guarda el perfil persistente editable y su origen: predefinido, creado por el usuario o creado por el Coordinador. El Coordinador tiene un solo perfil propio. `AGENT_RUN` registra la versión y configuración efectiva usada por el intento, incluida la versión de prompt, con referencia opcional a un perfil persistente: un subagente temporal se registra ahí sin crear una entrada reutilizable. Las tablas de asignaciones representan selección de capacidades, no autorizaciones de ejecución. Versionar herramientas y skills para conservar trazabilidad sin romper el historial cuando se editen o desactiven.
+- `profile` guarda solo permanentes y temporales (estos con prompt propio y vencimiento); los predefinidos (`predefined-rapido`, `predefined-profundo`) se derivan al arrancar y nunca se guardan. Un perfil combina proveedor, modelo y nivel de razonamiento. Los ids se liberan al borrar, sin transferir asignaciones al próximo titular (disparadores `profile_cleanup` y `profile_initial_permissions`).
+- `catalog_item` es un servidor MCP o una skill, con versión y marca de solo lectura. `catalog_assignment` es el par (perfil, ítem): selecciona una capacidad, no autoriza una ejecución, y no tiene clave foránea al perfil porque también alcanza a los predefinidos. Revocar borra el par al instante.
+- Las herramientas (`mcp_tool`) cuelgan de su servidor y no son ítems del catálogo. No se versionan: al redescubrir, un descriptor cambiado reemplaza al anterior y deja la herramienta deshabilitada; la trazabilidad queda en `tool_call.version`. Las skills tampoco se versionan: son texto, con origen y aprobación.
+- `tool_call` no tiene claves foráneas: la auditoría sobrevive a la baja del servidor o del perfil. Los disparadores `revoke_mcp_assignment`, `revoke_mcp_profile`, `disable_mcp_tool` y `remove_mcp_tool` marcan como `revoked` las llamadas pendientes o en curso.
+- `agent_run` no guarda la configuración efectiva de un intento ni la versión del prompt de un perfil; lo que un intento sabe de proveedor, modelo y prompt vive en `ATTEMPT`.
+
+| Clave foránea | Al borrar el origen |
+|---|---|
+| `task.conversation_id` → `conversation` | `SET NULL` (la tarea queda sin conversación) |
+| `attempt.task_id` → `task` | `CASCADE` |
+| `task_event.attempt_id`, `task_result.attempt_id` → `attempt` | `CASCADE` |
+| `feedback.task_id` → `task`, `feedback.attempt_id` → `attempt` | `CASCADE` |
+| `message.conversation_id` → `conversation` | `CASCADE` |
+| `catalog_assignment.item_id` → `catalog_item` | `CASCADE` (`profile_id` no tiene clave foránea) |
+| `mcp_server.item_id` → `catalog_item` | `CASCADE` |
+| `mcp_tool.item_id` → `mcp_server` | `CASCADE` |
+| `skill.item_id` → `catalog_item` | `CASCADE` |
+| `tool_call` | sin claves foráneas |
+| `agent_run.agent_id` → `agent` | `CASCADE` |
+| `agent_run.parent_run_id` → `agent_run` | `SET NULL` |
+| `agent_run_step.run_id` → `agent_run` | `CASCADE` |
+| `agent_trigger.agent_id` → `agent` | `CASCADE` |
+| `cli_job.project_id` → `project` | `CASCADE` |

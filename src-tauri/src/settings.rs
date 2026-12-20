@@ -55,6 +55,7 @@ pub(crate) fn to_patch(settings: &AppSettings) -> PreferencesPatch {
         provider: serde_json::to_value(section).ok(),
         shell: None,
         retention: None,
+        chat: None,
     }
 }
 

@@ -14,7 +14,7 @@ Las pruebas visuales y de foco que acompañan cada sesión están en [Pruebas gr
 
 ## Preparación de cada sesión
 
-1. Compilar en release con la misma receta que CI ([ci.yml](../.github/workflows/ci.yml)): `npm run build` (corre `check` y `vite build`; salida en `dist/`) y `cargo build --release --workspace --locked` en la raíz (el frontend corre antes: `tauri-build` exige que exista `frontendDist`). Anotar commit SHA y comandos exactos.
+1. Compilar en release con la misma receta que CI ([ci.yml](../.github/workflows/ci.yml)): `npm run build` (corre `check` y `vite build`; salida en `dist/`) y `cargo build --release --workspace --locked --features boetos/custom-protocol` en la raíz (empaqueta el frontend de `dist/`). Anotar commit SHA y comandos exactos.
 2. Registrar equipo, escala y monitores (plantilla).
 3. «En frío» solo para la medición de arranque (M4): tras reiniciar el equipo o sin haber ejecutado la app antes en la sesión. El resto de las mediciones es «en caliente», tras 5 minutos estabilizados.
 4. Ejecutar el checklist de [Pruebas gráficas locales](LOCAL_GRAPHICAL_TESTING.md) en la misma sesión cuando aplique.

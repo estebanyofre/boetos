@@ -68,14 +68,15 @@ export function animatePose(svg: SVGSVGElement, pose: AnimationId, greeting: boo
 
   const loops = { iterations: Infinity, easing: ease.inOut, duration: animation(pose).loop };
   switch (pose) {
+    case 'tooling':
     case 'thinking':
       play('.gear', [{ transform: 'rotate(0)' }, { transform: 'rotate(1turn)' }], { ...loops, easing: 'linear' });
       break;
-    case 'analyzing':
-      play('.scan', [{ transform: 'translateY(0)' }, { transform: 'translateY(17px)' }], { ...loops, direction: 'alternate' });
-      break;
     case 'stopping':
       play('.clock', [{ transform: 'rotate(-8deg)' }, { transform: 'rotate(8deg)' }], { ...loops, direction: 'alternate' });
+      break;
+    case 'listening':
+      play('.waves', [{ opacity: .35 }, { opacity: 1 }, { opacity: .35 }], { ...loops });
       break;
     case 'standby':
       play('.sleep', [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1 }, { opacity: 0, transform: 'translateY(-4px)' }],

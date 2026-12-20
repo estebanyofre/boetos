@@ -18,6 +18,7 @@ namespace BoetosNative
     public sealed class WindowInfo
     {
         public long Handle;
+        public string Title;
         public bool Visible;
         public int Width, Height, ClientWidth, ClientHeight;
     }
@@ -41,6 +42,8 @@ namespace BoetosNative
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc p, IntPtr l);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr h, StringBuilder title, int capacity);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out RECT r);
@@ -67,9 +70,12 @@ namespace BoetosNative
                 RECT outer, client;
                 GetWindowRect(h, out outer);
                 GetClientRect(h, out client);
+                var title = new StringBuilder(256);
+                GetWindowText(h, title, title.Capacity);
                 list.Add(new WindowInfo
                 {
                     Handle = h.ToInt64(),
+                    Title = title.ToString(),
                     Visible = IsWindowVisible(h),
                     Width = outer.Right - outer.Left, Height = outer.Bottom - outer.Top,
                     ClientWidth = client.Right, ClientHeight = client.Bottom,
@@ -136,19 +142,20 @@ function Get-AppWindows([int] $ProcessId) {
     return ,([BoetosNative.Native]::WindowsOf([uint32] $ProcessId))
 }
 
-function Find-AvatarWindow($Windows, [int] $AvatarSize = 256) {
+function Find-AvatarWindow($Windows, [int] $AvatarSize = 128) {
+    # Win32 puede devolver un área cliente unos píxeles más ancha por el marco y el DPI.
     foreach ($window in $Windows) {
-        if ($window.ClientWidth -eq $AvatarSize -and $window.ClientHeight -eq $AvatarSize) { return $window }
+        if ([Math]::Abs($window.ClientWidth - $AvatarSize) -le 8 -and
+            [Math]::Abs($window.ClientHeight - $AvatarSize) -le 8) { return $window }
     }
     return $null
 }
 
+# Identifica el panel incluso oculto o redimensionado, excluyendo las ventanas
+# auxiliares de WebView2. Devuelve $null mientras el panel diferido no exista.
 function Find-PanelWindow($Windows) {
-    # El WebView2 crea ventanas auxiliares grandes y ocultas: se prefieren las
-    # visibles y, entre las ocultas, la más angosta (la del panel).
-    $candidates = @($Windows | Where-Object { $_.ClientWidth -ge 600 -and $_.ClientHeight -ge 400 })
-    if ($candidates.Count -eq 0) { return $null }
-    return ($candidates | Sort-Object -Property @{ Expression = 'Visible'; Descending = $true }, @{ Expression = 'ClientWidth'; Descending = $false } | Select-Object -First 1)
+    # La pantalla de bienvenida (448x328) también se titula «Boetos»: no es el panel.
+    return ($Windows | Where-Object { $_.Title -ceq 'Boetos' -and -not ([Math]::Abs($_.ClientWidth - 448) -le 8 -and [Math]::Abs($_.ClientHeight - 328) -le 8) } | Select-Object -First 1)
 }
 
 function New-WindowBitmap($window) {
@@ -195,7 +202,7 @@ function Stop-Boetos($Process) {
 # Espera a que la app esté lista: el avatar visible y la ventana del panel
 # creada (oculta o bajo demanda), según lo que se pida. Devuelve los milisegundos
 # transcurridos, o lanza si la app termina o no queda lista a tiempo.
-function Wait-BoetosReady($Process, [int] $TimeoutSec, [System.Diagnostics.Stopwatch] $Watch, [int] $AvatarSize = 256, [bool] $RequireAvatar = $true, [bool] $RequirePanel = $true) {
+function Wait-BoetosReady($Process, [int] $TimeoutSec, [System.Diagnostics.Stopwatch] $Watch, [int] $AvatarSize = 128, [bool] $RequireAvatar = $true, [bool] $RequirePanel = $true) {
     while ($Watch.Elapsed.TotalSeconds -lt $TimeoutSec) {
         if ($Process.HasExited) { throw "Boetos terminó durante el arranque con código $($Process.ExitCode)." }
         $windows = Get-AppWindows $Process.Id
