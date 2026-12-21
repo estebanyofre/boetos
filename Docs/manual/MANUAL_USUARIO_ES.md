@@ -207,7 +207,7 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 **Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas en las que querés que Boetos ayude.
 
-Boetos puede **mirar un proyecto** (estado de git, archivos tocados hace poco, herramientas corriendo) y **lanzar herramientas de terminal** dentro de la carpeta: `codex`, `claude` y `opencode`. Están restringidas a esa lista, sin intérprete de comandos. Las ves en la actividad; si una herramienta pasa **5 minutos sin dar señales** se marca como *trabada* y te llega un aviso del sistema. Se pueden cancelar.
+Boetos puede **mirar un proyecto** (estado de git, archivos tocados hace poco, herramientas corriendo) y **lanzar herramientas de terminal** dentro de la carpeta: `codex`, `claude` y `opencode`. Están restringidas a esa lista, sin intérprete de comandos. Las ves en la actividad; si una herramienta pasa **5 minutos sin dar señales** se marca como *trabada* y te llega un aviso del sistema. Se pueden cancelar. Claude corre solo con tu configuración de usuario: no usa los hooks, los MCP ni el `CLAUDE.md` de la carpeta. OpenCode sí ejecuta los MCP y plugins que traiga la carpeta: usalo solo en carpetas de confianza.
 
 ## 10. Memoria
 

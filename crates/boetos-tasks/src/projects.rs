@@ -47,10 +47,26 @@ impl CliTool {
 
     /// Argumentos del modo no interactivo de cada herramienta; el pedido va
     /// como un solo elemento, nunca interpretado por un shell.
+    ///
+    /// Claude va sin los ajustes ni los MCP del repositorio: con `-p` ejecuta
+    /// los hooks de `.claude/settings.json` y arranca los servidores de
+    /// `.mcp.json` sin pedir nada, así que solo lee los ajustes de la persona
+    /// (tampoco su `CLAUDE.md` del proyecto). `--strict-mcp-config` deja además
+    /// fuera sus MCP propios. El `--` impide que un pedido que empiece con `-`
+    /// se lea como opción y vuelva a habilitarlos.
     pub fn args(self, prompt: &str) -> Vec<String> {
         match self {
             Self::Codex => vec!["exec".into(), prompt.into()],
-            Self::Claude => vec!["-p".into(), prompt.into()],
+            Self::Claude => [
+                "-p",
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                "--",
+                prompt,
+            ]
+            .map(Into::into)
+            .into(),
             Self::OpenCode => vec!["run".into(), prompt.into()],
         }
     }
@@ -159,7 +175,19 @@ mod tests {
 
     #[test]
     fn tools_have_fixed_non_interactive_arguments() {
-        assert_eq!(CliTool::Claude.args("hacé x"), ["-p", "hacé x"]);
+        // El pedido va último y tras `--`: ni siquiera uno que parezca una opción
+        // puede volver a cargar la configuración del repositorio.
+        assert_eq!(
+            CliTool::Claude.args("--settings=x.json"),
+            [
+                "-p",
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                "--",
+                "--settings=x.json"
+            ]
+        );
         assert_eq!(CliTool::Codex.args("a; rm -rf /"), ["exec", "a; rm -rf /"]);
         assert_eq!(CliTool::OpenCode.args("y"), ["run", "y"]);
         assert_eq!(CliTool::parse("bash"), None);
