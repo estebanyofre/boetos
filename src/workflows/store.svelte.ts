@@ -18,6 +18,7 @@ import type { WorkflowSummary } from '../shared/workflow-ipc/WorkflowSummary';
 import type { WorkflowTriggerView } from '../shared/workflow-ipc/WorkflowTriggerView';
 import type { WorkflowVersionInfo } from '../shared/workflow-ipc/WorkflowVersionInfo';
 import type { WorkflowSummaryView } from '../shared/ipc.generated';
+import type { Workflow } from '../shared/workflow-ipc/Workflow';
 import * as api from './api';
 import { baseType } from './graph';
 
@@ -44,7 +45,10 @@ export const wf = $state({
   runs: [] as RunRecord[],
   runId: null as string | null,
   runDetail: null as { run: RunRecord; steps: StepRecord[] } | null,
-  selectedNode: null as string | null,
+  /** Ids elegidos en el lienzo o la lista de pasos (varios con Mayús o Ctrl). */
+  selection: [] as string[],
+  /** Comparación con otra versión (diff visual). */
+  cmp: null as { version: number; definition: Workflow } | null,
   view: 'canvas' as ViewMode,
   error: null as string | null,
   busy: false,
@@ -146,7 +150,8 @@ export async function init(): Promise<() => void> {
 export async function open(id: string) {
   wf.stack = [id];
   wf.runId = null;
-  wf.selectedNode = null;
+  wf.selection = [];
+  wf.cmp = null;
   await loadDetail();
 }
 
@@ -155,7 +160,8 @@ export async function enter(id: string) {
   if (!wf.list.some((item) => item.id === id)) return fail('not_found');
   wf.stack = [...wf.stack, id];
   wf.runId = null;
-  wf.selectedNode = null;
+  wf.selection = [];
+  wf.cmp = null;
   await loadDetail();
 }
 
@@ -163,7 +169,8 @@ export async function enter(id: string) {
 export async function back() {
   wf.stack = wf.stack.slice(0, -1);
   wf.runId = null;
-  wf.selectedNode = null;
+  wf.selection = [];
+  wf.cmp = null;
   await loadDetail();
 }
 
@@ -198,7 +205,7 @@ export const remove = (id: string) =>
 /** Ejecuta ahora con las entradas dadas; la traza del run nuevo se elige sola. */
 export async function runNow(id: string, inputs: unknown, dryRun = false) {
   await act(async () => {
-    const started = await api.run({ workflow_id: id, inputs: inputs as never, dry_run: dryRun, pinned: {}, resume_from: null });
+    const started = await api.run({ workflow_id: id, inputs: inputs as never, dry_run: dryRun, pinned: {}, resume_from: null, until: null });
     wf.runId = started.run_id;
   });
 }
@@ -220,6 +227,38 @@ export async function validateDefinition(definition: unknown): Promise<Issue[]> 
 
 /** Guarda una definición importada como borrador y la abre. */
 export async function importDefinition(definition: { id: string }) {
-  await act(() => api.manage({ action: 'save', definition: definition as never }));
+  await act(() => api.manage({ action: 'save', definition: definition as never, confirm_widening: false }));
   if (!wf.error) await open(definition.id);
+}
+
+/** Marca la comparación de la versión actual con `version` (diff visual); la define el host. */
+export async function compare(version: number) {
+  const id = currentId();
+  if (!id) return;
+  try {
+    const view = await api.manage({ action: 'version', id, version });
+    if (view.kind === 'version_definition') wf.cmp = { version, definition: view.definition };
+  } catch (error) {
+    fail(error);
+  }
+}
+
+export function clearCompare() {
+  wf.cmp = null;
+}
+
+/** Restaura una versión vieja como versión nueva (vuelve a borrador y pide aprobación). */
+export async function restore(version: number) {
+  const id = currentId();
+  if (!id) return;
+  try {
+    const view = await api.manage({ action: 'version', id, version });
+    if (view.kind !== 'version_definition') return;
+    await api.manage({ action: 'save', definition: view.definition as never, confirm_widening: true });
+    wf.cmp = null;
+    wf.error = null;
+  } catch (error) {
+    fail(error);
+  }
+  await refresh();
 }

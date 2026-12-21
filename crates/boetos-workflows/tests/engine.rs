@@ -404,6 +404,80 @@ async fn a_dry_run_simulates_effects_and_may_use_a_draft() {
 }
 
 #[tokio::test]
+async fn until_stops_the_run_right_after_that_node_and_skips_the_rest() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "nodes": [
+                    {"id": "a", "type": "const", "params": {"value": 4}},
+                    {"id": "b", "type": "const", "params": {"value": 5}},
+                    notify("c", "no debe salir")
+                ],
+                "edges": [{"from": "a", "to": "b"}, {"from": "b", "to": "c"}]
+            }),
+            false,
+        )
+        .await;
+    let run = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id,
+            dry_run: true,
+            until: Some("b".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(
+        run.output,
+        json!(5),
+        "la salida del run es la del nodo elegido"
+    );
+    let steps: Vec<String> = h
+        .steps(&run)
+        .await
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(steps, ["a", "b"], "el nodo siguiente no corre");
+    assert!(h.host.titles().is_empty());
+}
+
+#[tokio::test]
+async fn a_pinned_output_replaces_the_node_and_feeds_the_next_one_in_a_dry_run() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "nodes": [
+                    {"id": "a", "type": "const", "params": {"value": 1}},
+                    {"id": "b", "type": "var.set", "params": {"name": "x", "value": "{{ nodes.a.output.n }}"}}
+                ],
+                "edges": [{"from": "a", "to": "b"}]
+            }),
+            false,
+        )
+        .await;
+    let run = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id,
+            dry_run: true,
+            pinned: [("a".to_owned(), json!({"n": 42}))].into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    let stored = h.runs.steps(&run.id).await.unwrap();
+    let a = stored.iter().find(|step| step.node_id == "a").unwrap();
+    assert_eq!(a.output, json!({"n": 42}));
+    assert_eq!(a.state, StepState::Simulated);
+    assert_eq!(a.note.as_deref(), Some("salida fijada"));
+}
+#[tokio::test]
 async fn a_real_run_of_a_draft_is_refused() {
     let h = Harness::new();
     let id = h.add(json!({"nodes": [notify("n", "x")]}), false).await;

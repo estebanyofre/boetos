@@ -888,8 +888,17 @@ pub enum WorkflowAction {
     Get {
         id: String,
     },
+    /// Guarda una versión. Si el workflow ya estaba aprobado o activo y la edición
+    /// amplía sus permisos, exige confirm_widening (la persona lo confirmó).
     Save {
         definition: Box<boetos_workflows::Workflow>,
+        #[serde(default)]
+        confirm_widening: bool,
+    },
+    /// Definición de una versión concreta (diff e historial).
+    Version {
+        id: String,
+        version: u32,
     },
     Approve {
         id: String,
@@ -910,6 +919,15 @@ pub enum WorkflowAction {
     },
     /// Fichas de todos los componentes del catálogo (paleta, nombres, iconos).
     Catalog,
+    /// Plantillas incluidas (definiciones completas) para crear un workflow.
+    Templates,
+    /// La misma búsqueda de componentes que usa el agente (paleta del editor).
+    Search {
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        category: Option<String>,
+    },
     /// Valida una definición sin guardarla (editor, vista JSON, importar).
     Validate {
         definition: Box<boetos_workflows::Workflow>,
@@ -950,6 +968,16 @@ pub enum WorkflowView {
     Issues {
         issues: Vec<boetos_workflows::Issue>,
     },
+    Hits {
+        components: Vec<boetos_workflows::ComponentSummary>,
+    },
+    Templates {
+        templates: Vec<boetos_workflows::Workflow>,
+    },
+    VersionDefinition {
+        version: u32,
+        definition: Box<boetos_workflows::Workflow>,
+    },
 }
 
 /// Disparo manual; `pinned` solo se aplica a pruebas en seco.
@@ -963,6 +991,9 @@ pub struct WorkflowRunInput {
     #[serde(default)]
     pub pinned: std::collections::BTreeMap<String, serde_json::Value>,
     pub resume_from: Option<String>,
+    /// «Ejecutar hasta aquí»: termina apenas corre este nodo.
+    #[serde(default)]
+    pub until: Option<String>,
 }
 
 /// Identificador y estado inicial de un disparo.

@@ -37,3 +37,6 @@ Opción 1. `@xyflow/svelte` dibuja el lienzo; `elkjs` calcula el layout cuando u
 - `npm run test:unit` (layout sin superposición, caminos de traza, puertos), `npm run test:e2e` (lista, lienzo, pasos, JSON, trazas, sub-workflows, ejecutar, importar) y `npm run test:native:workflows` (la ventana real abre, se oculta al cerrar, se reabre y recuerda su geometría).
 - Bundle (`check-bundle-size.mjs --entries avatar,panel,workflows`, KiB, incluye chunks compartidos): avatar 125,4; panel 335,4; workflows 396,6; el chunk diferido de ELK (1 452 KiB, 451 gzip) no cuenta en ninguna entrada porque se baja solo al armar un lienzo.
 - Pendiente manual en Windows y macOS: 100/150/200 % de escala, temas claro, oscuro y de personaje, Narrador en la vista de pasos, un run en vivo avanzando.
+## Actualización (TK #58)
+
+El editor reutiliza el mismo lienzo con `nodesConnectable` e `isValidConnection` (las reglas viven en `src/workflows/edit.ts`, puras y con pruebas). Las posiciones y las notas van en `Workflow.ui`, fuera del hash, así que mover un nodo no invalida la aprobación. Guardar siempre crea una versión nueva en borrador; si la versión aprobada ampliaba menos permisos, el host devuelve `widens_permissions` y la ventana pide confirmación. «Ejecutar hasta aquí» es `StartRequest.until` del motor; «reejecutar desde aquí» es un dry run con `pinned` tomado de la traza.

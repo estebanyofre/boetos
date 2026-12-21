@@ -60,6 +60,8 @@ pub(crate) struct RunShared {
     pub step_budget: AtomicU32,
     pub dry: bool,
     pub pinned: BTreeMap<String, Value>,
+    /// Nodo del grafo principal tras el cual el run termina con éxito.
+    pub until: Option<String>,
     pub reuse: HashMap<String, StepRecord>,
     pub trace: TraceMode,
 }
@@ -153,6 +155,7 @@ pub(crate) async fn probe(
         step_budget: AtomicU32::new(inner.limits.max_steps),
         dry: false,
         pinned: BTreeMap::new(),
+        until: None,
         reuse: HashMap::new(),
         trace: TraceMode::Measure(Arc::clone(&measured)),
     };
@@ -615,7 +618,19 @@ impl<'a> Walker<'a> {
                         ports: Some(seeded.ports.clone()),
                     }
                 } else if taken.get(&node).copied().unwrap_or(0) > 0 {
-                    self.step(node, prefix, ctx).await?
+                    let flow = self.step(node, prefix, ctx).await?;
+                    // «Ejecutar hasta aquí»: solo el grafo principal (sin prefijo) y solo si el nodo corrió.
+                    if flow.ran
+                        && prefix.is_empty()
+                        && self.shared.until.as_deref() == Some(self.def.nodes[node].id.as_str())
+                    {
+                        return Err(Abort::Stop {
+                            ok: true,
+                            message: Some("el run terminó aquí a pedido".into()),
+                            output: ctx.last.clone(),
+                        });
+                    }
+                    flow
                 } else {
                     ctx.nodes.remove(&self.def.nodes[node].id);
                     self.record_skipped(node, prefix).await?;

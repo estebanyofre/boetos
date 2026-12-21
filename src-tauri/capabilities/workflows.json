@@ -15,6 +15,7 @@
     "allow-workflow-scheduler-set",
     "allow-open-workflows",
     "allow-cron-preview",
+    "allow-pick-path",
     "allow-client-log"
   ]
 }

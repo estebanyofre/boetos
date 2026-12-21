@@ -7,8 +7,9 @@
   /** Historial de ejecuciones y el detalle del paso elegido sobre el lienzo. */
   const steps = $derived(wf.runDetail?.steps ?? []);
   const counts = $derived(countStates(steps));
-  const chosen = $derived(wf.selectedNode ? lastSteps(steps).get(wf.selectedNode) : undefined);
-  const attempts = $derived(wf.selectedNode ? steps.filter((step) => step.node_id === wf.selectedNode).length : 0);
+  const only = $derived(wf.selection.length === 1 ? wf.selection[0] : null);
+  const chosen = $derived(only ? lastSteps(steps).get(only) : undefined);
+  const attempts = $derived(only ? steps.filter((step) => step.node_id === only).length : 0);
 </script>
 
 <section class="wf-runs" aria-label={t('wf.runs')} data-testid="wf:runs">
@@ -53,7 +54,7 @@
         {#if chosen.error}<h5>{t('wf.error')}</h5><pre class="wf-error">{chosen.error}</pre>{/if}
         {#if chosen.note}<p class="muted">{chosen.note}</p>{/if}
       </div>
-    {:else if wf.selectedNode}
+    {:else if only}
       <p class="muted">{t('wf.step.idle')}</p>
     {/if}
   {/if}

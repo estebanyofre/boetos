@@ -39,6 +39,12 @@ export interface FlowNodeData extends Record<string, unknown> {
   /** Id del workflow al que entra un nodo `flow.sub_workflow`. */
   subWorkflow: string | null;
   note: string | null;
+  /** Marca del diff visual contra otra versión. */
+  diff: 'added' | 'changed' | 'removed' | null;
+  /** Errores de validación que señalan a este nodo. */
+  problems: string[];
+  /** Salida fijada para ensayos. */
+  pinned: boolean;
 }
 
 export interface FlowNode {
@@ -119,6 +125,7 @@ export function buildFlow(
   def: Workflow,
   catalog: Map<string, ComponentSpec>,
   steps: StepRecord[] | null,
+  extra: { marks?: Map<string, 'added' | 'changed' | 'removed'>; problems?: Map<string, string[]>; pinned?: Set<string> } = {},
 ): Flow {
   const stepOf = steps ? lastSteps(steps) : null;
   const usedPorts = new Map<string, string[]>();
@@ -160,6 +167,9 @@ export function buildFlow(
         traced: steps !== null && !isTrigger,
         subWorkflow: sub,
         note,
+        diff: extra.marks?.get(isTrigger ? `t:${id}` : id) ?? null,
+        problems: extra.problems?.get(isTrigger ? `t:${id}` : id) ?? [],
+        pinned: extra.pinned?.has(id) ?? false,
       },
     };
   };

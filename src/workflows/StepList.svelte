@@ -9,12 +9,15 @@
    * Vista de pasos: el mismo grafo como lista, operable con teclado y lector de
    * pantalla (cada paso es un botón con su estado en texto).
    */
-  let { definition, catalog, steps, selected, onselect }: {
+  let { definition, catalog, steps, selected, onselect, onadd, marks }: {
     definition: Workflow;
     catalog: Map<string, ComponentSpec>;
     steps: StepRecord[] | null;
-    selected: string | null;
-    onselect: (id: string | null) => void;
+    selected: string[];
+    onselect: (ids: string[]) => void;
+    /** Con onadd la lista es editable: ofrece agregar un paso (abre la paleta). */
+    onadd?: () => void;
+    marks?: Map<string, 'added' | 'changed' | 'removed'>;
   } = $props();
 
   const last = $derived(steps ? lastSteps(steps) : null);
@@ -40,11 +43,12 @@
   <ol aria-label={t('wf.steps')}>
     {#each definition.nodes as node, index (node.id)}
       <li>
-        <button class="wf-step" class:on={selected === node.id} aria-pressed={selected === node.id}
-          data-testid="wf:step:{node.id}" onclick={() => onselect(selected === node.id ? null : node.id)}>
+        <button class="wf-step" class:on={selected.includes(node.id)} aria-pressed={selected.includes(node.id)}
+          data-testid="wf:step:{node.id}" onclick={(event) => onselect(event.shiftKey || event.ctrlKey ? (selected.includes(node.id) ? selected.filter((id) => id !== node.id) : [...selected, node.id]) : selected.length === 1 && selected[0] === node.id ? [] : [node.id])}>
           <span class="n">{index + 1}</span>
           <span class="body">
             <strong>{title(node.type)}</strong> <small>{node.id}</small>
+            {#if marks?.get(node.id)}<small class="wf-diff">{marks.get(node.id) === 'added' ? '+ ' : marks.get(node.id) === 'removed' ? '− ' : '~ '}{t(`wf.diff.${marks.get(node.id)}` as MessageKey)}</small>{/if}
             {#if paramLine(node.params)}<small class="line">{paramLine(node.params)}</small>{/if}
             {#if outgoing(node.id).length}
               <small class="line">→ {outgoing(node.id).map((edge) => `${edge.to}${edgeLabel(edge.port ?? 'out', edge.when) ? ` (${edgeLabel(edge.port ?? 'out', edge.when)})` : ''}`).join(', ')}</small>
@@ -57,4 +61,5 @@
       <li class="muted">{t('wf.noSteps')}</li>
     {/each}
   </ol>
+  {#if onadd}<button class="wf-btn" data-testid="wf:add-step" onclick={onadd}>{t('wf.addStep')}</button>{/if}
 </div>

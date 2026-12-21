@@ -26,9 +26,9 @@ origin = f"http://127.0.0.1:{server.server_port}"
 shots = Path(tempfile.mkdtemp(prefix="boetos-wf-e2e-"))
 
 
-def spec(type_, title, category, risk="read", ports=None):
+def spec(type_, title, category, risk="read", ports=None, props=None):
     return {"type": type_, "version": 1, "category": category, "title": title, "description": title, "tags": [],
-            "params_schema": {}, "outputs_schema": {}, "ports": ports or [], "expression_params": [],
+            "params_schema": {"type": "object", "properties": props or {}}, "outputs_schema": {}, "ports": ports or [], "expression_params": ["cond"] if type_ == "flow.if" else [],
             "examples": [], "risk": risk, "needs": [], "core": True}
 
 
@@ -36,16 +36,16 @@ CATALOG = [
     spec("trigger.poll", "Sondeo con detección de cambio", "trigger"),
     spec("trigger.manual", "A mano", "trigger"),
     spec("state.get", "Leer estado", "data"),
-    spec("flow.if", "Condición", "flow", ports=["true", "false"]),
+    spec("flow.if", "Condición", "flow", ports=["true", "false"], props={"cond": {"type": "string"}}),
     spec("flow.sub_workflow", "Llamar a un workflow", "flow"),
-    spec("notify.toast", "Aviso", "io", risk="notify"),
+    spec("notify.toast", "Aviso", "io", risk="notify", props={"title": {"type": "string"}, "body": {"type": "string"}}),
 ]
 
 CORREO = {
     "schema": "boetos.workflow/v1", "id": "correo_nuevo", "name": "Aviso de correo nuevo",
     "description": "Mide los correos sin leer y avisa si cambió.",
     "inputs": {"type": "object", "properties": {"minimo": {"type": "number", "default": 1, "description": "Mínimo para avisar"}}},
-    "outputs": {}, "concurrency": {"mode": "queue", "max": 1},
+    "outputs": {}, "concurrency": {"mode": "queued", "max": 1},
     "triggers": [{"id": "sondeo", "type": "trigger.poll", "params": {"every": "10m", "probe": "contar"}}],
     "nodes": [
         {"id": "contar", "type": "state.get", "params": {"key": "sin_leer", "default": 0}, "timeout": None, "retry": None, "on_error": "fail", "note": None},
@@ -114,17 +114,29 @@ window.__TAURI_INTERNALS__ = {
           const item = b.list.find((w) => w.id === r.id);
           if (!item) throw 'not_found';
           const def = b.defs[r.id];
-          return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def), versions: []};
+          return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def),
+            versions: r.id === 'correo_nuevo' ? [{version: 2, hash: 'h2', author: 'agent', created_at: 1766000000}, {version: 1, hash: 'h', author: 'user', created_at: 1766000000}] : []};
         }
         if (r.action === 'approve') { b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'activate') { b.list.find((w) => w.id === r.id).status = 'active'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'pause') { b.list.find((w) => w.id === r.id).status = 'paused'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'delete') { b.list = b.list.filter((w) => w.id !== r.id); return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'save') {
+          const before = b.defs[r.definition.id];
+          if (before && r.definition.permissions.net.length > before.permissions.net.length && !r.confirm_widening) throw 'widens_permissions';
           b.defs[r.definition.id] = r.definition;
-          b.list.push({id: r.definition.id, name: r.definition.name, status: 'draft', origin: 'user', current_version: 1, created_at: 1, updated_at: 1});
+          const have = b.list.find((w) => w.id === r.definition.id);
+          if (have) { have.name = r.definition.name; have.status = 'draft'; }
+          else b.list.push({id: r.definition.id, name: r.definition.name, status: 'draft', origin: 'user', current_version: 1, created_at: 1, updated_at: 1});
           return {kind: 'list', workflows: clone(b.list)};
         }
+        if (r.action === 'search') {
+          const q = (r.query ?? '').toLowerCase();
+          return {kind: 'hits', components: b.catalog.filter((c) => (!r.category || c.category === r.category) && (c.title + c.type).toLowerCase().includes(q))
+            .map((c) => ({type: c.type, version: 1, category: c.category, title: c.title, description: c.description, risk: c.risk, core: true}))};
+        }
+        if (r.action === 'templates') return {kind: 'templates', templates: []};
+        if (r.action === 'version') return {kind: 'version_definition', version: r.version, definition: clone(b.defs[r.id].__old ?? b.defs[r.id])};
         throw 'unsupported ' + r.action;
       }
       default: throw 'comando sin simular: ' + command;
@@ -282,6 +294,69 @@ with sync_playwright() as playwright:
     assert not errors, errors
     page.close()
 
+    # Editor: paleta con búsqueda, deshacer/rehacer, conexión inválida, guardado, permisos, ensayo y diff.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.get_by_test_id("wf:edit").click()
+    expect(page.get_by_test_id("wf:editing")).to_be_visible()
+    expect(page.get_by_test_id("wf:canvas")).to_have_attribute("data-editable", "true")
+    page.get_by_test_id("wf:add").click()
+    page.get_by_test_id("wf:palette-query").fill("Aviso")
+    expect(page.get_by_test_id("wf:hit:notify.toast")).to_be_visible()
+    page.get_by_test_id("wf:hit:notify.toast").click()
+    expect(page.get_by_test_id("wf:node:toast")).to_be_visible()
+    page.get_by_test_id("wf:undo").click()
+    expect(page.get_by_test_id("wf:node:toast")).to_have_count(0)
+    page.get_by_test_id("wf:redo").click()
+    expect(page.get_by_test_id("wf:node:toast")).to_be_visible()
+
+    # Conexión que cerraría un ciclo: se rechaza con motivo.
+    page.get_by_test_id("wf:view:steps").click()
+    page.get_by_test_id("wf:step:avisar").click()
+    page.get_by_test_id("wf:connect-to").select_option("contar")
+    expect(page.get_by_test_id("wf:inspector")).to_contain_text("ciclo")
+    expect(page.get_by_test_id("wf:connect-go")).to_be_disabled()
+    page.get_by_test_id("wf:connect-to").select_option("toast")
+    expect(page.get_by_test_id("wf:connect-go")).to_be_enabled()
+    page.get_by_test_id("wf:connect-go").click()
+    expect(page.get_by_test_id("wf:conns")).to_contain_text("toast")
+
+    # Parámetros desde el esquema y guardado.
+    page.get_by_test_id("wf:step:toast").click()
+    page.get_by_test_id("wf:input:title").fill("Hola")
+    page.get_by_test_id("wf:save").click()
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]
+    assert saved["confirm_widening"] is False
+    assert any(n["id"] == "toast" and n["params"].get("title") == "Hola" for n in saved["definition"]["nodes"]), saved
+
+    # Ampliar permisos pide confirmación explícita.
+    page.get_by_test_id("wf:side:meta").click()
+    page.get_by_test_id("wf:perm-net").fill("example.com")
+    page.get_by_test_id("wf:perm-net").blur()
+    page.get_by_test_id("wf:save").click()
+    expect(page.get_by_test_id("wf:widening")).to_be_visible()
+    page.get_by_test_id("wf:widening-yes").click()
+    assert [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["confirm_widening"] is True
+
+    # Fijar una salida y ensayar hasta un nodo: el pedido lleva `until` y `pinned`.
+    page.get_by_test_id("wf:side:inspector").click()
+    page.get_by_test_id("wf:pin-text").fill('{"n": 7}')
+    page.get_by_test_id("wf:pin-set").click()
+    expect(page.get_by_test_id("wf:pinned")).to_be_visible()
+    page.get_by_test_id("wf:run-until").click()
+    ran = calls(page, "workflow_run")[-1]["request"]
+    assert ran["dry_run"] is True and ran["until"] == "toast" and ran["pinned"] == {"toast": {"n": 7}}, ran
+    page.wait_for_timeout(300)
+    page.screenshot(path=shots / "editor.png")
+
+    # Salir y comparar versiones: el diff marca lo que cambió.
+    page.get_by_test_id("wf:discard").click()
+    page.evaluate("backend.defs.correo_nuevo.__old = {...backend.defs.correo_nuevo, nodes: backend.defs.correo_nuevo.nodes.slice(0, 3)}")
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    page.get_by_test_id("wf:compare:1").click()
+    expect(page.get_by_test_id("wf:diff")).to_be_visible()
+    expect(page.get_by_test_id("wf:diff")).to_contain_text("toast")
+    assert not errors, errors
+    page.close()
     # Abrir desde la tarjeta: el fragmento de la URL elige el workflow.
     page, errors = open_window(browser, "#correo_nuevo")
     expect(page.get_by_role("heading", name="Aviso de correo nuevo")).to_be_visible()

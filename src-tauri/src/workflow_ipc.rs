@@ -15,7 +15,7 @@ use boetos_workflows::{
         LlmReply, LlmRequest, NodeHost, RunState, RunStore,
         scheduler::{Scheduler, SchedulerStore, TICK_SECS},
     },
-    summarize::summarize,
+    summarize::{summarize, widens_permissions},
     validate,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -302,12 +302,51 @@ pub async fn workflow_manage(
                 components: service.catalog.iter().cloned().collect(),
             });
         }
+        WorkflowAction::Templates => {
+            return Ok(WorkflowView::Templates {
+                templates: boetos_workflows::templates(),
+            });
+        }
+        WorkflowAction::Search { query, category } => {
+            let wanted = category
+                .as_deref()
+                .and_then(boetos_workflows::Category::parse);
+            return Ok(WorkflowView::Hits {
+                components: boetos_workflows::search(&service.catalog, &query, wanted, 40),
+            });
+        }
         WorkflowAction::Validate { definition } => {
             return Ok(WorkflowView::Issues {
                 issues: validate(&definition, &service.catalog),
             });
         }
-        WorkflowAction::Save { definition } => {
+        WorkflowAction::Version { id, version } => {
+            let definition = db
+                .get_version(&id, version)
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("not_found")?;
+            return Ok(WorkflowView::VersionDefinition {
+                version,
+                definition: Box::new(definition),
+            });
+        }
+        WorkflowAction::Save {
+            definition,
+            confirm_widening,
+        } => {
+            // Una edición de la persona que amplía permisos de un workflow ya aprobado o
+            // activo no pasa sin su confirmación explícita (vuelve a draft igual).
+            if let Some(current) = db
+                .get(&definition.id)
+                .await
+                .map_err(|error| error.to_string())?
+                && current.summary.status != WorkflowStatus::Draft
+                && !confirm_widening
+                && widens_permissions(&current.definition, &definition)
+            {
+                return Err("widens_permissions".into());
+            }
             db.save(SaveWorkflow {
                 definition: *definition,
                 author: WorkflowOrigin::User,
@@ -382,6 +421,7 @@ pub async fn workflow_run(
             dry_run: request.dry_run,
             pinned: request.pinned,
             resume_from: request.resume_from,
+            until: request.until,
             ..Default::default()
         })
         .await

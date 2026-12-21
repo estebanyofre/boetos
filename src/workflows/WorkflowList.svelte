@@ -1,10 +1,11 @@
 <script lang="ts">
   import Icon from '../shared/Icon.svelte';
   import { locale, t, type MessageKey } from '../shared/i18n.svelte';
-  import { wf, open } from './store.svelte';
+  import { wf } from './store.svelte';
   import { dateTime } from './format';
 
-  /** Lista de workflows: nombre, estado, origen, último run y próxima ejecución. */
+  /** Lista de workflows: nombre, estado, origen, último run y próxima ejecución. onpick abre uno (la app pide confirmar si hay cambios sin guardar). */
+  let { onpick }: { onpick: (id: string) => void } = $props();
   const nextFire = (id: string) => {
     const times = wf.triggers.filter((item) => item.workflow_id === id && item.next_fire_at).map((item) => item.next_fire_at as number);
     return times.length ? Math.min(...times) : null;
@@ -16,7 +17,7 @@
     {@const last = wf.lastRun[item.id]}
     {@const next = nextFire(item.id)}
     <button class="wf-row" class:on={wf.stack[0] === item.id} aria-current={wf.stack[0] === item.id ? 'true' : undefined}
-      data-testid="wf:row:{item.id}" onclick={() => void open(item.id)}>
+      data-testid="wf:row:{item.id}" onclick={() => onpick(item.id)}>
       <span class="top">
         <strong>{item.name}</strong>
         <span class="wf-chip" data-status={item.status}>{t(`wf.status.${item.status}` as MessageKey)}</span>

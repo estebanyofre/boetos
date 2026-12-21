@@ -99,6 +99,9 @@ pub struct StartRequest {
     pub pinned: BTreeMap<String, Value>,
     /// Reintentar este run reutilizando sus pasos completados.
     pub resume_from: Option<String>,
+    /// Termina el run (con éxito) apenas corre este nodo del grafo principal:
+    /// «ejecutar hasta aquí» del editor. Su salida es la del run.
+    pub until: Option<String>,
 }
 
 /// Qué pasó con un pedido de ejecución.
@@ -160,6 +163,7 @@ struct Prepared {
     run: RunRecord,
     def: Arc<Workflow>,
     pinned: BTreeMap<String, Value>,
+    until: Option<String>,
     reuse: HashMap<String, StepRecord>,
     /// Salidas de la sonda medidas antes de disparar (solo `trigger.poll`).
     probe: Option<exec::Probe>,
@@ -689,6 +693,7 @@ impl Engine {
             run,
             def: Arc::new(def),
             pinned: request.pinned,
+            until: request.until,
             reuse,
             probe,
         })
@@ -794,6 +799,7 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         mut run,
         def,
         pinned,
+        until,
         reuse,
         probe,
     } = prepared;
@@ -809,6 +815,7 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         step_budget: AtomicU32::new(inner.limits.max_steps),
         dry: run.dry_run,
         pinned,
+        until,
         reuse,
         trace: TraceMode::History,
     };

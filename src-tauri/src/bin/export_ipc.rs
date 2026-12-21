@@ -184,6 +184,7 @@ fn main() -> io::Result<()> {
     let mut output = String::from("// Generado desde src-tauri/src/contract.rs. No editar.\n");
     output.push_str("import type { Workflow } from './workflow-ipc/Workflow';\n");
     output.push_str("import type { Issue } from './workflow-ipc/Issue';\n");
+    output.push_str("import type { ComponentSummary } from './workflow-ipc/ComponentSummary';\n");
     output.push_str("import type { ComponentSpec } from './workflow-ipc/ComponentSpec';\n");
     output.push_str("import type { Risk } from './workflow-ipc/Risk';\n");
     output.push_str(

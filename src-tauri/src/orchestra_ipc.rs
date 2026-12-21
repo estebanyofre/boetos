@@ -298,7 +298,10 @@ pub fn cron_preview(
     window: WebviewWindow,
     expression: String,
 ) -> Reply<crate::contract::CronPreview> {
-    panel(window.label())?;
+    // Solo lectura de fechas: también la usa el editor de la ventana de workflows.
+    if window.label() != crate::contract::WORKFLOWS_LABEL {
+        panel(window.label())?;
+    }
     let Ok(schedule) = expression.parse::<boetos_tasks::CronSchedule>() else {
         return Ok(crate::contract::CronPreview {
             valid: false,

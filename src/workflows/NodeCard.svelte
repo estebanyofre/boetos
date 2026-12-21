@@ -20,6 +20,7 @@
 </script>
 
 <div class="wf-node" class:selected class:idle={data.traced && data.status === 'idle'} data-status={data.status}
+  data-diff={data.diff ?? undefined} data-problem={data.problems.length ? 'true' : undefined}
   data-risk={data.risk ?? ''} data-testid="wf:node:{data.nodeId}">
   {#if !data.isTrigger}<Handle type="target" position={Position.Left} />{/if}
   <header>
@@ -33,6 +34,9 @@
   </header>
   <p class="wf-type">{data.nodeId} · {data.type}</p>
   {#if data.line}<p class="wf-line">{data.line}</p>{/if}
+  {#if data.diff}<p class="wf-diff" data-testid="wf:diff:{data.nodeId}">{data.diff === 'added' ? '+ ' : data.diff === 'removed' ? '− ' : '~ '}{t(`wf.diff.${data.diff}` as MessageKey)}</p>{/if}
+  {#if data.problems.length}<p class="wf-problem" role="alert" data-testid="wf:problem:{data.nodeId}"><Icon name="close" size={12} />{data.problems[0]}{data.problems.length > 1 ? `  (+${data.problems.length - 1})` : ''}</p>{/if}
+  {#if data.pinned}<p class="wf-pin"><Icon name="check" size={12} />{t('wf.pin.active')}</p>{/if}
   {#if data.traced}
     <p class="wf-state">
       {#if data.status === 'idle'}{t('wf.step.idle')}{:else}
