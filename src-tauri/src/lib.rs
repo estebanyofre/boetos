@@ -9,6 +9,7 @@ mod credential_ipc;
 mod credentials;
 mod data_dir;
 mod desktop_host;
+mod desktop_open;
 mod export_case_ipc;
 mod feedback_ipc;
 mod gesture;

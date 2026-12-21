@@ -234,6 +234,22 @@ impl NodeHost for DesktopWorkflowHost {
         })
     }
 
+    async fn clipboard_read(&self, _key: &str) -> Result<String, String> {
+        crate::desktop_open::clipboard_read().await
+    }
+
+    async fn clipboard_write(&self, _key: &str, text: &str) -> Result<(), String> {
+        crate::desktop_open::clipboard_write(text.to_owned()).await
+    }
+
+    async fn open_url(&self, _key: &str, url: &str) -> Result<(), String> {
+        crate::desktop_open::url(url)
+    }
+
+    async fn open_app(&self, _key: &str, path: &str) -> Result<(), String> {
+        crate::desktop_open::app(std::path::Path::new(path))
+    }
+
     async fn http(&self, _key: &str, request: HttpRequest) -> Result<HttpReply, String> {
         let allowed = request.allowed_domains.clone();
         let fetched = boetos_provider::fetch::fetch(

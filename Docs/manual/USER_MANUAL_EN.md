@@ -203,6 +203,8 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 **No repeats.** A workflow can notify at most once per period, keep only what it has not seen before, compare two results or wait for something to finish. There are templates to summarize what lands in a folder and to announce what arrives through the local webhook.
 
+**Clipboard and opening things.** A workflow can read or write the clipboard and open a page or an application, only if its permissions say so (you see it before approving). Copied text may hold private data.
+
 **Viewing and editing workflows.** Open the workflows window from the panel, pick one from the list and press **Edit**. Add steps with **Add** (or Ctrl+K) by searching for a name, drag from one port to another to connect (Boetos refuses anything that would close a loop and tells you why) and fill in the parameters in the side panel. Example: a poll that counts unread mail, a condition that checks whether there is more than before, and a desktop notice. **Rehearse** runs everything as a dry run, with no effects; you can pin a step's output and use "Run up to here" or "Re-run from here". Every save creates a new draft version that you must approve, and if the edit widens what the workflow may read, write or send, it asks you to confirm. When the agent proposes changes, **See changes** shows what differs and you can approve or reject.
 
 ## 9. Projects and terminal tools

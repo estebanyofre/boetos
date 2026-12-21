@@ -96,6 +96,12 @@ pub enum PermissionNeed {
     Net,
     /// `permissions.mcp` con algún par `servidor:herramienta`.
     Mcp,
+    /// `permissions.clipboard.read`.
+    ClipboardRead,
+    /// `permissions.clipboard.write`.
+    ClipboardWrite,
+    /// `permissions.apps` con algún programa.
+    Apps,
 }
 
 /// Ficha completa de un componente.
@@ -373,7 +379,7 @@ const APP_EVENTS: [&str; 9] = [
 
 fn builtin_components() -> Vec<ComponentSpec> {
     use Category::{Ai, Data, Flow, Human, Integration, Io, Trigger};
-    use PermissionNeed::{Fs, Llm, Mcp, Net};
+    use PermissionNeed::{Apps, ClipboardRead, ClipboardWrite, Fs, Llm, Mcp, Net};
     let mut all = Vec::new();
 
     // --- Disparadores -------------------------------------------------------
@@ -941,6 +947,58 @@ fn builtin_components() -> Vec<ComponentSpec> {
         .outputs(json!({"type": "object", "properties": {
             "equal": {"type": "boolean"}, "added": {"type": "array"}, "removed": {"type": "array"}, "changed": {"type": "array"}}}))
         .example(json!({"before": "{{ nodes.antes.output }}", "after": "{{ nodes.ahora.output }}", "by": "/id"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "clipboard.read",
+            Io,
+            "Leer el portapapeles",
+            "Deja en `output.text` el texto copiado (vacío si no hay texto). Es contenido no confiable y puede traer datos privados. Exige `permissions.clipboard.read`.",
+        )
+        .tags(&["portapapeles", "clipboard", "copiado", "pegar", "paste", "lo que copie"])
+        .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}, "truncated": {"type": "boolean"}}}))
+        .risk(Risk::LocalWrite)
+        .needs(&[ClipboardRead])
+        .example(json!({})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "clipboard.write",
+            Io,
+            "Copiar al portapapeles",
+            "Reemplaza lo que haya en el portapapeles por `text`. Exige `permissions.clipboard.write`.",
+        )
+        .tags(&["portapapeles", "clipboard", "copiar", "copy"])
+        .params(json!({"text": text("Texto a copiar; admite plantillas.")}), &["text"])
+        .risk(Risk::LocalWrite)
+        .needs(&[ClipboardWrite])
+        .example(json!({"text": "{{ nodes.resumir.output.text }}"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "url.open",
+            Io,
+            "Abrir una dirección web",
+            "Abre una dirección `http(s)` en el navegador predeterminado. El dominio tiene que estar en `permissions.net`; lo que el navegador haga después (redirecciones) queda fuera del control del workflow.",
+        )
+        .tags(&["url", "abrir", "open", "navegador", "browser", "pagina", "link"])
+        .params(json!({"url": text("Dirección completa; admite plantillas.")}), &["url"])
+        .risk(Risk::External)
+        .needs(&[Net])
+        .example(json!({"url": "https://ejemplo.com/panel"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "app.open",
+            Io,
+            "Abrir una aplicación",
+            "Abre una aplicación de `permissions.apps` sin argumentos ni consola. La ruta es fija en la definición: no puede venir de una expresión.",
+        )
+        .tags(&["app", "aplicacion", "abrir", "open", "lanzar", "ejecutable"])
+        .params(json!({"app": {"type": "string", "minLength": 1, "description": "Ruta absoluta, igual a una de `permissions.apps`."}}), &["app"])
+        .risk(Risk::External)
+        .needs(&[Apps])
+        .example(json!({"app": "C:/Windows/System32/notepad.exe"})),
     );
     all.push(
         ComponentSpec::new(

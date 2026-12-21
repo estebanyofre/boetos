@@ -1048,6 +1048,17 @@ impl<'a> Run<'a> {
                 );
             }
         }
+        for (position, entry) in permissions.apps.iter().enumerate() {
+            let absolute = entry.starts_with('/')
+                || matches!(entry.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic());
+            if !absolute || entry.split(['/', '\\']).any(|part| part == "..") {
+                self.issue(
+                    format!("/permissions/apps/{position}"),
+                    "permissions.app_path",
+                    format!("«{entry}» tiene que ser la ruta absoluta de un programa, sin «..»."),
+                );
+            }
+        }
         for (kind, list) in [
             ("read", &permissions.fs.read),
             ("write", &permissions.fs.write),
@@ -1085,6 +1096,21 @@ impl<'a> Run<'a> {
                         "/permissions/net",
                         "dominios en `permissions.net`",
                     ),
+                    PermissionNeed::ClipboardRead => (
+                        permissions.clipboard.read,
+                        "/permissions/clipboard/read",
+                        "`permissions.clipboard.read`",
+                    ),
+                    PermissionNeed::ClipboardWrite => (
+                        permissions.clipboard.write,
+                        "/permissions/clipboard/write",
+                        "`permissions.clipboard.write`",
+                    ),
+                    PermissionNeed::Apps => (
+                        !permissions.apps.is_empty(),
+                        "/permissions/apps",
+                        "programas en `permissions.apps`",
+                    ),
                     PermissionNeed::Mcp => (
                         !permissions.mcp.is_empty(),
                         "/permissions/mcp",
@@ -1096,6 +1122,32 @@ impl<'a> Run<'a> {
                         path,
                         "permissions.missing",
                         format!("«{}» ({}) necesita {what}.", node.id, spec.type_id),
+                    );
+                }
+            }
+            if spec.type_id == "app.open" {
+                let app = node
+                    .params
+                    .get("app")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                if app.contains("{{") || app.contains("{%") {
+                    self.issue(
+                        format!("/nodes/{position}/params/app"),
+                        "app.not_fixed",
+                        format!(
+                            "«{}»: el programa es fijo; no puede venir de una expresión.",
+                            node.id
+                        ),
+                    );
+                } else if !app.is_empty() && !permissions.apps.iter().any(|entry| entry == app) {
+                    self.issue(
+                        "/permissions/apps",
+                        "permissions.app_missing",
+                        format!(
+                            "«{}» abre «{app}», que falta en `permissions.apps`.",
+                            node.id
+                        ),
                     );
                 }
             }

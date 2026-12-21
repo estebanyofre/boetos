@@ -685,3 +685,44 @@ fn debounce_requires_the_restart_concurrency_mode() {
     assert_eq!(common::codes(&issues), ["debounce.needs_restart"]);
     assert!(validate(&debounce("restart"), &Catalog::builtin()).is_empty());
 }
+
+#[test]
+fn desktop_components_need_their_own_permissions_and_a_fixed_program() {
+    let with = |node: serde_json::Value, permissions: serde_json::Value| {
+        let definition = common::tweak(|value| {
+            value["permissions"] = permissions;
+            value["nodes"][2] = node;
+        });
+        common::codes(&validate(&definition, &Catalog::builtin()))
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let read = json!({"id": "avisar", "type": "clipboard.read", "params": {}});
+    assert_eq!(
+        with(read.clone(), json!({"clipboard": {"write": true}})),
+        ["permissions.missing"]
+    );
+    assert!(with(read, json!({"clipboard": {"read": true}})).is_empty());
+    let open = |app: &str| json!({"id": "avisar", "type": "app.open", "params": {"app": app}});
+    let apps = json!({"apps": ["C:/x/a.exe"]});
+    assert!(with(open("C:/x/a.exe"), apps.clone()).is_empty());
+    assert_eq!(
+        with(open("C:/x/b.exe"), apps.clone()),
+        ["permissions.app_missing"]
+    );
+    assert_eq!(with(open("{{ trigger.value }}"), apps), ["app.not_fixed"]);
+    assert_eq!(
+        with(open("a.exe"), json!({"apps": ["a.exe"]})),
+        ["permissions.app_path"]
+    );
+}
+
+#[test]
+fn unused_desktop_permissions_do_not_change_the_hash_of_a_definition() {
+    let text = serde_json::to_string(&common::valid()).unwrap();
+    assert!(
+        !text.contains("clipboard") && !text.contains("\"apps\""),
+        "{text}"
+    );
+}

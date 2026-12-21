@@ -124,6 +124,22 @@ pub fn summarize(def: &Workflow, catalog: &Catalog) -> WorkflowSummaryText {
         summary.permissions.push(format!("mcp: {pair}"));
     }
 
+    if def.permissions.clipboard.read {
+        clip_list(&mut summary.reads, "Lee lo que haya en el portapapeles.");
+        summary.permissions.push("portapapeles: leer".into());
+    }
+    if def.permissions.clipboard.write {
+        clip_list(
+            &mut summary.writes,
+            "Reemplaza lo que haya en el portapapeles.",
+        );
+        summary.permissions.push("portapapeles: escribir".into());
+    }
+    for app in &def.permissions.apps {
+        clip_list(&mut summary.writes, format!("Abre el programa «{app}»."));
+        summary.permissions.push(format!("programa: {app}"));
+    }
+
     let mut uses_model = false;
     for node in &def.nodes {
         let Some(spec) = catalog.resolve(&node.kind) else {
@@ -176,6 +192,9 @@ pub fn widens_permissions(current: &Workflow, next: &Workflow) -> bool {
         || superset(&current.permissions.fs.write, &next.permissions.fs.write)
         || superset(&current.permissions.net, &next.permissions.net)
         || superset(&current.permissions.mcp, &next.permissions.mcp)
+        || superset(&current.permissions.apps, &next.permissions.apps)
+        || (next.permissions.clipboard.read && !current.permissions.clipboard.read)
+        || (next.permissions.clipboard.write && !current.permissions.clipboard.write)
         || next.permissions.llm.max_tokens_per_run > current.permissions.llm.max_tokens_per_run
 }
 

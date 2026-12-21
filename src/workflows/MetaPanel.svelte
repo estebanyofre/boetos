@@ -16,6 +16,7 @@
   const lines = (text: string) => text.split('\n').map((s) => s.trim()).filter(Boolean);
   const setPerm = (patch: Record<string, unknown>) => mutate((d) => ({ ...d, permissions: { ...d.permissions, ...patch } as never }));
   const fs = $derived(def.permissions.fs as unknown as { read: string[]; write: string[] });
+  const clipboard = $derived({ read: false, write: false, ...def.permissions.clipboard });
 </script>
 
 <section class="wf-meta" aria-label={t('wf.meta')} data-testid="wf:meta">
@@ -63,6 +64,12 @@
       <textarea rows="2" data-testid="wf:perm-net" value={def.permissions.net.join('\n')} onchange={(event) => setPerm({ net: lines(event.currentTarget.value) })}></textarea></label>
     <label><span class="lbl">{t('wf.perms.mcp')}</span>
       <textarea rows="2" value={def.permissions.mcp.join('\n')} onchange={(event) => setPerm({ mcp: lines(event.currentTarget.value) })}></textarea></label>
+    <label class="inline"><input type="checkbox" data-testid="wf:perm-clipboard-read" checked={clipboard.read}
+      onchange={(event) => setPerm({ clipboard: { ...clipboard, read: event.currentTarget.checked } })} /><span>{t('wf.perms.clipboardRead')}</span></label>
+    <label class="inline"><input type="checkbox" data-testid="wf:perm-clipboard-write" checked={clipboard.write}
+      onchange={(event) => setPerm({ clipboard: { ...clipboard, write: event.currentTarget.checked } })} /><span>{t('wf.perms.clipboardWrite')}</span></label>
+    <label><span class="lbl">{t('wf.perms.apps')}</span>
+      <textarea rows="2" data-testid="wf:perm-apps" value={(def.permissions.apps ?? []).join('\n')} onchange={(event) => setPerm({ apps: lines(event.currentTarget.value) })}></textarea></label>
     <label><span class="lbl">{t('wf.budget')}</span>
       <input type="number" min="0" data-testid="wf:perm-llm" value={def.permissions.llm.max_tokens_per_run}
         onchange={(event) => setPerm({ llm: { ...def.permissions.llm, max_tokens_per_run: Math.max(0, Number(event.currentTarget.value) || 0) } })} /></label>

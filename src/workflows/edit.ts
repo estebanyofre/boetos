@@ -380,7 +380,10 @@ export function diffDefinitions(before: Workflow, after: Workflow): Diff {
   const oldTriggers = new Map(before.triggers.map((t) => [t.id, t]));
   const newTriggers = new Map(after.triggers.map((t) => [t.id, t]));
   const grants = (w: Workflow) =>
-    flat({ fs: w.permissions.fs, net: w.permissions.net, mcp: w.permissions.mcp, llm: w.permissions.llm });
+    flat({
+      fs: w.permissions.fs, net: w.permissions.net, mcp: w.permissions.mcp, llm: w.permissions.llm,
+      clipboard: w.permissions.clipboard, apps: w.permissions.apps,
+    });
   const gb = grants(before);
   const ga = grants(after);
   const permissions = [...new Set([...Object.keys(gb), ...Object.keys(ga)])]

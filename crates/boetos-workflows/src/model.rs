@@ -215,6 +215,28 @@ pub struct Permissions {
     pub mcp: Vec<String>,
     #[serde(default)]
     pub llm: LlmPermissions,
+    // Los dos campos siguientes solo se serializan si tienen algo: así el hash
+    // de las definiciones ya aprobadas no cambia.
+    /// Leer o escribir el portapapeles.
+    #[serde(default, skip_serializing_if = "ClipboardPermissions::is_none")]
+    pub clipboard: ClipboardPermissions,
+    /// Programas que `app.open` puede abrir, con su ruta absoluta.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ClipboardPermissions {
+    #[serde(default)]
+    pub read: bool,
+    #[serde(default)]
+    pub write: bool,
+}
+
+impl ClipboardPermissions {
+    fn is_none(&self) -> bool {
+        !self.read && !self.write
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -154,6 +154,26 @@ pub trait NodeHost: Send + Sync {
         Err(UNAVAILABLE.into())
     }
 
+    /// Texto del portapapeles; vacío si no tiene texto.
+    async fn clipboard_read(&self, _key: &str) -> Result<String, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// Reemplaza el contenido del portapapeles.
+    async fn clipboard_write(&self, _key: &str, _text: &str) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// Abre en el navegador una URL `http(s)` que el motor ya validó.
+    async fn open_url(&self, _key: &str, _url: &str) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// Abre el programa `path` (declarado en `permissions.apps`) sin argumentos.
+    async fn open_app(&self, _key: &str, _path: &str) -> Result<(), String> {
+        Err(UNAVAILABLE.into())
+    }
+
     /// Pedido HTTP. Nunca sigue una redirección a un dominio fuera de la lista.
     async fn http(&self, _key: &str, _request: HttpRequest) -> Result<HttpReply, String> {
         Err(UNAVAILABLE.into())

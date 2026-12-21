@@ -29,6 +29,8 @@ struct FakeHost {
     mcp_calls: Mutex<Vec<(String, String, bool)>>,
     mcp_text: Mutex<String>,
     http_calls: Mutex<Vec<String>>,
+    /// Lo copiado y lo abierto, en orden.
+    desktop: Mutex<Vec<String>>,
 }
 
 impl FakeHost {
@@ -80,6 +82,25 @@ impl NodeHost for FakeHost {
             input_tokens: *self.llm_tokens.lock().unwrap(),
             output_tokens: 0,
         })
+    }
+
+    async fn clipboard_read(&self, _key: &str) -> Result<String, String> {
+        Ok("copiado".into())
+    }
+
+    async fn clipboard_write(&self, _key: &str, text: &str) -> Result<(), String> {
+        self.desktop.lock().unwrap().push(format!("copiar {text}"));
+        Ok(())
+    }
+
+    async fn open_url(&self, _key: &str, url: &str) -> Result<(), String> {
+        self.desktop.lock().unwrap().push(format!("url {url}"));
+        Ok(())
+    }
+
+    async fn open_app(&self, _key: &str, path: &str) -> Result<(), String> {
+        self.desktop.lock().unwrap().push(format!("app {path}"));
+        Ok(())
     }
 
     async fn mcp_call(
@@ -1459,4 +1480,57 @@ async fn waiting_for_an_event_takes_the_timeout_port_and_a_dry_run_does_not_wait
         "cli_finished"
     );
     assert_eq!(h.host.titles(), ["venció"]);
+}
+
+fn desktop_body(url: &str) -> Value {
+    json!({
+        "permissions": {
+            "net": ["ejemplo.com"],
+            "clipboard": {"read": true, "write": true},
+            "apps": ["C:/Windows/notepad.exe"]
+        },
+        "nodes": [
+            {"id": "leer", "type": "clipboard.read", "params": {}},
+            {"id": "copiar", "type": "clipboard.write", "params": {"text": "{{ nodes.leer.output.text }}!"}},
+            {"id": "web", "type": "url.open", "params": {"url": url}},
+            {"id": "bloc", "type": "app.open", "params": {"app": "C:/Windows/notepad.exe"}}
+        ],
+        "edges": [{"from": "leer", "to": "copiar"}, {"from": "copiar", "to": "web"}, {"from": "web", "to": "bloc"}]
+    })
+}
+
+#[tokio::test]
+async fn desktop_nodes_reach_the_host_and_a_dry_run_touches_nothing() {
+    let h = Harness::new();
+    let id = h.add(desktop_body("https://ejemplo.com/a"), true).await;
+    let dry = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id.clone(),
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(dry.state, RunState::Completed, "{:?}", dry.error);
+    assert!(h.host.desktop.lock().unwrap().is_empty());
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(
+        *h.host.desktop.lock().unwrap(),
+        [
+            "copiar copiado!",
+            "url https://ejemplo.com/a",
+            "app C:/Windows/notepad.exe"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_url_outside_the_declared_domains_is_not_opened() {
+    let h = Harness::new();
+    let id = h.add(desktop_body("https://otro.com/a"), true).await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Failed);
+    assert_eq!(*h.host.desktop.lock().unwrap(), ["copiar copiado!"]);
 }

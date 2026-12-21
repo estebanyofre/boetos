@@ -18,6 +18,9 @@ use super::{
 };
 use crate::{engine::Inner, model::Workflow};
 
+/// Tope de caracteres que `clipboard.read` deja en la traza.
+const MAX_CLIPBOARD_CHARS: usize = 100_000;
+
 /// Lo que un nodo necesita saber del run que lo ejecuta.
 pub(super) struct Env<'a> {
     pub inner: &'a Inner,
@@ -228,6 +231,47 @@ pub(super) async fn run(
         "llm.call" => llm_node(env, params, key).await,
         kind if kind.starts_with("file.") => file_node(env, kind, params).await,
         "mcp.call" | "mcp.query" => mcp_node(env, kind, params, key).await,
+        "clipboard.read" => {
+            if !env.def.permissions.clipboard.read {
+                return Err("falta `permissions.clipboard.read`".into());
+            }
+            let text = env.inner.host.clipboard_read(key).await?;
+            let kept: String = text.chars().take(MAX_CLIPBOARD_CHARS).collect();
+            let truncated = kept.len() < text.len();
+            let mut done = Done::of(json!({"text": kept, "truncated": truncated}));
+            done.untrusted = true;
+            Ok(done)
+        }
+        "clipboard.write" => {
+            if !env.def.permissions.clipboard.write {
+                return Err("falta `permissions.clipboard.write`".into());
+            }
+            env.inner
+                .host
+                .clipboard_write(key, need(params, "text")?)
+                .await?;
+            Ok(Done::of(json!({"copied": true})))
+        }
+        "url.open" => {
+            let url = need(params, "url")?;
+            if url
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control() || c == '"')
+            {
+                return Err("la URL no puede llevar espacios ni comillas".into());
+            }
+            check_domain(url, &env.def.permissions.net)?;
+            env.inner.host.open_url(key, url).await?;
+            Ok(Done::of(json!({"opened": true})))
+        }
+        "app.open" => {
+            let app = need(params, "app")?;
+            if !env.def.permissions.apps.iter().any(|entry| entry == app) {
+                return Err(format!("«{app}» no está en `permissions.apps`"));
+            }
+            env.inner.host.open_app(key, app).await?;
+            Ok(Done::of(json!({"opened": true})))
+        }
         "http.request" => http_node(env, params, key).await,
         "rss.read" => rss_node(env, params, key).await,
         other => Err(format!("el motor no sabe ejecutar `{other}`")),
