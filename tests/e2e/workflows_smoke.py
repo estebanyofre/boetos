@@ -120,7 +120,7 @@ window.__TAURI_INTERNALS__ = {
           return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def),
             versions: r.id === 'correo_nuevo' ? [{version: 2, hash: 'h2', author: 'agent', created_at: 1766000000}, {version: 1, hash: 'h', author: 'user', created_at: 1766000000}] : []};
         }
-        if (r.action === 'approve') { b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
+        if (r.action === 'approve') { if (b.needsGrant && !r.grant_mcp) throw 'needs_grants:correo:unread\\ncorreo:list'; b.lastApprove = r; b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'activate') { b.list.find((w) => w.id === r.id).status = 'active'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'pause') { b.list.find((w) => w.id === r.id).status = 'paused'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'delete') { b.list = b.list.filter((w) => w.id !== r.id); return {kind: 'list', workflows: clone(b.list)}; }
@@ -413,6 +413,21 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "human.png")
     sent = page.evaluate("backend.answers")
     assert sent == [{"runId": "r1", "path": "revisar", "accept": True, "value": "corregido"}], sent
+    assert not errors, errors
+    page.close()
+    # Aprobar con herramientas MCP sin permiso: primero confirma, y solo entonces las concede.
+    page, errors = open_window(browser, "#limpieza")
+    page.evaluate("backend.needsGrant = true")
+    page.get_by_test_id("wf:approve").click()
+    dialog = page.get_by_test_id("wf:grants")
+    expect(dialog).to_contain_text("correo:unread")
+    expect(dialog).to_contain_text("correo:list")
+    assert page.evaluate("backend.lastApprove") is None, "no se aprueba sin confirmar"
+    page.screenshot(path=shots / "grants.png")
+    page.get_by_test_id("wf:grants-yes").click()
+    expect(page.get_by_test_id("wf:row:limpieza")).to_contain_text("Aprobado")
+    expect(dialog).to_have_count(0)
+    assert page.evaluate("backend.lastApprove.grant_mcp") is True
     assert not errors, errors
     page.close()
     # Abrir desde la tarjeta: el fragmento de la URL elige el workflow.

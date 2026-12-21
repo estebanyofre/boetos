@@ -195,7 +195,11 @@ export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerV
  * Los agentes crean y lanzan sin pedir aprobación.
  */
 autonomous: boolean, };
-export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, confirm_widening: boolean, } | { "action": "version", id: string, version: number, } | { "action": "approve", id: string, version: number, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "templates" } | { "action": "search", query: string, category: string | null, } | { "action": "validate", definition: Workflow, };
+export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, confirm_widening: boolean, } | { "action": "version", id: string, version: number, } | { "action": "approve", id: string, version: number,
+/**
+ * La persona confirmó dar permiso «siempre» a las herramientas que faltan.
+ */
+grant_mcp?: boolean, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "templates" } | { "action": "search", query: string, category: string | null, } | { "action": "validate", definition: Workflow, };
 export type WorkflowSummaryView = { triggers: Array<string>, reads: Array<string>, writes: Array<string>, sends: Array<string>, risk: Risk, cost: string, permissions: Array<string>, };
 export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, } | { "kind": "hits", components: Array<ComponentSummary>, } | { "kind": "templates", templates: Array<Workflow>, } | { "kind": "version_definition", version: number, definition: Workflow, };
 export type WorkflowRunInput = { workflow_id: string, inputs: JsonValue, dry_run: boolean, pinned: { [key in string]: JsonValue }, resume_from: string | null,

@@ -34,6 +34,7 @@ mod theme_ipc;
 mod themes;
 mod ui_settings;
 mod voice_ipc;
+mod workflow_grants;
 mod workflow_ipc;
 mod workflows_window;
 

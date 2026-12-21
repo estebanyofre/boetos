@@ -33,6 +33,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
 use uuid::Uuid;
 
+use crate::workflow_grants;
 use crate::{
     agent_host::{AddServer, AgentHost, Outcome},
     chat_ipc::ChatService,
@@ -567,6 +568,11 @@ impl DesktopHost {
                 record.summary.current_version,
             ));
         }
+        let grants = workflow_grants::check(&self.gateway, &record.definition).await?;
+        if !grants.unavailable.is_empty() {
+            return Err(workflow_grants::unavailable_message(&grants.unavailable));
+        }
+        workflow_grants::grant(&self.gateway, &grants).await?;
         self.workflow_scheduler()
             .set_status(id, WorkflowStatus::Active, now())
             .await
@@ -1484,6 +1490,10 @@ impl AgentHost for DesktopHost {
                 "La definición no es válida; corregila y proponela de nuevo:\n{list}"
             ));
         }
+        let grants = workflow_grants::check(&self.gateway, &def).await?;
+        if !grants.unavailable.is_empty() {
+            return Err(workflow_grants::unavailable_message(&grants.unavailable));
+        }
         let previous = self.db.get(&def.id).await.ok().flatten();
         let widens = previous
             .as_ref()
@@ -1505,7 +1515,8 @@ impl AgentHost for DesktopHost {
             .state::<crate::orchestrator::Orchestrator>()
             .autonomous()
             && risk <= Risk::Notify
-            && !widens;
+            && !widens
+            && grants.missing.is_empty();
         if autonomous_ok {
             self.workflow_scheduler()
                 .set_status(&def.id, WorkflowStatus::Active, now())
@@ -1541,6 +1552,26 @@ impl AgentHost for DesktopHost {
                 _ => String::new(),
             }
         };
+        let mut rows = vec![
+            row("Id", def.id.clone()),
+            row("Resumen", clip(summary.trim(), 300)),
+            row("Se dispara", joined(&text.triggers)),
+            row("Lee", joined(&text.reads)),
+            row("Escribe o avisa", joined(&text.writes)),
+            row("Envía a", joined(&text.sends)),
+            row("Riesgo", format!("máximo: {}", risk_label(risk))),
+            row("Costo", text.cost.clone()),
+            row("Permisos", joined(&text.permissions)),
+        ];
+        if !grants.missing.is_empty() {
+            rows.push(row(
+                "Permiso «siempre»",
+                format!(
+                    "{} (al aplicar; vale también para el agente)",
+                    grants.missing_labels().join(", ")
+                ),
+            ));
+        }
         Ok(self.proposal(
             Pending::Workflow {
                 id: def.id.clone(),
@@ -1548,17 +1579,7 @@ impl AgentHost for DesktopHost {
             },
             "workflow",
             format!("Workflow «{}»", def.name),
-            vec![
-                row("Id", def.id.clone()),
-                row("Resumen", clip(summary.trim(), 300)),
-                row("Se dispara", joined(&text.triggers)),
-                row("Lee", joined(&text.reads)),
-                row("Escribe o avisa", joined(&text.writes)),
-                row("Envía a", joined(&text.sends)),
-                row("Riesgo", format!("máximo: {}", risk_label(risk))),
-                row("Costo", text.cost.clone()),
-                row("Permisos", joined(&text.permissions)),
-            ],
+            rows,
             &warning,
             Vec::new(),
             None,

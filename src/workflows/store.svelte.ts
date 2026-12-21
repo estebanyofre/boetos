@@ -52,6 +52,7 @@ export const wf = $state({
   view: 'canvas' as ViewMode,
   error: null as string | null,
   busy: false,
+  grants: null as { id: string; version: number; tools: string[] } | null,
 });
 
 /** El workflow que se está viendo. */
@@ -193,7 +194,21 @@ async function act(action: () => Promise<unknown>) {
   await refresh();
 }
 
-export const approve = (id: string, version: number) => act(() => api.manage({ action: 'approve', id, version }));
+/**
+ * Aprueba una versión. Si le faltan permisos «siempre» de herramientas MCP, no
+ * aprueba: deja la lista en `wf.grants` para que la persona confirme y se llame
+ * otra vez con `grant`.
+ */
+export const approve = (id: string, version: number, grant = false) => act(async () => {
+  wf.grants = null;
+  try {
+    await api.manage({ action: 'approve', id, version, grant_mcp: grant });
+  } catch (error) {
+    const message = String(error);
+    if (!message.startsWith('needs_grants:')) throw error;
+    wf.grants = { id, version, tools: message.slice('needs_grants:'.length).split('\n') };
+  }
+});
 export const activate = (id: string) => act(() => api.manage({ action: 'activate', id }));
 export const pause = (id: string) => act(() => api.manage({ action: 'pause', id }));
 export const remove = (id: string) =>

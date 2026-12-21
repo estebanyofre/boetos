@@ -191,6 +191,8 @@ Hay topes propios para los disparos automáticos de workflows (por hora y simult
 
 El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás; con la autonomía activa solo se aprueban solos los que nunca escriben ni envían nada fuera (los demás siempre te piden aprobación).
 
+**Permisos al aprobar.** Si un workflow usa herramientas de un servidor MCP, al aprobarlo se te pide darles permiso «siempre» (corre solo y no puede preguntarte cada vez). Ese permiso vale también para el agente y se revoca en Ajustes > MCP.
+
 **Un workflow que te pregunta.** Un paso puede pedirte que apruebes, completes datos, elijas una opción o corrijas un texto. Te llega un aviso y el run queda como **Te espera** en Ejecuciones: abrilo en la ventana de workflows y respondé. Si no respondés en 24 horas (o el plazo del paso) vence sin aprobar nada.
 
 **Elegir el modelo.** En un paso que consulta al modelo, la lista **Modelo** muestra lo que ofrece tu proveedor configurado; «El configurado» usa el de siempre.

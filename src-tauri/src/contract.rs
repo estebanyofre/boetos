@@ -903,6 +903,10 @@ pub enum WorkflowAction {
     Approve {
         id: String,
         version: u32,
+        /// La persona confirmó dar permiso «siempre» a las herramientas que faltan.
+        #[serde(default)]
+        #[ts(optional)]
+        grant_mcp: Option<bool>,
     },
     Activate {
         id: String,

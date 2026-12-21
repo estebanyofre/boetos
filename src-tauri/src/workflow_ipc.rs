@@ -30,7 +30,7 @@ use crate::{
         WorkflowStarted, WorkflowSummaryView, WorkflowView,
     },
     orchestrator::Orchestrator,
-    shell,
+    shell, workflow_grants,
 };
 
 pub struct WorkflowService {
@@ -454,7 +454,11 @@ pub async fn workflow_manage(
         }
         action => {
             let (id, status) = match action {
-                WorkflowAction::Approve { id, version } => {
+                WorkflowAction::Approve {
+                    id,
+                    version,
+                    grant_mcp,
+                } => {
                     let record = db
                         .get(&id)
                         .await
@@ -465,6 +469,23 @@ pub async fn workflow_manage(
                     }
                     if let Some(issue) = validate(&record.definition, &service.catalog).first() {
                         return Err(format!("{}: {}", issue.path, issue.message));
+                    }
+                    let gateway = window
+                        .app_handle()
+                        .state::<crate::mcp_ipc::McpService>()
+                        .gateway();
+                    let grants = workflow_grants::check(&gateway, &record.definition).await?;
+                    if !grants.unavailable.is_empty() {
+                        return Err(workflow_grants::unavailable_message(&grants.unavailable));
+                    }
+                    if !grants.missing.is_empty() {
+                        if grant_mcp != Some(true) {
+                            return Err(format!(
+                                "needs_grants:{}",
+                                grants.missing_labels().join("\n")
+                            ));
+                        }
+                        workflow_grants::grant(&gateway, &grants).await?;
                     }
                     (id, WorkflowStatus::Approved)
                 }

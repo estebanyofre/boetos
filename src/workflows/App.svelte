@@ -557,6 +557,19 @@
   {#if ed.palette}
     <div class="wf-modal" role="presentation"><Palette from={ed.palette.from} oninsert={insertSpec} onclose={() => (ed.palette = null)} /></div>
   {/if}
+  {#if wf.grants}
+    <div class="wf-modal" role="presentation">
+      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.grants.title')} data-testid="wf:grants">
+        <h3>{t('wf.grants.title')}</h3>
+        <p>{t('wf.grants.body')}</p>
+        <ul>{#each wf.grants.tools as tool (tool)}<li><code>{tool}</code></li>{/each}</ul>
+        <div class="wf-actions">
+          <button class="wf-btn" onclick={() => (wf.grants = null)}>{t('wf.no')}</button>
+          <button class="wf-btn danger" data-testid="wf:grants-yes" onclick={() => void approve(wf.grants!.id, wf.grants!.version, true)}>{t('wf.grants.confirm')}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
   {#if ed.widening}
     <div class="wf-modal" role="presentation">
       <div class="wf-dialog" role="alertdialog" aria-label={t('wf.widening.title')} data-testid="wf:widening">
