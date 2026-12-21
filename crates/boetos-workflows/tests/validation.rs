@@ -726,3 +726,21 @@ fn unused_desktop_permissions_do_not_change_the_hash_of_a_definition() {
         "{text}"
     );
 }
+
+#[test]
+fn an_mcp_resource_must_be_fixed_and_declared() {
+    let with = |uri: &str| {
+        let definition = common::tweak(|value| {
+            value["permissions"] = json!({"mcp_resources": ["notas:file:///a"]});
+            value["nodes"][2] = json!({"id": "avisar", "type": "mcp.read_resource",
+                "params": {"server": "notas", "uri": uri}});
+        });
+        common::codes(&validate(&definition, &Catalog::builtin()))
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert!(with("file:///a").is_empty());
+    assert_eq!(with("file:///b"), ["permissions.mcp_missing"]);
+    assert_eq!(with("{{ trigger.value }}"), ["mcp.not_fixed"]);
+}

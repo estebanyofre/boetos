@@ -124,6 +124,13 @@ pub fn summarize(def: &Workflow, catalog: &Catalog) -> WorkflowSummaryText {
         summary.permissions.push(format!("mcp: {pair}"));
     }
 
+    for resource in &def.permissions.mcp_resources {
+        clip_list(
+            &mut summary.reads,
+            format!("Lee el recurso MCP «{resource}»."),
+        );
+        summary.permissions.push(format!("recurso mcp: {resource}"));
+    }
     if def.permissions.clipboard.read {
         clip_list(&mut summary.reads, "Lee lo que haya en el portapapeles.");
         summary.permissions.push("portapapeles: leer".into());
@@ -193,6 +200,10 @@ pub fn widens_permissions(current: &Workflow, next: &Workflow) -> bool {
         || superset(&current.permissions.net, &next.permissions.net)
         || superset(&current.permissions.mcp, &next.permissions.mcp)
         || superset(&current.permissions.apps, &next.permissions.apps)
+        || superset(
+            &current.permissions.mcp_resources,
+            &next.permissions.mcp_resources,
+        )
         || (next.permissions.clipboard.read && !current.permissions.clipboard.read)
         || (next.permissions.clipboard.write && !current.permissions.clipboard.write)
         || next.permissions.llm.max_tokens_per_run > current.permissions.llm.max_tokens_per_run

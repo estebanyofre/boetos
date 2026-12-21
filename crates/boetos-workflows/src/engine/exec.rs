@@ -1023,6 +1023,8 @@ impl<'a> Walker<'a> {
         {
             let output = if spec.type_id == "llm.call" {
                 json!({"text": "[respuesta simulada]"})
+            } else if spec.type_id == "mcp.read_resource" {
+                json!({"text": "[recurso simulado]", "is_error": false})
             } else if spec.type_id == "clipboard.read" {
                 json!({"text": "[portapapeles simulado]", "truncated": false})
             } else if spec.category == Category::Human {

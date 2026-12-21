@@ -84,6 +84,22 @@ impl NodeHost for FakeHost {
         })
     }
 
+    async fn mcp_read_resource(
+        &self,
+        _key: &str,
+        server: &str,
+        uri: &str,
+    ) -> Result<McpReply, String> {
+        self.desktop
+            .lock()
+            .unwrap()
+            .push(format!("leer {server} {uri}"));
+        Ok(McpReply {
+            text: "contenido".into(),
+            is_error: false,
+        })
+    }
+
     async fn clipboard_read(&self, _key: &str) -> Result<String, String> {
         Ok("copiado".into())
     }
@@ -1533,4 +1549,41 @@ async fn a_url_outside_the_declared_domains_is_not_opened() {
     let run = h.run(&id).await;
     assert_eq!(run.state, RunState::Failed);
     assert_eq!(*h.host.desktop.lock().unwrap(), ["copiar copiado!"]);
+}
+
+#[tokio::test]
+async fn a_declared_mcp_resource_is_read_and_a_dry_run_does_not_touch_it() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "permissions": {"mcp_resources": ["notas:file:///hoy.md"]},
+                "nodes": [
+                    {"id": "leer", "type": "mcp.read_resource",
+                     "params": {"server": "notas", "uri": "file:///hoy.md"}},
+                    {"id": "avisar", "type": "notify.toast",
+                     "params": {"title": "Notas", "body": "{{ nodes.leer.output.text }}"}}
+                ],
+                "edges": [{"from": "leer", "to": "avisar"}]
+            }),
+            true,
+        )
+        .await;
+    let dry = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id.clone(),
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(dry.state, RunState::Completed, "{:?}", dry.error);
+    assert!(h.host.desktop.lock().unwrap().is_empty());
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(
+        *h.host.desktop.lock().unwrap(),
+        ["leer notas file:///hoy.md"]
+    );
 }

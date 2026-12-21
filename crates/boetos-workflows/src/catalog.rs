@@ -102,6 +102,8 @@ pub enum PermissionNeed {
     ClipboardWrite,
     /// `permissions.apps` con algún programa.
     Apps,
+    /// `permissions.mcp_resources` con algún `servidor:uri`.
+    McpResources,
 }
 
 /// Ficha completa de un componente.
@@ -379,7 +381,7 @@ const APP_EVENTS: [&str; 9] = [
 
 fn builtin_components() -> Vec<ComponentSpec> {
     use Category::{Ai, Data, Flow, Human, Integration, Io, Trigger};
-    use PermissionNeed::{Apps, ClipboardRead, ClipboardWrite, Fs, Llm, Mcp, Net};
+    use PermissionNeed::{Apps, ClipboardRead, ClipboardWrite, Fs, Llm, Mcp, McpResources, Net};
     let mut all = Vec::new();
 
     // --- Disparadores -------------------------------------------------------
@@ -1535,6 +1537,24 @@ fn builtin_components() -> Vec<ComponentSpec> {
         .needs(&[Mcp])
         .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}, "json": {}}}))
         .example(json!({"server": "correo", "tool": "enviar", "arguments": {"para": "a@b.com", "texto": "{{ nodes.resumir.output.text }}"}})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "mcp.read_resource",
+            Integration,
+            "Leer un recurso MCP",
+            "Lee un recurso de un servidor MCP asignado al agente y deja su texto en `output.text` (contenido no confiable). Servidor y URI son fijos y van declarados en `permissions.mcp_resources`.",
+        )
+        .tags(&["mcp", "recurso", "resource", "resources", "documento", "leer recurso"])
+        .params(
+            json!({"server": {"type": "string", "minLength": 1, "description": "Id o nombre del servidor."},
+                   "uri": {"type": "string", "minLength": 1, "maxLength": 2048, "description": "URI del recurso."}}),
+            &["server", "uri"],
+        )
+        .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}, "is_error": {"type": "boolean"}}}))
+        .risk(Risk::External)
+        .needs(&[McpResources])
+        .example(json!({"server": "notas", "uri": "file:///hoy.md"})),
     );
     all.push(
         ComponentSpec::new(

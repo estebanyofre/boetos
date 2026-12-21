@@ -64,6 +64,8 @@
       <textarea rows="2" data-testid="wf:perm-net" value={def.permissions.net.join('\n')} onchange={(event) => setPerm({ net: lines(event.currentTarget.value) })}></textarea></label>
     <label><span class="lbl">{t('wf.perms.mcp')}</span>
       <textarea rows="2" value={def.permissions.mcp.join('\n')} onchange={(event) => setPerm({ mcp: lines(event.currentTarget.value) })}></textarea></label>
+    <label><span class="lbl">{t('wf.perms.mcpResources')}</span>
+      <textarea rows="2" data-testid="wf:perm-mcp-resources" value={(def.permissions.mcp_resources ?? []).join('\n')} onchange={(event) => setPerm({ mcp_resources: lines(event.currentTarget.value) })}></textarea></label>
     <label class="inline"><input type="checkbox" data-testid="wf:perm-clipboard-read" checked={clipboard.read}
       onchange={(event) => setPerm({ clipboard: { ...clipboard, read: event.currentTarget.checked } })} /><span>{t('wf.perms.clipboardRead')}</span></label>
     <label class="inline"><input type="checkbox" data-testid="wf:perm-clipboard-write" checked={clipboard.write}

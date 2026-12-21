@@ -22,4 +22,8 @@ clipboard?: ClipboardPermissions,
 /**
  * Programas que `app.open` puede abrir, con su ruta absoluta.
  */
-apps?: Array<string>, };
+apps?: Array<string>, 
+/**
+ * Recursos MCP legibles, como `servidor:uri`.
+ */
+mcp_resources?: Array<string>, };

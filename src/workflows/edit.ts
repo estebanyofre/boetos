@@ -382,7 +382,7 @@ export function diffDefinitions(before: Workflow, after: Workflow): Diff {
   const grants = (w: Workflow) =>
     flat({
       fs: w.permissions.fs, net: w.permissions.net, mcp: w.permissions.mcp, llm: w.permissions.llm,
-      clipboard: w.permissions.clipboard, apps: w.permissions.apps,
+      clipboard: w.permissions.clipboard, apps: w.permissions.apps, mcp_resources: w.permissions.mcp_resources,
     });
   const gb = grants(before);
   const ga = grants(after);

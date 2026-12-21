@@ -3,4 +3,4 @@
 /**
  * Permiso declarado en el workflow que un componente necesita.
  */
-export type PermissionNeed = "llm" | "fs" | "net" | "mcp" | "clipboard_read" | "clipboard_write" | "apps";
+export type PermissionNeed = "llm" | "fs" | "net" | "mcp" | "clipboard_read" | "clipboard_write" | "apps" | "mcp_resources";

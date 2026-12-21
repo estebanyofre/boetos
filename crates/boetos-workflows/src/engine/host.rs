@@ -174,6 +174,16 @@ pub trait NodeHost: Send + Sync {
         Err(UNAVAILABLE.into())
     }
 
+    /// Lee el recurso `uri` del servidor MCP `server` (ambos fijos en la definición).
+    async fn mcp_read_resource(
+        &self,
+        _key: &str,
+        _server: &str,
+        _uri: &str,
+    ) -> Result<McpReply, String> {
+        Err(UNAVAILABLE.into())
+    }
+
     /// Pedido HTTP. Nunca sigue una redirección a un dominio fuera de la lista.
     async fn http(&self, _key: &str, _request: HttpRequest) -> Result<HttpReply, String> {
         Err(UNAVAILABLE.into())

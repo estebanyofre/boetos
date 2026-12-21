@@ -576,6 +576,121 @@ impl ToolGateway {
         result
     }
 
+    /// Lee el recurso `uri` de un servidor **asignado al agente principal**. Los
+    /// permisos «siempre» son por herramienta, así que acá la autorización es la
+    /// asignación; quien llama debe haber comprobado además que la persona aprobó
+    /// esa URI concreta. Revocar la asignación corta la lectura en curso, y cada
+    /// intento queda en la auditoría como `resources/read`.
+    ///
+    /// # Errores
+    /// `Store(InvalidInput)` si el id o la URI no sirven; `Denied` si el servidor
+    /// no está asignado; los de transporte y cancelación.
+    pub async fn read_resource(
+        &self,
+        item: String,
+        uri: String,
+        cancel: &CancellationToken,
+    ) -> Result<ToolOutcome, GatewayError> {
+        if !is_item_id(&item)
+            || uri.is_empty()
+            || uri.len() > 2048
+            || uri.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(RepositoryError::InvalidInput.into());
+        }
+        let id = Uuid::new_v4().to_string();
+        let now = (self.clock)();
+        let (key, item_key) = (id.clone(), item.clone());
+        let definition = self
+            .db
+            .write(move |db| {
+                let allowed: bool = db
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM catalog_assignment a
+                             JOIN mcp_server s ON s.item_id=a.item_id
+                             WHERE a.profile_id=? AND a.item_id=?)",
+                        params![AGENT_PROFILE_ID, item_key],
+                        |r| r.get(0),
+                    )
+                    .map_err(storage)?;
+                db.execute(
+                    "INSERT INTO tool_call(id,profile_id,item_id,version,tool,approved,state,started_at,finished_at)
+                     VALUES(?,?,?,coalesce((SELECT version FROM catalog_item WHERE id=?),''),'resources/read',?,?,?,?)",
+                    params![
+                        key,
+                        AGENT_PROFILE_ID,
+                        item_key,
+                        item_key,
+                        allowed,
+                        if allowed { "running" } else { "denied" },
+                        now,
+                        (!allowed).then_some(now)
+                    ],
+                )
+                .map_err(storage)?;
+                if !allowed {
+                    return Ok(None);
+                }
+                let (_, _, definition) = server(db, &item_key)?;
+                Ok(Some(definition))
+            })
+            .await?
+            .ok_or(GatewayError::Denied)?;
+        let definition = self.resolved(&item, &definition);
+        let still_allowed = async || -> bool {
+            let call = id.clone();
+            self.db
+                .read(move |db| {
+                    db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tool_call WHERE id=? AND state='running')",
+                        [call],
+                        |r| r.get(0),
+                    )
+                    .map_err(storage)
+                })
+                .await
+                .unwrap_or(false)
+        };
+        let operation = async {
+            if definition.is_remote() {
+                self.http
+                    .checked_read(&definition, &uri, cancel, still_allowed)
+                    .await
+            } else {
+                self.client
+                    .checked_read(&definition, &uri, cancel, still_allowed)
+                    .await
+            }
+        };
+        tokio::pin!(operation);
+        let mut tick = tokio::time::interval(Duration::from_millis(100));
+        let result = loop {
+            tokio::select! {biased;
+                _ = cancel.cancelled() => break Err(GatewayError::Cancelled),
+                result = &mut operation => break result.map_err(transport),
+                _ = tick.tick() => if !still_allowed().await { break Err(GatewayError::Denied) },
+            }
+        };
+        let state = match &result {
+            Ok(_) => "succeeded",
+            Err(GatewayError::Cancelled) => "cancelled",
+            Err(GatewayError::Denied) => "revoked",
+            Err(_) => "failed",
+        };
+        let (call, finished) = (id.clone(), (self.clock)());
+        self.db
+            .write(move |db| {
+                db.execute(
+                    "UPDATE tool_call SET state=?,finished_at=? WHERE id=? AND state='running'",
+                    params![state, finished, call],
+                )
+                .map_err(storage)?;
+                Ok(())
+            })
+            .await?;
+        result
+    }
+
     /// Devuelve las últimas decisiones, como máximo 500, incluso tras eliminar el servidor.
     pub async fn audit(&self, limit: usize) -> Result<Vec<ToolAudit>, RepositoryError> {
         self.db.read(move |db|{

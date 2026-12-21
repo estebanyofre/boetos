@@ -1111,6 +1111,11 @@ impl<'a> Run<'a> {
                         "/permissions/apps",
                         "programas en `permissions.apps`",
                     ),
+                    PermissionNeed::McpResources => (
+                        !permissions.mcp_resources.is_empty(),
+                        "/permissions/mcp_resources",
+                        "recursos `servidor:uri` en `permissions.mcp_resources`",
+                    ),
                     PermissionNeed::Mcp => (
                         !permissions.mcp.is_empty(),
                         "/permissions/mcp",
@@ -1122,6 +1127,43 @@ impl<'a> Run<'a> {
                         path,
                         "permissions.missing",
                         format!("«{}» ({}) necesita {what}.", node.id, spec.type_id),
+                    );
+                }
+            }
+            if spec.type_id == "mcp.read_resource" {
+                let param = |name: &str| {
+                    node.params
+                        .get(name)
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                };
+                let (server, uri) = (param("server"), param("uri"));
+                if [server, uri]
+                    .iter()
+                    .any(|value| value.contains("{{") || value.contains("{%"))
+                {
+                    self.issue(
+                        format!("/nodes/{position}/params"),
+                        "mcp.not_fixed",
+                        format!(
+                            "«{}»: servidor y URI son fijos; no pueden venir de una expresión.",
+                            node.id
+                        ),
+                    );
+                } else if !server.is_empty()
+                    && !uri.is_empty()
+                    && !permissions
+                        .mcp_resources
+                        .iter()
+                        .any(|entry| *entry == format!("{server}:{uri}"))
+                {
+                    self.issue(
+                        "/permissions/mcp_resources",
+                        "permissions.mcp_missing",
+                        format!(
+                            "«{}» lee «{server}:{uri}», que falta en `permissions.mcp_resources`.",
+                            node.id
+                        ),
                     );
                 }
             }

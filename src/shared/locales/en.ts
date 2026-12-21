@@ -889,6 +889,7 @@ export const en: Record<MessageKey, string> = {
   'wf.perms.mcp': 'MCP tools (server:tool, one per line)',
   'wf.perms.clipboardRead': 'Read the clipboard',
   'wf.perms.clipboardWrite': 'Write to the clipboard',
+  'wf.perms.mcpResources': 'MCP resources (server:uri, one per line)',
   'wf.perms.apps': 'Programs it may open (one path per line)',
   'wf.perms.net': 'Allowed domains (one per line)',
   'wf.perms.pathHint': 'Pick or type a folder',

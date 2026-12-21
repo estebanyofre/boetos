@@ -887,6 +887,7 @@ export const es = {
   'wf.perms.mcp': 'Herramientas MCP (servidor:herramienta, una por línea)',
   'wf.perms.clipboardRead': 'Leer el portapapeles',
   'wf.perms.clipboardWrite': 'Escribir en el portapapeles',
+  'wf.perms.mcpResources': 'Recursos MCP (servidor:uri, uno por línea)',
   'wf.perms.apps': 'Programas que puede abrir (una ruta por línea)',
   'wf.perms.net': 'Dominios permitidos (uno por línea)',
   'wf.perms.pathHint': 'Elegí o escribí una carpeta',

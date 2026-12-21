@@ -223,6 +223,9 @@ pub struct Permissions {
     /// Programas que `app.open` puede abrir, con su ruta absoluta.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub apps: Vec<String>,
+    /// Recursos MCP legibles, como `servidor:uri`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_resources: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

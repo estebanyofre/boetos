@@ -231,6 +231,16 @@ pub(super) async fn run(
         "llm.call" => llm_node(env, params, key).await,
         kind if kind.starts_with("file.") => file_node(env, kind, params).await,
         "mcp.call" | "mcp.query" => mcp_node(env, kind, params, key).await,
+        "mcp.read_resource" => {
+            let server = fixed(params, "server")?;
+            let uri = fixed(params, "uri")?;
+            let entry = format!("{server}:{uri}");
+            if !env.def.permissions.mcp_resources.contains(&entry) {
+                return Err(format!("«{entry}» no está en `permissions.mcp_resources`"));
+            }
+            let reply = env.inner.host.mcp_read_resource(key, server, uri).await?;
+            mcp_output(&reply)
+        }
         "clipboard.read" => {
             if !env.def.permissions.clipboard.read {
                 return Err("falta `permissions.clipboard.read`".into());

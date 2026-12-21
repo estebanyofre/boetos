@@ -234,6 +234,47 @@ impl NodeHost for DesktopWorkflowHost {
         })
     }
 
+    /// Lee un recurso de un servidor asignado al agente, identificado por id o nombre.
+    async fn mcp_read_resource(
+        &self,
+        _key: &str,
+        server: &str,
+        uri: &str,
+    ) -> Result<McpReply, String> {
+        use boetos_tasks::GatewayError;
+        let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
+        let storage = |_| "error de almacenamiento al buscar el servidor".to_owned();
+        let assigned = gateway.assigned_servers().await.map_err(storage)?;
+        let wanted = server.trim().to_lowercase();
+        let found = gateway
+            .servers()
+            .await
+            .map_err(storage)?
+            .into_iter()
+            .find(|(item, _)| {
+                assigned.contains(&item.id)
+                    && (item.id == server.trim() || item.name.to_lowercase() == wanted)
+            })
+            .ok_or_else(|| {
+                format!("el servidor MCP «{server}» no está asignado al agente (Ajustes > MCP)")
+            })?;
+        let outcome = gateway
+            .read_resource(found.0.id, uri.to_owned(), &CancellationToken::new())
+            .await
+            .map_err(|error| match error {
+                GatewayError::Denied => "se revocó el acceso a ese servidor".to_owned(),
+                GatewayError::Cancelled => "la lectura se canceló".to_owned(),
+                GatewayError::Store(_) => {
+                    "la URI no es válida o falló el almacenamiento".to_owned()
+                }
+                _ => "el servidor MCP no pudo leer ese recurso".to_owned(),
+            })?;
+        Ok(McpReply {
+            text: outcome.text(),
+            is_error: outcome.is_error,
+        })
+    }
+
     async fn clipboard_read(&self, _key: &str) -> Result<String, String> {
         crate::desktop_open::clipboard_read().await
     }

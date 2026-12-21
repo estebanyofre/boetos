@@ -22,5 +22,8 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     require('node:fs').writeFileSync('called', 'yes');
     return;
   }
+  if (method === 'resources/read') {
+    return reply({contents:[{uri:params.uri, text:'recurso ' + params.uri}]});
+  }
   reply({isError:params.name === 'fail', content:[{type:'text',text:params.arguments.text}]});
 });
