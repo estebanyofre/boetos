@@ -192,6 +192,7 @@ fn main() -> io::Result<()> {
         "import type { WorkflowVersionInfo } from './workflow-ipc/WorkflowVersionInfo';\n",
     );
     output.push_str("import type { WorkflowRecord } from './workflow-ipc/WorkflowRecord';\n");
+    output.push_str("import type { TriggerDef } from './workflow-ipc/TriggerDef';\n");
     output.push_str("import type { WorkflowSummary } from './workflow-ipc/WorkflowSummary';\n");
     output.push_str("import type { RunRecord } from './workflow-ipc/RunRecord';\n");
     output.push_str("import type { RunState } from './workflow-ipc/RunState';\n");

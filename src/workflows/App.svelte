@@ -5,7 +5,7 @@
   import Icon from '../shared/Icon.svelte';
   import { setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
   import {
-    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, compare, clearCompare, restore, open as openWorkflow,
+    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, setLimit, compare, clearCompare, restore, open as openWorkflow,
     type ViewMode,
   } from './store.svelte';
   import {
@@ -354,7 +354,18 @@
   {#if ed.message}<p class="wf-banner err" role="alert" data-testid="wf:edit-error">{ed.message.startsWith('wf.') ? t(ed.message as MessageKey) : ed.message}</p>{/if}
 
   <div class="wf-body" style="--wf-left:{leftW}px;--wf-right:{rightW}px">
-    <aside><WorkflowList onpick={(id) => guard(() => void openWorkflow(id))} /></aside>
+    <aside>
+      <WorkflowList onpick={(id) => guard(() => void openWorkflow(id))} />
+      {#if wf.config}
+        <fieldset class="wf-limits" data-testid="wf:limits">
+          <legend>{t('wf.limits')}</legend>
+          <label>{t('wf.limits.perHour')}<input type="number" min="1" max="10000" value={wf.config.runs_per_hour} data-testid="wf:limit-hour"
+            onchange={(event) => void setLimit('runs_per_hour', event.currentTarget.valueAsNumber)} /></label>
+          <label>{t('wf.limits.atOnce')}<input type="number" min="1" max="32" value={wf.config.simultaneous} data-testid="wf:limit-once"
+            onchange={(event) => void setLimit('simultaneous', event.currentTarget.valueAsNumber)} /></label>
+        </fieldset>
+      {/if}
+    </aside>
     <div class="wf-splitter left" role="separator" aria-orientation="vertical" tabindex="0"
       aria-label={t('wf.split.left')} aria-valuenow={Math.round(leftW)} data-testid="wf:split-left"
       onpointerdown={(event) => dragSplitter('left', event)} onkeydown={(event) => splitKey('left', event)}></div>
@@ -443,6 +454,15 @@
         {#if !editing}
           <ul class="wf-triggers" aria-label={t('wf.triggers')}>
             {#each detail?.summary.triggers ?? [] as sentence, index (index)}<li>{sentence}</li>{/each}
+            {#each wf.triggers.filter((item) => item.workflow_id === record?.id) as item (item.trigger_id)}
+              {#if item.measurements || item.last_error}
+                <li class="muted" data-testid="wf:probe:{item.trigger_id}">
+                  {t('wf.probe', { id: item.trigger_id, count: item.measurements })}
+                  {#if item.last_measurement_at}· {t('wf.probe.last')}: {dateTime(item.last_measurement_at, locale.lang)}{/if}
+                  {#if item.last_error}<span class="bad">· {t('wf.probe.error')}: {item.last_error}</span>{/if}
+                </li>
+              {/if}
+            {/each}
           </ul>
           {#if record}
             {#each record.definition.triggers.filter((trigger) => baseType(trigger.type) === 'trigger.webhook') as trigger (trigger.id)}

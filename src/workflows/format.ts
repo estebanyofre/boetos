@@ -40,3 +40,20 @@ export function preview(value: unknown, max = 400): string {
   const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
+
+/** Un disparador en una línea para la lista: cron en palabras, «cada 10m si cambia»… */
+export function triggerLine(trigger: { type: string; params?: unknown }, lang: 'es' | 'en' = 'es'): string {
+  const es = lang === 'es';
+  const params = (trigger.params ?? {}) as { cron?: string; every?: string; event?: string; path?: string };
+  switch (trigger.type.split('@')[0]) {
+    case 'trigger.manual': return es ? 'a mano' : 'manual';
+    case 'trigger.agent': return es ? 'cuando lo pide el agente' : 'when the agent asks';
+    case 'trigger.schedule': return cronWords(params.cron ?? '', lang);
+    case 'trigger.interval': return es ? `cada ${params.every}` : `every ${params.every}`;
+    case 'trigger.poll': return es ? `cada ${params.every} si cambia` : `every ${params.every} if it changes`;
+    case 'trigger.hook': return es ? `ante el evento ${params.event}` : `on ${params.event}`;
+    case 'trigger.webhook': return 'webhook';
+    case 'trigger.file_watch': return es ? `cambios en ${params.path}` : `changes in ${params.path}`;
+    default: return trigger.type;
+  }
+}

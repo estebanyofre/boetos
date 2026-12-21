@@ -202,4 +202,5 @@ label.inline input { width: auto !important; }
 .wf-note { width: 200px; background: color-mix(in srgb, var(--warn) 25%, var(--surface)); border: 1px solid var(--warn); border-radius: 4px; padding: 6px; font-size: 12px; }
 .wf-note textarea { width: 100%; background: transparent; border: 0; color: var(--ink); resize: none; }
 .wf-canvas[data-editable="true"] { border-color: var(--aqua); }
-.wf-side .wf-tabs { margin-bottom: 8px; flex-wrap: wrap; }
+.wf-side .wf-tabs { margin-bottom: 8px; flex-wrap: wrap; }.wf-limits { margin: 12px; border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 8px; }
+.wf-limits input { width: 100%; }

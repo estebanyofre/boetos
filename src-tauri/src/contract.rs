@@ -956,6 +956,8 @@ pub struct WorkflowSummaryView {
 pub enum WorkflowView {
     List {
         workflows: Vec<boetos_workflows::WorkflowSummary>,
+        /// Disparadores de la versión vigente, por id de workflow, para la lista.
+        triggers: std::collections::BTreeMap<String, Vec<boetos_workflows::TriggerDef>>,
     },
     Definition {
         record: Box<boetos_workflows::WorkflowRecord>,

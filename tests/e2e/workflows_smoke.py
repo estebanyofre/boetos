@@ -113,7 +113,7 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
         const r = args.request;
-        if (r.action === 'list') return {kind: 'list', workflows: clone(b.list)};
+        if (r.action === 'list') return {kind: 'list', workflows: clone(b.list), triggers: Object.fromEntries(b.list.map((w) => [w.id, b.defs[w.id]?.triggers ?? []]))};
         if (r.action === 'catalog') return {kind: 'catalog', components: b.catalog};
         if (r.action === 'validate') return {kind: 'issues', issues: issuesFor(r.definition)};
         if (r.action === 'describe') {
@@ -166,7 +166,7 @@ BACKEND = {
     "catalog": CATALOG,
     "config": {"paused": False, "runs_per_hour": 60, "simultaneous": 4},
     "triggers": [{"workflow_id": "correo_nuevo", "trigger_id": "sondeo", "kind": "trigger.poll", "next_fire_at": 1766090000,
-                  "last_measurement_at": None, "measurements": 0, "pending_since": None, "last_error": None}],
+                  "last_measurement_at": 1766000000, "measurements": 3, "pending_since": None, "last_error": "sin red"}],
     "list": [summary(CORREO, "active"), summary(LIMPIEZA, "draft", "agent")],
     "defs": {"correo_nuevo": CORREO, "limpieza": LIMPIEZA},
     "runs": {"correo_nuevo": [RUN]},
@@ -199,7 +199,14 @@ with sync_playwright() as playwright:
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Activo")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Terminó")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Próxima")
+    expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("cada 10m si cambia")
     expect(rows.get_by_test_id("wf:row:limpieza")).to_contain_text("Del agente")
+    # El tema del personaje llega a la ventana como variables CSS.
+    page.wait_for_function("getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === '#0b1a24'")
+    # Topes globales: se guardan desde la ventana.
+    page.get_by_test_id("wf:limit-hour").fill("5")
+    page.get_by_test_id("wf:limit-hour").blur()
+    assert calls(page, "workflow_scheduler_set")[-1]["request"]["config"]["runs_per_hour"] == 5
     expect(rows.get_by_test_id("wf:row:limpieza")).to_contain_text("Nunca corrió")
 
     # Abrir un workflow: lienzo con los nodos, disparador y permisos siempre visibles.
@@ -210,6 +217,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("wf:perms")).to_contain_text("avisos de escritorio")
     expect(page.get_by_test_id("wf:perms")).to_contain_text("avisa")
     expect(page.get_by_text("Mide cada 10m")).to_be_visible()
+    expect(page.get_by_test_id("wf:probe:sondeo")).to_contain_text("sin red")
     # Los puertos de `if` tienen nombre; la arista «siempre» lleva texto, no solo estilo.
     expect(page.locator(".svelte-flow")).to_contain_text("true")
     expect(page.locator(".svelte-flow")).to_contain_text("siempre")
@@ -263,7 +271,7 @@ with sync_playwright() as playwright:
     # Pausar y reanudar todos.
     page.get_by_test_id("wf:pause-all").click()
     expect(page.get_by_text("Todos los workflows están en pausa")).to_be_visible()
-    assert calls(page, "workflow_scheduler_set")[0]["request"]["config"]["paused"] is True
+    assert calls(page, "workflow_scheduler_set")[-1]["request"]["config"]["paused"] is True
     page.get_by_test_id("wf:pause-all").click()
     expect(page.get_by_text("Todos los workflows están en pausa")).to_have_count(0)
 

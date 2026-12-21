@@ -6,6 +6,7 @@ import type { ComponentSpec } from './workflow-ipc/ComponentSpec';
 import type { Risk } from './workflow-ipc/Risk';
 import type { WorkflowVersionInfo } from './workflow-ipc/WorkflowVersionInfo';
 import type { WorkflowRecord } from './workflow-ipc/WorkflowRecord';
+import type { TriggerDef } from './workflow-ipc/TriggerDef';
 import type { WorkflowSummary } from './workflow-ipc/WorkflowSummary';
 import type { RunRecord } from './workflow-ipc/RunRecord';
 import type { RunState } from './workflow-ipc/RunState';
@@ -201,7 +202,11 @@ export type WorkflowAction = { "action": "list" } | { "action": "get", id: strin
  */
 grant_mcp?: boolean, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "templates" } | { "action": "search", query: string, category: string | null, } | { "action": "validate", definition: Workflow, };
 export type WorkflowSummaryView = { triggers: Array<string>, reads: Array<string>, writes: Array<string>, sends: Array<string>, risk: Risk, cost: string, permissions: Array<string>, };
-export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, } | { "kind": "hits", components: Array<ComponentSummary>, } | { "kind": "templates", templates: Array<Workflow>, } | { "kind": "version_definition", version: number, definition: Workflow, };
+export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>,
+/**
+ * Disparadores de la versión vigente, por id de workflow, para la lista.
+ */
+triggers: { [key in string]: Array<TriggerDef> }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, } | { "kind": "hits", components: Array<ComponentSummary>, } | { "kind": "templates", templates: Array<Workflow>, } | { "kind": "version_definition", version: number, definition: Workflow, };
 export type WorkflowRunInput = { workflow_id: string, inputs: JsonValue, dry_run: boolean, pinned: { [key in string]: JsonValue }, resume_from: string | null,
 /**
  * «Ejecutar hasta aquí»: termina apenas corre este nodo.

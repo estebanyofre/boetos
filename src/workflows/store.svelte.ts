@@ -51,6 +51,8 @@ export const wf = $state({
   cmp: null as { version: number; definition: Workflow } | null,
   /** Versión por restaurar que amplía permisos y espera confirmación. */
   widenRestore: null as number | null,
+  /** Disparadores de cada workflow, para mostrarlos en la lista. */
+  defTriggers: {} as Record<string, { type: string; params?: unknown }[]>,
   view: 'canvas' as ViewMode,
   error: null as string | null,
   busy: false,
@@ -67,7 +69,10 @@ function fail(error: unknown) {
 /** Lista, planificador y último run de cada workflow. */
 async function loadList() {
   const [view, sched] = await Promise.all([api.manage({ action: 'list' }), api.scheduler()]);
-  if (view.kind === 'list') wf.list = view.workflows;
+  if (view.kind === 'list') {
+    wf.list = view.workflows;
+    wf.defTriggers = view.triggers ?? {};
+  }
   wf.triggers = sched.triggers;
   wf.config = sched.config;
   const latest = await Promise.all(
@@ -230,6 +235,13 @@ export async function runNow(id: string, inputs: unknown, dryRun = false) {
 export const cancelRun = (runId: string) => act(() => api.cancel(runId));
 
 /** «Pausar todos los workflows»: el interruptor global del planificador. */
+/** Cambia un tope global de disparos automáticos; un valor que no es un entero positivo se ignora. */
+export function setLimit(key: 'runs_per_hour' | 'simultaneous', value: number) {
+  const config = wf.config;
+  if (!config || !Number.isInteger(value) || value < 1) return Promise.resolve();
+  return act(() => api.setScheduler({ config: { ...config, [key]: value } }));
+}
+
 export function setAllPaused(paused: boolean) {
   const config = wf.config;
   if (!config) return Promise.resolve();

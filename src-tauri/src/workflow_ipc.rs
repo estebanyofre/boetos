@@ -576,8 +576,16 @@ pub async fn workflow_manage(
             changed(window.app_handle());
         }
     }
+    let workflows = db.list().await.map_err(|error| error.to_string())?;
+    let mut triggers = std::collections::BTreeMap::new();
+    for item in &workflows {
+        if let Some(record) = db.get(&item.id).await.map_err(|error| error.to_string())? {
+            triggers.insert(item.id.clone(), record.definition.triggers);
+        }
+    }
     Ok(WorkflowView::List {
-        workflows: db.list().await.map_err(|error| error.to_string())?,
+        workflows,
+        triggers,
     })
 }
 

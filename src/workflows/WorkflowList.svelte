@@ -2,7 +2,7 @@
   import Icon from '../shared/Icon.svelte';
   import { locale, t, type MessageKey } from '../shared/i18n.svelte';
   import { wf } from './store.svelte';
-  import { dateTime } from './format';
+  import { dateTime, triggerLine } from './format';
 
   /** Lista de workflows: nombre, estado, origen, último run y próxima ejecución. onpick abre uno (la app pide confirmar si hay cambios sin guardar). */
   let { onpick }: { onpick: (id: string) => void } = $props();
@@ -23,6 +23,9 @@
         <span class="wf-chip" data-status={item.status}>{t(`wf.status.${item.status}` as MessageKey)}</span>
       </span>
       <small>{t(`wf.origin.${item.origin}` as MessageKey)} · v{item.current_version}</small>
+      {#each wf.defTriggers[item.id] ?? [] as trigger, index (index)}
+        <small class="muted">{triggerLine(trigger, locale.lang)}</small>
+      {/each}
       <small>
         {#if last}
           <span class="wf-chip" data-state={last.state}>{t(`wf.run.${last.state}` as MessageKey)}</span>
