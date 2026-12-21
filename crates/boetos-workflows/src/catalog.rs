@@ -490,6 +490,47 @@ fn builtin_components() -> Vec<ComponentSpec> {
         }))
         .core(),
     );
+    all.push(
+        ComponentSpec::new(
+            "trigger.webhook",
+            Trigger,
+            "Webhook local",
+            "Un POST a http://127.0.0.1:47821/w/<workflow>/<disparador> despierta el workflow. Pide la cabecera `x-boetos-token` con el token del workflow (se ve y se rota en la ventana de workflows; sin el token correcto no pasa nada). El cuerpo JSON se valida contra los `inputs` declarados y queda como entradas del run y como `trigger.body`. Solo escucha en loopback: ningún programa de otra máquina puede llegar.",
+        )
+        .tags(&[
+            "webhook", "http", "post", "local", "loopback", "127.0.0.1", "externo", "incoming",
+            "disparar", "cuando llega algo",
+        ])
+        .params(
+            json!({"note": {"type": "string", "description": "Nota libre para quien lee la definición; el despacho no lo usa."}}),
+            &[],
+        )
+        .example(json!({})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "trigger.file_watch",
+            Trigger,
+            "Carpeta vigilada",
+            "Vigia una carpeta (o un archivo) dentro de las rutas de `permissions.fs` y despierta el workflow cuando algo que coincide con el glob se crea, se modifica o se borra. Varios cambios seguidos se juntan en un solo disparo con `debounce_secs`. Al activar, la primera foto solo guarda el estado: no dispara por lo que ya estaba.",
+        )
+        .tags(&[
+            "file watch", "carpeta", "vigilar", "watch", "archivo nuevo", "cuando se crea",
+            "folder", "changes", "descargas", "organizar",
+        ])
+        .params(
+            json!({
+                "path": text("Ruta absoluta de la carpeta o archivo a vigilar; tiene que estar dentro de `permissions.fs`."),
+                "glob": {"type": "string", "description": "Filtro opcional sobre la ruta relativa: `*.txt`, `sub/*.md` o `**/*.pdf`. Sin glob vale todo."},
+                "events": {"type": "array", "items": {"enum": ["created", "modified", "deleted"]},
+                    "description": "Qué cambios disparan. Por defecto, los tres."},
+                "debounce_secs": {"type": "integer", "minimum": 0, "maximum": 60, "default": 2,
+                    "description": "Segundos de quietud antes de disparar; junta los cambios seguidos en uno."}
+            }),
+            &["path"],
+        )
+        .example(json!({"path": "C:/Users/yo/Descargas", "glob": "*.pdf", "events": ["created"], "debounce_secs": 2})),
+    );
 
     // --- Flujo --------------------------------------------------------------
     all.push(

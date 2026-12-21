@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { isTauri } from '@tauri-apps/api/core';
+  import { invoke, isTauri } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import Icon from '../shared/Icon.svelte';
   import { setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
@@ -42,6 +42,19 @@
   let newTemplate = $state('');
   let templates = $state<Workflow[]>([]);
   let groupName = $state('');
+  /** Tokens de webhook ya pedidos a la ventana (TK #62). */
+  let webhookTokens = $state<Record<string, string>>({});
+
+  /** Pide el token del workflow al host; con `rotate`, el anterior deja de valer. */
+  async function showToken(triggerId: string, rotate: boolean) {
+    if (!isTauri() || !record) return;
+    try {
+      const token = await invoke<string>('workflow_webhook_token', { id: record.id, rotate });
+      webhookTokens = { ...webhookTokens, [triggerId]: token };
+    } catch (error) {
+      wf.error = String(error);
+    }
+  }
   const views: ViewMode[] = ['canvas', 'steps', 'json'];
 
   // Titlebar propia (TK #61): la ventana no tiene decoración nativa, así que
@@ -431,6 +444,18 @@
           <ul class="wf-triggers" aria-label={t('wf.triggers')}>
             {#each detail?.summary.triggers ?? [] as sentence (sentence)}<li>{sentence}</li>{/each}
           </ul>
+          {#if record}
+            {#each record.definition.triggers.filter((trigger) => baseType(trigger.type) === 'trigger.webhook') as trigger (trigger.id)}
+              <div class="wf-webhook" data-testid="wf:webhook:{trigger.id}">
+                <code>POST http://127.0.0.1:47821/w/{record.id}/{trigger.id}</code>
+                <span class="wf-actions">
+                  <button class="wf-btn" data-testid="wf:token-show:{trigger.id}" onclick={() => void showToken(trigger.id, false)}>{t('wf.webhook.show')}</button>
+                  <button class="wf-btn" data-testid="wf:token-rotate:{trigger.id}" onclick={() => void showToken(trigger.id, true)}>{t('wf.webhook.rotate')}</button>
+                </span>
+                {#if webhookTokens[trigger.id]}<code data-testid="wf:token-value:{trigger.id}">{webhookTokens[trigger.id]}</code>{/if}
+              </div>
+            {/each}
+          {/if}
         {/if}
         {#if issues.length && !editing}
           <ul class="wf-issues" role="alert" data-testid="wf:issues">

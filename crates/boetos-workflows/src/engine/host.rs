@@ -107,6 +107,23 @@ pub fn check_domain(url: &str, allowed: &[String]) -> Result<(), String> {
     }
 }
 
+/// Compara el token esperado con el recibido sin salir antes de tiempo: el
+/// corte temprano filtraría cuánto del prefijo coincide. Sin token esperado
+/// (vacío) nada pasa.
+pub fn webhook_token_matches(expected: &str, provided: &str) -> bool {
+    if expected.is_empty() {
+        return false;
+    }
+    let (expected, provided) = (expected.as_bytes(), provided.as_bytes());
+    let mut diff = (expected.len() ^ provided.len()) as u32;
+    for index in 0..expected.len().max(provided.len()) {
+        let left = expected.get(index).copied().unwrap_or(0);
+        let right = provided.get(index).copied().unwrap_or(0);
+        diff |= u32::from(left ^ right);
+    }
+    diff == 0
+}
+
 const UNAVAILABLE: &str = "esta capacidad no está disponible en este equipo";
 
 /// Capacidades de la app que usan los nodos con efectos.
@@ -160,6 +177,16 @@ mod tests {
         assert!(url_host("https://user:pass@a.com/").is_err());
         assert!(url_host("ftp://a.com").is_err());
         assert!(url_host("https:///x").is_err());
+    }
+
+    #[test]
+    fn webhook_tokens_match_only_when_equal_and_expected_is_not_empty() {
+        assert!(webhook_token_matches("secreto-123", "secreto-123"));
+        assert!(!webhook_token_matches("secreto-123", "secreto-124"));
+        assert!(!webhook_token_matches("secreto-123", "secreto"));
+        assert!(!webhook_token_matches("secreto-123", ""));
+        assert!(!webhook_token_matches("", ""));
+        assert!(!webhook_token_matches("", "x"));
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod desktop_host;
 mod export_case_ipc;
 mod feedback_ipc;
 mod gesture;
+mod local_triggers;
 mod mcp_ipc;
 mod memory_ipc;
 mod native;

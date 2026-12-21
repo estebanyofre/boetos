@@ -269,6 +269,13 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     let config = tauri::async_runtime::block_on(db.config())?;
     let scheduler = Scheduler::new(engine.clone(), db.clone(), config);
     let _ = SCHEDULER.set(Arc::new(scheduler.clone()));
+    // Webhook local y carpetas vigiladas (TK #62), con el token en el almacén
+    // del SO. Sin credenciales (plataforma no soportada) el planificador sigue.
+    if let Some(credentials) = app.try_state::<crate::credential_ipc::DesktopCredentials>() {
+        crate::local_triggers::spawn(scheduler.clone(), credentials.store());
+    } else {
+        log_warn!("workflows: sin almacén de credenciales, el webhook local no arranca");
+    }
     let mut events = engine.subscribe();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {

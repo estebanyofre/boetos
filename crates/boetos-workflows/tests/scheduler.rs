@@ -17,7 +17,8 @@ use boetos_workflows::{
         LlmReply, LlmRequest, McpReply, MemoryRunStore, NodeHost, RunRecord, RunState, RunStore,
         StepState,
         scheduler::{
-            MemorySchedulerStore, Scheduler, SchedulerConfig, SchedulerStore, TriggerState,
+            FireOutcome, MemorySchedulerStore, Scheduler, SchedulerConfig, SchedulerStore,
+            TriggerState,
         },
     },
 };
@@ -900,4 +901,136 @@ async fn the_new_mail_template_notifies_only_when_the_unread_count_changes() {
     // El 4 ya es lo normal: no vuelve a avisar.
     h.tick(start + 30 * MINUTE).await;
     assert_eq!(h.host.titles().len(), 1);
+}
+
+async fn save_definition(h: &Harness, definition: Value) {
+    h.workflows
+        .save(SaveWorkflow {
+            definition: common::parse(definition),
+            author: WorkflowOrigin::User,
+            now: 1,
+        })
+        .await
+        .expect("se guarda");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_webhook_fires_with_its_validated_body_as_inputs() {
+    let h = Harness::new(SchedulerConfig::default());
+    save_definition(
+        &h,
+        json!({
+            "schema": "boetos.workflow/v1", "id": "gancho", "name": "Gancho",
+            "inputs": {"type": "object", "properties": {"n": {"type": "number"}}, "required": ["n"]},
+            "triggers": [{"id": "entrada", "type": "trigger.webhook", "params": {}}],
+            "nodes": [notify("avisar", "llegó")],
+            "edges": []
+        }),
+    )
+    .await;
+    h.activate("gancho").await;
+
+    // Sin el campo obligatorio: rechazado sin run.
+    let outcome = h
+        .scheduler
+        .webhook("gancho", "entrada", json!({}))
+        .await
+        .unwrap();
+    assert!(matches!(outcome, FireOutcome::Invalid(_)), "{outcome:?}");
+    assert!(h.runs_of("gancho").await.is_empty());
+
+    // Disparador que no existe: NotFound.
+    let outcome = h
+        .scheduler
+        .webhook("gancho", "otro", json!({"n": 1}))
+        .await
+        .unwrap();
+    assert_eq!(outcome, FireOutcome::NotFound);
+
+    // Cuerpo válido: un run con las entradas puestas.
+    let outcome = h
+        .scheduler
+        .webhook("gancho", "entrada", json!({"n": 5}))
+        .await
+        .unwrap();
+    assert_eq!(outcome, FireOutcome::Fired);
+    h.settle().await;
+    let runs = h.runs_of("gancho").await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, RunState::Completed);
+    assert_eq!(runs[0].trigger["kind"], json!("webhook"));
+    assert_eq!(runs[0].trigger["body"]["n"], json!(5));
+    assert_eq!(runs[0].inputs["n"], json!(5));
+    assert_eq!(h.host.titles(), ["llegó"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_webhook_on_an_inactive_workflow_is_skipped() {
+    let h = Harness::new(SchedulerConfig::default());
+    save_definition(
+        &h,
+        json!({
+            "schema": "boetos.workflow/v1", "id": "dormido", "name": "Dormido",
+            "triggers": [{"id": "entrada", "type": "trigger.webhook", "params": {}}],
+            "nodes": [notify("avisar", "llegó")],
+            "edges": []
+        }),
+    )
+    .await;
+    let outcome = h
+        .scheduler
+        .webhook("dormido", "entrada", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(outcome, FireOutcome::Skipped);
+    assert!(h.runs_of("dormido").await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_watch_event_fires_and_its_spec_is_listed_for_the_watcher() {
+    let h = Harness::new(SchedulerConfig::default());
+    save_definition(
+        &h,
+        json!({
+            "schema": "boetos.workflow/v1", "id": "vigia", "name": "Vigía",
+            "permissions": {"fs": {"read": ["C:/vigilada"], "write": []}},
+            "triggers": [{
+                "id": "carpeta", "type": "trigger.file_watch",
+                "params": {"path": "C:/vigilada", "glob": "*.txt", "events": ["created"], "debounce_secs": 1}
+            }],
+            "nodes": [notify("avisar", "cambió")],
+            "edges": []
+        }),
+    )
+    .await;
+    h.activate("vigia").await;
+
+    let specs = h.scheduler.watch_triggers().await.unwrap();
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].workflow_id, "vigia");
+    assert_eq!(specs[0].trigger_id, "carpeta");
+    assert_eq!(specs[0].path, "C:/vigilada");
+    assert_eq!(specs[0].glob.as_deref(), Some("*.txt"));
+    assert_eq!(specs[0].events, ["created"]);
+    assert_eq!(specs[0].debounce_secs, 1);
+
+    let outcome = h
+        .scheduler
+        .file_watch("vigia", "carpeta", "created", "C:/vigilada/nota.txt")
+        .await
+        .unwrap();
+    assert_eq!(outcome, FireOutcome::Fired);
+    h.settle().await;
+    let runs = h.runs_of("vigia").await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].trigger["kind"], json!("file_watch"));
+    assert_eq!(runs[0].trigger["event"], json!("created"));
+    assert_eq!(runs[0].trigger["path"], json!("C:/vigilada/nota.txt"));
+
+    let outcome = h
+        .scheduler
+        .file_watch("vigia", "otro", "created", "C:/vigilada/nota.txt")
+        .await
+        .unwrap();
+    assert_eq!(outcome, FireOutcome::NotFound);
 }

@@ -582,3 +582,91 @@ fn sub_workflow_depth_is_capped() {
     let lib = library(&ids);
     assert_eq!(validate_sub_workflows(&lib.0["raiz"], &lib), vec![]);
 }
+
+#[test]
+fn a_file_watch_inside_the_declared_folders_is_valid() {
+    let def = tweak(|v| {
+        v["triggers"] = json!([{
+            "id": "carpeta", "type": "trigger.file_watch",
+            "params": {"path": "C:/Users/yo/Descargas", "glob": "*.pdf", "events": ["created"], "debounce_secs": 2}
+        }]);
+        v["permissions"]["fs"]["read"] = json!(["C:/Users/yo/Descargas"]);
+        v["permissions"]["fs"]["write"] = json!([]);
+    });
+    let issues = check(&def);
+    assert!(
+        !codes(&issues).contains(&"trigger.file_watch_path"),
+        "{issues:?}"
+    );
+    assert!(
+        !codes(&issues).contains(&"trigger.file_watch_outside"),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn a_file_watch_outside_the_declared_folders_or_with_dotdot_is_rejected() {
+    let outside = tweak(|v| {
+        v["triggers"] = json!([{
+            "id": "carpeta", "type": "trigger.file_watch",
+            "params": {"path": "C:/Windows/System32"}
+        }]);
+        v["permissions"]["fs"]["read"] = json!(["C:/Users/yo/Descargas"]);
+        v["permissions"]["fs"]["write"] = json!([]);
+    });
+    assert_eq!(
+        find(&check(&outside), "trigger.file_watch_outside").path,
+        "/triggers/0/params/path"
+    );
+
+    let sneaky = tweak(|v| {
+        v["triggers"] = json!([{
+            "id": "carpeta", "type": "trigger.file_watch",
+            "params": {"path": "C:/Users/yo/Descargas/../secreto", "glob": "../*.txt"}
+        }]);
+        v["permissions"]["fs"]["read"] = json!(["C:/Users/yo/Descargas"]);
+        v["permissions"]["fs"]["write"] = json!([]);
+    });
+    let issues = check(&sneaky);
+    assert!(
+        codes(&issues).contains(&"trigger.file_watch_path"),
+        "{issues:?}"
+    );
+    assert!(
+        codes(&issues).contains(&"trigger.file_watch_glob"),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn a_webhook_trigger_is_a_known_trigger_without_required_params() {
+    let def = tweak(|v| {
+        v["triggers"] = json!([{"id": "entrada", "type": "trigger.webhook", "params": {}}]);
+    });
+    let issues = check(&def);
+    assert!(
+        !codes(&issues).contains(&"trigger.not_a_trigger"),
+        "{issues:?}"
+    );
+    assert!(
+        !codes(&issues).contains(&"trigger.unknown_type"),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn a_file_watch_workflow_cannot_require_inputs_without_defaults() {
+    let def = tweak(|v| {
+        v["triggers"] = json!([{
+            "id": "carpeta", "type": "trigger.file_watch",
+            "params": {"path": "C:/Users/yo/Descargas"}
+        }]);
+        v["permissions"]["fs"]["read"] = json!(["C:/Users/yo/Descargas"]);
+        v["permissions"]["fs"]["write"] = json!([]);
+        v["inputs"] = json!({"type": "object", "properties": {"ruta": {"type": "string"}}, "required": ["ruta"]});
+    });
+    assert_eq!(
+        find(&check(&def), "trigger.inputs_required").path,
+        "/inputs/required"
+    );
+}

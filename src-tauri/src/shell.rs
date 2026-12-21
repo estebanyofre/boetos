@@ -165,6 +165,7 @@ pub fn run() -> tauri::Result<()> {
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
             orchestra_ipc::cron_preview,
+            crate::local_triggers::workflow_webhook_token,
             crate::workflow_ipc::workflow_manage,
             crate::workflow_ipc::workflow_run,
             crate::workflow_ipc::workflow_runs,

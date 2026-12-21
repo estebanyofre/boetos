@@ -795,6 +795,9 @@ impl<'a> Run<'a> {
             if spec.type_id == "trigger.poll" {
                 self.check_poll(position, params);
             }
+            if spec.type_id == "trigger.file_watch" {
+                self.check_file_watch(position, params);
+            }
             if spec.type_id == "trigger.schedule" {
                 self.check_cron(position, params);
             }
@@ -819,7 +822,13 @@ impl<'a> Run<'a> {
         let automatic = def.triggers.iter().any(|trigger| {
             matches!(
                 split_kind(&trigger.kind).map(|(name, _)| name),
-                Some("trigger.schedule" | "trigger.interval" | "trigger.poll" | "trigger.hook")
+                Some(
+                    "trigger.schedule"
+                        | "trigger.interval"
+                        | "trigger.poll"
+                        | "trigger.hook"
+                        | "trigger.file_watch",
+                )
             )
         });
         let required: Vec<&str> = def
@@ -884,6 +893,66 @@ impl<'a> Run<'a> {
 
     /// La sonda debe existir y las expresiones del disparador solo pueden leer
     /// la sonda y lo que corre antes que ella.
+    /// La carpeta vigilada tiene que ser absoluta, sin `..` y dentro de lo
+    /// declarado en `permissions.fs`: el watcher del host corre con los
+    /// permisos de la persona y no puede salirse de ahí.
+    fn check_file_watch(&mut self, position: usize, params: &Value) {
+        let base = format!("/triggers/{position}/params");
+        let path = params
+            .get("path")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let segments: Vec<&str> = path.split(['/', '\\']).collect();
+        let absolute =
+            path.starts_with('/') || path.starts_with('\\') || path.get(1..2) == Some(":");
+        let invalid_path = !path.is_empty() && (!absolute || segments.contains(&".."));
+        if invalid_path {
+            self.issue(
+                format!("{base}/path"),
+                "trigger.file_watch_path",
+                format!("«{path}» no es una ruta absoluta sin «..»."),
+            );
+        }
+        if path.is_empty() {
+            return; // Lo señala el esquema de parámetros.
+        }
+        let norm = |raw: &str| {
+            raw.replace('\\', "/")
+                .trim_end_matches('/')
+                .to_ascii_lowercase()
+        };
+        let wanted = norm(path);
+        let inside = !invalid_path
+            && self
+                .def
+                .permissions
+                .fs
+                .read
+                .iter()
+                .chain(self.def.permissions.fs.write.iter())
+                .map(|root| norm(root))
+                .any(|root| wanted == root || wanted.starts_with(&format!("{root}/")));
+        if !inside && !invalid_path {
+            self.issue(
+                format!("{base}/path"),
+                "trigger.file_watch_outside",
+                format!(
+                    "«{path}» queda fuera de las rutas declaradas en `permissions.fs`: el watcher solo puede vigilar lo declarado."
+                ),
+            );
+        }
+        if let Some(glob) = params.get("glob").and_then(Value::as_str) {
+            let glob_segments: Vec<&str> = glob.split(['/', '\\']).collect();
+            if glob.starts_with('/') || glob.starts_with('\\') || glob_segments.contains(&"..") {
+                self.issue(
+                    format!("{base}/glob"),
+                    "trigger.file_watch_glob",
+                    format!("El glob «{glob}» tiene que ser relativo y sin «..»."),
+                );
+            }
+        }
+    }
+
     fn check_poll(&mut self, position: usize, params: &Value) {
         let base = format!("/triggers/{position}/params");
         let Some(probe) = params.get("probe").and_then(Value::as_str) else {

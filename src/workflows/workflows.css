@@ -42,6 +42,7 @@ code, pre { font: 12px/1.45 ui-monospace, Consolas, monospace; }
 .wf-splitter.left { left: var(--wf-left); }
 .wf-splitter.right { right: var(--wf-right); margin-left: 0; margin-right: -5px; }
 .wf-splitter:hover, .wf-splitter:focus-visible { background: color-mix(in srgb, var(--aqua) 28%, transparent); outline: none; }
+.wf-webhook { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; word-break: break-all; }
 .wf-body > aside, .wf-body > main { min-height: 0; overflow: auto; }
 .wf-body > aside { background: var(--surface); border-right: 1px solid var(--line); }
 .wf-body > .wf-side { border-right: 0; border-left: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 14px; }

@@ -390,6 +390,28 @@ impl Engine {
         .await
     }
 
+    /// Como [`Engine::run_automatic`], pero el run recibe además las
+    /// `inputs` dadas (el cuerpo validado de un webhook).
+    pub(crate) async fn run_automatic_with_inputs(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        inputs: Value,
+    ) -> Result<RunRecord, EngineError> {
+        self.wait_for_run(
+            StartRequest {
+                workflow_id: workflow_id.to_owned(),
+                trigger,
+                inputs,
+                ..Default::default()
+            },
+            Some(version),
+            None,
+        )
+        .await
+    }
+
     async fn wait_for_run(
         &self,
         request: StartRequest,

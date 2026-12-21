@@ -187,6 +187,34 @@ impl Timed {
     }
 }
 
+/// Qué pasó con un disparo pedido desde afuera (webhook o carpeta vigilada).
+/// El host lo traduce a su respuesta.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FireOutcome {
+    /// El run se lanzó.
+    Fired,
+    /// No existe el workflow o el disparador, o no es de ese tipo.
+    NotFound,
+    /// No está activo, hay pausa general o no hay cupo en los topes.
+    Skipped,
+    /// El cuerpo no cumple las entradas declaradas del workflow.
+    Invalid(String),
+}
+
+/// Un disparador `trigger.file_watch` activo, tal como lo lee el watcher del
+/// host para sondear la carpeta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WatchSpec {
+    pub workflow_id: String,
+    pub trigger_id: String,
+    pub path: String,
+    /// Filtro sobre la ruta relativa; `None` = todo.
+    pub glob: Option<String>,
+    /// `created`, `modified`, `deleted`.
+    pub events: Vec<String>,
+    pub debounce_secs: u64,
+}
+
 /// El planificador. Clonar comparte cursores en memoria, reservas y topes.
 #[derive(Clone)]
 pub struct Scheduler {
@@ -241,6 +269,27 @@ fn unlocked<'a, T>(
     // Un lock envenenado por un pánico ajeno no invalida estos contadores:
     // siempre son valores completos que se reemplazan enteros.
     result.unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Valida un cuerpo contra el JSON Schema de `inputs` de un workflow.
+///
+/// # Errores
+/// Texto para mostrar: el esquema no se puede compilar o el cuerpo no cumple.
+fn validate_body(schema: &Value, body: &Value) -> Result<(), String> {
+    let validator = jsonschema::validator_for(schema)
+        .map_err(|_| "las entradas del workflow no son un esquema válido".to_owned())?;
+    let errors: Vec<String> = validator
+        .iter_errors(body)
+        .map(|error| error.to_string())
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "el cuerpo no cumple las entradas del workflow: {}",
+            errors.join("; ")
+        ))
+    }
 }
 
 impl Scheduler {
@@ -430,6 +479,162 @@ impl Scheduler {
         lineage.push(run.workflow_id.clone());
         self.hook(event, Some(&run.workflow_id), &run.detail, &lineage)
             .await
+    }
+
+    /// Dispara un `trigger.webhook` de un workflow activo con el cuerpo ya
+    /// recibido (el token lo valida el host antes de llamar). El cuerpo se
+    /// valida contra los `inputs` del workflow y, si es un objeto, pasa como
+    /// entradas del run; siempre queda disponible como `trigger.body`.
+    ///
+    /// # Errores
+    /// Los del almacén al leer el workflow.
+    pub async fn webhook(
+        &self,
+        workflow_id: &str,
+        trigger_id: &str,
+        body: Value,
+    ) -> Result<FireOutcome, StoreError> {
+        if self.paused() {
+            return Ok(FireOutcome::Skipped);
+        }
+        let Some(record) = self.engine.inner.workflows.get(workflow_id).await? else {
+            return Ok(FireOutcome::NotFound);
+        };
+        if record.summary.status != WorkflowStatus::Active {
+            return Ok(FireOutcome::Skipped);
+        }
+        let listens = record.definition.triggers.iter().any(|trigger| {
+            trigger.id == trigger_id
+                && split_kind(&trigger.kind).map(|(name, _)| name) == Some("trigger.webhook")
+        });
+        if !listens || !self.valid(&record) {
+            return Ok(if listens {
+                FireOutcome::Skipped
+            } else {
+                FireOutcome::NotFound
+            });
+        }
+        if let Err(message) = validate_body(&record.definition.inputs, &body) {
+            return Ok(FireOutcome::Invalid(message));
+        }
+        let data = json!({"kind": "webhook", "trigger_id": trigger_id, "body": body});
+        let inputs = if data["body"].is_object() {
+            data["body"].clone()
+        } else {
+            json!({})
+        };
+        Ok(self.fire_run(&record, data, inputs))
+    }
+
+    /// Dispara un `trigger.file_watch` cuando el watcher del host detectó un
+    /// cambio (`created`, `modified` o `deleted`) en `path`.
+    ///
+    /// # Errores
+    /// Los del almacén al leer el workflow.
+    pub async fn file_watch(
+        &self,
+        workflow_id: &str,
+        trigger_id: &str,
+        event: &str,
+        path: &str,
+    ) -> Result<FireOutcome, StoreError> {
+        if self.paused() {
+            return Ok(FireOutcome::Skipped);
+        }
+        let Some(record) = self.engine.inner.workflows.get(workflow_id).await? else {
+            return Ok(FireOutcome::NotFound);
+        };
+        if record.summary.status != WorkflowStatus::Active || !self.valid(&record) {
+            return Ok(FireOutcome::Skipped);
+        }
+        let listens = record.definition.triggers.iter().any(|trigger| {
+            trigger.id == trigger_id
+                && split_kind(&trigger.kind).map(|(name, _)| name) == Some("trigger.file_watch")
+        });
+        if !listens {
+            return Ok(FireOutcome::NotFound);
+        }
+        let data = json!({
+            "kind": "file_watch", "trigger_id": trigger_id,
+            "event": event, "path": path,
+        });
+        Ok(self.fire_run(&record, data, json!({})))
+    }
+
+    /// Los `trigger.file_watch` de los workflows activos, para que el watcher
+    /// del host sepa qué carpetas sondear.
+    ///
+    /// # Errores
+    /// Los del almacén al listar o leer workflows.
+    pub async fn watch_triggers(&self) -> Result<Vec<WatchSpec>, StoreError> {
+        let mut specs = Vec::new();
+        for summary in self.engine.inner.workflows.list().await? {
+            if summary.status != WorkflowStatus::Active {
+                continue;
+            }
+            let Some(record) = self.engine.inner.workflows.get(&summary.id).await? else {
+                continue;
+            };
+            for trigger in &record.definition.triggers {
+                if split_kind(&trigger.kind).map(|(name, _)| name) != Some("trigger.file_watch") {
+                    continue;
+                }
+                let Some(path) = trigger.params["path"].as_str() else {
+                    continue;
+                };
+                let glob = trigger.params["glob"].as_str().map(str::to_owned);
+                let mut events: Vec<String> = trigger.params["events"]
+                    .as_array()
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter(|event| matches!(*event, "created" | "modified" | "deleted"))
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if events.is_empty() {
+                    events = vec![
+                        "created".to_owned(),
+                        "modified".to_owned(),
+                        "deleted".to_owned(),
+                    ];
+                }
+                specs.push(WatchSpec {
+                    workflow_id: summary.id.clone(),
+                    trigger_id: trigger.id.clone(),
+                    path: path.to_owned(),
+                    glob,
+                    events,
+                    debounce_secs: trigger.params["debounce_secs"]
+                        .as_u64()
+                        .unwrap_or(2)
+                        .min(60),
+                });
+            }
+        }
+        Ok(specs)
+    }
+
+    /// Lanza el run de un disparo externo respetando los topes comunes.
+    fn fire_run(&self, record: &WorkflowRecord, data: Value, inputs: Value) -> FireOutcome {
+        let Some(permit) = self.admit() else {
+            return FireOutcome::Skipped;
+        };
+        if !self.take_hour_slot(self.now()) {
+            return FireOutcome::Skipped;
+        }
+        let engine = self.engine.clone();
+        let id = record.summary.id.clone();
+        let version = record.summary.current_version;
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _ = engine
+                .run_automatic_with_inputs(&id, version, data, inputs)
+                .await;
+        });
+        FireOutcome::Fired
     }
 
     /// ¿No hay ningún disparo automático en atención ni run automático en
