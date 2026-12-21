@@ -281,6 +281,28 @@ mod tests {
     }
 
     #[test]
+    fn the_card_says_that_it_reads_the_clipboard_and_opens_programs() {
+        let catalog = Catalog::builtin();
+        let base = crate::templates().remove(0);
+        let mut wider = base.clone();
+        wider.permissions.clipboard.read = true;
+        wider.permissions.apps = vec!["C:/x/a.exe".into()];
+        let text = summarize(&wider, &catalog);
+        assert!(
+            text.reads.iter().any(|line| line.contains("portapapeles")),
+            "{:?}",
+            text.reads
+        );
+        assert!(
+            text.writes.iter().any(|line| line.contains("C:/x/a.exe")),
+            "{:?}",
+            text.writes
+        );
+        assert!(widens_permissions(&base, &wider));
+        assert!(!widens_permissions(&wider, &base));
+    }
+
+    #[test]
     fn widening_permissions_is_detected_in_both_directions() {
         let mut base = templates().remove(0);
         assert!(!widens_permissions(&base, &base), "igual no amplía");
