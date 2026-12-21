@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { isTauri } from '@tauri-apps/api/core';
+  import { getCurrentWindow } from '@tauri-apps/api/window';
   import Icon from '../shared/Icon.svelte';
   import { setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
   import {
@@ -43,11 +44,84 @@
   let groupName = $state('');
   const views: ViewMode[] = ['canvas', 'steps', 'json'];
 
+  // Titlebar propia (TK #61): la ventana no tiene decoración nativa, así que
+  // minimizar, maximizar/restaurar y cerrar son botones de esta página.
+  let maximized = $state(false);
+  const winMinimize = () => void getCurrentWindow().minimize().catch(() => {});
+  const winToggleMax = () =>
+    void getCurrentWindow()
+      .toggleMaximize()
+      .then(() => getCurrentWindow().isMaximized())
+      .then((value) => (maximized = value))
+      .catch(() => {});
+  const winClose = () => void getCurrentWindow().close().catch(() => {});
+
+  // Anchos de los paneles laterales, persistidos (TK #61).
+  const clampW = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+  function loadWidth(key: string, fallback: number, min: number, max: number): number {
+    try {
+      const value = Number(localStorage.getItem(key));
+      return value >= min && value <= max ? value : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  let leftW = $state(loadWidth('boetos.workflows.leftW', 280, 180, 480));
+  let rightW = $state(loadWidth('boetos.workflows.rightW', 300, 220, 560));
+  function savePanels() {
+    try {
+      localStorage.setItem('boetos.workflows.leftW', String(Math.round(leftW)));
+      localStorage.setItem('boetos.workflows.rightW', String(Math.round(rightW)));
+    } catch {
+      /* sin persistencia: los anchos valen igual durante la sesión */
+    }
+  }
+
+  /** Arrastra un divisor: el izquierdo mueve la lista; el derecho, el panel lateral. */
+  function dragSplitter(which: 'left' | 'right', event: PointerEvent) {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startLeft = leftW;
+    const startRight = rightW;
+    const move = (pointer: PointerEvent) => {
+      const delta = pointer.clientX - startX;
+      if (which === 'left') leftW = clampW(startLeft + delta, 180, 480);
+      else rightW = clampW(startRight - delta, 220, 560);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      savePanels();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  }
+
+  /** El mismo ajuste con el teclado, de a 16 px por flecha. */
+  function splitKey(which: 'left' | 'right', event: KeyboardEvent) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const step = event.key === 'ArrowRight' ? 16 : -16;
+    if (which === 'left') leftW = clampW(leftW + step, 180, 480);
+    else rightW = clampW(rightW - step, 220, 560);
+    savePanels();
+  }
+
   onMount(() => {
     setLanguage(navigator.language.toLowerCase().startsWith('en') ? 'en' : 'es');
     let stop = () => {};
     void init().then((off) => (stop = off));
-    return () => stop();
+    let unlisten: (() => void) | undefined;
+    if (isTauri()) {
+      const win = getCurrentWindow();
+      const update = () => void win.isMaximized().then((value) => (maximized = value)).catch(() => {});
+      update();
+      void win.onResized(update).then((off) => (unlisten = off)).catch(() => {});
+    }
+    return () => {
+      stop();
+      unlisten?.();
+    };
   });
 
   const detail = $derived(wf.detail);
@@ -243,7 +317,8 @@
 
 <div class="wf-app" data-native={isTauri()} data-editing={editing}>
   <header class="wf-top">
-    <h1><Icon name="workflow" size={20} /> {t('wf.title')}</h1>
+    <h1 data-tauri-drag-region><Icon name="workflow" size={20} /> {t('wf.title')}</h1>
+    <div class="wf-drag" data-tauri-drag-region></div>
     <div class="wf-actions">
       {#if wf.config}
         <button class="wf-btn" aria-pressed={wf.config.paused} data-testid="wf:pause-all"
@@ -255,13 +330,21 @@
       <button class="wf-btn" onclick={() => guard(() => (dialog = 'import'))} data-testid="wf:import-open"><Icon name="plus" size={14} /> {t('wf.import')}</button>
       <button class="wf-btn primary" onclick={() => guard(() => void openNew())} data-testid="wf:new"><Icon name="plus" size={14} /> {t('wf.new')}</button>
     </div>
+    <div class="wf-winbtns">
+      <button class="wf-winbtn" data-testid="wf:win-min" aria-label={t('wf.window.minimize')} onclick={winMinimize}><Icon name="minus" size={16} /></button>
+      <button class="wf-winbtn" data-testid="wf:win-max" aria-label={t(maximized ? 'wf.window.restore' : 'wf.window.maximize')} onclick={winToggleMax}><Icon name={maximized ? 'restore' : 'maximize'} size={14} /></button>
+      <button class="wf-winbtn close" data-testid="wf:win-close" aria-label={t('wf.close')} onclick={winClose}><Icon name="close" size={16} /></button>
+    </div>
   </header>
   {#if wf.config?.paused}<p class="wf-banner" role="status">{t('wf.pausedAll')}</p>{/if}
   {#if wf.error}<p class="wf-banner err" role="alert" data-testid="wf:error">{wf.error}</p>{/if}
   {#if ed.message}<p class="wf-banner err" role="alert" data-testid="wf:edit-error">{ed.message.startsWith('wf.') ? t(ed.message as MessageKey) : ed.message}</p>{/if}
 
-  <div class="wf-body">
+  <div class="wf-body" style="--wf-left:{leftW}px;--wf-right:{rightW}px">
     <aside><WorkflowList onpick={(id) => guard(() => void openWorkflow(id))} /></aside>
+    <div class="wf-splitter left" role="separator" aria-orientation="vertical" tabindex="0"
+      aria-label={t('wf.split.left')} aria-valuenow={Math.round(leftW)} data-testid="wf:split-left"
+      onpointerdown={(event) => dragSplitter('left', event)} onkeydown={(event) => splitKey('left', event)}></div>
 
     <main>
       {#if shown && (record || editing)}
@@ -399,6 +482,9 @@
     </main>
 
     {#if shown && (record || editing)}
+      <div class="wf-splitter right" role="separator" aria-orientation="vertical" tabindex="0"
+        aria-label={t('wf.split.right')} aria-valuenow={Math.round(rightW)} data-testid="wf:split-right"
+        onpointerdown={(event) => dragSplitter('right', event)} onkeydown={(event) => splitKey('right', event)}></div>
       <aside class="wf-side">
         {#if editing}
           <div class="wf-tabs" role="tablist" aria-label={t('wf.side')}>

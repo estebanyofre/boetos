@@ -119,6 +119,13 @@ def main() -> int:
             page = find_page(fresh, "workflows.html")
             expect(page.get_by_test_id("wf:list")).to_be_visible(timeout=20_000)
             expect(page.locator(".wf-top")).to_contain_text("Workflows")
+            # TK #61: la capability de la ventana tiene que estar incluida o
+            # workflow_manage se rechaza y la lista nunca carga de verdad.
+            expect(page.get_by_test_id("wf:win-min")).to_be_visible()
+            expect(page.get_by_test_id("wf:win-max")).to_be_visible()
+            expect(page.get_by_test_id("wf:win-close")).to_be_visible()
+            expect(page.get_by_test_id("wf:error")).to_have_count(0, timeout=20_000)
+            expect(page.get_by_test_id("wf:split-left")).to_be_visible()
             # Hay una sola ventana y es visible.
             wait_for(lambda: workflows_hwnd(proc.pid) and user32.IsWindowVisible(workflows_hwnd(proc.pid)), 10,
                      "la ventana de workflows no quedó visible")

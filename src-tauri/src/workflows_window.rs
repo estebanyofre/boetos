@@ -104,6 +104,9 @@ fn build(app: &AppHandle, target: Option<&str>) -> tauri::Result<WebviewWindow> 
     .on_page_load(trace_page_load)
     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
     .title("Boetos · Workflows")
+    // Sin decoración nativa: la página dibuja su propia titlebar (TK #61),
+    // con arrastre y botones de ventana, para seguir al tema.
+    .decorations(false)
     .inner_size(1120.0, 720.0)
     .min_inner_size(f64::from(MIN_WIDTH), f64::from(MIN_HEIGHT))
     .center()

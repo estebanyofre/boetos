@@ -19,8 +19,13 @@ h1, h2, h3, h4, h5, p { margin: 0; }
 code, pre { font: 12px/1.45 ui-monospace, Consolas, monospace; }
 
 .wf-app { height: 100%; display: flex; flex-direction: column; }
-.wf-top { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; background: var(--bar); border-bottom: 1px solid var(--line); }
-.wf-top h1 { font-size: 16px; display: flex; gap: 8px; align-items: center; }
+.wf-top { display: flex; align-items: center; padding: 10px 16px; background: var(--bar); border-bottom: 1px solid var(--line); user-select: none; }
+.wf-top h1 { font-size: 16px; display: flex; gap: 8px; align-items: center; flex: none; }
+.wf-drag { flex: 1; align-self: stretch; min-width: 24px; }
+.wf-winbtns { display: flex; align-self: stretch; margin: -10px -16px -10px 8px; flex: none; }
+.wf-winbtn { width: 46px; display: grid; place-items: center; background: none; border: 0; color: var(--ink); cursor: pointer; }
+.wf-winbtn:hover { background: var(--active); }
+.wf-winbtn.close:hover { background: var(--danger); }
 .wf-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .wf-btn { display: inline-flex; gap: 6px; align-items: center; background: var(--raised); border: 1px solid var(--outline); border-radius: 8px; padding: 5px 10px; }
 .wf-btn:hover:not(:disabled) { background: var(--raised-hover); }
@@ -31,8 +36,12 @@ code, pre { font: 12px/1.45 ui-monospace, Consolas, monospace; }
 .wf-banner { padding: 6px 16px; background: var(--active); border-bottom: 1px solid var(--line); }
 .wf-banner.err { color: var(--danger); }
 
-.wf-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); }
-.wf-body:has(.wf-side) { grid-template-columns: 280px minmax(0, 1fr) 300px; }
+.wf-body { --wf-left: 280px; --wf-right: 300px; position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: var(--wf-left) minmax(0, 1fr); }
+.wf-body:has(.wf-side) { grid-template-columns: var(--wf-left) minmax(0, 1fr) var(--wf-right); }
+.wf-splitter { position: absolute; top: 0; bottom: 0; width: 10px; margin-left: -5px; cursor: col-resize; z-index: 6; touch-action: none; }
+.wf-splitter.left { left: var(--wf-left); }
+.wf-splitter.right { right: var(--wf-right); margin-left: 0; margin-right: -5px; }
+.wf-splitter:hover, .wf-splitter:focus-visible { background: color-mix(in srgb, var(--aqua) 28%, transparent); outline: none; }
 .wf-body > aside, .wf-body > main { min-height: 0; overflow: auto; }
 .wf-body > aside { background: var(--surface); border-right: 1px solid var(--line); }
 .wf-body > .wf-side { border-right: 0; border-left: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 14px; }
