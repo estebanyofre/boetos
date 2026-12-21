@@ -166,3 +166,66 @@ pub fn parse_feed(xml: &str, limit: usize) -> Vec<Value> {
     }
     items
 }
+
+const HIDDEN: &str = "[oculto]";
+
+/// ¿El nombre de un campo o parámetro dice que su valor es un secreto?
+fn is_secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase().replace(['-', '_'], "");
+    [
+        "authorization",
+        "password",
+        "passwd",
+        "secret",
+        "apikey",
+        "token",
+        "cookie",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+        || matches!(name.as_str(), "sig" | "signature" | "key")
+}
+
+/// Tapa los parámetros secretos de la consulta de una URL.
+fn redact_query(text: &str) -> String {
+    let Some((base, query)) = text.split_once('?') else {
+        return text.to_owned();
+    };
+    if !(base.starts_with("http://") || base.starts_with("https://")) {
+        return text.to_owned();
+    }
+    let query: Vec<String> = query
+        .split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((name, _)) if is_secret_name(name) => format!("{name}={HIDDEN}"),
+            _ => pair.to_owned(),
+        })
+        .collect();
+    format!("{base}?{}", query.join("&"))
+}
+
+/// Copia de la entrada de un paso sin secretos, para guardarla en la traza:
+/// valores de texto bajo nombres como `Authorization`, `token` o `password`, y
+/// los mismos parámetros en la consulta de una URL. Las **salidas** no se
+/// tocan: se reutilizan al reanudar un run.
+pub fn redact(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(name, child)| {
+                    // `key` a secas es nombre de estado, no un secreto.
+                    let secret = child.is_string() && name != "key" && is_secret_name(name);
+                    let child = if secret {
+                        Value::String(HIDDEN.into())
+                    } else {
+                        redact(child)
+                    };
+                    (name.clone(), child)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(redact).collect()),
+        Value::String(text) => Value::String(redact_query(text)),
+        other => other.clone(),
+    }
+}

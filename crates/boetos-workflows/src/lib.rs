@@ -13,6 +13,7 @@ pub mod model;
 pub mod repository;
 pub mod search;
 pub mod summarize;
+mod taint;
 pub mod templates;
 pub mod validate;
 

@@ -879,7 +879,7 @@ impl<'a> Walker<'a> {
             node_type: rec.node_type.to_owned(),
             attempt: rec.attempt,
             state: rec.state,
-            input: util::clip(&rec.input),
+            input: util::clip(&util::redact(&rec.input)),
             output: util::clip(&rec.output),
             error: rec.error,
             ports: rec.ports,
@@ -1636,7 +1636,7 @@ impl<'a> Walker<'a> {
                     .map(str::to_owned),
                 output: params.get("output").cloned().unwrap_or(Value::Null),
             }),
-            "flow.sub_workflow" => self.sub_workflow(params, path).await,
+            "flow.sub_workflow" => self.sub_workflow(&node.id, params, path, ctx).await,
             "flow.for_each" => self.for_each(node_pos, params, path, ctx).await,
             "flow.while" => self.while_loop(node_pos, params, path, ctx).await,
             "flow.try" => self.try_catch(node_pos, path, ctx).await,
@@ -1843,7 +1843,13 @@ impl<'a> Walker<'a> {
         })
     }
 
-    async fn sub_workflow(&self, params: &Value, path: &str) -> Result<Outcome, Abort> {
+    async fn sub_workflow(
+        &self,
+        node_id: &str,
+        params: &Value,
+        path: &str,
+        ctx: &Ctx,
+    ) -> Result<Outcome, Abort> {
         if self.ancestors.len() > MAX_DEPTH as usize {
             return Ok(Outcome::Err(format!(
                 "se alcanzó la profundidad máxima de {MAX_DEPTH} sub-workflows"
@@ -1891,6 +1897,29 @@ impl<'a> Walker<'a> {
                 issue.message
             )));
         }
+        // Lo que este run ya recibió como no confiable, más lo que él mismo pasa:
+        // el hijo no puede llevarlo a una ruta ni a una URL.
+        let received: BTreeSet<String> = ctx
+            .trigger
+            .get("untrusted")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let untrusted =
+            crate::taint::tainted_call_inputs(self.def, &self.inner.catalog, node_id, &received);
+        if let Some(issue) =
+            crate::taint::taint_issues(&definition, &self.inner.catalog, &untrusted)
+                .into_iter()
+                .next()
+        {
+            return Ok(Outcome::Err(format!(
+                "el workflow `{id}` recibiría datos no confiables: {}",
+                issue.message
+            )));
+        }
         let inputs = params.get("inputs").cloned().unwrap_or_else(|| json!({}));
         if let Err(error) = super::check_inputs(&definition, &inputs) {
             return Ok(Outcome::Err(error.to_string()));
@@ -1900,7 +1929,7 @@ impl<'a> Walker<'a> {
             self.shared,
             Arc::new(definition),
             inputs,
-            json!({"kind": "sub_workflow", "parent": self.def.id}),
+            json!({"kind": "sub_workflow", "parent": self.def.id, "untrusted": untrusted}),
             self.ancestors.clone(),
             prefix,
             None,

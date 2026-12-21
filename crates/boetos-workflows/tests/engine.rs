@@ -1587,3 +1587,68 @@ async fn a_declared_mcp_resource_is_read_and_a_dry_run_does_not_touch_it() {
         ["leer notas file:///hoy.md"]
     );
 }
+
+#[tokio::test]
+async fn secrets_never_reach_the_stored_input_of_a_step() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "permissions": {"net": ["a.com"]},
+                "nodes": [{"id": "p", "type": "http.request", "params": {
+                    "url": "https://a.com/x?api_key=SECRETO1&q=visible",
+                    "headers": {"Authorization": "Bearer SECRETO2", "Accept": "text/plain"}}}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    let stored = serde_json::to_string(&h.runs.steps(&run.id).await.unwrap()).unwrap();
+    assert!(!stored.contains("SECRETO"), "{stored}");
+    assert!(
+        stored.contains("visible") && stored.contains("text/plain"),
+        "{stored}"
+    );
+    // El pedido real sí lleva lo suyo.
+    assert!(h.host.http_calls.lock().unwrap()[0].contains("SECRETO1"));
+}
+
+#[tokio::test]
+async fn a_sub_workflow_cannot_receive_untrusted_data_into_a_path() {
+    let h = Harness::new();
+    h.add(
+        json!({
+            "id": "hijo",
+            "inputs": {"type": "object", "properties": {"ruta": {"type": "string"}}},
+            "permissions": {"fs": {"read": ["C:/x"]}},
+            "nodes": [{"id": "f", "type": "file.read", "params": {"path": "C:/x/{{ inputs.ruta }}"}}]
+        }),
+        true,
+    )
+    .await;
+    let parent = h
+        .add(
+            json!({
+                "permissions": {"llm": {"max_tokens_per_run": 100}},
+                "nodes": [
+                    {"id": "m", "type": "llm.call", "params": {"prompt": "x"}},
+                    {"id": "s", "type": "flow.sub_workflow",
+                     "params": {"workflow": "hijo", "inputs": {"ruta": "{{ nodes.m.output.text }}"}}}
+                ],
+                "edges": [{"from": "m", "to": "s"}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&parent).await;
+    assert_eq!(run.state, RunState::Failed);
+    assert!(
+        run.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("no confiables"),
+        "{:?}",
+        run.error
+    );
+}

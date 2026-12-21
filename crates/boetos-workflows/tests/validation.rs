@@ -744,3 +744,67 @@ fn an_mcp_resource_must_be_fixed_and_declared() {
     assert_eq!(with("file:///b"), ["permissions.mcp_missing"]);
     assert_eq!(with("{{ trigger.value }}"), ["mcp.not_fixed"]);
 }
+
+/// Códigos de `nodes`, encadenados en orden, con los permisos que hagan falta.
+fn taint_codes(nodes: serde_json::Value) -> Vec<String> {
+    let edges: Vec<_> = nodes
+        .as_array()
+        .unwrap()
+        .windows(2)
+        .map(|pair| {
+            let mut edge = json!({"from": pair[0]["id"], "to": pair[1]["id"]});
+            if pair[0]["type"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("human."))
+            {
+                edge["port"] = json!("approved");
+            }
+            edge
+        })
+        .collect();
+    let definition = common::parse(json!({
+        "schema": "boetos.workflow/v1", "id": "t", "name": "t",
+        "triggers": [{"id": "manual", "type": "trigger.manual", "params": {}}],
+        "permissions": {"net": ["a.com"], "fs": {"read": ["C:/x"]}, "llm": {"max_tokens_per_run": 100}},
+        "nodes": nodes, "edges": edges,
+    }));
+    common::codes(&validate(&definition, &Catalog::builtin()))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn untrusted_data_cannot_choose_a_path_or_a_url_even_through_variables() {
+    let ask = json!({"id": "m", "type": "llm.call", "params": {"prompt": "x"}});
+    let read = |path: &str| json!({"id": "f", "type": "file.read", "params": {"path": path}});
+    assert_eq!(
+        taint_codes(json!([ask, read("C:/x/{{ nodes.m.output.text }}")])),
+        ["taint.untrusted"]
+    );
+    let through = json!([
+        ask,
+        {"id": "v", "type": "var.set", "params": {"name": "n", "value": "{{ nodes.m.output.text }}"}},
+        read("C:/x/{{ vars.n }}")
+    ]);
+    assert_eq!(taint_codes(through), ["taint.untrusted"]);
+    let url = json!([
+        read("C:/x/a.txt"),
+        {"id": "r", "type": "rss.read", "params": {"url": "https://a.com/?d={{ nodes.f.output.text }}"}}
+    ]);
+    assert_eq!(taint_codes(url), ["taint.untrusted"]);
+}
+
+#[test]
+fn an_enum_of_the_model_or_a_review_by_the_person_are_accepted() {
+    let ask = json!({"id": "m", "type": "llm.call", "params": {"prompt": "x",
+        "output_schema": {"type": "object", "properties": {"cual": {"enum": ["a", "b"]}}}}});
+    let read = |path: &str| json!({"id": "f", "type": "file.read", "params": {"path": path}});
+    assert!(taint_codes(json!([ask, read("C:/x/{{ nodes.m.output.cual }}.txt")])).is_empty());
+    let reviewed = json!([
+        ask,
+        {"id": "h", "type": "human.review_edit", "params": {"title": "t", "text": "{{ nodes.m.output.cual }}"}},
+        read("C:/x/{{ nodes.h.output.text }}")
+    ]);
+    assert_eq!(taint_codes(reviewed), Vec::<String>::new());
+}

@@ -69,6 +69,8 @@ pub fn validate(def: &Workflow, catalog: &Catalog) -> Vec<Issue> {
     run.permissions();
     run.concurrency();
     run.issues
+        .extend(crate::taint::taint_issues(def, catalog, &BTreeSet::new()));
+    run.issues
 }
 
 /// Comprueba las llamadas a otros workflows: que existan, que no formen un
@@ -1304,7 +1306,10 @@ fn reach(
 /// Textos de `params` que hay que compilar: `(puntero, ruta con puntos,
 /// texto, ¿es expresión?)`. Los de `expression_params` son expresiones; el
 /// resto, plantillas solo si contienen `{{` o `{%`.
-fn expression_sites(spec: &ComponentSpec, params: &Value) -> Vec<(String, String, String, bool)> {
+pub(crate) fn expression_sites(
+    spec: &ComponentSpec,
+    params: &Value,
+) -> Vec<(String, String, String, bool)> {
     let mut sites = Vec::new();
     walk(
         params,
