@@ -910,6 +910,12 @@ with sync_playwright() as playwright:
     expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(1)
     waiting.wait_for_timeout(500)
     waiting.screenshot(path=shots / "avatar-approval.png")
+    # Prioridad: el micrófono abierto gana a la pausa y, al cerrarse, la pausa vuelve.
+    listening = "(v) => dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: v}))"
+    waiting.evaluate(listening, "true")
+    expect(waiting.locator('svg[data-pose="listening"]')).to_have_count(1)
+    waiting.evaluate(listening, "false")
+    expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(1)
     waiting.evaluate("mockEvent('workflow_waiting', false)")
     expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(0)
     context.close()
