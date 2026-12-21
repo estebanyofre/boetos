@@ -2,7 +2,7 @@
 
 Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (queda en el nombre de la investigación original, `proyecto_brujula_investigacion_y_base_de_diseno.md`).
 
-La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en cinco crates (`boetos-tasks`, `boetos-review`, `boetos-provider`, `boetos-voice`, `boetos-workflows`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
+La raíz del repo **es** el proyecto npm (entradas `avatar.html`, `panel.html` y `workflows.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en cinco crates (`boetos-tasks`, `boetos-review`, `boetos-provider`, `boetos-voice`, `boetos-workflows`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
 
 ## Fuentes de verdad
 
@@ -23,8 +23,10 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` 
 - `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --release --workspace --locked --features boetos/custom-protocol` (incluye el frontend empaquetado). Los `cargo` que resuelven dependencias llevan `--locked`: un `Cargo.lock` desactualizado debe fallar, no resolverse contra la red.
 - Un solo paquete/prueba: `cargo test -p boetos-tasks --test migrations --locked`.
 - Instalador MSI (solo Windows, necesita red la primera vez para WiX): `pwsh -File scripts\build-installer.ps1` (`-SkipFrontend` reutiliza `dist/`); deja el `.msi` y su SHA-256 en `installer/` (gitignored).
-- Bundle por ventana (PERF-02, siempre se informa; solo bloquea si existe `.github/workflows/bundle-budgets.json`, que hoy no existe — no inventar presupuestos): `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel`.
-- E2E de frontend: `npm run test:e2e` — requiere `npm run build` previo y el paquete Python `playwright`; corre Playwright sobre Edge headless con IPC simulado (sin host nativo). Todavía no corre en CI.
+- Bundle por ventana (PERF-02, siempre se informa; solo bloquea si existe `.github/workflows/bundle-budgets.json`, que hoy no existe — no inventar presupuestos): `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel,workflows`.
+- Unitarios del frontend (lienzo de workflows): `npm run test:unit` (`node --test`, TypeScript sin transpilar; los módulos probados solo importan tipos).
+- E2E de la ventana de workflows sobre la app real (solo Windows): `npm run test:native:workflows` — requiere `npm run build` previo; abre la ventana con el botón del panel y comprueba que carga, se oculta al cerrar y recuerda su geometría. Cierra otras instancias de Boetos.
+- E2E de frontend: `npm run test:e2e` (corre también `tests/e2e/workflows_smoke.py`) — requiere `npm run build` previo y el paquete Python `playwright`; corre Playwright sobre Edge headless con IPC simulado (sin host nativo). Todavía no corre en CI.
 - E2E nativa (solo Windows): `npm run test:native` — requiere `npm run build` previo; lanza la app real con ventanas reales, proveedor stub local (`127.0.0.1`, sin red ni claves) y datos aislados en un `BOETOS_DATA_DIR` temporal; si falta el ejecutable, lo compila en debug. **Ojo: cierra cualquier otra instancia de Boetos abierta** (shell de instancia única).
 - Evaluaciones con respuestas grabadas (sin red ni claves, como en CI): `cargo run --locked -p boetos-review --bin review-evals` (con `--baseline crates/boetos-review/evals/baseline.json` si existe, una regresión bloquea) y el canal completo con `cargo run --locked -p boetos-provider --bin real-evals -- --replay`. La evaluación con proveedor real (`real-evals -- --i-accept-billing --model <id> --context-window <tokens>`, clave en `BOETOS_EVAL_API_KEY`) es facturable y solo se corre a mano; es bloqueante para cada release y para cualquier cambio de prompt, modelo o parámetros ([Docs/QUALITY_AND_EVALS.md](Docs/QUALITY_AND_EVALS.md)).
 

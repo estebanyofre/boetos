@@ -83,6 +83,7 @@ fn main() -> io::Result<()> {
         contract::OrchestraAction::decl(&config),
         contract::OrchestraView::decl(&config),
         contract::WorkflowAction::decl(&config),
+        contract::WorkflowSummaryView::decl(&config),
         contract::WorkflowView::decl(&config),
         contract::WorkflowRunInput::decl(&config),
         contract::WorkflowStarted::decl(&config),
@@ -182,6 +183,12 @@ fn main() -> io::Result<()> {
     ];
     let mut output = String::from("// Generado desde src-tauri/src/contract.rs. No editar.\n");
     output.push_str("import type { Workflow } from './workflow-ipc/Workflow';\n");
+    output.push_str("import type { Issue } from './workflow-ipc/Issue';\n");
+    output.push_str("import type { ComponentSpec } from './workflow-ipc/ComponentSpec';\n");
+    output.push_str("import type { Risk } from './workflow-ipc/Risk';\n");
+    output.push_str(
+        "import type { WorkflowVersionInfo } from './workflow-ipc/WorkflowVersionInfo';\n",
+    );
     output.push_str("import type { WorkflowRecord } from './workflow-ipc/WorkflowRecord';\n");
     output.push_str("import type { WorkflowSummary } from './workflow-ipc/WorkflowSummary';\n");
     output.push_str("import type { RunRecord } from './workflow-ipc/RunRecord';\n");

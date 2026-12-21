@@ -15,6 +15,7 @@ use boetos_workflows::{
         LlmReply, LlmRequest, NodeHost, RunState, RunStore,
         scheduler::{Scheduler, SchedulerStore, TICK_SECS},
     },
+    summarize::summarize,
     validate,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -23,9 +24,9 @@ use tauri_plugin_notification::NotificationExt;
 use crate::{
     chat_ipc::ChatService,
     contract::{
-        AGENT_INBOX_EVENT, PANEL_LABEL, WORKFLOW_CHANGED_EVENT, WorkflowAction, WorkflowRunInput,
-        WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView, WorkflowStarted,
-        WorkflowView,
+        AGENT_INBOX_EVENT, PANEL_LABEL, WORKFLOW_CHANGED_EVENT, WORKFLOWS_LABEL, WorkflowAction,
+        WorkflowRunInput, WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView,
+        WorkflowStarted, WorkflowSummaryView, WorkflowView,
     },
     orchestrator::Orchestrator,
     shell,
@@ -231,12 +232,14 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
 
 /// Invalida la vista autorizada al cambiar definiciones o historial.
 fn changed(app: &AppHandle) {
-    shell::report(app.emit_to(PANEL_LABEL, WORKFLOW_CHANGED_EVENT, ()));
+    for label in [PANEL_LABEL, WORKFLOWS_LABEL] {
+        shell::report(app.emit_to(label, WORKFLOW_CHANGED_EVENT, ()));
+    }
 }
 
 /// Autoriza el único cliente de este TK en el shell además de la ACL de Tauri.
 fn authorize(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == PANEL_LABEL {
+    if [PANEL_LABEL, WORKFLOWS_LABEL].contains(&window.label()) {
         Ok(())
     } else {
         Err("forbidden".into())
@@ -268,6 +271,40 @@ pub async fn workflow_manage(
                 .ok_or("not_found")?;
             return Ok(WorkflowView::Definition {
                 record: Box::new(record),
+            });
+        }
+        WorkflowAction::Describe { id } => {
+            let record = db
+                .get(&id)
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("not_found")?;
+            let issues = validate(&record.definition, &service.catalog);
+            let text = summarize(&record.definition, &service.catalog);
+            let versions = db.versions(&id).await.map_err(|error| error.to_string())?;
+            return Ok(WorkflowView::Detail {
+                record: Box::new(record),
+                issues,
+                summary: WorkflowSummaryView {
+                    triggers: text.triggers,
+                    reads: text.reads,
+                    writes: text.writes,
+                    sends: text.sends,
+                    risk: text.risk,
+                    cost: text.cost,
+                    permissions: text.permissions,
+                },
+                versions,
+            });
+        }
+        WorkflowAction::Catalog => {
+            return Ok(WorkflowView::Catalog {
+                components: service.catalog.iter().cloned().collect(),
+            });
+        }
+        WorkflowAction::Validate { definition } => {
+            return Ok(WorkflowView::Issues {
+                issues: validate(&definition, &service.catalog),
             });
         }
         WorkflowAction::Save { definition } => {

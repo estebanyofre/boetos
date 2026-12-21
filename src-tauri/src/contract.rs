@@ -88,6 +88,8 @@ use ts_rs::TS;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const AVATAR_LABEL: &str = "avatar";
 pub const PANEL_LABEL: &str = "panel";
+/// Ventana de workflows: lista, lienzo y trazas (TK #57).
+pub const WORKFLOWS_LABEL: &str = "workflows";
 pub const DEMO_ACTIVITY_EVENT: &str = "demo_activity";
 pub const WINDOW_VISIBILITY_EVENT: &str = "window_visibility";
 pub const TASK_ACTIVITY_EVENT: &str = "task_activity";
@@ -902,6 +904,28 @@ pub enum WorkflowAction {
     Delete {
         id: String,
     },
+    /// Definición, problemas de validación y resumen legible de un workflow.
+    Describe {
+        id: String,
+    },
+    /// Fichas de todos los componentes del catálogo (paleta, nombres, iconos).
+    Catalog,
+    /// Valida una definición sin guardarla (editor, vista JSON, importar).
+    Validate {
+        definition: Box<boetos_workflows::Workflow>,
+    },
+}
+
+/// Resumen en lenguaje llano de un workflow, generado desde su definición.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowSummaryView {
+    pub triggers: Vec<String>,
+    pub reads: Vec<String>,
+    pub writes: Vec<String>,
+    pub sends: Vec<String>,
+    pub risk: boetos_workflows::Risk,
+    pub cost: String,
+    pub permissions: Vec<String>,
 }
 
 /// Resultado de una operación del editor; los cambios devuelven la lista vigente.
@@ -913,6 +937,18 @@ pub enum WorkflowView {
     },
     Definition {
         record: Box<boetos_workflows::WorkflowRecord>,
+    },
+    Detail {
+        record: Box<boetos_workflows::WorkflowRecord>,
+        issues: Vec<boetos_workflows::Issue>,
+        summary: WorkflowSummaryView,
+        versions: Vec<boetos_workflows::WorkflowVersionInfo>,
+    },
+    Catalog {
+        components: Vec<boetos_workflows::ComponentSpec>,
+    },
+    Issues {
+        issues: Vec<boetos_workflows::Issue>,
     },
 }
 

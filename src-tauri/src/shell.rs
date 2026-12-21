@@ -171,6 +171,7 @@ pub fn run() -> tauri::Result<()> {
             crate::workflow_ipc::workflow_cancel,
             crate::workflow_ipc::workflow_scheduler,
             crate::workflow_ipc::workflow_scheduler_set,
+            crate::workflows_window::open_workflows,
             log::client_log,
             mcp_ipc::mcp_manage,
             mcp_ipc::mcp_run,
@@ -390,7 +391,7 @@ pub fn report(result: Result<(), impl std::fmt::Display>) {
     }
 }
 
-fn allow_desktop_navigation(url: &tauri::Url) -> bool {
+pub(crate) fn allow_desktop_navigation(url: &tauri::Url) -> bool {
     matches!(
         (url.scheme(), url.host_str(), url.port()),
         ("tauri", Some("localhost"), None) | ("http", Some("tauri.localhost"), None)
@@ -399,7 +400,7 @@ fn allow_desktop_navigation(url: &tauri::Url) -> bool {
 }
 
 /// Anota el inicio y el fin de la carga de cada página; permite ver demoras de WebView2.
-fn trace_page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
+pub(crate) fn trace_page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPayload<'_>) {
     if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
         splash::page_loaded(window.app_handle(), window.label());
     }
@@ -512,6 +513,7 @@ pub fn open_panel(app: &AppHandle) -> tauri::Result<()> {
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let panel = item(app, "open-panel", "Abrir panel")?;
+    let workflows = item(app, "open-workflows", "Workflows")?;
     let avatar = item(app, "toggle-avatar", "Mostrar u ocultar avatar")?;
     let places = places_menu(app)?;
     let sizes = size_menu(app)?;
@@ -534,6 +536,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &panel,
+            &workflows,
             &avatar,
             &places,
             &sizes,
@@ -635,6 +638,7 @@ fn move_avatar(app: &AppHandle, destination: Destination) -> Result<(), String> 
 fn menu_action(app: &AppHandle, id: &str) -> Result<(), String> {
     match id {
         "open-panel" => open_panel(app).map_err(|e| e.to_string())?,
+        "open-workflows" => crate::workflows_window::open(app, None).map_err(|e| e.to_string())?,
         "toggle-avatar" | "hide-avatar" => {
             let avatar = window(app, AVATAR_LABEL).map_err(|e| e.to_string())?;
             let visible = id == "toggle-avatar" && !native::display_visible(&avatar)?;

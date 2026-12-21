@@ -1,0 +1,36 @@
+<script lang="ts">
+  import Icon from '../shared/Icon.svelte';
+  import { locale, t, type MessageKey } from '../shared/i18n.svelte';
+  import { wf, open } from './store.svelte';
+  import { dateTime } from './format';
+
+  /** Lista de workflows: nombre, estado, origen, último run y próxima ejecución. */
+  const nextFire = (id: string) => {
+    const times = wf.triggers.filter((item) => item.workflow_id === id && item.next_fire_at).map((item) => item.next_fire_at as number);
+    return times.length ? Math.min(...times) : null;
+  };
+</script>
+
+<nav class="wf-list" aria-label={t('wf.list')} data-testid="wf:list">
+  {#each wf.list as item (item.id)}
+    {@const last = wf.lastRun[item.id]}
+    {@const next = nextFire(item.id)}
+    <button class="wf-row" class:on={wf.stack[0] === item.id} aria-current={wf.stack[0] === item.id ? 'true' : undefined}
+      data-testid="wf:row:{item.id}" onclick={() => void open(item.id)}>
+      <span class="top">
+        <strong>{item.name}</strong>
+        <span class="wf-chip" data-status={item.status}>{t(`wf.status.${item.status}` as MessageKey)}</span>
+      </span>
+      <small>{t(`wf.origin.${item.origin}` as MessageKey)} · v{item.current_version}</small>
+      <small>
+        {#if last}
+          <span class="wf-chip" data-state={last.state}>{t(`wf.run.${last.state}` as MessageKey)}</span>
+          {dateTime(last.started_at, locale.lang)}
+        {:else}{t('wf.never')}{/if}
+      </small>
+      {#if next}<small><Icon name="history" size={12} /> {t('wf.next')}: {dateTime(next, locale.lang)}</small>{/if}
+    </button>
+  {:else}
+    <p class="muted wf-empty" data-testid="wf:empty">{t('wf.empty')}</p>
+  {/each}
+</nav>

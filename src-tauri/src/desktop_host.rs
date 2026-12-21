@@ -1549,6 +1549,7 @@ impl AgentHost for DesktopHost {
             "workflow",
             format!("Workflow «{}»", def.name),
             vec![
+                row("Id", def.id.clone()),
                 row("Resumen", clip(summary.trim(), 300)),
                 row("Se dispara", joined(&text.triggers)),
                 row("Lee", joined(&text.reads)),

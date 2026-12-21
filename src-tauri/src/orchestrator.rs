@@ -2225,11 +2225,16 @@ mod tests {
             .start(main.id, None, RunSource::Schedule, "saludame".into())
             .await
             .unwrap();
+        // El chat existe antes de que se le agregue el mensaje: se espera a ambos,
+        // o bajo carga el test lee el chat vacío.
         for _ in 0..100 {
-            if db.run(run.id.clone()).await.unwrap().state == RunState::Completed
-                && !db.list_conversations().await.unwrap().is_empty()
-            {
-                break;
+            if db.run(run.id.clone()).await.unwrap().state == RunState::Completed {
+                let chats = db.list_conversations().await.unwrap();
+                if let Some(chat) = chats.first()
+                    && !db.messages(&chat.id).await.unwrap().is_empty()
+                {
+                    break;
+                }
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }

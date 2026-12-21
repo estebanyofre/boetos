@@ -1,5 +1,9 @@
 // Generado desde src-tauri/src/contract.rs. No editar.
 import type { Workflow } from './workflow-ipc/Workflow';
+import type { Issue } from './workflow-ipc/Issue';
+import type { ComponentSpec } from './workflow-ipc/ComponentSpec';
+import type { Risk } from './workflow-ipc/Risk';
+import type { WorkflowVersionInfo } from './workflow-ipc/WorkflowVersionInfo';
 import type { WorkflowRecord } from './workflow-ipc/WorkflowRecord';
 import type { WorkflowSummary } from './workflow-ipc/WorkflowSummary';
 import type { RunRecord } from './workflow-ipc/RunRecord';
@@ -190,8 +194,9 @@ export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerV
  * Los agentes crean y lanzan sin pedir aprobación.
  */
 autonomous: boolean, };
-export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, } | { "action": "approve", id: string, version: number, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, };
-export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>, } | { "kind": "definition", record: WorkflowRecord, };
+export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, } | { "action": "approve", id: string, version: number, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "validate", definition: Workflow, };
+export type WorkflowSummaryView = { triggers: Array<string>, reads: Array<string>, writes: Array<string>, sends: Array<string>, risk: Risk, cost: string, permissions: Array<string>, };
+export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, };
 export type WorkflowRunInput = { workflow_id: string, inputs: JsonValue, dry_run: boolean, pinned: { [key in string]: JsonValue }, resume_from: string | null, };
 export type WorkflowStarted = { run_id: string, state: RunState, };
 export type WorkflowRunsView = { "kind": "list", runs: Array<RunRecord>, } | { "kind": "detail", run: RunRecord, steps: Array<StepRecord>, };

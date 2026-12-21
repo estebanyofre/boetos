@@ -34,6 +34,7 @@ mod themes;
 mod ui_settings;
 mod voice_ipc;
 mod workflow_ipc;
+mod workflows_window;
 
 pub fn run() -> tauri::Result<()> {
     shell::run()

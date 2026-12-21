@@ -11,12 +11,16 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "build": "npm run check && vite build",
     "preview": "vite preview",
-    "test:e2e": "python -I tests/e2e/frontend_smoke.py",
+    "test:e2e": "python -I tests/e2e/frontend_smoke.py && python -I tests/e2e/workflows_smoke.py",
+    "test:unit": "node --test tests/unit/workflows_graph.test.ts",
     "test:native": "python -I tests/e2e/native_flow.py",
+    "test:native:workflows": "python -I tests/e2e/native_workflows.py",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",
+    "@xyflow/svelte": "^2.1.0",
+    "elkjs": "^0.12.2",
     "svelte": "^5.46.0"
   },
   "devDependencies": {

@@ -49,6 +49,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Catálogo de componentes | Registro de componentes que el agente consulta con una búsqueda, en vez de recibirlos todos en el prompt. No es el catálogo de servidores MCP y skills. |
 | Puerto | Salida con nombre de un nodo (`true`/`false` de un `flow.if`, `each`/`done` de un `flow.for_each`). Una arista sale de un puerto. |
 | Sondeo | Disparador de workflow que mide algo cada cierto tiempo y sigue solo si el resultado cambió (`trigger.poll`). |
+| Traza | Lo que un run de un workflow hizo, paso por paso (entrada, salida, error, intentos, duración); la ventana de workflows la dibuja sobre el lienzo para mostrar el camino recorrido ([ADR-0009](Docs/adr/0009-editor-visual-de-workflows.md)). |
 | Detección de cambio | Regla de un sondeo para decidir si hay novedad: `changed` (valor distinto), `unique` (id no visto) o `greatest` (supera al mayor visto). |
 | Cebado | Primera medición de un sondeo al activar su workflow: guarda el valor como referencia y no dispara (`prime_on_enable`). |
 | Cursor (del planificador) | Próxima fecha y estado persistidos de un disparador con tiempo. Al cambiar la versión del workflow se descarta. |

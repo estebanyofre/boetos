@@ -655,6 +655,8 @@ window.__TAURI_INTERNALS__ = {
       case 'proposal_resolve':
         if (args.decision === 'reject') return {ok: true, text: 'Rechazada.'};
         return {ok: true, text: 'Servidor registrado.'};
+      case 'open_workflows':
+        return null;
       case 'setting_undo':
         return {ok: true, text: 'Deshecho.'};
       case 'mcp_grants':
@@ -1651,12 +1653,17 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Deshecho").first).to_be_visible()
     assert args_of(page, "setting_undo")["changeId"] == "ch-1"
     page.close()
+    # El panel tiene la entrada «Workflows» que abre su ventana (TK #57).
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.get_by_test_id("panel:workflows").click()
+    assert args_of(page, "open_workflows") == {"workflowId": None}, args_of(page, "open_workflows")
+    page.close()
     # Propuesta de workflow del agente (TK #56): resumen y permisos en la tarjeta,
-    # y el enlace al editor todavía deshabilitado (la ventana llega en #57).
+    # y el enlace que abre la ventana de workflows en ese workflow (TK #57).
     page = native_panel(browser, snapshot_of(1), view=None)
     page.evaluate("""window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
       window.backend.chat.proposal = {id: 'pp-wf', kind: 'workflow', title: 'Workflow «Aviso de correo nuevo»',
-        rows: [{label: 'Resumen', value: 'Avisa cuando cambia el contador de correos sin leer.'},
+        rows: [{label: 'Id', value: 'correo_nuevo'}, {label: 'Resumen', value: 'Avisa cuando cambia el contador de correos sin leer.'},
                {label: 'Se dispara', value: 'Mide cada 10m y sigue solo si cambia.'},
                {label: 'Riesgo', value: 'máximo: solo avisa'}],
         warning: '', secrets: [], assign: null, buttons: ['apply', 'reject']};""")
@@ -1667,7 +1674,9 @@ with sync_playwright() as playwright:
     assert card.get_attribute("data-kind") == "workflow", card.get_attribute("data-kind")
     expect(card).to_contain_text("Avisa cuando cambia el contador")
     expect(card).to_contain_text("solo avisa")
-    expect(page.get_by_test_id("workflow:open-editor")).to_be_disabled()
+    expect(page.get_by_test_id("workflow:open-editor")).to_be_enabled()
+    page.get_by_test_id("workflow:open-editor").click()
+    assert args_of(page, "open_workflows") == {"workflowId": "correo_nuevo"}, args_of(page, "open_workflows")
     page.get_by_test_id("proposal:apply").click()
     resolve = args_of(page, "proposal_resolve")
     assert resolve["id"] == "pp-wf" and resolve["decision"] == "apply", resolve
