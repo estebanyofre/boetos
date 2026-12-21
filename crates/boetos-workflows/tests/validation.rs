@@ -670,3 +670,18 @@ fn a_file_watch_workflow_cannot_require_inputs_without_defaults() {
         "/inputs/required"
     );
 }
+
+#[test]
+fn debounce_requires_the_restart_concurrency_mode() {
+    let debounce = |mode: &str| {
+        common::tweak(|value| {
+            value["concurrency"] = json!({"mode": mode});
+            value["nodes"][1] =
+                json!({"id": "subio", "type": "flow.debounce", "params": {"quiet": "5s"}});
+            value["edges"][1] = json!({"from": "subio", "to": "avisar"});
+        })
+    };
+    let issues = validate(&debounce("single"), &Catalog::builtin());
+    assert_eq!(common::codes(&issues), ["debounce.needs_restart"]);
+    assert!(validate(&debounce("restart"), &Catalog::builtin()).is_empty());
+}

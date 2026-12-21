@@ -1078,3 +1078,47 @@ async fn a_run_waiting_for_the_person_does_not_use_a_simultaneous_slot() {
     h.settle().await;
     assert!(h.host.titles().contains(&"corrí igual".to_owned()));
 }
+
+#[tokio::test]
+async fn a_run_waiting_for_an_event_receives_it_even_while_triggers_are_paused() {
+    let h = Harness::new(SchedulerConfig::default());
+    let id = h
+        .add(
+            "espera",
+            json!([{"id": "m", "type": "trigger.manual", "params": {}}]),
+            json!([
+                {"id": "e", "type": "flow.wait_for_event",
+                 "params": {"event": "cli_finished", "timeout": "1m"}},
+                notify("n", "terminó")
+            ]),
+            json!([{"from": "e", "to": "n", "port": "received"}]),
+        )
+        .await;
+    h.approve(&id).await;
+    h.scheduler
+        .configure(SchedulerConfig {
+            paused: true,
+            ..SchedulerConfig::default()
+        })
+        .await
+        .unwrap();
+    h.engine
+        .start(StartRequest {
+            workflow_id: id,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    h.settle().await;
+    assert!(h.host.titles().is_empty(), "todavía no llegó el evento");
+    // Otro evento no alcanza.
+    h.scheduler.hook("cli_failed", None, "", &[]).await.unwrap();
+    h.settle().await;
+    assert!(h.host.titles().is_empty());
+    h.scheduler
+        .hook("cli_finished", None, "listo", &[])
+        .await
+        .unwrap();
+    h.settle().await;
+    assert_eq!(h.host.titles(), ["terminó"]);
+}

@@ -1019,7 +1019,7 @@ impl<'a> Walker<'a> {
         if self.shared.dry
             && !spec.is_control()
             && spec.risk != Risk::Read
-            && spec.type_id != "state.set"
+            && !matches!(spec.type_id.as_str(), "state.set" | "data.dedupe")
         {
             let output = if spec.type_id == "llm.call" {
                 json!({"text": "[respuesta simulada]"})
@@ -1466,6 +1466,100 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// `flow.throttle`: el último paso queda en el estado del workflow junto con
+    /// el run que pasó, para que ese run no se bloquee a sí mismo si se reanuda.
+    async fn throttle(&self, node_id: &str, params: &Value) -> Result<Outcome, Abort> {
+        let raw = params.get("every").and_then(Value::as_str).unwrap_or("");
+        let Some(every) = util::parse_duration(raw) else {
+            return Ok(Outcome::Err(format!("`{raw}` no es una duración")));
+        };
+        let suffix = params.get("key").and_then(Value::as_str).unwrap_or("");
+        let key = format!("throttle:{node_id}:{suffix}");
+        let _gate = self.inner.state_gate.lock().await;
+        let state = match self.inner.runs.state_all(&self.shared.workflow_id).await {
+            Ok(state) => state,
+            Err(error) => return Ok(Outcome::Err(format!("no se pudo leer el estado: {error}"))),
+        };
+        let now = super::now_secs();
+        let open = state.get(&key).is_none_or(|last| {
+            last["run"] == self.shared.run_id.as_str()
+                || now.saturating_sub(last["at"].as_u64().unwrap_or(0)) >= every.as_secs()
+        });
+        if open && !self.shared.dry {
+            let value = json!({"at": now, "run": self.shared.run_id});
+            if let Err(error) = self
+                .inner
+                .runs
+                .state_set(&self.shared.workflow_id, &key, &value, now)
+                .await
+            {
+                return Ok(Outcome::Err(format!(
+                    "no se pudo guardar el estado: {error}"
+                )));
+            }
+        }
+        Ok(Outcome::Ok {
+            output: Value::Bool(open),
+            ports: ports_of(&[if open { "pass" } else { "blocked" }]),
+            note: self
+                .shared
+                .dry
+                .then(|| "en seco: el paso no se registró".into()),
+        })
+    }
+
+    /// `flow.wait_for_event`: espera en memoria al próximo evento que coincida.
+    async fn wait_for_event(&self, params: &Value) -> Result<Outcome, Abort> {
+        // La suscripción va primero: nada de lo que ocurra desde acá se pierde.
+        let mut events = self.inner.app_events.subscribe();
+        let wanted = params.get("event").and_then(Value::as_str).unwrap_or("");
+        let source = params.get("workflow").and_then(Value::as_str);
+        let raw = params.get("timeout").and_then(Value::as_str).unwrap_or("");
+        let Some(timeout) = util::parse_duration(raw) else {
+            return Ok(Outcome::Err(format!("`{raw}` no es una duración")));
+        };
+        let received = |output: Value, note: Option<String>| Outcome::Ok {
+            output,
+            ports: ports_of(&["received"]),
+            note,
+        };
+        if self.shared.dry {
+            return Ok(received(
+                json!({"event": wanted, "source": source, "detail": ""}),
+                Some("en seco: no se esperó el evento".into()),
+            ));
+        }
+        let matching = async {
+            loop {
+                match events.recv().await {
+                    Ok(event) if event.event == wanted && event.source.as_deref() == source => {
+                        return Some(event);
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        };
+        let found = tokio::select! {
+            biased;
+            () = self.shared.cancel.cancelled() => return Err(Abort::Cancelled),
+            () = self.shared.clock.wait() => return Err(Abort::TimedOut),
+            found = matching => found,
+            () = sleep(timeout) => None,
+        };
+        Ok(match found {
+            Some(event) => received(
+                json!({"event": event.event, "source": event.source, "detail": event.detail}),
+                None,
+            ),
+            None => Outcome::Ok {
+                output: json!({"event": null, "source": null, "detail": ""}),
+                ports: ports_of(&["timeout"]),
+                note: None,
+            },
+        })
+    }
+
     /// Nodos de control de flujo.
     async fn control(
         &self,
@@ -1508,8 +1602,15 @@ impl<'a> Walker<'a> {
                 })
             }
             "flow.parallel" | "flow.join" => Ok(done(Value::Null)),
-            "flow.wait" => {
-                let raw = params.get("duration").and_then(Value::as_str).unwrap_or("");
+            "flow.throttle" => self.throttle(&node.id, params).await,
+            "flow.wait_for_event" => self.wait_for_event(params).await,
+            "flow.wait" | "flow.debounce" => {
+                // El debounce es una espera que el modo `restart` cancela.
+                let raw = params
+                    .get("duration")
+                    .or_else(|| params.get("quiet"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 let Some(duration) = util::parse_duration(raw) else {
                     return Ok(Outcome::Err(format!("`{raw}` no es una duración")));
                 };

@@ -201,6 +201,8 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 **Correo, archivos y web en un workflow.** Con el servidor MCP de tu correo conectado (Ajustes › MCP) y la herramienta que cuenta los no leídos con «permitir siempre», la plantilla **Aviso de correo nuevo** mide cada 10 minutos y avisa una sola vez cuando el contador cambia. Los pasos de archivos solo trabajan dentro de las carpetas que el workflow declara; los de web, solo con los dominios que declara; y nada de eso se amplía sin que lo apruebes de nuevo.
 
+**Para no repetirte.** Un workflow puede avisar como mucho una vez cada tanto, quedarse solo con lo que no había visto, comparar dos resultados o esperar a que algo termine. Hay plantillas para resumir lo que llega a una carpeta y para avisar lo que entra por el webhook local.
+
 **Ver y editar workflows.** Abrí la ventana de workflows desde el panel, elegí uno de la lista y tocá **Editar**. Agregá pasos con **Agregar** (o Ctrl+K) buscando por nombre, arrastrá de un puerto a otro para conectar (Boetos rechaza lo que cerraría un ciclo y te dice por qué) y completá los parámetros en el panel lateral. Ejemplo: un sondeo que mide los correos sin leer, una condición que mira si hay más que antes y un aviso de escritorio. **Ensayar** corre todo en seco, sin efectos; podés fijar la salida de un paso y usar «Ejecutar hasta aquí» o «Reejecutar desde aquí». Cada guardado crea una versión nueva en borrador que tenés que aprobar, y si la edición amplía lo que el workflow puede leer, escribir o enviar, te pide confirmar. Cuando el agente propone cambios, **Ver cambios** muestra qué cambió y podés aprobar o rechazar.
 
 ## 9. Proyectos y herramientas de terminal

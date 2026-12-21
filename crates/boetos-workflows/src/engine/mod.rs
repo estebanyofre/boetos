@@ -180,6 +180,14 @@ struct Prepared {
     holds_permit: bool,
 }
 
+/// Un evento de la app (los que escucha `trigger.hook`).
+#[derive(Clone, Debug)]
+pub(crate) struct AppEvent {
+    pub event: String,
+    pub source: Option<String>,
+    pub detail: String,
+}
+
 /// Aviso de que un run real terminó, para encadenar workflows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FinishedRun {
@@ -202,6 +210,10 @@ pub(crate) struct Inner {
     pub(crate) expr: Expressions,
     slots: Mutex<HashMap<String, Slot>>,
     llm_gate: Mutex<()>,
+    /// Serializa leer y escribir el estado en `flow.throttle` y `data.dedupe`.
+    pub(crate) state_gate: Mutex<()>,
+    /// Eventos de la app, para los nodos `flow.wait_for_event` en espera.
+    pub(crate) app_events: broadcast::Sender<AppEvent>,
     /// Pausas abiertas, por (run, camino del paso).
     pub(crate) pending: std::sync::Mutex<HashMap<(String, String), human::Pending>>,
     /// Runs automáticos detenidos en una pausa: no ocupan cupo simultáneo.
@@ -316,6 +328,8 @@ impl Engine {
                 expr: Expressions::new(),
                 slots: Mutex::new(HashMap::new()),
                 llm_gate: Mutex::new(()),
+                state_gate: Mutex::new(()),
+                app_events: broadcast::channel(64).0,
                 pending: std::sync::Mutex::default(),
                 parked: AtomicUsize::new(0),
                 events,

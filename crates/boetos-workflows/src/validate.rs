@@ -18,6 +18,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::engine::scheduler::MIN_TRIGGER_SECS;
+use crate::model::ConcurrencyMode;
 
 use crate::{
     catalog::{Catalog, Category, ComponentSpec, PermissionNeed},
@@ -1142,6 +1143,19 @@ impl<'a> Run<'a> {
 
     fn concurrency(&mut self) {
         let concurrency = &self.def.concurrency;
+        let restart = concurrency.mode == ConcurrencyMode::Restart;
+        for (position, node) in self.def.nodes.iter().enumerate() {
+            if !restart && node.kind.split('@').next() == Some("flow.debounce") {
+                self.issues.push(Issue {
+                    path: format!("/nodes/{position}"),
+                    code: "debounce.needs_restart".into(),
+                    message: format!(
+                        "«{}»: `flow.debounce` necesita `concurrency.mode` = `restart`.",
+                        node.id
+                    ),
+                });
+            }
+        }
         if !(1..=50).contains(&concurrency.max) {
             self.issue(
                 "/concurrency/max",

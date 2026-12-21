@@ -1323,3 +1323,140 @@ async fn dry_runs_do_not_wait_and_the_agent_call_returns_when_blocked() {
     assert_eq!(blocked.state, RunState::WaitingForHuman);
     h.engine.cancel(&blocked.id).await;
 }
+
+#[tokio::test]
+async fn throttle_lets_one_run_through_per_window_and_a_dry_run_writes_nothing() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "nodes": [
+                    {"id": "freno", "type": "flow.throttle", "params": {"every": "1h"}},
+                    notify("si", "pasó"),
+                    notify("no", "frenado")
+                ],
+                "edges": [{"from": "freno", "to": "si", "port": "pass"},
+                          {"from": "freno", "to": "no", "port": "blocked"}]
+            }),
+            true,
+        )
+        .await;
+    let dry = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id.clone(),
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(output_of(&h, &dry.id, "freno").await, json!(true));
+    let first = h.run(&id).await;
+    assert_eq!(output_of(&h, &first.id, "freno").await, json!(true));
+    let second = h.run(&id).await;
+    assert_eq!(output_of(&h, &second.id, "freno").await, json!(false));
+    assert_eq!(h.host.titles(), ["pasó", "frenado"]);
+}
+
+#[tokio::test]
+async fn dedupe_keeps_only_what_no_previous_run_saw() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "inputs": {"type": "object", "properties": {"ids": {"type": "array"}}},
+                "nodes": [
+                    {"id": "lista", "type": "param", "params": {"name": "ids"}},
+                    {"id": "nuevos", "type": "data.dedupe",
+                     "params": {"items": "{{ nodes.lista.output }}", "key": "vistos", "by": "/id"}}
+                ],
+                "edges": [{"from": "lista", "to": "nuevos"}]
+            }),
+            true,
+        )
+        .await;
+    let run = |ids: Value, dry_run: bool| {
+        let (engine, id) = (h.engine.clone(), id.clone());
+        async move {
+            engine
+                .run_to_end(StartRequest {
+                    workflow_id: id,
+                    inputs: json!({"ids": ids}),
+                    dry_run,
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let two = json!([{"id": 1}, {"id": 2}]);
+    let dry = run(two.clone(), true).await;
+    assert_eq!(output_of(&h, &dry.id, "nuevos").await["count"], 2);
+    let first = run(two, false).await;
+    assert_eq!(output_of(&h, &first.id, "nuevos").await["count"], 2);
+    let second = run(json!([{"id": 2}, {"id": 3}, {"id": 3}]), false).await;
+    assert_eq!(
+        output_of(&h, &second.id, "nuevos").await["new"],
+        json!([{"id": 3}])
+    );
+}
+
+#[tokio::test]
+async fn diff_reports_added_removed_and_changed() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "nodes": [{"id": "d", "type": "data.diff", "params": {
+                    "before": [{"id": 1, "n": "a"}, {"id": 2, "n": "b"}],
+                    "after": [{"id": 2, "n": "B"}, {"id": 3, "n": "c"}],
+                    "by": "/id"}}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(
+        output_of(&h, &run.id, "d").await,
+        json!({"equal": false,
+               "added": [{"id": 3, "n": "c"}],
+               "removed": [{"id": 1, "n": "a"}],
+               "changed": [{"before": {"id": 2, "n": "b"}, "after": {"id": 2, "n": "B"}}]})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_an_event_takes_the_timeout_port_and_a_dry_run_does_not_wait() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "nodes": [
+                    {"id": "espera", "type": "flow.wait_for_event",
+                     "params": {"event": "cli_finished", "timeout": "5s"}},
+                    notify("llego", "llegó"),
+                    notify("vencio", "venció")
+                ],
+                "edges": [{"from": "espera", "to": "llego", "port": "received"},
+                          {"from": "espera", "to": "vencio", "port": "timeout"}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    let dry = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id,
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        output_of(&h, &dry.id, "espera").await["event"],
+        "cli_finished"
+    );
+    assert_eq!(h.host.titles(), ["venció"]);
+}

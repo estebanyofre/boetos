@@ -358,6 +358,19 @@ fn expr(description: &str) -> Value {
     json!({"type": "string", "minLength": 1, "description": description})
 }
 
+/// Eventos de la app que un `trigger.hook` escucha y `flow.wait_for_event` espera.
+const APP_EVENTS: [&str; 9] = [
+    "app_started",
+    "run_completed",
+    "run_failed",
+    "conversation_message",
+    "cli_finished",
+    "cli_failed",
+    "cli_stalled",
+    "workflow_finished",
+    "workflow_failed",
+];
+
 fn builtin_components() -> Vec<ComponentSpec> {
     use Category::{Ai, Data, Flow, Human, Integration, Io, Trigger};
     use PermissionNeed::{Fs, Llm, Mcp, Net};
@@ -438,8 +451,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
         .tags(&["evento", "hook", "event", "cuando termine", "al fallar", "encadenar", "arranque"])
         .params(
             json!({
-                "event": {"enum": ["app_started", "run_completed", "run_failed", "conversation_message",
-                    "cli_finished", "cli_failed", "cli_stalled", "workflow_finished", "workflow_failed"]},
+                "event": {"enum": APP_EVENTS},
                 "workflow": {"type": "string", "pattern": IDENT,
                     "description": "Solo para workflow_finished y workflow_failed: id del workflow observado."}
             }),
@@ -701,6 +713,53 @@ fn builtin_components() -> Vec<ComponentSpec> {
     );
     all.push(
         ComponentSpec::new(
+            "flow.debounce",
+            Flow,
+            "Esperar quietud (debounce)",
+            "Sigue solo cuando pasó `quiet` sin otro disparo: cada disparo nuevo cancela el run que estaba esperando. Exige `concurrency.mode` = `restart`, que también cancela un run que ya haya pasado de este nodo.",
+        )
+        .tags(&["debounce", "quietud", "rebote", "rafaga", "juntar disparos", "esperar que termine"])
+        .params(json!({"quiet": duration("Cuánto tiempo sin otro disparo, por ejemplo `30s`.")}), &["quiet"])
+        .example(json!({"quiet": "30s"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.throttle",
+            Flow,
+            "Limitar frecuencia (throttle)",
+            "Deja pasar por `pass` como mucho una vez cada `every`; el resto sale por `blocked`. El último paso se guarda en el estado del workflow, así que vale entre runs y tras un reinicio. Con `key` cada valor tiene su propio límite.",
+        )
+        .tags(&["throttle", "limite", "frecuencia", "como mucho", "rate limit", "no repetir avisos", "cada tanto"])
+        .ports(&["pass", "blocked"])
+        .params(
+            json!({"every": duration("Tiempo mínimo entre dos pasos, por ejemplo `1h`."),
+                   "key": {"type": "string", "maxLength": 48, "description": "Opcional: separa el límite por valor; admite plantillas."}}),
+            &["every"],
+        )
+        .risk(Risk::LocalWrite)
+        .example(json!({"every": "1h"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.wait_for_event",
+            Flow,
+            "Esperar un evento",
+            "Detiene el run hasta que ocurra un evento de la app (los de `trigger.hook`) y sale por `received`, o por `timeout` si no llega a tiempo. Solo cuentan los eventos posteriores a que el nodo empiece a esperar. La espera no sobrevive a un reinicio y cuenta para el plazo del run.",
+        )
+        .tags(&["esperar evento", "wait for event", "cuando termine", "hasta que", "sincronizar", "workflow_finished", "cli_finished"])
+        .ports(&["received", "timeout"])
+        .params(
+            json!({"event": {"enum": APP_EVENTS},
+                   "workflow": {"type": "string", "description": "Solo para workflow_finished y workflow_failed: id del workflow observado."},
+                   "timeout": duration("Cuánto esperar como máximo, por ejemplo `5m`.")}),
+            &["event", "timeout"],
+        )
+        .outputs(json!({"type": "object", "properties": {
+            "event": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]}, "detail": {"type": "string"}}}))
+        .example(json!({"event": "workflow_finished", "workflow": "resumen_diario", "timeout": "5m"})),
+    );
+    all.push(
+        ComponentSpec::new(
             "flow.stop",
             Flow,
             "Terminar",
@@ -846,6 +905,42 @@ fn builtin_components() -> Vec<ComponentSpec> {
         )
         .risk(Risk::LocalWrite)
         .example(json!({"key": "ultimo_total", "value": "{{ vars.total }}"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "data.dedupe",
+            Data,
+            "Descartar lo ya visto",
+            "De una lista, deja en `output.new` los elementos que no aparecieron en runs anteriores y los recuerda (solo su huella) en el estado del workflow. Se marcan como vistos al pasar por este nodo, aunque después falle otro.",
+        )
+        .tags(&["dedupe", "duplicados", "repetidos", "nuevos", "ya visto", "sin repetir", "unicos"])
+        .params(
+            json!({"items": {"description": "La lista; por ejemplo `{{ nodes.leer.output.items }}`."},
+                   "key": {"type": "string", "minLength": 1, "maxLength": 48, "description": "Nombre del recuerdo."},
+                   "by": {"type": "string", "description": "Puntero JSON que identifica cada elemento (`/link`); sin él, el elemento entero."},
+                   "keep": {"type": "integer", "minimum": 1, "maximum": 3000, "default": 1000, "description": "Cuántas huellas recordar."}}),
+            &["items", "key"],
+        )
+        .outputs(json!({"type": "object", "properties": {"new": {"type": "array"}, "count": {"type": "integer"}}}))
+        .risk(Risk::LocalWrite)
+        .example(json!({"items": "{{ nodes.feed.output.items }}", "key": "noticias", "by": "/link"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "data.diff",
+            Data,
+            "Comparar dos valores",
+            "Compara `before` y `after`. En listas da los elementos `added` y `removed` (y `changed` si se identifican con `by`); en objetos, las claves. `equal` dice si son iguales.",
+        )
+        .tags(&["diff", "comparar", "diferencias", "que cambio", "agregados", "borrados"])
+        .params(
+            json!({"before": {"description": "Valor anterior."}, "after": {"description": "Valor nuevo."},
+                   "by": {"type": "string", "description": "Puntero JSON que identifica cada elemento de una lista (`/id`)."}}),
+            &["before", "after"],
+        )
+        .outputs(json!({"type": "object", "properties": {
+            "equal": {"type": "boolean"}, "added": {"type": "array"}, "removed": {"type": "array"}, "changed": {"type": "array"}}}))
+        .example(json!({"before": "{{ nodes.antes.output }}", "after": "{{ nodes.ahora.output }}", "by": "/id"})),
     );
     all.push(
         ComponentSpec::new(

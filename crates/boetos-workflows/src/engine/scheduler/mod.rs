@@ -415,6 +415,13 @@ impl Scheduler {
         detail: &str,
         lineage: &[String],
     ) -> Result<usize, StoreError> {
+        // Los runs que ya esperan el evento lo reciben aunque haya pausa: la
+        // pausa frena disparos nuevos, no lo que está en marcha.
+        let _ = self.engine.inner.app_events.send(super::AppEvent {
+            event: event.to_owned(),
+            source: source.map(str::to_owned),
+            detail: detail.chars().take(1024).collect(),
+        });
         if self.paused() {
             return Ok(0);
         }

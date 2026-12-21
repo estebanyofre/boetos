@@ -132,7 +132,9 @@ pub fn summarize(def: &Workflow, catalog: &Catalog) -> WorkflowSummaryText {
         summary.risk = summary.risk.max(spec.risk);
         match spec.type_id.as_str() {
             "state.get" => clip_list(&mut summary.reads, "Lee su propio estado guardado."),
-            "state.set" => clip_list(&mut summary.writes, "Guarda valores en su propio estado."),
+            "state.set" | "flow.throttle" | "data.dedupe" => {
+                clip_list(&mut summary.writes, "Guarda valores en su propio estado.");
+            }
             "llm.call" => {
                 uses_model = true;
                 clip_list(

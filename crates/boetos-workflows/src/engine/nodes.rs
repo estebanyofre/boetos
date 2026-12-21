@@ -1,9 +1,14 @@
 //! Nodos simples: los que reciben parámetros ya evaluados, hacen una cosa y
 //! devuelven una salida. Los nodos de control (`flow.*`) viven en `exec`.
 
-use std::{fmt::Write as _, sync::atomic::Ordering};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+    sync::atomic::Ordering,
+};
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{
     exec::{Ctx, RunShared},
@@ -126,6 +131,8 @@ pub(super) async fn run(
             ctx.state.insert(name.to_owned(), value.clone());
             Ok(Done::of(value))
         }
+        "data.dedupe" => dedupe_node(env, params, ctx).await,
+        "data.diff" => Ok(Done::of(diff(params))),
         "json.build" => Ok(Done::of(
             params.get("template").cloned().unwrap_or(Value::Null),
         )),
@@ -225,6 +232,128 @@ pub(super) async fn run(
         "rss.read" => rss_node(env, params, key).await,
         other => Err(format!("el motor no sabe ejecutar `{other}`")),
     }
+}
+
+/// Identidad de un elemento: el valor que señala `by`, o el elemento entero.
+fn identity<'a>(item: &'a Value, by: Option<&str>) -> Option<&'a Value> {
+    match by {
+        Some(pointer) => item.pointer(pointer),
+        None => Some(item),
+    }
+}
+
+/// `data.dedupe`. Del pasado se guardan solo huellas, con las más nuevas al final.
+async fn dedupe_node(env: &Env<'_>, params: &Value, ctx: &mut Ctx) -> Result<Done, String> {
+    let items = params
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or("`items` tiene que ser una lista")?;
+    let key = format!("dedupe:{}", need(params, "key")?);
+    let by = text(params, "by");
+    let keep = params
+        .get("keep")
+        .and_then(Value::as_u64)
+        .unwrap_or(1000)
+        .clamp(1, 3000) as usize;
+    let _gate = env.inner.state_gate.lock().await;
+    let state = env
+        .inner
+        .runs
+        .state_all(&env.def.id)
+        .await
+        .map_err(|error| format!("no se pudo leer el estado: {error}"))?;
+    let mut seen: Vec<String> = state
+        .get(&key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let mut known: HashSet<String> = seen.iter().cloned().collect();
+    let mut fresh = Vec::new();
+    for item in items {
+        let id = identity(item, by)
+            .ok_or_else(|| format!("un elemento no tiene `{}`", by.unwrap_or_default()))?;
+        let digest = Sha256::digest(id.to_string().as_bytes());
+        let print = digest.iter().take(8).fold(String::new(), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        });
+        if known.insert(print.clone()) {
+            seen.push(print);
+            fresh.push(item.clone());
+        }
+    }
+    let count = fresh.len();
+    let output = json!({"new": fresh, "count": count});
+    if env.shared.dry {
+        return Ok(Done::of(output).note("en seco: no se recordó nada"));
+    }
+    if count > 0 {
+        let excess = seen.len().saturating_sub(keep);
+        let value = json!(&seen[excess..]);
+        env.inner
+            .runs
+            .state_set(&env.def.id, &key, &value, super::now_secs())
+            .await
+            .map_err(|error| format!("no se pudo guardar el estado: {error}"))?;
+        ctx.state.insert(key, value);
+    }
+    Ok(Done::of(output))
+}
+
+/// `data.diff`: en listas compara elementos; en objetos, claves.
+fn diff(params: &Value) -> Value {
+    let before = params.get("before").unwrap_or(&Value::Null);
+    let after = params.get("after").unwrap_or(&Value::Null);
+    let by = text(params, "by");
+    let (mut added, mut removed, mut changed) = (Vec::new(), Vec::new(), Vec::new());
+    match (before, after) {
+        (Value::Array(old), Value::Array(new)) => {
+            let index = |list: &[Value]| -> HashMap<String, Value> {
+                list.iter()
+                    .map(|item| {
+                        let id = identity(item, by).unwrap_or(item);
+                        (id.to_string(), item.clone())
+                    })
+                    .collect()
+            };
+            let (old_by_id, new_by_id) = (index(old), index(new));
+            for item in new {
+                match old_by_id.get(&identity(item, by).unwrap_or(item).to_string()) {
+                    None => added.push(item.clone()),
+                    Some(previous) if previous != item => {
+                        changed.push(json!({"before": previous, "after": item}));
+                    }
+                    Some(_) => {}
+                }
+            }
+            removed.extend(
+                old.iter()
+                    .filter(|item| {
+                        !new_by_id.contains_key(&identity(item, by).unwrap_or(item).to_string())
+                    })
+                    .cloned(),
+            );
+        }
+        (Value::Object(old), Value::Object(new)) => {
+            for (name, value) in new {
+                match old.get(name) {
+                    None => added.push(json!(name)),
+                    Some(previous) if previous != value => changed.push(json!(name)),
+                    Some(_) => {}
+                }
+            }
+            removed.extend(
+                old.keys()
+                    .filter(|name| !new.contains_key(*name))
+                    .map(|name| json!(name)),
+            );
+        }
+        _ => {}
+    }
+    json!({"equal": before == after, "added": added, "removed": removed, "changed": changed})
 }
 
 fn regex_node(params: &Value) -> Result<Done, String> {

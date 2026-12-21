@@ -14,6 +14,8 @@ pub fn templates() -> Vec<Workflow> {
         daily_summary(),
         new_mail(),
         file_summary(),
+        folder_summary(),
+        webhook_notice(),
     ]
 }
 
@@ -200,6 +202,72 @@ fn file_summary() -> Workflow {
     });
     serde_json::from_value(definition).expect("la plantilla «resumir un archivo» es válida")
 }
+
+/// Vigila una carpeta y, por cada `.txt` nuevo, guarda al lado su resumen como
+/// `.resumen.md` (otra extensión, para que no se dispare a sí mismo).
+fn folder_summary() -> Workflow {
+    let definition = serde_json::json!({
+        "schema": "boetos.workflow/v1",
+        "id": "carpeta_resumen",
+        "name": "Resumir lo que llega a una carpeta",
+        "description": "Cuando aparece un archivo de texto en la carpeta, lo resume con el modelo y guarda el resumen al lado.",
+        "triggers": [{
+            "id": "carpeta",
+            "type": "trigger.file_watch",
+            "params": {"path": "C:/Users/yo/Documentos/Resumir", "glob": "*.txt", "events": ["created"]}
+        }],
+        "concurrency": {"mode": "queued", "max": 10},
+        "permissions": {
+            "fs": {"read": ["C:/Users/yo/Documentos/Resumir"], "write": ["C:/Users/yo/Documentos/Resumir"]},
+            "llm": {"max_tokens_per_run": 2000}
+        },
+        "nodes": [
+            {"id": "leer", "type": "file.read", "params": {"path": "{{ trigger.path }}"}},
+            {
+                "id": "resumir",
+                "type": "llm.call",
+                "params": {"prompt": "Resumí en cinco líneas: {{ nodes.leer.output.text }}", "max_tokens": 600}
+            },
+            {
+                "id": "guardar",
+                "type": "file.write",
+                "params": {"path": "{{ trigger.path }}.resumen.md", "text": "{{ nodes.resumir.output.text }}"}
+            }
+        ],
+        "edges": [
+            {"from": "leer", "to": "resumir"},
+            {"from": "resumir", "to": "guardar"}
+        ]
+    });
+    serde_json::from_value(definition).expect("la plantilla «carpeta a resumen» es válida")
+}
+
+/// Un POST local con `{"mensaje": "…"}` muestra un aviso.
+fn webhook_notice() -> Workflow {
+    let definition = serde_json::json!({
+        "schema": "boetos.workflow/v1",
+        "id": "webhook_aviso",
+        "name": "Avisar lo que llega por webhook",
+        "description": "Otro programa de esta máquina hace un POST y aparece un aviso con su mensaje.",
+        "inputs": {
+            "type": "object",
+            "properties": {"mensaje": {"type": "string", "maxLength": 500}},
+            "required": ["mensaje"]
+        },
+        "triggers": [{"id": "entrada", "type": "trigger.webhook", "params": {}}],
+        "nodes": [
+            {"id": "leer", "type": "param", "params": {"name": "mensaje"}},
+            {
+                "id": "avisar",
+                "type": "notify.toast",
+                "params": {"title": "Llegó un aviso", "body": "{{ nodes.leer.output }}"}
+            }
+        ],
+        "edges": [{"from": "leer", "to": "avisar"}]
+    });
+    serde_json::from_value(definition).expect("la plantilla «webhook a aviso» es válida")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,10 +285,12 @@ mod tests {
     #[test]
     fn template_ids_are_stable_and_unique() {
         let templates = templates();
-        assert_eq!(templates.len(), 4);
+        assert_eq!(templates.len(), 6);
         assert_eq!(templates[0].id, "aviso_cuando_cambia");
         assert_eq!(templates[1].id, "resumen_diario");
         assert_eq!(templates[2].id, "correo_nuevo_aviso");
         assert_eq!(templates[3].id, "archivo_resumen");
+        assert_eq!(templates[4].id, "carpeta_resumen");
+        assert_eq!(templates[5].id, "webhook_aviso");
     }
 }
