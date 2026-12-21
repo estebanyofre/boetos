@@ -252,6 +252,12 @@ with sync_playwright() as playwright:
     page.wait_for_timeout(300)
     page.screenshot(path=shots / "trace.png")
 
+    # Un run fallido se retoma desde el paso que falló.
+    page.evaluate("backend.runs.correo_nuevo[0].state = 'failed'; mockEvent('workflow_changed', null)")
+    page.get_by_test_id("wf:retry").click()
+    retried = calls(page, "workflow_run")[-1]["request"]
+    assert retried["resume_from"] == "r1" and retried["inputs"] is None, retried
+
     # Sub-workflow: entrar y volver.
     page.get_by_test_id("wf:enter:sub").click()
     expect(page.get_by_role("heading", name="Limpieza")).to_be_visible()
@@ -265,7 +271,7 @@ with sync_playwright() as playwright:
     form.get_by_role("spinbutton").fill("5")
     form.get_by_label("Ensayo en seco").check()
     page.get_by_test_id("wf:run-go").click()
-    request = calls(page, "workflow_run")[0]["request"]
+    request = calls(page, "workflow_run")[-1]["request"]
     assert request["workflow_id"] == "correo_nuevo" and request["inputs"] == {"minimo": 5} and request["dry_run"] is True, request
 
     # Pausar y reanudar todos.

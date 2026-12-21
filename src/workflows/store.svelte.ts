@@ -232,9 +232,17 @@ export async function runNow(id: string, inputs: unknown, dryRun = false) {
   });
 }
 
+/** Retoma un run fallido desde el paso que falló: lo ya completado no se repite. El host
+ * lo rechaza si el workflow cambió desde entonces. */
+export async function retryRun(run: { id: string; workflow_id: string; dry_run: boolean }) {
+  await act(async () => {
+    const started = await api.run({ workflow_id: run.workflow_id, inputs: null as never, dry_run: run.dry_run, pinned: {}, resume_from: run.id, until: null });
+    wf.runId = started.run_id;
+  });
+}
+
 export const cancelRun = (runId: string) => act(() => api.cancel(runId));
 
-/** «Pausar todos los workflows»: el interruptor global del planificador. */
 /** Cambia un tope global de disparos automáticos; un valor que no es un entero positivo se ignora. */
 export function setLimit(key: 'runs_per_hour' | 'simultaneous', value: number) {
   const config = wf.config;
@@ -242,6 +250,7 @@ export function setLimit(key: 'runs_per_hour' | 'simultaneous', value: number) {
   return act(() => api.setScheduler({ config: { ...config, [key]: value } }));
 }
 
+/** «Pausar todos los workflows»: el interruptor global del planificador. */
 export function setAllPaused(paused: boolean) {
   const config = wf.config;
   if (!config) return Promise.resolve();

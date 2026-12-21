@@ -3,7 +3,7 @@
   import { countStates, lastSteps } from './graph';
   import { dateTime, durationText, preview } from './format';
   import HumanAnswer from './HumanAnswer.svelte';
-  import { wf, pickRun, cancelRun } from './store.svelte';
+  import { wf, pickRun, cancelRun, retryRun } from './store.svelte';
 
   /** Historial de ejecuciones y el detalle del paso elegido sobre el lienzo. */
   const steps = $derived(wf.runDetail?.steps ?? []);
@@ -41,6 +41,8 @@
         {durationText(run.duration_ms)} · {run.tokens} {t('wf.tokens')}
         {#if run.state === 'running' || run.state === 'queued' || run.state === 'waiting_for_human'}
           <button class="wf-btn" onclick={() => void cancelRun(run.id)}>{t('wf.cancel')}</button>
+        {:else if run.state === 'failed' || run.state === 'interrupted' || run.state === 'cancelled'}
+          <button class="wf-btn" disabled={wf.busy} data-testid="wf:retry" onclick={() => void retryRun(run)}>{t('wf.retryStep')}</button>
         {/if}
       </p>
       {#if run.error}<p class="wf-error" role="alert">{run.error}</p>{/if}

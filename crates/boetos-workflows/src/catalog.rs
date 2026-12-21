@@ -671,7 +671,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
             "flow.join",
             Flow,
             "Unir ramas",
-            "Espera a que lleguen las ramas que entran (todas o la primera) y sigue una sola vez.",
+            "Espera a que lleguen todas las ramas que entran y sigue una sola vez.",
         )
         .tags(&[
             "join",
@@ -681,10 +681,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
             "juntar",
             "sincronizar",
         ])
-        .params(
-            json!({"mode": {"enum": ["all", "any"], "default": "all"}}),
-            &[],
-        )
+        .params(json!({"mode": {"enum": ["all"], "default": "all"}}), &[])
         .example(json!({"mode": "all"})),
     );
     all.push(

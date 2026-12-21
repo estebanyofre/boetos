@@ -1652,3 +1652,107 @@ async fn a_sub_workflow_cannot_receive_untrusted_data_into_a_path() {
         run.error
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn for_each_can_run_in_parallel_and_refuses_a_list_past_its_cap() {
+    let h = Harness::with_limits(EngineLimits {
+        run_timeout: Duration::from_secs(8),
+        ..EngineLimits::default()
+    });
+    let body = |max: u64| {
+        json!({
+            "id": format!("tope_{max}"),
+            "nodes": [
+                {"id": "lista", "type": "const", "params": {"value": [1, 2, 3, 4]}},
+                {"id": "cada", "type": "flow.for_each",
+                 "params": {"items": "nodes.lista.output", "concurrency": 4, "max_items": max}},
+                {"id": "espera", "type": "flow.wait", "params": {"duration": "5s"}}
+            ],
+            "edges": [{"from": "lista", "to": "cada"}, {"from": "cada", "to": "espera", "port": "each"}]
+        })
+    };
+    // Cuatro esperas de 5 s entran en un plazo de 8 s solo si van a la vez.
+    let id = h.add(body(10), true).await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    let id = h.add(body(3), true).await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.error.unwrap().contains("el tope es 3"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn restart_cancels_the_running_one_and_parallel_admits_up_to_its_max() {
+    let h = Harness::new();
+    let wait = |id: &str, concurrency: Value| {
+        json!({"id": id, "concurrency": concurrency,
+               "nodes": [{"id": "w", "type": "flow.wait", "params": {"duration": "5s"}}]})
+    };
+    let id = h
+        .add(wait("reinicia", json!({"mode": "restart"})), true)
+        .await;
+    let request = StartRequest {
+        workflow_id: id,
+        ..Default::default()
+    };
+    let StartOutcome::Started { run_id: first } = h.engine.start(request.clone()).await.unwrap()
+    else {
+        panic!("el primero arranca")
+    };
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    h.engine.start(request).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let first = h.runs.get_run(&first).await.unwrap().unwrap();
+    assert_eq!(first.state, RunState::Cancelled);
+
+    let id = h
+        .add(
+            wait("a_la_vez", json!({"mode": "parallel", "max": 2})),
+            true,
+        )
+        .await;
+    let request = StartRequest {
+        workflow_id: id,
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        assert!(matches!(
+            h.engine.start(request.clone()).await.unwrap(),
+            StartOutcome::Started { .. }
+        ));
+    }
+    assert!(matches!(
+        h.engine.start(request).await.unwrap(),
+        StartOutcome::Ignored { .. }
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_past_its_own_timeout_fails_and_the_daily_cap_ignores_more_runs() {
+    let h = Harness::with_limits(EngineLimits {
+        max_runs_per_day: 1,
+        ..EngineLimits::default()
+    });
+    let id = h
+        .add(
+            json!({"nodes": [{"id": "w", "type": "flow.wait", "timeout": "2s",
+                              "params": {"duration": "1h"}}]}),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.error.unwrap().contains("plazo"));
+    let second = h
+        .engine
+        .start(StartRequest {
+            workflow_id: id,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(
+        matches!(&second, StartOutcome::Ignored { run } if run.error.as_deref().is_some_and(|e| e.contains("tope diario"))),
+        "{second:?}"
+    );
+}

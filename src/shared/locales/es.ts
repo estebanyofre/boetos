@@ -742,6 +742,7 @@ export const es = {
   'wf.risk.notify': 'avisa',
   'wf.risk.read': 'lee',
   'wf.run': 'Ejecutar',
+  'wf.retryStep': 'Reintentar desde el paso fallido',
   'wf.run.cancelled': 'Cancelado',
   'wf.run.completed': 'Terminó',
   'wf.run.failed': 'Falló',

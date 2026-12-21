@@ -744,6 +744,7 @@ export const en: Record<MessageKey, string> = {
   'wf.risk.notify': 'notifies',
   'wf.risk.read': 'reads',
   'wf.run': 'Run',
+  'wf.retryStep': 'Retry from the failed step',
   'wf.run.cancelled': 'Cancelled',
   'wf.run.completed': 'Finished',
   'wf.run.failed': 'Failed',
