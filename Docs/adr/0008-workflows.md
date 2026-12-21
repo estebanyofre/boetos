@@ -43,6 +43,14 @@ Opción 3.
 - `json.path` usa JSON Pointer (RFC 6901) y no `jq`: es determinista y no suma una dependencia.
 - Un nodo con varias aristas salientes por el mismo puerto las recorre **en orden de definición**; el paralelismo solo existe con `flow.parallel`.
 
+### El agente como autor (TK #56)
+
+El agente principal, solo dentro de un chat con la persona, descubre componentes por búsqueda (`find_components`; sin consulta, el núcleo de 6) y sigue el flujo buscar → describir → validar → ensayar en seco → proponer. Las acciones de workflow comparten la puerta de ajustes/MCP: fuera de un chat no llegan al anfitrión, así que ningún subagente ni automatización puede proponer ni activar workflows.
+
+Proponer guarda un borrador con origen `agent` y le pide aprobación a la persona con un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo máximo, costo y permisos). Aprobar desde la tarjeta aprueba **y activa** la versión propuesta: con el editor todavía sin construir (#57/#58), dejarlo solo aprobado lo dejaría inerte sin pantalla para activarlo. La autonomía (ADR-0007) únicamente aprueba y activa sola riesgos `read`/`notify` que no amplíen permisos; `local_write`, `external` y `destructive` siempre piden aprobación.
+
+No se relajó la regla de `llm.call`: como es `external`, un workflow con LLM nunca se aprueba solo. Las plantillas incluidas (sondeo + aviso, resumen diario) se buscan con `find_components {"category":"template"}` y llegan como definiciones completas para adaptar.
+
 ## Consecuencias
 
 - Agregar un componente es una ficha en el catálogo; el validador, la búsqueda y la paleta lo reciben sin cambios.

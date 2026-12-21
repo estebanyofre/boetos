@@ -24,6 +24,8 @@ En seco no se llama al proveedor, no se notifica ni se persiste `state.set`; se 
 
 Un intento con efectos se registra antes de delegar al host. Un reintento puede reutilizar salidas confirmadas solo con la misma versión e inputs; ante un efecto sin confirmar, el motor bloquea el reintento para evitar repetirlo.
 
+**Workflows propuestos por el agente (TK #56).** Solo el agente principal, dentro de un chat con la persona, puede buscar componentes, validar, ensayar y proponer workflows; un subagente o una automatización recibe el rechazo sin que el host se entere. Proponer guarda un borrador con origen `agent` y le pide aprobación a la persona con un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo, costo y permisos declarados), nunca redactado por el modelo. La autonomía (ADR-0007) solo aprueba y activa sola workflows de riesgo `read` o `notify` que además no amplíen los permisos de la versión guardada; `local_write`, `external` y `destructive` siempre piden aprobación, y toda ampliación de permisos vuelve a pedirla. Ensayar una definición no guardada la deja como borrador del agente (sin aprobar ni activar). El texto del modelo nunca aprueba: la decisión llega por `proposal_resolve` desde el panel.
+
 ## Antes de integrar acciones o agentes externos
 
 - Una aprobación se vincula al agente, acción, recurso, destino y argumentos revisados. Especificar vigencia y uso; cualquier cambio relevante requiere reevaluación. El modelo no concede permisos.

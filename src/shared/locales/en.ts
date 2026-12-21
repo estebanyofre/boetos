@@ -680,6 +680,8 @@ export const en: Record<MessageKey, string> = {
   'proposal.undo': 'Undo',
   'proposal.undone': 'Undone',
   'proposal.undoFailed': 'Could not undo.',
+  'proposal.viewInEditor': 'View in the editor',
+  'proposal.workflowEditorSoon': 'The workflows window is coming soon; for now the workflow is saved and you will see it there.',
   'mcp.grantsTitle': 'Agent permissions',
   'mcp.grantsEmpty': 'The agent has no "always" permissions.',
   'mcp.grantRevoke': 'Revoke',

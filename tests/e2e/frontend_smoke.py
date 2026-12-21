@@ -1651,6 +1651,29 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Deshecho").first).to_be_visible()
     assert args_of(page, "setting_undo")["changeId"] == "ch-1"
     page.close()
+    # Propuesta de workflow del agente (TK #56): resumen y permisos en la tarjeta,
+    # y el enlace al editor todavía deshabilitado (la ventana llega en #57).
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("""window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
+      window.backend.chat.proposal = {id: 'pp-wf', kind: 'workflow', title: 'Workflow «Aviso de correo nuevo»',
+        rows: [{label: 'Resumen', value: 'Avisa cuando cambia el contador de correos sin leer.'},
+               {label: 'Se dispara', value: 'Mide cada 10m y sigue solo si cambia.'},
+               {label: 'Riesgo', value: 'máximo: solo avisa'}],
+        warning: '', secrets: [], assign: null, buttons: ['apply', 'reject']};""")
+    page.get_by_role("button", name="Nueva conversación").click()
+    page.locator("#chat-input").fill("avisame cuando tenga correo nuevo")
+    page.get_by_role("button", name="Enviar").click()
+    card = page.get_by_test_id("proposal:card")
+    assert card.get_attribute("data-kind") == "workflow", card.get_attribute("data-kind")
+    expect(card).to_contain_text("Avisa cuando cambia el contador")
+    expect(card).to_contain_text("solo avisa")
+    expect(page.get_by_test_id("workflow:open-editor")).to_be_disabled()
+    page.get_by_test_id("proposal:apply").click()
+    resolve = args_of(page, "proposal_resolve")
+    assert resolve["id"] == "pp-wf" and resolve["decision"] == "apply", resolve
+    page.wait_for_timeout(450)
+    page.screenshot(path=shots / "workflow-proposal-card.png")
+    page.close()
     # Voz: motores intercambiables por lado, clave por motor y micrófono que deja el texto en el chat.
     page = native_panel(browser, snapshot_of(1))
     settings_tab(page, "voice")

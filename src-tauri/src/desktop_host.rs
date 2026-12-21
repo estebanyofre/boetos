@@ -22,6 +22,12 @@ use boetos_tasks::{
     ProposalRow, SqliteRepository, ToolGateway, ToolOutcome, change_fence, find_program,
     is_env_name, is_remote_url, proposal_fence,
 };
+use boetos_workflows::{
+    Catalog, Risk, SaveWorkflow, StartRequest, Workflow, WorkflowLookup, WorkflowOrigin,
+    WorkflowStatus, WorkflowStore, describe,
+    engine::{RunStore as _, scheduler::Scheduler},
+    max_risk, search, summarize, templates, validate, validate_sub_workflows, widens_permissions,
+};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
@@ -82,6 +88,12 @@ enum Pending {
         server_name: String,
         tool: String,
         arguments: Value,
+    },
+    /// Aprobar (y activar) un workflow propuesto por el agente. El borrador ya
+    /// quedó guardado al proponer; aprobar refiere la versión exacta propuesta.
+    Workflow {
+        id: String,
+        version: u32,
     },
 }
 
@@ -186,6 +198,33 @@ fn row(label: &str, value: impl Into<String>) -> ProposalRow {
     ProposalRow {
         label: label.into(),
         value: value.into(),
+    }
+}
+
+/// Lee una definición de workflow desde el JSON que escribió el modelo.
+fn parse_workflow(value: &Value) -> Result<Workflow, String> {
+    serde_json::from_value(value.clone()).map_err(|error| {
+        format!("{error} (revisá el JSON: falta el esquema boetos.workflow/v1 o alguna clave)")
+    })
+}
+
+/// Etiqueta breve de un riesgo, en lenguaje llano.
+fn risk_label(risk: Risk) -> &'static str {
+    match risk {
+        Risk::Read => "solo lee",
+        Risk::Notify => "solo avisa",
+        Risk::LocalWrite => "escribe en el equipo",
+        Risk::External => "envía datos fuera",
+        Risk::Destructive => "puede borrar",
+    }
+}
+
+/// Busca sub-workflows en un mapa ya cargado (la validación es síncrona).
+struct MapLookup(HashMap<String, Workflow>);
+
+impl WorkflowLookup for MapLookup {
+    fn find(&self, id: &str) -> Option<Workflow> {
+        self.0.get(id).cloned()
     }
 }
 
@@ -417,6 +456,124 @@ impl DesktopHost {
         (entry.at.elapsed() < PROPOSAL_TTL).then_some(entry.pending)
     }
 
+    // ---- Workflows (TK #56) ----
+
+    /// El motor de workflows, ya registrado por el shell.
+    fn engine(&self) -> Result<boetos_workflows::Engine, String> {
+        Ok(self
+            .app
+            .state::<crate::workflow_ipc::WorkflowService>()
+            .engine())
+    }
+
+    /// El planificador de workflows, ya registrado por el shell.
+    fn workflow_scheduler(&self) -> Scheduler {
+        self.app
+            .state::<crate::workflow_ipc::WorkflowService>()
+            .scheduler()
+    }
+
+    /// Valida una definición, incluidos los sub-workflows que referencia.
+    async fn validate_full(&self, def: &Workflow) -> Vec<boetos_workflows::Issue> {
+        let mut issues = validate(def, &Catalog::builtin());
+        issues.extend(validate_sub_workflows(def, &self.sub_lookup(def).await));
+        issues
+    }
+
+    /// Carga (recursivamente, con tope) los sub-workflows que `def` referencia.
+    async fn sub_lookup(&self, def: &Workflow) -> MapLookup {
+        let mut found: HashMap<String, Workflow> = HashMap::new();
+        let mut pending: Vec<String> = def
+            .nodes
+            .iter()
+            .filter(|node| {
+                boetos_workflows::split_kind(&node.kind)
+                    .is_some_and(|(name, _)| name == "flow.sub_workflow")
+            })
+            .filter_map(|node| node.params["workflow"].as_str().map(str::to_owned))
+            .collect();
+        while let Some(id) = pending.pop() {
+            if found.contains_key(&id) {
+                continue;
+            }
+            if let Ok(Some(record)) = self.db.get(&id).await {
+                for node in &record.definition.nodes {
+                    if boetos_workflows::split_kind(&node.kind)
+                        .is_some_and(|(name, _)| name == "flow.sub_workflow")
+                        && let Some(next) = node.params["workflow"].as_str()
+                    {
+                        pending.push(next.to_owned());
+                    }
+                }
+                found.insert(id, record.definition);
+            }
+        }
+        MapLookup(found)
+    }
+
+    /// Busca plantillas por palabras simples (sin tildes, en minúsculas).
+    fn find_templates(&self, query: &str, limit: usize) -> String {
+        fn fold(text: &str) -> String {
+            text.chars()
+                .map(|c| match c {
+                    'á' | 'à' | 'ä' => 'a',
+                    'é' | 'è' | 'ë' => 'e',
+                    'í' | 'ì' | 'ï' => 'i',
+                    'ó' | 'ò' | 'ö' => 'o',
+                    'ú' | 'ù' | 'ü' => 'u',
+                    'ñ' => 'n',
+                    other => other.to_ascii_lowercase(),
+                })
+                .collect()
+        }
+        let words: Vec<String> = fold(query).split_whitespace().map(str::to_owned).collect();
+        let mut lines = Vec::new();
+        for template in templates() {
+            let haystack = fold(&format!(
+                "{} {} {}",
+                template.id, template.name, template.description
+            ));
+            if words.iter().all(|word| haystack.contains(word.as_str())) {
+                let definition = serde_json::to_string(&template).unwrap_or_default();
+                lines.push(format!(
+                    "Plantilla «{}» ({})\n{}",
+                    template.name,
+                    clip(&template.description, 200),
+                    definition,
+                ));
+                if lines.len() >= limit {
+                    break;
+                }
+            }
+        }
+        if lines.is_empty() {
+            "No hay una plantilla para eso. Las que hay: aviso cuando cambia un valor, resumen diario a las 9. Pedilas con find_components {\"category\":\"template\"} sin consulta.".into()
+        } else {
+            lines.join("\n\n")
+        }
+    }
+
+    /// Aprueba y activa el borrador de una propuesta, si sigue en la misma versión.
+    async fn approve_workflow(&self, id: &str, version: u32) -> Result<(), String> {
+        let record = self
+            .db
+            .get(id)
+            .await
+            .map_err(|error| format!("No pude leer el workflow: {error}"))?
+            .ok_or_else(|| "El workflow ya no existe.".to_owned())?;
+        if record.summary.current_version != version {
+            return Err(format!(
+                "El workflow cambió desde la propuesta (ahora va por la versión {}): pedí una propuesta nueva.",
+                record.summary.current_version,
+            ));
+        }
+        self.workflow_scheduler()
+            .set_status(id, WorkflowStatus::Active, now())
+            .await
+            .map(|_| ())
+            .map_err(|error| format!("No pude activarlo: {error}"))
+    }
+
     // ---- MCP ----
 
     async fn servers(&self) -> Result<Vec<(CatalogItem, McpServerDefinition)>, String> {
@@ -590,6 +747,12 @@ impl DesktopHost {
                 Ok(self
                     .run_call(&server, &server_name, &tool, arguments, always)
                     .await)
+            }
+            Pending::Workflow { id, version } => {
+                self.approve_workflow(&id, version).await?;
+                Ok(format!(
+                    "Workflow «{id}» aprobado y activo; ya puede dispararse solo."
+                ))
             }
         }
     }
@@ -1115,6 +1278,400 @@ impl AgentHost for DesktopHost {
             None,
             &["once", "always", "reject"],
         ))
+    }
+
+    // ---- Workflows (TK #56) ----
+
+    async fn find_components(&self, query: &str, category: Option<&str>, limit: u32) -> String {
+        let limit = if limit == 0 { 8 } else { limit.clamp(1, 20) } as usize;
+        if category == Some("template") {
+            return self.find_templates(query, limit);
+        }
+        let catalog = Catalog::builtin();
+        let hits = if query.trim().is_empty() {
+            // Sin consulta: el núcleo de siempre visible, nada más.
+            catalog
+                .core()
+                .iter()
+                .map(|spec| spec.summary())
+                .take(limit)
+                .collect::<Vec<_>>()
+        } else {
+            let wanted = category.and_then(boetos_workflows::Category::parse);
+            search(&catalog, query, wanted, limit)
+        };
+        if hits.is_empty() {
+            return "Nada coincide con eso. Probá otras palabras («avisar», «horario», «si se cumple»), o pedí el núcleo con find_components sin consulta.".into();
+        }
+        let mut lines: Vec<String> = hits
+            .iter()
+            .map(|hit| {
+                format!(
+                    "{}@{} — {}: {} (riesgo: {})",
+                    hit.type_id,
+                    hit.version,
+                    hit.title,
+                    clip(&hit.description, 160),
+                    risk_label(hit.risk),
+                )
+            })
+            .collect();
+        lines.push("Pedí describe_component {\"type\"} para la ficha completa de uno.".into());
+        lines.join("\n")
+    }
+
+    async fn describe_component(&self, type_id: &str) -> String {
+        let catalog = Catalog::builtin();
+        let Some(spec) = describe(&catalog, type_id) else {
+            return format!(
+                "No existe el componente «{type_id}». Buscá con find_components; el núcleo es: {}.",
+                catalog
+                    .core()
+                    .iter()
+                    .map(|spec| spec.type_id.clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        };
+        format!(
+            "{}@{} — {}\n{}\nRiesgo: {} · Puertos de salida: {}\nParámetros: {}\nSalida: {}\nEjemplo: {}",
+            spec.type_id,
+            spec.version,
+            spec.title,
+            clip(&spec.description, 400),
+            risk_label(spec.risk),
+            spec.output_ports(&Value::Null).join(", "),
+            clip(&spec.params_schema.to_string(), 1400),
+            clip(&spec.outputs_schema.to_string(), 700),
+            clip(
+                &spec
+                    .examples
+                    .first()
+                    .map_or_else(|| "null".into(), |example| example.to_string()),
+                700,
+            ),
+        )
+    }
+
+    async fn validate_workflow(&self, definition: Value) -> String {
+        let def = match parse_workflow(&definition) {
+            Ok(def) => def,
+            Err(error) => return format!("La definición no se puede leer: {error}"),
+        };
+        let issues = self.validate_full(&def).await;
+        if issues.is_empty() {
+            format!(
+                "La definición de «{}» es válida ({} nodos, riesgo máximo {}).",
+                def.id,
+                def.nodes.len(),
+                risk_label(max_risk(&def, &Catalog::builtin())),
+            )
+        } else {
+            let mut lines = vec![format!("La definición tiene {} problema(s):", issues.len())];
+            for issue in issues.iter().take(20) {
+                lines.push(format!(
+                    "- {} ({}): {}",
+                    issue.path, issue.code, issue.message
+                ));
+            }
+            if issues.len() > 20 {
+                lines.push(format!("… y {} más.", issues.len() - 20));
+            }
+            lines.join("\n")
+        }
+    }
+
+    async fn dry_run_workflow(
+        &self,
+        id: Option<String>,
+        definition: Option<Value>,
+        inputs: Option<Value>,
+        mocks: BTreeMap<String, Value>,
+    ) -> String {
+        let id = match (id, definition) {
+            (Some(id), _) => id,
+            (None, Some(value)) => {
+                let def = match parse_workflow(&value) {
+                    Ok(def) => def,
+                    Err(error) => return format!("La definición no se puede leer: {error}"),
+                };
+                let issues = self.validate_full(&def).await;
+                if !issues.is_empty() {
+                    return format!(
+                        "No lo ensayé porque no es válido. Corregí:\n{}",
+                        issues
+                            .iter()
+                            .take(10)
+                            .map(|issue| format!(
+                                "- {} ({}): {}",
+                                issue.path, issue.code, issue.message
+                            ))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    );
+                }
+                match self
+                    .db
+                    .save(SaveWorkflow {
+                        definition: def.clone(),
+                        author: WorkflowOrigin::Agent,
+                        now: now(),
+                    })
+                    .await
+                {
+                    Ok(_) => def.id,
+                    Err(error) => return format!("No pude guardar el borrador: {error}"),
+                }
+            }
+            (None, None) => {
+                return "Falta \"id\" (guardado) o \"definition\" (en el pedido).".into();
+            }
+        };
+        let Some(record) = self.db.get(&id).await.ok().flatten() else {
+            return format!("No existe el workflow «{id}».");
+        };
+        let engine = match self.engine() {
+            Ok(engine) => engine,
+            Err(error) => return error,
+        };
+        let run = match engine
+            .run_to_end(StartRequest {
+                workflow_id: id.clone(),
+                inputs: inputs.unwrap_or(Value::Null),
+                dry_run: true,
+                pinned: mocks,
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(run) => run,
+            Err(error) => return format!("El ensayo no arrancó: {error}"),
+        };
+        let steps = self.db.steps(&run.id).await.unwrap_or_default();
+        let mut lines = vec![format!(
+            "Ensayo en seco de «{id}» (versión {}): terminó {}. No tuvo ningún efecto.",
+            record.summary.current_version,
+            run.state.as_str(),
+        )];
+        for step in &steps {
+            let detail = step
+                .note
+                .clone()
+                .or_else(|| step.error.clone())
+                .unwrap_or_else(|| clip(&step.output.to_string(), 200));
+            lines.push(format!(
+                "- {} ({}) [{}]: {}",
+                step.path,
+                step.node_type,
+                step.state.as_str(),
+                clip(&detail, 200),
+            ));
+        }
+        lines.join("\n")
+    }
+
+    async fn propose_workflow(&self, definition: Value, summary: &str) -> Result<Outcome, String> {
+        let def = parse_workflow(&definition)?;
+        let issues = self.validate_full(&def).await;
+        if !issues.is_empty() {
+            let list = issues
+                .iter()
+                .take(10)
+                .map(|issue| format!("{} ({}): {}", issue.path, issue.code, issue.message))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(format!(
+                "La definición no es válida; corregila y proponela de nuevo:\n{list}"
+            ));
+        }
+        let previous = self.db.get(&def.id).await.ok().flatten();
+        let widens = previous
+            .as_ref()
+            .is_some_and(|record| widens_permissions(&record.definition, &def));
+        let saved = self
+            .db
+            .save(SaveWorkflow {
+                definition: def.clone(),
+                author: WorkflowOrigin::Agent,
+                now: now(),
+            })
+            .await
+            .map_err(|error| format!("No pude guardar el borrador: {error}"))?;
+        let version = saved.summary.current_version;
+        let catalog = Catalog::builtin();
+        let risk = max_risk(&def, &catalog);
+        let autonomous_ok = self
+            .app
+            .state::<crate::orchestrator::Orchestrator>()
+            .autonomous()
+            && risk <= Risk::Notify
+            && !widens;
+        if autonomous_ok {
+            self.workflow_scheduler()
+                .set_status(&def.id, WorkflowStatus::Active, now())
+                .await
+                .map_err(|error| format!("Quedó guardado, pero no pude activarlo: {error}"))?;
+            return Ok(Outcome::Done(format!(
+                "Workflow «{}» guardado en borrador, aprobado y activo (versión {version}) porque la autonomía está activa y solo {}s, sin ampliar permisos.",
+                def.name,
+                risk_label(risk),
+            )));
+        }
+        let text = summarize(&def, &catalog);
+        let joined = |items: &[String]| {
+            if items.is_empty() {
+                "nada".to_owned()
+            } else {
+                items.join("; ")
+            }
+        };
+        let warning = if widens {
+            "Esta edición amplía los permisos respecto de la versión guardada: por eso pide tu aprobación aunque la autonomía esté activa.".to_owned()
+        } else {
+            match risk {
+                Risk::External => {
+                    "Enviará datos fuera del equipo (red o proveedor del modelo): revisá qué sale y adónde.".into()
+                }
+                Risk::Destructive => {
+                    "Puede borrar o causar cambios que no se pueden deshacer.".into()
+                }
+                Risk::LocalWrite => {
+                    "Escribirá en el equipo (archivos o su estado): revisá dónde.".into()
+                }
+                _ => String::new(),
+            }
+        };
+        Ok(self.proposal(
+            Pending::Workflow {
+                id: def.id.clone(),
+                version,
+            },
+            "workflow",
+            format!("Workflow «{}»", def.name),
+            vec![
+                row("Resumen", clip(summary.trim(), 300)),
+                row("Se dispara", joined(&text.triggers)),
+                row("Lee", joined(&text.reads)),
+                row("Escribe o avisa", joined(&text.writes)),
+                row("Envía a", joined(&text.sends)),
+                row("Riesgo", format!("máximo: {}", risk_label(risk))),
+                row("Costo", text.cost.clone()),
+                row("Permisos", joined(&text.permissions)),
+            ],
+            &warning,
+            Vec::new(),
+            None,
+            &["apply", "reject"],
+        ))
+    }
+
+    async fn list_workflows(&self) -> String {
+        match self.db.list().await {
+            Ok(workflows) if workflows.is_empty() => {
+                "No hay workflows guardados. Creá uno con propose_workflow (buscá componentes con find_components).".into()
+            }
+            Ok(workflows) => workflows
+                .iter()
+                .map(|w| {
+                    format!(
+                        "{} [{}] {} (versión {})",
+                        w.id,
+                        w.status.as_str(),
+                        w.name,
+                        w.current_version,
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(error) => format!("No pude listar los workflows: {error}"),
+        }
+    }
+
+    async fn run_workflow(&self, id: &str, inputs: Option<Value>) -> String {
+        let Some(record) = self.db.get(id).await.ok().flatten() else {
+            return format!("No existe el workflow «{id}».");
+        };
+        if record.summary.status != WorkflowStatus::Active {
+            return format!(
+                "«{id}» está en {}, no activo: solo puedo ejecutar workflows activos. La persona puede activarlo desde la ventana de workflows.",
+                record.summary.status.as_str(),
+            );
+        }
+        let engine = match self.engine() {
+            Ok(engine) => engine,
+            Err(error) => return error,
+        };
+        match engine
+            .run_to_end(StartRequest {
+                workflow_id: id.to_owned(),
+                inputs: inputs.unwrap_or(Value::Null),
+                trigger: json!({"kind": "agent"}),
+                ..Default::default()
+            })
+            .await
+        {
+            Ok(run) => {
+                let detail = run.error.clone().unwrap_or_else(|| match &run.output {
+                    Value::Null => "sin salida".to_owned(),
+                    Value::String(text) => clip(text, 500),
+                    other => clip(&other.to_string(), 500),
+                });
+                format!(
+                    "Workflow «{id}» terminó {} en {} ms ({} tokens). {detail}",
+                    run.state.as_str(),
+                    run.duration_ms,
+                    run.tokens,
+                )
+            }
+            Err(error) => format!("El workflow no arrancó: {error}"),
+        }
+    }
+
+    async fn workflow_runs(&self, id: &str, limit: u32) -> String {
+        let limit = if limit == 0 { 5 } else { limit.clamp(1, 20) };
+        match self.db.list_runs(id, limit).await {
+            Ok(runs) if runs.is_empty() => format!("«{id}» todavía no corrió."),
+            Ok(runs) => runs
+                .iter()
+                .map(|run| {
+                    let detail = run.error.clone().unwrap_or_else(|| "ok".to_owned());
+                    format!(
+                        "{} [{}] por {} · {} ms · {} tokens · {}",
+                        run.id,
+                        run.state.as_str(),
+                        run.trigger_kind,
+                        run.duration_ms,
+                        run.tokens,
+                        clip(&detail, 160),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(error) => format!("No pude leer el historial: {error}"),
+        }
+    }
+
+    async fn pause_workflow(&self, id: &str) -> String {
+        let Some(record) = self.db.get(id).await.ok().flatten() else {
+            return format!("No existe el workflow «{id}».");
+        };
+        if !matches!(
+            record.summary.status,
+            WorkflowStatus::Active | WorkflowStatus::Approved
+        ) {
+            return format!(
+                "«{id}» está en {}: no hay nada que pausar (pausar vale para los activos).",
+                record.summary.status.as_str(),
+            );
+        }
+        match self
+            .workflow_scheduler()
+            .set_status(id, WorkflowStatus::Paused, now())
+            .await
+        {
+            Ok(_) => format!("«{id}» quedó pausado: ya no se dispara solo."),
+            Err(error) => format!("No pude pausarlo: {error}"),
+        }
     }
 }
 

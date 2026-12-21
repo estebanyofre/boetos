@@ -189,6 +189,8 @@ Besides agent schedules and hooks, Boetos can run **workflows** on their own, wi
 
 Automatic workflow firings have their own caps (per hour and simultaneous) and a switch to **pause all workflows**. There is no screen to view or edit them yet: it comes with the workflows window.
 
+The agent can also **build workflows for you** in the chat: it searches components, validates and dry-runs the graph, and proposes it in a card showing what triggers it, what it reads, what it writes, where it sends data, and which permissions it asks for. Nothing runs until you approve it; with autonomy on, only workflows that never write or send anything out are approved on their own (everything else always asks you).
+
 ## 9. Projects and terminal tools
 
 **Settings › Projects.** A project is a working folder. Register the folders you want Boetos to help with.

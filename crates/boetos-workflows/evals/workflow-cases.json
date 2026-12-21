@@ -1,0 +1,144 @@
+{
+  "nota": "Casos grabados del flujo del agente con workflows (TK #56): cada pedido en lenguaje llano tiene la definición que un agente debería terminar proponiendo. Se verifican offline contra el catálogo (válida, riesgo esperado). La evaluación con proveedor real (que el modelo llegue solo a esta definición) es manual y bloqueante por release: ver Docs/QUALITY_AND_EVALS.md.",
+  "cases": [
+    {
+      "id": "aviso-correo-nuevo",
+      "pedido": "avisame cuando tenga correo nuevo",
+      "riesgo_esperado": "notify",
+      "definition": {
+        "schema": "boetos.workflow/v1",
+        "id": "correo_nuevo",
+        "name": "Aviso de correo nuevo",
+        "description": "Mide los correos sin leer cada 10 minutos y avisa solo si el contador cambió.",
+        "triggers": [
+          {
+            "id": "sondeo",
+            "type": "trigger.poll",
+            "params": {
+              "every": "10m",
+              "probe": "contar",
+              "detect": {
+                "strategy": "changed",
+                "key": "nodes.contar.output.unread",
+                "prime_on_enable": true
+              }
+            }
+          }
+        ],
+        "nodes": [
+          {
+            "id": "contar",
+            "type": "state.get",
+            "params": {"key": "sin_leer", "default": 0}
+          },
+          {
+            "id": "avisar",
+            "type": "notify.toast",
+            "params": {
+              "title": "Correo nuevo",
+              "body": "Tenés {{ trigger.value }} sin leer (antes: {{ trigger.previous }})."
+            }
+          }
+        ],
+        "edges": [{"from": "contar", "to": "avisar"}]
+      }
+    },
+    {
+      "id": "resumen-manana",
+      "pedido": "cada mañana a las 9 resumime el texto que te pase y avisame",
+      "riesgo_esperado": "external",
+      "definition": {
+        "schema": "boetos.workflow/v1",
+        "id": "resumen_manana",
+        "name": "Resumen de la mañana",
+        "description": "A las 9 resume el texto de entrada con el modelo y avisa con el resultado.",
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "texto": {
+              "type": "string",
+              "default": "Texto de ejemplo para resumir."
+            }
+          }
+        },
+        "triggers": [
+          {
+            "id": "manana",
+            "type": "trigger.schedule",
+            "params": {"cron": "0 9 * * *", "catchup": "once"}
+          }
+        ],
+        "permissions": {"llm": {"max_tokens_per_run": 1000}},
+        "nodes": [
+          {"id": "leer", "type": "param", "params": {"name": "texto"}},
+          {
+            "id": "resumir",
+            "type": "llm.call",
+            "params": {
+              "prompt": "Resumí en tres líneas: {{ nodes.leer.output }}",
+              "max_tokens": 400
+            }
+          },
+          {
+            "id": "avisar",
+            "type": "notify.toast",
+            "params": {
+              "title": "Resumen de la mañana",
+              "body": "{{ nodes.resumir.output.text }}"
+            }
+          }
+        ],
+        "edges": [
+          {"from": "leer", "to": "resumir"},
+          {"from": "resumir", "to": "avisar"}
+        ]
+      }
+    },
+    {
+      "id": "guarda-y-avisa-si-supera",
+      "pedido": "si el contador supera 10, guardá el valor y avisame",
+      "riesgo_esperado": "local_write",
+      "definition": {
+        "schema": "boetos.workflow/v1",
+        "id": "guarda_y_avisa",
+        "name": "Guarda y avisa si supera",
+        "description": "Si el valor de entrada supera 10, lo guarda en el estado y avisa.",
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "valor": {"type": "number", "default": 0}
+          }
+        },
+        "triggers": [
+          {"id": "manual", "type": "trigger.agent", "params": {}}
+        ],
+        "nodes": [
+          {"id": "leer", "type": "param", "params": {"name": "valor"}},
+          {
+            "id": "supera",
+            "type": "flow.if",
+            "params": {"cond": "nodes.leer.output > 10"}
+          },
+          {
+            "id": "guardar",
+            "type": "state.set",
+            "params": {"key": "ultimo_valor", "value": "{{ nodes.leer.output }}"}
+          },
+          {
+            "id": "avisar",
+            "type": "notify.toast",
+            "params": {
+              "title": "Superó el umbral",
+              "body": "El valor es {{ nodes.leer.output }}."
+            }
+          }
+        ],
+        "edges": [
+          {"from": "leer", "to": "supera"},
+          {"from": "supera", "to": "guardar", "port": "true"},
+          {"from": "guardar", "to": "avisar"}
+        ]
+      }
+    }
+  ]
+}

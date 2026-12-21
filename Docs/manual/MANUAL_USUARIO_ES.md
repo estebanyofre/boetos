@@ -189,6 +189,8 @@ Además de los schedules y hooks de agentes, Boetos puede ejecutar **workflows**
 
 Hay topes propios para los disparos automáticos de workflows (por hora y simultáneos) y un interruptor para **pausar todos los workflows**. Todavía no hay pantalla para verlos o editarlos: llegan con la ventana de workflows.
 
+El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás; con la autonomía activa solo se aprueban solos los que nunca escriben ni envían nada fuera (los demás siempre te piden aprobación).
+
 ## 9. Proyectos y herramientas de terminal
 
 **Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas en las que querés que Boetos ayude.

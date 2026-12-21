@@ -678,6 +678,8 @@ export const es = {
   'proposal.undo': 'Deshacer',
   'proposal.undone': 'Deshecho',
   'proposal.undoFailed': 'No se pudo deshacer.',
+  'proposal.viewInEditor': 'Ver en el editor',
+  'proposal.workflowEditorSoon': 'La ventana de workflows llega pronto; por ahora el workflow queda guardado y podés verlo ahí.',
   'mcp.grantsTitle': 'Permisos del agente',
   'mcp.grantsEmpty': 'El agente no tiene permisos «siempre».',
   'mcp.grantRevoke': 'Revocar',

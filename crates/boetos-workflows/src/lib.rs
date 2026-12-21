@@ -12,6 +12,8 @@ pub mod expr;
 pub mod model;
 pub mod repository;
 pub mod search;
+pub mod summarize;
+pub mod templates;
 pub mod validate;
 
 pub use catalog::{Catalog, Category, ComponentSpec, ComponentSummary, PermissionNeed, Risk};
@@ -23,4 +25,6 @@ pub use repository::{
     WorkflowStore, WorkflowSummary, WorkflowVersionInfo, check_saveable,
 };
 pub use search::{describe, search};
+pub use summarize::{WorkflowSummaryText, max_risk, summarize, widens_permissions};
+pub use templates::templates;
 pub use validate::{Issue, WorkflowLookup, validate, validate_sub_workflows};

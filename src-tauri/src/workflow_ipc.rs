@@ -39,6 +39,18 @@ pub struct WorkflowService {
     edits: tokio::sync::Mutex<()>,
 }
 
+impl WorkflowService {
+    /// El motor, para el anfitrión del agente (ensayos y ejecuciones pedidas).
+    pub(crate) fn engine(&self) -> Engine {
+        self.engine.clone()
+    }
+
+    /// El planificador, para activar o pausar con sus cursores como corresponde.
+    pub(crate) fn scheduler(&self) -> Scheduler {
+        self.scheduler.clone()
+    }
+}
+
 /// El planificador, para que el orquestador le reenvíe sus eventos sin que
 /// tenga que conocer este módulo: `orchestrator::fire_event` lo consulta.
 /// Se registra una sola vez, en `setup`.
