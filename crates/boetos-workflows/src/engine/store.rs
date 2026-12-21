@@ -27,6 +27,8 @@ pub enum RunState {
     Interrupted,
     /// Un disparo que no entró (concurrencia o tope diario); no corrió.
     Ignored,
+    /// Detenido en un `human.*`; sobrevive a un reinicio.
+    WaitingForHuman,
 }
 
 impl RunState {
@@ -39,6 +41,7 @@ impl RunState {
             Self::Cancelled => "cancelled",
             Self::Interrupted => "interrupted",
             Self::Ignored => "ignored",
+            Self::WaitingForHuman => "waiting_for_human",
         }
     }
 
@@ -51,6 +54,7 @@ impl RunState {
             Self::Cancelled,
             Self::Interrupted,
             Self::Ignored,
+            Self::WaitingForHuman,
         ]
         .into_iter()
         .find(|state| state.as_str() == value)
@@ -58,7 +62,7 @@ impl RunState {
 
     /// ¿Sigue en marcha o esperando?
     pub fn is_live(self) -> bool {
-        matches!(self, Self::Queued | Self::Running)
+        matches!(self, Self::Queued | Self::Running | Self::WaitingForHuman)
     }
 }
 
@@ -77,6 +81,8 @@ pub enum StepState {
     /// Se reutilizó la salida de un run anterior (reintento).
     Reused,
     Cancelled,
+    /// Esperando la respuesta de la persona.
+    Waiting,
 }
 
 impl StepState {
@@ -89,6 +95,7 @@ impl StepState {
             Self::Simulated => "simulated",
             Self::Reused => "reused",
             Self::Cancelled => "cancelled",
+            Self::Waiting => "waiting",
         }
     }
 
@@ -101,6 +108,7 @@ impl StepState {
             Self::Simulated,
             Self::Reused,
             Self::Cancelled,
+            Self::Waiting,
         ]
         .into_iter()
         .find(|state| state.as_str() == value)
@@ -201,7 +209,10 @@ pub trait RunStore: Send + Sync {
         value: &Value,
         now: u64,
     ) -> Result<(), StoreError>;
-    /// Pasa a `Interrupted` todo run vivo (la app se reinició). Devuelve cuántos.
+    /// Runs detenidos esperando a la persona, los más viejos primero.
+    async fn list_waiting(&self) -> Result<Vec<RunRecord>, StoreError>;
+    /// Pasa a `Interrupted` todo run en cola o en marcha (la app se reinició);
+    /// los que esperan a la persona se quedan. Devuelve cuántos.
     async fn interrupt_live(&self, now: u64) -> Result<u64, StoreError>;
     /// Runs reales (no en seco, no ignorados) iniciados desde `since`.
     async fn usage_since(&self, workflow_id: &str, since: u64) -> Result<Usage, StoreError>;
@@ -329,10 +340,20 @@ impl RunStore for MemoryRunStore {
         Ok(())
     }
 
+    async fn list_waiting(&self) -> Result<Vec<RunRecord>, StoreError> {
+        Ok(self
+            .lock()?
+            .runs
+            .iter()
+            .filter(|run| run.state == RunState::WaitingForHuman)
+            .cloned()
+            .collect())
+    }
+
     async fn interrupt_live(&self, now: u64) -> Result<u64, StoreError> {
         let mut count = 0;
         for run in &mut self.lock()?.runs {
-            if run.state.is_live() {
+            if matches!(run.state, RunState::Queued | RunState::Running) {
                 run.state = RunState::Interrupted;
                 run.ended_at = Some(now);
                 count += 1;

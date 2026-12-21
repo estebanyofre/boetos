@@ -1034,3 +1034,47 @@ async fn a_file_watch_event_fires_and_its_spec_is_listed_for_the_watcher() {
         .unwrap();
     assert_eq!(outcome, FireOutcome::NotFound);
 }
+
+#[tokio::test]
+async fn a_run_waiting_for_the_person_does_not_use_a_simultaneous_slot() {
+    let h = Harness::new(SchedulerConfig {
+        simultaneous: 1,
+        ..SchedulerConfig::default()
+    });
+    let hook = json!([{"id": "h", "type": "trigger.hook", "params": {"event": "app_started"}}]);
+    h.add(
+        "pregunta",
+        hook,
+        json!([{"id": "p", "type": "human.approve", "params": {"title": "¿Sigo?"}}]),
+        json!([]),
+    )
+    .await;
+    h.activate("pregunta").await;
+    assert_eq!(
+        h.scheduler
+            .hook("app_started", None, "", &[])
+            .await
+            .unwrap(),
+        1
+    );
+    h.settle().await;
+    assert_eq!(
+        h.runs_of("pregunta").await[0].state,
+        RunState::WaitingForHuman
+    );
+
+    h.add(
+        "otro",
+        json!([{"id": "h", "type": "trigger.hook", "params": {"event": "app_started"}}]),
+        json!([notify("n", "corrí igual")]),
+        json!([]),
+    )
+    .await;
+    h.activate("otro").await;
+    h.scheduler
+        .hook("app_started", None, "", &[])
+        .await
+        .unwrap();
+    h.settle().await;
+    assert!(h.host.titles().contains(&"corrí igual".to_owned()));
+}

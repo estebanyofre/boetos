@@ -3,4 +3,4 @@
 /**
  * Estado de un run. `Queued` y `Running` son los «vivos».
  */
-export type RunState = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted" | "ignored";
+export type RunState = "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted" | "ignored" | "waiting_for_human";

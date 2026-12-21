@@ -228,3 +228,17 @@ async fn the_database_rejects_unknown_states() {
     );
     assert!(bad.is_err());
 }
+
+#[tokio::test]
+async fn waiting_runs_persist_and_are_not_interrupted() {
+    let (_dir, repo, _path) = open_with(&["wf"]).await;
+    let waiting = run("w", "wf", RunState::WaitingForHuman, 10);
+    RunStore::create_run(&repo, &waiting).await.unwrap();
+    let mut pause = step("w", 0, "pregunta");
+    pause.state = StepState::Waiting;
+    repo.append_step(&pause).await.unwrap();
+
+    assert_eq!(repo.interrupt_live(50).await.unwrap(), 0);
+    assert_eq!(repo.list_waiting().await.unwrap(), vec![waiting]);
+    assert_eq!(repo.steps("w").await.unwrap(), vec![pause]);
+}

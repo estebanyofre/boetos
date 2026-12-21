@@ -641,7 +641,7 @@ impl Scheduler {
     /// marcha? El host lo consulta antes de cerrar, para no cortar un run.
     pub fn idle(&self) -> bool {
         unlocked(self.control.busy.lock()).is_empty()
-            && self.control.active.load(Ordering::Relaxed) == 0
+            && self.control.active.load(Ordering::Relaxed) <= self.engine.parked()
     }
 
     /// Topes y cursores de los disparadores con tiempo de los workflows activos.
@@ -942,7 +942,8 @@ impl Scheduler {
         self.control
             .active
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
-                (active < limit).then_some(active + 1)
+                // Lo que espera a la persona no ocupa cupo.
+                (active.saturating_sub(self.engine.parked()) < limit).then_some(active + 1)
             })
             .ok()?;
         Some(Permit(Arc::clone(&self.control)))

@@ -3,4 +3,4 @@
 /**
  * Qué pasó con un paso.
  */
-export type StepState = "running" | "completed" | "failed" | "skipped" | "simulated" | "reused" | "cancelled";
+export type StepState = "running" | "completed" | "failed" | "skipped" | "simulated" | "reused" | "cancelled" | "waiting";

@@ -106,6 +106,7 @@ window.__TAURI_INTERNALS__ = {
       }
       case 'workflow_run': b.lastRun = args.request; return {run_id: 'r-new', state: 'running'};
       case 'workflow_cancel': return true;
+      case 'workflow_answer': if (args.accept && args.value === 'mal') throw 'respuesta inválida'; b.answers = [...(b.answers ?? []), args]; return null;
       case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
         const r = args.request;
@@ -388,6 +389,30 @@ with sync_playwright() as playwright:
     add_llm(page)
     expect(page.get_by_test_id("wf:input:model")).to_be_visible()
     expect(page.get_by_test_id("wf:model-select")).to_have_count(0)
+    assert not errors, errors
+    page.close()
+    # Pausa para la persona: la traza muestra la pregunta y manda la respuesta.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.evaluate("""() => {
+      const run = backend.runs.correo_nuevo.find((r) => r.id === 'r1');
+      const paso = backend.steps.r1[0];
+      run.state = 'waiting_for_human';
+      backend.steps.r1 = [...backend.steps.r1, {...paso, seq: 9, path: 'revisar', node_id: 'revisar', node_type: 'human.review_edit',
+        state: 'waiting', input: {title: '¿Sale así?', message: 'Revisalo', text: 'borrador'}, output: null, error: null}];
+    }""")
+    page.get_by_test_id("wf:run:r1").click()
+    expect(page.get_by_test_id("wf:trace")).to_contain_text("Te espera")
+    card = page.get_by_test_id("wf:human:revisar")
+    expect(card).to_contain_text("¿Sale así?")
+    card.get_by_test_id("wf:human-text").fill("mal")
+    card.get_by_test_id("wf:human-accept").click()
+    expect(card.get_by_role("alert")).to_contain_text("inválida")
+    card.get_by_test_id("wf:human-text").fill("corregido")
+    card.get_by_test_id("wf:human-accept").click()
+    expect(card.get_by_role("alert")).to_have_count(0)
+    page.screenshot(path=shots / "human.png")
+    sent = page.evaluate("backend.answers")
+    assert sent == [{"runId": "r1", "path": "revisar", "accept": True, "value": "corregido"}], sent
     assert not errors, errors
     page.close()
     # Abrir desde la tarjeta: el fragmento de la URL elige el workflow.

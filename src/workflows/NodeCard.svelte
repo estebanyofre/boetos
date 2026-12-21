@@ -12,7 +12,7 @@
   };
   const stateIcon: Record<string, IconName> = {
     completed: 'check', failed: 'close', running: 'refresh', skipped: 'back',
-    simulated: 'question', reused: 'history', cancelled: 'ban',
+    simulated: 'question', reused: 'history', cancelled: 'ban', waiting: 'users',
   };
   const icon = $derived(icons[data.category] ?? 'workflow');
   const ports = $derived(data.sourcePorts);

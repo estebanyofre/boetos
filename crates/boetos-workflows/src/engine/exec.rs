@@ -14,18 +14,22 @@ use std::{
 
 use futures_util::{StreamExt, future::BoxFuture, stream};
 use serde_json::{Map, Value, json};
-use tokio::time::{Instant, sleep, sleep_until, timeout};
+use tokio::{
+    sync::oneshot,
+    time::{Instant, sleep, timeout},
+};
 use tokio_util::sync::CancellationToken;
 
 use super::{
     Inner,
+    human::{self, RunClock},
     nodes::{self, Done, Env},
     now_secs,
-    store::{StepRecord, StepState},
+    store::{RunState, StepRecord, StepState},
     util,
 };
 use crate::{
-    catalog::{ComponentSpec, Risk},
+    catalog::{Category, ComponentSpec, Risk},
     model::{Backoff, Edge, EdgeWhen, OnError, Workflow},
     repository::WorkflowStatus,
     validate::validate,
@@ -52,7 +56,13 @@ pub(crate) enum Abort {
 pub(crate) struct RunShared {
     pub run_id: String,
     pub cancel: CancellationToken,
-    pub deadline: Instant,
+    pub clock: RunClock,
+    /// Serializa el paso del run entre `running` y `waiting_for_human`.
+    pub state_lock: tokio::sync::Mutex<()>,
+    /// Desde cuándo esperaba cada pausa antes de un reinicio (segundos Unix).
+    pub waiting_since: HashMap<String, u64>,
+    /// El run ocupa un cupo simultáneo del planificador.
+    pub holds_permit: bool,
     pub tokens: AtomicU64,
     pub workflow_id: String,
     pub token_budget: u64,
@@ -147,7 +157,10 @@ pub(crate) async fn probe(
     let shared = RunShared {
         run_id: String::new(),
         cancel: CancellationToken::new(),
-        deadline: Instant::now() + inner.limits.node_timeout,
+        clock: RunClock::new(Instant::now() + inner.limits.node_timeout),
+        state_lock: tokio::sync::Mutex::new(()),
+        waiting_since: HashMap::new(),
+        holds_permit: false,
         tokens: AtomicU64::new(0),
         workflow_id: def.id.clone(),
         token_budget: 0,
@@ -269,6 +282,20 @@ impl Flow {
             EdgeWhen::Success => self.ok && port_ok,
             EdgeWhen::Error => !self.ok,
             EdgeWhen::Always => !self.ok || port_ok,
+        }
+    }
+}
+
+/// Saca la pausa del registro aunque el futuro se descarte (cancelación).
+struct OpenPause<'a> {
+    inner: &'a Arc<Inner>,
+    key: (String, String),
+}
+
+impl Drop for OpenPause<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.inner.pending.lock() {
+            pending.remove(&self.key);
         }
     }
 }
@@ -585,7 +612,7 @@ impl<'a> Walker<'a> {
         if self.shared.cancel.is_cancelled() {
             return Err(Abort::Cancelled);
         }
-        if Instant::now() >= self.shared.deadline {
+        if self.shared.clock.expired() {
             return Err(Abort::TimedOut);
         }
         Ok(())
@@ -949,6 +976,17 @@ impl<'a> Walker<'a> {
         // 2. Reutilizar un paso con efectos de un run anterior.
         let reusable = !spec.is_control() && spec.risk != Risk::Read;
         if reusable && let Some(previous) = self.shared.reuse.get(&path) {
+            // Retomado tras un reinicio: el paso ya está en la traza de este run.
+            if previous.run_id == self.shared.run_id && previous.input == params {
+                ctx.nodes
+                    .insert(node.id.clone(), json!({"output": previous.output.clone()}));
+                ctx.last = previous.output.clone();
+                return Ok(Flow {
+                    ran: true,
+                    ok: true,
+                    ports: Some(previous.ports.clone()),
+                });
+            }
             if previous.output.get("_truncated").is_some() || previous.input != params {
                 return Err(Abort::Infrastructure(format!(
                     "no se puede continuar «{path}» con parámetros distintos o una salida recortada"
@@ -985,6 +1023,8 @@ impl<'a> Walker<'a> {
         {
             let output = if spec.type_id == "llm.call" {
                 json!({"text": "[respuesta simulada]"})
+            } else if spec.category == Category::Human {
+                human::simulated(&spec.type_id, &params)
             } else {
                 Value::Null
             };
@@ -1009,6 +1049,10 @@ impl<'a> Walker<'a> {
                     (started_at, started, 0, false, 1),
                 )
                 .await;
+        }
+
+        if spec.category == Category::Human {
+            return self.human(node, spec, &params, &path, ctx).await;
         }
 
         // 4. Control de flujo.
@@ -1109,7 +1153,7 @@ impl<'a> Walker<'a> {
             let result = tokio::select! {
                 biased;
                 () = self.shared.cancel.cancelled() => return Err(Abort::Cancelled),
-                () = sleep_until(self.shared.deadline) => return Err(Abort::TimedOut),
+                () = self.shared.clock.wait() => return Err(Abort::TimedOut),
                 r = timeout(node_timeout, nodes::run(&env, &spec.type_id, &params, ctx, &key)) => r,
             };
             let outcome: Result<Done, String> = match result {
@@ -1173,7 +1217,7 @@ impl<'a> Walker<'a> {
                         tokio::select! {
                             biased;
                             () = self.shared.cancel.cancelled() => return Err(Abort::Cancelled),
-                            () = sleep_until(self.shared.deadline) => return Err(Abort::TimedOut),
+                            () = self.shared.clock.wait() => return Err(Abort::TimedOut),
                             () = sleep(delay) => {}
                         }
                     }
@@ -1181,6 +1225,146 @@ impl<'a> Walker<'a> {
             }
         }
         self.apply_error_policy(node, &last_error, ctx)
+    }
+
+    /// Detiene la rama hasta que la persona responda o venza el plazo del
+    /// nodo (`timeout`, 24 h por defecto y 7 días como mucho).
+    async fn human(
+        &self,
+        node: &crate::model::Node,
+        spec: &ComponentSpec,
+        params: &Value,
+        path: &str,
+        ctx: &mut Ctx,
+    ) -> Result<Flow, Abort> {
+        let started = Instant::now();
+        let limit = node
+            .timeout
+            .as_deref()
+            .and_then(util::parse_duration)
+            .unwrap_or(human::DEFAULT_WAIT)
+            .min(human::MAX_WAIT);
+        let previous = self.shared.waiting_since.get(path).copied();
+        let since = previous.unwrap_or_else(now_secs);
+        let remaining = Duration::from_secs(
+            since
+                .saturating_add(limit.as_secs())
+                .saturating_sub(now_secs()),
+        );
+        let (sender, receiver) = oneshot::channel();
+        let key = (self.shared.run_id.clone(), path.to_owned());
+        // Se registra antes de publicar el paso: quien lo ve ya puede responder.
+        let _open = OpenPause {
+            inner: self.inner,
+            key: key.clone(),
+        };
+        if let Ok(mut pending) = self.inner.pending.lock() {
+            pending.insert(
+                key,
+                human::Pending {
+                    node_type: spec.type_id.clone(),
+                    params: params.clone(),
+                    sender,
+                },
+            );
+        }
+        self.record(Rec {
+            path,
+            node_id: &node.id,
+            node_type: &node.kind,
+            attempt: 1,
+            state: StepState::Waiting,
+            input: params.clone(),
+            output: Value::Null,
+            error: None,
+            ports: Vec::new(),
+            started_at: since,
+            started,
+            tokens: 0,
+            untrusted: false,
+            note: None,
+        })
+        .await?;
+        self.park().await?;
+        if previous.is_none() {
+            let title = params["title"].as_str().unwrap_or("Te espero");
+            let message = params["message"]
+                .as_str()
+                .unwrap_or("Un workflow necesita tu respuesta.");
+            let notice = format!("{}:{path}:aviso", self.shared.run_id);
+            // El aviso es una cortesía: sin él la pausa sigue en la ventana.
+            let _ = self.inner.host.notify(&notice, title, message).await;
+        }
+        let answered = tokio::select! {
+            biased;
+            () = self.shared.cancel.cancelled() => Err(Abort::Cancelled),
+            answered = receiver => Ok(answered.ok()),
+            () = sleep(remaining) => Ok(None),
+        };
+        self.unpark().await?;
+        let (output, port, note) = match answered? {
+            Some(answered) => (answered.output, answered.port, None),
+            None => (
+                json!({"expired": true}),
+                human::EXPIRED,
+                Some("venció sin respuesta".to_owned()),
+            ),
+        };
+        self.complete(
+            node,
+            path,
+            params,
+            Outcome::Ok {
+                output,
+                ports: ports_of(&[port]),
+                note,
+            },
+            StepState::Completed,
+            ctx,
+            (since, started, 0, false, 1),
+        )
+        .await
+    }
+
+    /// Detiene el reloj y, con la primera pausa, deja el run en espera.
+    async fn park(&self) -> Result<(), Abort> {
+        let _state = self.shared.state_lock.lock().await;
+        if self.shared.clock.pause() {
+            if self.shared.holds_permit {
+                self.inner.parked.fetch_add(1, Ordering::Relaxed);
+            }
+            self.set_run_state(RunState::WaitingForHuman).await?;
+        }
+        Ok(())
+    }
+
+    /// Reanuda el reloj y, sin más pausas, devuelve el run a `running`.
+    async fn unpark(&self) -> Result<(), Abort> {
+        let _state = self.shared.state_lock.lock().await;
+        if self.shared.clock.resume() {
+            if self.shared.holds_permit {
+                self.inner.parked.fetch_sub(1, Ordering::Relaxed);
+            }
+            self.set_run_state(RunState::Running).await?;
+        }
+        Ok(())
+    }
+
+    async fn set_run_state(&self, state: RunState) -> Result<(), Abort> {
+        let failed =
+            |error: crate::repository::StoreError| Abort::Infrastructure(error.to_string());
+        if let Some(mut run) = self
+            .inner
+            .runs
+            .get_run(&self.shared.run_id)
+            .await
+            .map_err(failed)?
+        {
+            run.state = state;
+            self.inner.runs.update_run(&run).await.map_err(failed)?;
+            self.inner.emit(&run.workflow_id, &run.id);
+        }
+        Ok(())
     }
 
     /// Evita ejecutar otro efecto cuando el historial ya llegó al tope.
@@ -1333,7 +1517,7 @@ impl<'a> Walker<'a> {
                     tokio::select! {
                         biased;
                         () = self.shared.cancel.cancelled() => return Err(Abort::Cancelled),
-                        () = sleep_until(self.shared.deadline) => return Err(Abort::TimedOut),
+                        () = self.shared.clock.wait() => return Err(Abort::TimedOut),
                         () = sleep(duration) => {}
                     }
                 }

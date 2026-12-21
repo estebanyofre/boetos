@@ -1078,3 +1078,248 @@ async fn a_dry_run_simulates_file_writes_and_deletes() {
     assert!(!target.exists(), "en seco no se escribe");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// --- Pausas para la persona (TK #66) ----------------------------------------
+
+impl Harness {
+    /// Otro motor sobre los mismos almacenes: la app después de un reinicio.
+    fn restarted(&self) -> Engine {
+        Engine::new(
+            Arc::clone(&self.workflows),
+            Arc::clone(&self.runs) as Arc<dyn RunStore>,
+            Arc::clone(&self.host) as Arc<dyn NodeHost>,
+            Catalog::builtin(),
+            EngineLimits::default(),
+        )
+    }
+
+    async fn start(&self, id: &str) -> String {
+        match self
+            .engine
+            .start(StartRequest {
+                workflow_id: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        {
+            StartOutcome::Started { run_id } => run_id,
+            other => panic!("no arrancó: {other:?}"),
+        }
+    }
+
+    /// Espera a que el run llegue al estado dado.
+    async fn until(&self, run_id: &str, state: RunState) -> RunRecord {
+        for _ in 0..500 {
+            if let Some(run) = self.runs.get_run(run_id).await.unwrap()
+                && run.state == state
+            {
+                return run;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("nunca llegó a {state:?}");
+    }
+}
+
+/// `antes` (efecto) → `pregunta` → aviso según el puerto que tome.
+fn asking(kind: &str, params: Value, ports: &[&str]) -> Value {
+    let mut nodes = vec![
+        notify("antes", "antes"),
+        json!({"id": "pregunta", "type": kind, "params": params}),
+    ];
+    let mut edges = vec![json!({"from": "antes", "to": "pregunta"})];
+    for port in ports {
+        nodes.push(notify(port, port));
+        edges.push(json!({"from": "pregunta", "to": port, "port": port}));
+    }
+    json!({"nodes": nodes, "edges": edges})
+}
+
+fn approval() -> Value {
+    asking(
+        "human.approve",
+        json!({"title": "¿Sigo?"}),
+        &["approved", "rejected", "expired"],
+    )
+}
+
+async fn output_of(h: &Harness, run_id: &str, node: &str) -> Value {
+    h.runs
+        .steps(run_id)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|step| step.path == node)
+        .unwrap()
+        .output
+}
+
+#[tokio::test]
+async fn an_approval_waits_and_follows_the_answered_port() {
+    for (accept, port) in [(true, "approved"), (false, "rejected")] {
+        let h = Harness::new();
+        let id = h.add(approval(), true).await;
+        let run_id = h.start(&id).await;
+        h.until(&run_id, RunState::WaitingForHuman).await;
+        h.engine
+            .answer(&run_id, "pregunta", accept, Value::Null)
+            .unwrap();
+        let run = h.until(&run_id, RunState::Completed).await;
+        assert_eq!(
+            h.host.titles(),
+            ["antes", "¿Sigo?", port],
+            "{:?}",
+            run.error
+        );
+        assert!(
+            h.engine
+                .answer(&run_id, "pregunta", accept, Value::Null)
+                .is_err(),
+            "no se responde dos veces"
+        );
+    }
+}
+
+#[tokio::test]
+async fn forms_choices_and_edits_validate_the_answer_and_stay_open_if_it_is_wrong() {
+    let cases = [
+        (
+            "human.form",
+            json!({"title": "datos", "schema": {"type": "object", "required": ["n"], "properties": {"n": {"type": "integer"}}}}),
+            "answered",
+            json!({"n": "no"}),
+            json!({"n": 3}),
+            json!({"values": {"n": 3}}),
+        ),
+        (
+            "human.choose",
+            json!({"title": "cuál", "options": ["a", "b"]}),
+            "answered",
+            json!("z"),
+            json!("b"),
+            json!({"choice": "b"}),
+        ),
+        (
+            "human.review_edit",
+            json!({"title": "revisá", "text": "borrador"}),
+            "approved",
+            json!(7),
+            Value::Null,
+            json!({"text": "borrador"}),
+        ),
+    ];
+    for (kind, params, port, wrong, right, output) in cases {
+        let h = Harness::new();
+        let id = h.add(asking(kind, params, &[port]), true).await;
+        let run_id = h.start(&id).await;
+        h.until(&run_id, RunState::WaitingForHuman).await;
+        assert!(
+            h.engine.answer(&run_id, "pregunta", true, wrong).is_err(),
+            "{kind}"
+        );
+        h.engine.answer(&run_id, "pregunta", true, right).unwrap();
+        h.until(&run_id, RunState::Completed).await;
+        assert_eq!(output_of(&h, &run_id, "pregunta").await, output, "{kind}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unanswered_pause_expires_without_counting_against_the_run_deadline() {
+    let h = Harness::new();
+    let mut body = approval();
+    body["nodes"][1]["timeout"] = json!("2h");
+    let id = h.add(body, true).await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(h.host.titles(), ["antes", "¿Sigo?", "expired"]);
+}
+
+#[tokio::test]
+async fn cancelling_a_waiting_run_closes_the_pause() {
+    let h = Harness::new();
+    let id = h.add(approval(), true).await;
+    let run_id = h.start(&id).await;
+    h.until(&run_id, RunState::WaitingForHuman).await;
+    assert!(h.engine.cancel(&run_id).await);
+    let run = h.until(&run_id, RunState::Cancelled).await;
+    assert!(
+        h.steps(&run)
+            .await
+            .contains(&("pregunta".into(), StepState::Cancelled))
+    );
+    assert!(
+        h.engine
+            .answer(&run_id, "pregunta", true, Value::Null)
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_waiting_run_survives_a_restart_without_repeating_effects() {
+    let h = Harness::new();
+    let id = h.add(approval(), true).await;
+    let run_id = h.start(&id).await;
+    h.until(&run_id, RunState::WaitingForHuman).await;
+
+    let engine = h.restarted();
+    assert_eq!(engine.recover().await.unwrap(), 0, "no se interrumpe");
+    let mut answered = Err(String::new());
+    for _ in 0..500 {
+        answered = engine.answer(&run_id, "pregunta", true, Value::Null);
+        if answered.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    answered.unwrap();
+    h.until(&run_id, RunState::Completed).await;
+    assert_eq!(h.host.titles(), ["antes", "¿Sigo?", "approved"]);
+}
+
+#[tokio::test]
+async fn a_restart_after_the_workflow_changed_interrupts_instead_of_resuming() {
+    let h = Harness::new();
+    let id = h.add(approval(), true).await;
+    let run_id = h.start(&id).await;
+    h.until(&run_id, RunState::WaitingForHuman).await;
+    let mut edited = approval();
+    edited["nodes"][1]["params"]["title"] = json!("otra cosa");
+    h.add(edited, false).await;
+
+    h.restarted().recover().await.unwrap();
+    let run = h.until(&run_id, RunState::Interrupted).await;
+    assert!(
+        h.steps(&run)
+            .await
+            .contains(&("pregunta".into(), StepState::Cancelled))
+    );
+}
+
+#[tokio::test]
+async fn dry_runs_do_not_wait_and_the_agent_call_returns_when_blocked() {
+    let h = Harness::new();
+    let id = h.add(approval(), true).await;
+    let dry = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id.clone(),
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(dry.state, RunState::Completed, "{:?}", dry.error);
+    assert!(h.host.titles().is_empty());
+
+    let blocked = h
+        .engine
+        .run_until_blocked(StartRequest {
+            workflow_id: id,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(blocked.state, RunState::WaitingForHuman);
+    h.engine.cancel(&blocked.id).await;
+}

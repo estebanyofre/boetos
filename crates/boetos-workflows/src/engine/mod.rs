@@ -19,6 +19,7 @@
 mod exec;
 mod files;
 pub mod host;
+mod human;
 mod nodes;
 pub mod scheduler;
 pub mod store;
@@ -27,7 +28,10 @@ pub(crate) mod util;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     panic::AssertUnwindSafe,
-    sync::{Arc, atomic::AtomicU32, atomic::AtomicU64},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -168,6 +172,12 @@ struct Prepared {
     reuse: HashMap<String, StepRecord>,
     /// Salidas de la sonda medidas antes de disparar (solo `trigger.poll`).
     probe: Option<exec::Probe>,
+    /// Pausas abiertas antes de un reinicio: camino y desde cuándo (segundos Unix).
+    waiting_since: HashMap<String, u64>,
+    /// Primer `seq` libre de la traza (0 en un run nuevo).
+    first_seq: u32,
+    /// El run ocupa un cupo simultáneo del planificador.
+    holds_permit: bool,
 }
 
 /// Aviso de que un run real terminó, para encadenar workflows.
@@ -192,6 +202,10 @@ pub(crate) struct Inner {
     pub(crate) expr: Expressions,
     slots: Mutex<HashMap<String, Slot>>,
     llm_gate: Mutex<()>,
+    /// Pausas abiertas, por (run, camino del paso).
+    pub(crate) pending: std::sync::Mutex<HashMap<(String, String), human::Pending>>,
+    /// Runs automáticos detenidos en una pausa: no ocupan cupo simultáneo.
+    pub(crate) parked: AtomicUsize,
     events: broadcast::Sender<EngineEvent>,
     /// Runs reales que terminaron. Es una cola sin pérdida: los avisos de
     /// `events` se pueden saltear, y encadenar workflows no puede perderse.
@@ -302,6 +316,8 @@ impl Engine {
                 expr: Expressions::new(),
                 slots: Mutex::new(HashMap::new()),
                 llm_gate: Mutex::new(()),
+                pending: std::sync::Mutex::default(),
+                parked: AtomicUsize::new(0),
                 events,
                 finished,
                 finished_rx: std::sync::Mutex::new(Some(finished_rx)),
@@ -327,10 +343,139 @@ impl Engine {
             .and_then(|mut slot| slot.take())
     }
 
-    /// Al arrancar la app: los runs que quedaron vivos pasan a `interrupted`
-    /// (la app se cerró con ellos en marcha). Devuelve cuántos eran.
+    /// Al arrancar la app: los runs que quedaron en cola o en marcha pasan a
+    /// `interrupted`, y los que esperaban a la persona se vuelven a poner en
+    /// espera (repiten lo que solo lee; los efectos hechos se reutilizan).
+    /// Devuelve cuántos se interrumpieron. Necesita un runtime de Tokio.
     pub async fn recover(&self) -> Result<u64, StoreError> {
-        self.inner.runs.interrupt_live(now_secs()).await
+        let interrupted = self.inner.runs.interrupt_live(now_secs()).await?;
+        for run in self.inner.runs.list_waiting().await? {
+            self.relaunch(run).await?;
+        }
+        Ok(interrupted)
+    }
+
+    /// Vuelve a correr un run que quedó en espera. Si el workflow cambió o
+    /// quedó un efecto sin confirmar, el run pasa a `interrupted`.
+    async fn relaunch(&self, mut run: RunRecord) -> Result<(), StoreError> {
+        let inner = &self.inner;
+        let record = inner
+            .workflows
+            .get(&run.workflow_id)
+            .await?
+            .filter(|record| {
+                record.summary.status != WorkflowStatus::Draft
+                    && record.summary.current_version == run.version
+                    && record.hash == run.hash
+            });
+        let steps = inner.runs.steps(&run.id).await?;
+        let unconfirmed = steps.iter().any(|step| step.state == StepState::Running);
+        let Some(record) = record.filter(|_| !unconfirmed) else {
+            close_waiting(inner, &run.id).await;
+            run.state = RunState::Interrupted;
+            run.ended_at = Some(now_secs());
+            run.error =
+                Some("se reinició la app esperando tu respuesta y no se puede continuar".into());
+            inner.runs.update_run(&run).await?;
+            inner.emit(&run.workflow_id, &run.id);
+            return Ok(());
+        };
+        let first_seq = steps.iter().map(|step| step.seq + 1).max().unwrap_or(0);
+        let mut reuse = HashMap::new();
+        let mut waiting_since = HashMap::new();
+        for step in steps {
+            match step.state {
+                StepState::Completed | StepState::Reused => {
+                    reuse.insert(step.path.clone(), step);
+                }
+                StepState::Waiting => {
+                    waiting_since.insert(step.path.clone(), step.started_at);
+                }
+                _ => {}
+            }
+        }
+        let probe = run.trigger.get("probe").and_then(exec::Probe::from_outputs);
+        let workflow_id = run.workflow_id.clone();
+        let run_id = run.id.clone();
+        let prepared = Prepared {
+            run,
+            def: Arc::new(record.definition),
+            pinned: BTreeMap::new(),
+            until: None,
+            reuse,
+            probe,
+            waiting_since,
+            first_seq,
+            holds_permit: false,
+        };
+        let mut slots = inner.slots.lock().await;
+        let token = CancellationToken::new();
+        slots
+            .entry(workflow_id)
+            .or_default()
+            .active
+            .push((run_id, token.clone()));
+        self.begin(prepared, None, token);
+        Ok(())
+    }
+
+    /// Responde la pausa abierta en el paso `path` del run. `accept` en falso
+    /// rechaza; `value` depende del tipo de pausa (ver `human.*` en el catálogo).
+    ///
+    /// # Errores
+    /// Texto para la persona si no hay esa pausa (ya se respondió, venció o el
+    /// run terminó) o si la respuesta no sirve; en ese caso sigue abierta.
+    pub fn answer(
+        &self,
+        run_id: &str,
+        path: &str,
+        accept: bool,
+        value: Value,
+    ) -> Result<(), String> {
+        const GONE: &str = "ese paso ya no está esperando una respuesta";
+        let key = (run_id.to_owned(), path.to_owned());
+        let mut pending = self
+            .inner
+            .pending
+            .lock()
+            .map_err(|_| "no se pudo leer la pausa".to_owned())?;
+        let open = pending.get(&key).ok_or(GONE)?;
+        let answered = human::resolve(&open.node_type, &open.params, accept, value)?;
+        let open = pending.remove(&key).ok_or(GONE)?;
+        open.sender.send(answered).map_err(|_| GONE.to_owned())
+    }
+
+    /// Cuántos runs automáticos están detenidos esperando a la persona.
+    pub(crate) fn parked(&self) -> usize {
+        self.inner.parked.load(Ordering::Relaxed)
+    }
+
+    /// Como [`Engine::run_to_end`], pero también vuelve cuando el run queda
+    /// esperando a la persona (sigue vivo en segundo plano).
+    pub async fn run_until_blocked(&self, request: StartRequest) -> Result<RunRecord, EngineError> {
+        let mut events = self.subscribe();
+        let lost = || EngineError::Store(StoreError::Storage("el run se perdió".into()));
+        let (outcome, done) = self.start_inner(request, true, None, None).await?;
+        let run_id = match outcome {
+            StartOutcome::Ignored { run } => return Ok(*run),
+            StartOutcome::Started { run_id } | StartOutcome::Queued { run_id } => run_id,
+        };
+        let mut done = done.ok_or_else(lost)?;
+        loop {
+            tokio::select! {
+                finished = &mut done => return finished.map_err(|_| lost()),
+                event = events.recv() => {
+                    if matches!(event, Err(broadcast::error::RecvError::Closed)) {
+                        return done.await.map_err(|_| lost());
+                    }
+                    if let Some(run) = self.inner.runs.get_run(&run_id).await?
+                        && run.state == RunState::WaitingForHuman
+                    {
+                        return Ok(run);
+                    }
+                }
+            }
+        }
     }
 
     /// Indica si hay un run en cola o en ejecución para `workflow_id`,
@@ -481,6 +626,8 @@ impl Engine {
         let mut prepared = self.prepare(request, active_version).await?;
         // Un reintento conserva la medición del run original si no llega una nueva.
         prepared.probe = probe.or(prepared.probe);
+        // Solo los disparos del planificador exigen versión activa y toman cupo.
+        prepared.holds_permit = active_version.is_some();
         let (tx, rx) = oneshot::channel();
         let done = want_result.then_some(tx);
         let receiver = want_result.then_some(rx);
@@ -719,6 +866,9 @@ impl Engine {
             until: request.until,
             reuse,
             probe,
+            waiting_since: HashMap::new(),
+            first_seq: 0,
+            holds_permit: false,
         })
     }
 
@@ -786,6 +936,19 @@ impl Engine {
         }
     }
 }
+/// Cierra como canceladas las pausas que quedaron abiertas en la traza.
+async fn close_waiting(inner: &Arc<Inner>, run_id: &str) {
+    let Ok(steps) = inner.runs.steps(run_id).await else {
+        return;
+    };
+    for mut step in steps {
+        if step.state == StepState::Waiting {
+            step.state = StepState::Cancelled;
+            let _ = inner.runs.append_step(&step).await;
+        }
+    }
+}
+
 /// Marca como fallido un run cuyo nodo entró en pánico, para que no quede «en marcha».
 async fn panic_record(inner: &Arc<Inner>, run_id: &str) -> Option<RunRecord> {
     let mut run = inner.runs.get_run(run_id).await.ok().flatten()?;
@@ -825,16 +988,22 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         until,
         reuse,
         probe,
+        waiting_since,
+        first_seq,
+        holds_permit,
     } = prepared;
     let started = Instant::now();
     let shared = RunShared {
         run_id: run.id.clone(),
         cancel,
-        deadline: started + inner.limits.run_timeout,
-        tokens: AtomicU64::new(0),
+        clock: human::RunClock::new(started + inner.limits.run_timeout),
+        state_lock: Mutex::new(()),
+        waiting_since,
+        holds_permit,
+        tokens: AtomicU64::new(run.tokens),
         workflow_id: def.id.clone(),
         token_budget: def.permissions.llm.max_tokens_per_run,
-        seq: AtomicU32::new(0),
+        seq: AtomicU32::new(first_seq),
         step_budget: AtomicU32::new(inner.limits.max_steps),
         dry: run.dry_run,
         pinned,
@@ -855,10 +1024,14 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
     let result = tokio::select! {
         biased;
         () = shared.cancel.cancelled() => Err(Abort::Cancelled),
-        () = tokio::time::sleep_until(shared.deadline) => Err(Abort::TimedOut),
+        () = shared.clock.wait() => Err(Abort::TimedOut),
         result = body => result,
     };
 
+    if result.is_err() {
+        // La espera se abandonó sin respuesta: que no quede abierta en la traza.
+        close_waiting(&inner, &run.id).await;
+    }
     run.tokens = shared.tokens.load(std::sync::atomic::Ordering::Relaxed);
     run.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     run.ended_at = Some(now_secs());

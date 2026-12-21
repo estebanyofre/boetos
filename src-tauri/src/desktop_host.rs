@@ -1603,7 +1603,7 @@ impl AgentHost for DesktopHost {
             Err(error) => return error,
         };
         match engine
-            .run_to_end(StartRequest {
+            .run_until_blocked(StartRequest {
                 workflow_id: id.to_owned(),
                 inputs: inputs.unwrap_or(Value::Null),
                 trigger: json!({"kind": "agent"}),
@@ -1617,6 +1617,11 @@ impl AgentHost for DesktopHost {
                     Value::String(text) => clip(text, 500),
                     other => clip(&other.to_string(), 500),
                 });
+                if run.state == boetos_workflows::engine::RunState::WaitingForHuman {
+                    return format!(
+                        "Workflow «{id}» está esperando una respuesta de la persona en la ventana de workflows; va a seguir solo cuando responda."
+                    );
+                }
                 format!(
                     "Workflow «{id}» terminó {} en {} ms ({} tokens). {detail}",
                     run.state.as_str(),

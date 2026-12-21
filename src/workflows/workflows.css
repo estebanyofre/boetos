@@ -42,6 +42,9 @@ code, pre { font: 12px/1.45 ui-monospace, Consolas, monospace; }
 .wf-splitter.left { left: var(--wf-left); }
 .wf-splitter.right { right: var(--wf-right); margin-left: 0; margin-right: -5px; }
 .wf-splitter:hover, .wf-splitter:focus-visible { background: color-mix(in srgb, var(--aqua) 28%, transparent); outline: none; }
+.wf-human { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--warn); border-radius: 8px; padding: 10px; }
+.wf-human h4, .wf-human p { margin: 0; }
+.wf-human textarea { color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 8px; padding: 8px; font: inherit; resize: vertical; }
 .wf-webhook { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; word-break: break-all; }
 .wf-body > aside, .wf-body > main { min-height: 0; overflow: auto; }
 .wf-body > aside { background: var(--surface); border-right: 1px solid var(--line); }
@@ -60,6 +63,7 @@ code, pre { font: 12px/1.45 ui-monospace, Consolas, monospace; }
 .wf-chip[data-status="active"], .wf-chip[data-state="completed"] { border-color: var(--aqua); color: var(--aqua); }
 .wf-chip[data-status="paused"], .wf-chip[data-state="cancelled"], .wf-chip[data-state="skipped"] { border-style: dashed; }
 .wf-chip[data-state="failed"], .wf-chip[data-state="interrupted"] { color: var(--danger); border-color: var(--danger); font-weight: 600; }
+.wf-chip[data-state="waiting"], .wf-chip[data-state="waiting_for_human"],
 .wf-chip[data-state="running"], .wf-chip[data-state="queued"] { color: var(--warn); border-color: var(--warn); }
 .wf-chip[data-state="simulated"], .wf-chip[data-state="reused"] { border-style: dotted; }
 .wf-risk { font-size: 10px; padding: 0 6px; border-radius: 4px; border: 1px solid currentColor; text-transform: uppercase; letter-spacing: .03em; }

@@ -196,6 +196,7 @@ impl RunStore for SqliteRepository {
                  output,error,ports,started_at,duration_ms,tokens,untrusted,note,idempotency_key) \
                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) \
                  ON CONFLICT(run_id,path,attempt) DO UPDATE SET state=excluded.state,\
+                 input=excluded.input,\
                  output=excluded.output,error=excluded.error,ports=excluded.ports,\
                  duration_ms=excluded.duration_ms,tokens=excluded.tokens,\
                  untrusted=excluded.untrusted,note=excluded.note",
@@ -305,6 +306,28 @@ impl RunStore for SqliteRepository {
         })
         .await
         .map_err(store_error)
+    }
+
+    async fn list_waiting(&self) -> Result<Vec<RunRecord>, StoreError> {
+        let ids: Vec<String> = self
+            .read(|db| {
+                db.prepare(
+                    "SELECT id FROM workflow_run WHERE state='waiting_for_human' ORDER BY started_at",
+                )
+                .and_then(|mut query| {
+                    query
+                        .query_map([], |row| row.get(0))?
+                        .collect::<Result<Vec<String>, _>>()
+                })
+                .map_err(storage)
+            })
+            .await
+            .map_err(store_error)?;
+        let mut runs = Vec::with_capacity(ids.len());
+        for id in ids {
+            runs.extend(self.get_run(&id).await?);
+        }
+        Ok(runs)
     }
 
     async fn interrupt_live(&self, now: u64) -> Result<u64, StoreError> {

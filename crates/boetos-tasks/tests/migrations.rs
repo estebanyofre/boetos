@@ -149,7 +149,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
 }
 
 #[tokio::test]
@@ -188,7 +188,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
 }
 
 #[tokio::test]
@@ -228,7 +228,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
 }
 
 #[tokio::test]
@@ -327,7 +327,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.
@@ -336,4 +336,51 @@ fn attempt_by_number(task: &Task, number: u32) -> &Attempt {
         .iter()
         .find(|attempt| attempt.number == number)
         .unwrap_or_else(|| panic!("attempt {number} is missing from the history"))
+}
+
+/// La 17 reconstruye runs y pasos: el historial tiene que sobrevivir.
+#[tokio::test]
+async fn upgrading_a_version_16_database_keeps_workflow_runs_and_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    {
+        let old = Connection::open(&path).unwrap();
+        old.pragma_update(None, "foreign_keys", false).unwrap();
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut files: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.sort();
+        for file in &files[..16] {
+            old.execute_batch(&std::fs::read_to_string(file).unwrap())
+                .unwrap();
+        }
+        old.pragma_update(None, "user_version", 16).unwrap();
+        old.execute_batch(
+            "INSERT INTO workflow_run(id,workflow_id,version,hash,trigger_kind,state,inputs,trigger,output,started_at)
+               VALUES('r','w',1,'h','manual','completed','{}','{}','null',5);
+             INSERT INTO workflow_step(run_id,seq,path,node_id,node_type,attempt,state,input,output,ports,started_at,idempotency_key)
+               VALUES('r',0,'n','n','const',1,'completed','{}','1','[]',5,'r:n:1');",
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        // El run necesita su workflow para no quedar huérfano.
+        old.execute_batch(
+            "INSERT INTO workflow(id,name,status,origin,current_version,created_at,updated_at)
+               VALUES('w','w','approved','user',1,1,1);",
+        )
+        .unwrap();
+    }
+    SqliteRepository::open(&path).await.unwrap();
+    let db = Connection::open(&path).unwrap();
+    let kept: (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM workflow_run), (SELECT count(*) FROM workflow_step)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (1, 1));
+    db.execute_batch("UPDATE workflow_run SET state='waiting_for_human'; UPDATE workflow_step SET state='waiting';")
+        .unwrap();
 }

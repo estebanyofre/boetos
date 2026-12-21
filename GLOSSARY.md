@@ -45,6 +45,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Disparador | Schedule o hook que despierta a un agente con un prompt. No confundir con el disparador de un workflow (ver abajo). |
 | Workflow | Grafo acíclico de nodos con disparadores, entradas, permisos y versiones inmutables (`boetos.workflow/v1`). Convive con los schedules y hooks: no los reemplaza ([ADR-0008](Docs/adr/0008-workflows.md)). |
 | Nodo | Un paso de un workflow: una instancia de un componente con sus parámetros. Lee datos de lo que corre antes que él (`nodes.<id>.output`). |
+| Pausa | Paso `human.*` que detiene un run en `waiting_for_human` hasta que la persona responde en la ventana de workflows o vence el plazo. Sobrevive a un reinicio. |
 | Componente | Ficha del catálogo que define un tipo de nodo o de disparador (`flow.if`, `notify.toast`): esquema de parámetros, forma de la salida, ejemplo, riesgo y permisos que exige. Se identifica por `tipo@versión`. |
 | Catálogo de componentes | Registro de componentes que el agente consulta con una búsqueda, en vez de recibirlos todos en el prompt. No es el catálogo de servidores MCP y skills. |
 | Puerto | Salida con nombre de un nodo (`true`/`false` de un `flow.if`, `each`/`done` de un `flow.for_each`). Una arista sale de un puerto. |

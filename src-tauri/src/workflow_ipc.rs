@@ -553,6 +553,29 @@ pub async fn workflow_runs(
     Ok(WorkflowRunsView::List { runs })
 }
 
+/// Responde la pausa `human.*` abierta en el paso `path` del run. Solo la
+/// ventana de workflows: es la persona quien decide, no el agente.
+///
+/// # Errores
+/// `"forbidden"` desde otra ventana; texto si el paso ya no espera o la
+/// respuesta no sirve (en ese caso la pausa sigue abierta).
+#[tauri::command]
+pub async fn workflow_answer(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+    run_id: String,
+    path: String,
+    accept: bool,
+    value: Option<serde_json::Value>,
+) -> Result<(), String> {
+    if window.label() != WORKFLOWS_LABEL {
+        return Err("forbidden".into());
+    }
+    service
+        .engine
+        .answer(&run_id, &path, accept, value.unwrap_or_default())
+}
+
 /// Cancela el run por id. Devuelve `false` si no estaba vivo.
 #[tauri::command]
 pub async fn workflow_cancel(

@@ -359,7 +359,7 @@ fn expr(description: &str) -> Value {
 }
 
 fn builtin_components() -> Vec<ComponentSpec> {
-    use Category::{Ai, Data, Flow, Integration, Io, Trigger};
+    use Category::{Ai, Data, Flow, Human, Integration, Io, Trigger};
     use PermissionNeed::{Fs, Llm, Mcp, Net};
     let mut all = Vec::new();
 
@@ -1125,6 +1125,85 @@ fn builtin_components() -> Vec<ComponentSpec> {
         .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}}}))
         .example(json!({"prompt": "Resumí en 3 líneas: {{ nodes.leer.output.text }}", "max_tokens": 400}))
         .core(),
+    );
+
+    // --- La persona -----------------------------------------------------------
+    let human_tags = ["persona", "human", "esperar", "preguntar", "pausa"];
+    let ask = |id: &str, title: &str, what: &str, extra: &[&str]| {
+        ComponentSpec::new(
+            id,
+            Human,
+            title,
+            &format!(
+                "{what} El run queda en espera (sobrevive a un reinicio) hasta que respondas en la ventana de workflows. El plazo es el `timeout` del nodo: 24 h por defecto, 7 días como mucho; al vencer sigue por el puerto `expired`."
+            ),
+        )
+        .tags(&[&human_tags[..], extra].concat())
+        .risk(Risk::Notify)
+    };
+    let heading = |mut extra: Value| {
+        extra["title"] = text("Qué se pregunta, en una línea.");
+        extra["message"] = text("Detalle o contexto para decidir.");
+        extra
+    };
+    all.push(
+        ask(
+            "human.approve",
+            "Pedir aprobación",
+            "Pregunta sí o no y sigue por `approved` o `rejected`.",
+            &["aprobar", "approve", "confirmar", "permiso"],
+        )
+        .params(heading(json!({})), &["title"])
+        .ports(&["approved", "rejected", "expired"])
+        .outputs(json!({"type": "object", "properties": {"approved": {"type": "boolean"}}}))
+        .example(json!({"title": "¿Envío la respuesta?"})),
+    );
+    all.push(
+        ask(
+            "human.form",
+            "Pedir datos",
+            "Muestra un formulario hecho con `schema` (JSON Schema de un objeto) y deja lo completado en `output.values`.",
+            &["formulario", "form", "completar", "datos"],
+        )
+        .params(
+            heading(json!({"schema": {"type": "object", "description": "JSON Schema del formulario."}})),
+            &["title", "schema"],
+        )
+        .ports(&["answered", "rejected", "expired"])
+        .outputs(json!({"type": "object", "properties": {"values": {"type": "object"}}}))
+        .example(json!({"title": "Datos del envío", "schema": {"type": "object", "properties": {"asunto": {"type": "string"}}}})),
+    );
+    all.push(
+        ask(
+            "human.choose",
+            "Pedir que elija",
+            "Ofrece las opciones de `options` y deja la elegida en `output.choice`.",
+            &["elegir", "choose", "opciones"],
+        )
+        .params(
+            heading(json!({"options": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 20}})),
+            &["title", "options"],
+        )
+        .ports(&["answered", "rejected", "expired"])
+        .outputs(json!({"type": "object", "properties": {"choice": {"type": "string"}}}))
+        .example(json!({"title": "¿Con qué prioridad?", "options": ["alta", "normal"]})),
+    );
+    all.push(
+        ask(
+            "human.review_edit",
+            "Revisar y corregir un texto",
+            "Muestra `text` para que lo corrijas y deja el resultado en `output.text`.",
+            &["revisar", "review", "editar", "borrador", "corregir"],
+        )
+        .params(
+            heading(json!({"text": text("Texto a revisar.")})),
+            &["title", "text"],
+        )
+        .ports(&["approved", "rejected", "expired"])
+        .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}}}))
+        .example(
+            json!({"title": "Revisá el borrador", "text": "{{ nodes.redactar.output.text }}"}),
+        ),
     );
 
     // --- Archivos -----------------------------------------------------------

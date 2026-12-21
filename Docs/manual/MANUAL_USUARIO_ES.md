@@ -191,6 +191,8 @@ Hay topes propios para los disparos automáticos de workflows (por hora y simult
 
 El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás; con la autonomía activa solo se aprueban solos los que nunca escriben ni envían nada fuera (los demás siempre te piden aprobación).
 
+**Un workflow que te pregunta.** Un paso puede pedirte que apruebes, completes datos, elijas una opción o corrijas un texto. Te llega un aviso y el run queda como **Te espera** en Ejecuciones: abrilo en la ventana de workflows y respondé. Si no respondés en 24 horas (o el plazo del paso) vence sin aprobar nada.
+
 **Elegir el modelo.** En un paso que consulta al modelo, la lista **Modelo** muestra lo que ofrece tu proveedor configurado; «El configurado» usa el de siempre.
 
 **Un workflow que despierta solo.** Además del sondeo, un workflow puede empezar con un **webhook local** (un programa de tu máquina hace un POST a `127.0.0.1:47821` con el token del workflow, que ves y rotás en la ventana) o con una **carpeta vigilada** (avisa cuando un archivo aparece, cambia o se borra dentro de las carpetas declaradas).

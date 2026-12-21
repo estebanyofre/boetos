@@ -2,6 +2,7 @@
   import { locale, t, type MessageKey } from '../shared/i18n.svelte';
   import { countStates, lastSteps } from './graph';
   import { dateTime, durationText, preview } from './format';
+  import HumanAnswer from './HumanAnswer.svelte';
   import { wf, pickRun, cancelRun } from './store.svelte';
 
   /** Historial de ejecuciones y el detalle del paso elegido sobre el lienzo. */
@@ -38,13 +39,16 @@
       <p>
         <span class="wf-chip" data-state={run.state}>{t(`wf.run.${run.state}` as MessageKey)}</span>
         {durationText(run.duration_ms)} · {run.tokens} {t('wf.tokens')}
-        {#if run.state === 'running' || run.state === 'queued'}
+        {#if run.state === 'running' || run.state === 'queued' || run.state === 'waiting_for_human'}
           <button class="wf-btn" onclick={() => void cancelRun(run.id)}>{t('wf.cancel')}</button>
         {/if}
       </p>
       {#if run.error}<p class="wf-error" role="alert">{run.error}</p>{/if}
       <p class="muted">{Object.entries(counts).map(([state, n]) => `${n} ${t(`wf.step.${state}` as MessageKey)}`).join(' · ')}</p>
     </div>
+    {#each steps.filter((step) => step.state === 'waiting') as step (`${step.run_id}/${step.path}`)}
+      <HumanAnswer {step} />
+    {/each}
     {#if chosen}
       <div class="wf-node-detail" data-testid="wf:node-detail">
         <h4>{chosen.node_id} <span class="wf-chip" data-state={chosen.state}>{t(`wf.step.${chosen.state}` as MessageKey)}</span></h4>
