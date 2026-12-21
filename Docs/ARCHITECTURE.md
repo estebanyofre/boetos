@@ -23,7 +23,7 @@ flowchart LR
 La raíz del repo es a la vez el proyecto npm y el workspace Cargo; no hay un paquete `apps/desktop` ni un crate único de dominio.
 
 ```text
-Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y tres crates) y perfil release (LTO, un solo codegen)
+Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y cuatro crates) y perfil release (LTO, un solo codegen)
 rust-toolchain.toml, .node-version  # Toolchains fijados: Rust 1.100.0 con clippy y rustfmt; Node 24.21.0
 package.json, vite.config.ts        # Proyecto npm en la raíz: dos entradas, avatar.html y panel.html
 src/
@@ -51,6 +51,7 @@ crates/
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
   boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones
+  boetos-voice/                     # Voz: reconocimiento (STT) y síntesis (TTS) detrás de traits y un registro de motores; sin Tauri ni SQLite
 tests/e2e/                          # Humo de frontend (Edge headless) y flujo nativo
 scripts/                            # Medición y pruebas locales por script
 Docs/                               # Especificación, ADR y registros de medición (la evidencia gráfica es local)
