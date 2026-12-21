@@ -50,6 +50,9 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Puerto | Salida con nombre de un nodo (`true`/`false` de un `flow.if`, `each`/`done` de un `flow.for_each`). Una arista sale de un puerto. |
 | Sondeo | Disparador de workflow que mide algo cada cierto tiempo y sigue solo si el resultado cambió (`trigger.poll`). |
 | Detección de cambio | Regla de un sondeo para decidir si hay novedad: `changed` (valor distinto), `unique` (id no visto) o `greatest` (supera al mayor visto). |
+| Cebado | Primera medición de un sondeo al activar su workflow: guarda el valor como referencia y no dispara (`prime_on_enable`). |
+| Cursor (del planificador) | Próxima fecha y estado persistidos de un disparador con tiempo. Al cambiar la versión del workflow se descarta. |
+| Recuperación (`catchup`) | Qué hace `trigger.schedule` con los disparos perdidos con el equipo apagado o suspendido: `skip` los descarta, `once` corre uno, `all` los recupera todos (con tope). |
 | Riesgo (de un componente) | Lo que un componente puede causar: `read`, `notify`, `local_write`, `external` o `destructive`. El de un workflow es el máximo de sus nodos. |
 | Run de workflow | Una ejecución de un workflow con la versión exacta con que arrancó. No es una ejecución de agente (`agent_run`). |
 | Schedule | Disparador periódico: repite un prompt cada cierto intervalo (mínimo 60 segundos). |

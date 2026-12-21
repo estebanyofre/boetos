@@ -8,6 +8,7 @@ use std::{
     process,
 };
 
+use boetos_workflows::engine::scheduler::{SchedulerConfig, WorkflowTriggerView};
 use boetos_workflows::engine::{RunRecord, StepRecord};
 use boetos_workflows::{
     ComponentSpec, ComponentSummary, Issue, Workflow, WorkflowRecord, WorkflowSummary,
@@ -38,6 +39,8 @@ fn export(directory: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Issue::export_all(&config)?;
     RunRecord::export_all(&config)?;
     StepRecord::export_all(&config)?;
+    SchedulerConfig::export_all(&config)?;
+    WorkflowTriggerView::export_all(&config)?;
     Ok(())
 }
 

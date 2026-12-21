@@ -169,6 +169,8 @@ pub fn run() -> tauri::Result<()> {
             crate::workflow_ipc::workflow_run,
             crate::workflow_ipc::workflow_runs,
             crate::workflow_ipc::workflow_cancel,
+            crate::workflow_ipc::workflow_scheduler,
+            crate::workflow_ipc::workflow_scheduler_set,
             log::client_log,
             mcp_ipc::mcp_manage,
             mcp_ipc::mcp_run,

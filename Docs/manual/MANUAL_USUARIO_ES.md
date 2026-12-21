@@ -176,6 +176,19 @@ Acepta `*`, listas (`1,15`), rangos (`1-5`), pasos (`*/10`) y nombres (`mon`, `j
 
 Cuando un schedule termina bien, Boetos te deja el resultado en un **chat nuevo** y una **notificación del sistema** (salvo que el propio agente ya haya avisado). Un tope por hora evita ráfagas. Lo que crea un agente puede quedar pendiente de tu aprobación.
 
+Las automatizaciones solo corren **con Boetos abierto**: si el equipo estuvo apagado o suspendido, los horarios perdidos de un schedule se descartan.
+
+### Workflows automáticos
+
+Además de los schedules y hooks de agentes, Boetos puede ejecutar **workflows** solos, sin gastar al agente en cada medición. Un workflow en estado **activo** se dispara así:
+
+- **Por horario** (`trigger.schedule`): una expresión cron en hora local, como arriba. Si el equipo estuvo apagado o suspendido, la política `catchup` decide: **descartar** lo perdido, **correr una vez** al volver, o **recuperar todos** los disparos (con un tope).
+- **Cada cierto tiempo** (`trigger.interval`): cada N, contado desde el último run.
+- **Si algo cambió** (`trigger.poll`): mide un valor cada cierto tiempo y solo sigue cuando el resultado cambió (un valor distinto, un id nuevo, o un número o fecha mayor). La primera medición al activar solo guarda el valor, sin avisar. Podés pedir que el cambio se sostenga un tiempo antes de disparar (`for`): si vuelve atrás antes, no pasa nada. Si el workflow falla, el cambio se vuelve a detectar en la medición siguiente.
+- **Cuando pasa algo** (`trigger.hook`): los mismos eventos de los hooks, más `workflow_finished` y `workflow_failed`, para encadenar workflows o reaccionar a un fallo.
+
+Hay topes propios para los disparos automáticos de workflows (por hora y simultáneos) y un interruptor para **pausar todos los workflows**. Todavía no hay pantalla para verlos o editarlos: llegan con la ventana de workflows.
+
 ## 9. Proyectos y herramientas de terminal
 
 **Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas en las que querés que Boetos ayude.

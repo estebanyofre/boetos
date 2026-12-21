@@ -575,8 +575,11 @@ impl Orchestrator {
         }
     }
 
-    /// Dispara los hooks aprobados que escuchan `event`.
+    /// Dispara los hooks aprobados que escuchan `event`, y reenvía el evento
+    /// a los hooks de workflows (`trigger.hook`): comparten los mismos
+    /// nombres de evento, pero no los topes ni la persistencia.
     async fn fire_event(&self, event: &str, detail: &str) {
+        crate::workflow_ipc::forward_hook(event, detail);
         let hooks = match self.0.db.claim_hooks(event.to_owned(), now()).await {
             Ok(hooks) => hooks,
             Err(error) => {

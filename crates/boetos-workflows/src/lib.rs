@@ -6,6 +6,7 @@
 //! en `boetos-tasks`). Ver [ADR-0008](../../../Docs/adr/0008-workflows.md).
 
 pub mod catalog;
+pub mod cron;
 pub mod engine;
 pub mod expr;
 pub mod model;

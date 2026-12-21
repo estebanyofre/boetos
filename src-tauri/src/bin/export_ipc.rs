@@ -87,6 +87,8 @@ fn main() -> io::Result<()> {
         contract::WorkflowRunInput::decl(&config),
         contract::WorkflowStarted::decl(&config),
         contract::WorkflowRunsView::decl(&config),
+        contract::WorkflowSchedulerView::decl(&config),
+        contract::WorkflowSchedulerInput::decl(&config),
         contract::McpAction::decl(&config),
         contract::McpToolView::decl(&config),
         contract::McpServerView::decl(&config),
@@ -185,6 +187,10 @@ fn main() -> io::Result<()> {
     output.push_str("import type { RunRecord } from './workflow-ipc/RunRecord';\n");
     output.push_str("import type { RunState } from './workflow-ipc/RunState';\n");
     output.push_str("import type { StepRecord } from './workflow-ipc/StepRecord';\n");
+    output.push_str("import type { SchedulerConfig } from './workflow-ipc/SchedulerConfig';\n");
+    output.push_str(
+        "import type { WorkflowTriggerView } from './workflow-ipc/WorkflowTriggerView';\n",
+    );
     output.push_str(&format!(
         "export const WORKFLOW_CHANGED_EVENT = {:?};\n",
         contract::WORKFLOW_CHANGED_EVENT

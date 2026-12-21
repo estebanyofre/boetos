@@ -6,7 +6,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU32, AtomicU64, Ordering},
     },
     time::Duration,
@@ -61,6 +61,154 @@ pub(crate) struct RunShared {
     pub dry: bool,
     pub pinned: BTreeMap<String, Value>,
     pub reuse: HashMap<String, StepRecord>,
+    pub trace: TraceMode,
+}
+
+/// Qué pasa con los pasos que registra el recorrido.
+pub(crate) enum TraceMode {
+    /// Van al historial del run.
+    History,
+    /// Medición de una sonda: se juntan en memoria para sembrar el run que
+    /// dispare. Nada se persiste y ningún paso puede tener efectos.
+    Measure(Arc<Mutex<Vec<StepRecord>>>),
+}
+
+/// Un nodo que ya corrió durante la medición de la sonda.
+#[derive(Clone, Debug)]
+pub(crate) struct Seeded {
+    pub output: Value,
+    pub ports: Vec<String>,
+    pub input: Value,
+    pub started_at: u64,
+}
+
+/// Resultado de medir una sonda: lo que produjeron la sonda y lo que corre
+/// antes que ella, y el contexto con que se evaluó la detección de cambio.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Probe {
+    pub nodes: BTreeMap<String, Seeded>,
+    pub scope: Value,
+}
+
+impl Probe {
+    /// Lo que se guarda en `trigger.probe` del run, para poder reintentarlo sin
+    /// volver a medir.
+    pub fn outputs(&self) -> Value {
+        Value::Object(
+            self.nodes
+                .iter()
+                .map(|(id, seeded)| (id.clone(), seeded.output.clone()))
+                .collect(),
+        )
+    }
+
+    /// Reconstruye la siembra desde `trigger.probe`.
+    pub fn from_outputs(outputs: &Value) -> Option<Self> {
+        Some(Self {
+            nodes: outputs
+                .as_object()?
+                .iter()
+                .map(|(id, output)| {
+                    (
+                        id.clone(),
+                        Seeded {
+                            output: output.clone(),
+                            ports: Vec::new(),
+                            input: Value::Null,
+                            started_at: 0,
+                        },
+                    )
+                })
+                .collect(),
+            scope: Value::Null,
+        })
+    }
+}
+
+/// Mide una sonda: corre `probe_id` y todo lo que corre antes que ella, sin
+/// dejar historial ni admitir efectos. `inputs` son los del workflow.
+///
+/// # Errores
+/// Texto para la persona si la sonda no llegó a medir.
+pub(crate) async fn probe(
+    inner: &Arc<Inner>,
+    def: &Workflow,
+    probe_id: &str,
+    inputs: Value,
+) -> Result<Probe, String> {
+    let state = inner
+        .runs
+        .state_all(&def.id)
+        .await
+        .map_err(|error| format!("no se pudo leer el estado: {error}"))?;
+    let measured = Arc::new(Mutex::new(Vec::new()));
+    let shared = RunShared {
+        run_id: String::new(),
+        cancel: CancellationToken::new(),
+        deadline: Instant::now() + inner.limits.node_timeout,
+        tokens: AtomicU64::new(0),
+        workflow_id: def.id.clone(),
+        token_budget: 0,
+        seq: AtomicU32::new(0),
+        step_budget: AtomicU32::new(inner.limits.max_steps),
+        dry: false,
+        pinned: BTreeMap::new(),
+        reuse: HashMap::new(),
+        trace: TraceMode::Measure(Arc::clone(&measured)),
+    };
+    let mut ctx = Ctx {
+        inputs,
+        trigger: json!({"kind": "poll"}),
+        nodes: Map::new(),
+        vars: Map::new(),
+        state,
+        loop_ctx: Value::Null,
+        last: Value::Null,
+    };
+    let walker = Walker::new(inner, &shared, def, Vec::new());
+    let Some(&target) = walker.index.get(probe_id) else {
+        return Err(format!("la sonda «{probe_id}» no es un nodo del workflow"));
+    };
+    let upstream = walker.upstream_of(target);
+    let entries = upstream
+        .iter()
+        .copied()
+        .filter(|&node| walker.incoming[node] == 0)
+        .collect::<Vec<_>>();
+    walker
+        .walk(&upstream, &entries, "", &mut ctx)
+        .await
+        .map_err(|abort| match abort {
+            Abort::Failed(message) | Abort::Infrastructure(message) => message,
+            Abort::Cancelled => "la medición se canceló".into(),
+            Abort::TimedOut => "la sonda superó su plazo sin terminar".into(),
+            Abort::Stop { .. } => "la sonda terminó con un `flow.stop`".into(),
+        })?;
+    let records = measured
+        .lock()
+        .map_err(|_| "medición inconsistente".to_owned())?;
+    let nodes: BTreeMap<String, Seeded> = records
+        .iter()
+        .filter(|step| step.path == step.node_id && step.state == StepState::Completed)
+        .map(|step| {
+            (
+                step.node_id.clone(),
+                Seeded {
+                    output: step.output.clone(),
+                    ports: step.ports.clone(),
+                    input: step.input.clone(),
+                    started_at: step.started_at,
+                },
+            )
+        })
+        .collect();
+    if !nodes.contains_key(probe_id) {
+        return Err(format!("la sonda «{probe_id}» no llegó a medir"));
+    }
+    Ok(Probe {
+        nodes,
+        scope: ctx.scope(),
+    })
 }
 
 /// Datos que ven las expresiones y los nodos.
@@ -140,6 +288,8 @@ fn ports_of(names: &[&str]) -> Vec<String> {
 ///
 /// El resultado es el valor de un `flow.stop` si lo hubo; si no, la salida del
 /// último nodo que corrió. Un `flow.stop` con error se devuelve como fallo.
+/// `seed` son las salidas ya medidas de una sonda (solo en la raíz).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_body(
     inner: &Arc<Inner>,
     shared: &RunShared,
@@ -148,6 +298,7 @@ pub(crate) async fn run_body(
     trigger: Value,
     ancestors: Vec<String>,
     prefix: String,
+    seed: Option<Probe>,
 ) -> Result<Value, Abort> {
     let state = inner
         .runs
@@ -163,7 +314,39 @@ pub(crate) async fn run_body(
         loop_ctx: Value::Null,
         last: Value::Null,
     };
-    let walker = Walker::new(inner, shared, &def, ancestors);
+    let mut walker = Walker::new(inner, shared, &def, ancestors);
+    if let Some(probe) = &seed {
+        walker.plant(probe);
+        // Cada nodo medido aparece una sola vez, como reutilizado.
+        let planted: Vec<(usize, &Seeded)> = probe
+            .nodes
+            .iter()
+            .filter_map(|(id, seeded)| Some((*walker.index.get(id.as_str())?, seeded)))
+            .collect();
+        for (position, seeded) in planted {
+            let node = &walker.def.nodes[position];
+            walker
+                .record(Rec {
+                    path: &node.id,
+                    node_id: &node.id,
+                    node_type: &node.kind,
+                    attempt: 1,
+                    state: StepState::Reused,
+                    input: seeded.input.clone(),
+                    output: seeded.output.clone(),
+                    error: None,
+                    ports: seeded.ports.clone(),
+                    started_at: seeded.started_at,
+                    started: Instant::now(),
+                    tokens: 0,
+                    untrusted: false,
+                    note: Some("medido por el sondeo antes de disparar".into()),
+                })
+                .await?;
+            ctx.nodes
+                .insert(node.id.clone(), json!({"output": seeded.output.clone()}));
+        }
+    }
     let entries = walker.roots();
     let main = walker.main.clone();
     let output = match walker.walk(&main, &entries, &prefix, &mut ctx).await {
@@ -205,6 +388,10 @@ struct Walker<'a> {
     body_edge: Vec<bool>,
     topo: Vec<usize>,
     main: BTreeSet<usize>,
+    /// Aristas que entran a cada nodo.
+    preds: Vec<Vec<usize>>,
+    /// Nodos que ya corrieron en la medición de la sonda.
+    seed: BTreeMap<usize, Seeded>,
 }
 
 impl<'a> Walker<'a> {
@@ -228,6 +415,7 @@ impl<'a> Walker<'a> {
             .collect();
         let mut out = vec![Vec::new(); count];
         let mut incoming = vec![0usize; count];
+        let mut preds = vec![Vec::new(); count];
         let mut body_edge = vec![false; def.edges.len()];
         for (position, edge) in def.edges.iter().enumerate() {
             let (Some(&from), Some(&to)) =
@@ -236,6 +424,7 @@ impl<'a> Walker<'a> {
                 continue;
             };
             out[from].push(position);
+            preds[to].push(from);
             incoming[to] += 1;
             if let (Some(spec), Some(port)) = (specs[from], edge.port.as_deref())
                 && spec.body_ports().contains(&port)
@@ -274,6 +463,8 @@ impl<'a> Walker<'a> {
             body_edge,
             topo,
             main: BTreeSet::new(),
+            preds,
+            seed: BTreeMap::new(),
         };
         let mut owned = BTreeSet::new();
         for node in 0..count {
@@ -294,19 +485,59 @@ impl<'a> Walker<'a> {
 
     /// Todo lo alcanzable desde `start` (incluido).
     fn reach(&self, start: &[usize]) -> BTreeSet<usize> {
+        self.travel(start, |node| {
+            self.out[node]
+                .iter()
+                .filter_map(|&edge| self.index.get(self.def.edges[edge].to.as_str()).copied())
+                .collect()
+        })
+    }
+
+    /// `node` y todo lo que tiene que correr antes que él.
+    fn upstream_of(&self, node: usize) -> BTreeSet<usize> {
+        self.travel(&[node], |node| self.preds[node].clone())
+    }
+
+    fn travel(&self, start: &[usize], next: impl Fn(usize) -> Vec<usize>) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
-        let mut stack: Vec<usize> = start.to_vec();
+        let mut stack = start.to_vec();
         while let Some(node) = stack.pop() {
             if !seen.insert(node) {
                 continue;
             }
-            for &edge in &self.out[node] {
-                if let Some(&to) = self.index.get(self.def.edges[edge].to.as_str()) {
-                    stack.push(to);
-                }
-            }
+            stack.extend(next(node));
         }
         seen
+    }
+
+    /// Marca los nodos de `probe` como ya corridos, para no repetir la medición.
+    fn plant(&mut self, probe: &Probe) {
+        for (id, seeded) in &probe.nodes {
+            let Some(&position) = self.index.get(id.as_str()) else {
+                continue;
+            };
+            let ports = if seeded.ports.is_empty() {
+                self.specs[position]
+                    .map(|spec| {
+                        vec![
+                            spec.output_ports(&Value::Null)
+                                .first()
+                                .cloned()
+                                .unwrap_or_default(),
+                        ]
+                    })
+                    .unwrap_or_default()
+            } else {
+                seeded.ports.clone()
+            };
+            self.seed.insert(
+                position,
+                Seeded {
+                    ports,
+                    ..seeded.clone()
+                },
+            );
+        }
     }
 
     /// Primeros nodos de los cuerpos de `node` en esos puertos (`None`: todos).
@@ -376,7 +607,14 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 self.check_live()?;
-                let flow = if taken.get(&node).copied().unwrap_or(0) > 0 {
+                let flow = if let Some(seeded) = self.seed.get(&node) {
+                    // Medido por la sonda: se propaga como corrido, sin repetirlo.
+                    Flow {
+                        ran: true,
+                        ok: true,
+                        ports: Some(seeded.ports.clone()),
+                    }
+                } else if taken.get(&node).copied().unwrap_or(0) > 0 {
                     self.step(node, prefix, ctx).await?
                 } else {
                     ctx.nodes.remove(&self.def.nodes[node].id);
@@ -610,10 +848,18 @@ impl<'a> Walker<'a> {
             note: rec.note,
             idempotency_key: format!("{}:{}:{}", self.shared.run_id, rec.path, rec.attempt),
         };
-        self.inner.runs.append_step(&step).await.map_err(|error| {
-            Abort::Infrastructure(format!("no se pudo guardar el paso: {error}"))
-        })?;
-        self.inner.emit(&self.def.id, &self.shared.run_id);
+        match &self.shared.trace {
+            TraceMode::Measure(sink) => sink
+                .lock()
+                .map_err(|_| Abort::Infrastructure("medición inconsistente".into()))?
+                .push(step),
+            TraceMode::History => {
+                self.inner.runs.append_step(&step).await.map_err(|error| {
+                    Abort::Infrastructure(format!("no se pudo guardar el paso: {error}"))
+                })?;
+                self.inner.emit(&self.def.id, &self.shared.run_id);
+            }
+        }
         Ok(())
     }
 
@@ -629,6 +875,15 @@ impl<'a> Walker<'a> {
                 node.id, node.kind
             )));
         };
+        // Una medición no deja historial: ningún paso con efectos puede colarse.
+        if matches!(self.shared.trace, TraceMode::Measure(_))
+            && (spec.is_control() || spec.risk != Risk::Read)
+        {
+            return Err(Abort::Failed(format!(
+                "«{}»: la sonda y lo que corre antes solo pueden medir (pasos de lectura, sin efectos)",
+                node.id
+            )));
+        }
         let path = format!("{prefix}{}", node.id);
         let started = Instant::now();
         let started_at = now_secs();
@@ -1344,6 +1599,7 @@ impl<'a> Walker<'a> {
             json!({"kind": "sub_workflow", "parent": self.def.id}),
             self.ancestors.clone(),
             prefix,
+            None,
         ))
         .await;
         match result {

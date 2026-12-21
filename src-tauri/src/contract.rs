@@ -948,6 +948,20 @@ pub enum WorkflowRunsView {
         steps: Vec<boetos_workflows::engine::StepRecord>,
     },
 }
+
+/// Topes e interruptor del planificador, con el cursor de cada disparador con
+/// tiempo de los workflows activos.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowSchedulerView {
+    pub config: boetos_workflows::engine::scheduler::SchedulerConfig,
+    pub triggers: Vec<boetos_workflows::engine::scheduler::WorkflowTriggerView>,
+}
+
+/// Ajuste del planificador: topes por hora, simultáneos e interruptor global.
+#[derive(serde::Deserialize, ts_rs::TS)]
+pub struct WorkflowSchedulerInput {
+    pub config: boetos_workflows::engine::scheduler::SchedulerConfig,
+}
 /// Un agente abrió un chat nuevo y/o pide decir algo en voz alta: `{conversation_id, speak}`.
 /// El avatar debe desvanecerse porque la app se está cerrando.
 pub const AVATAR_VANISH_EVENT: &str = "avatar_vanish";

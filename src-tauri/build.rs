@@ -62,6 +62,8 @@ fn main() {
         "workflow_run",
         "workflow_runs",
         "workflow_cancel",
+        "workflow_scheduler",
+        "workflow_scheduler_set",
         "client_log",
         "mcp_manage",
         "mcp_run",

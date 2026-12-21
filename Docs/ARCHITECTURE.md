@@ -174,7 +174,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
   Al soltar, ajusta la posición al área útil del monitor y la guarda por monitor. El seguimiento solo corre durante el gesto; en reposo no hay hooks globales. La única actividad periódica es el sondeo de puntero de Windows, a 30 Hz mientras la app está abierta. No se usa `startDragging()` porque cede el movimiento al SO y el WebView deja de recibir la suelta. Reglas del gesto en [Movimiento](MOTION.md#interacción-directa).
 - **Animación:** el host envía una señal explícita de visibilidad a cada ventana para pausar o reanudar; no depender solo de `visibilitychange`. Motor del avatar según [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
 - **Persistencia:** SQLite en modo WAL con un único hilo escritor que serializa transacciones y conexiones de lectura separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)).
-- **Arranque:** proveedores, credenciales y secciones secundarias se inicializan bajo demanda. Sin polling: bandeja, avatar y panel reaccionan a eventos, salvo el sondeo de puntero del avatar en Windows.
+- **Arranque:** proveedores, credenciales y secciones secundarias se inicializan bajo demanda. La actividad periódica es acotada y duerme el resto del tiempo: el sondeo de puntero del avatar en Windows (30 Hz, solo decide el click-through), el tick de 30 s de schedules y hooks de `agent_trigger`, y el tick de 30 s del planificador de workflows (solo lista workflows activos y no toca la base si nada vence). Todo lo demás reacciona a eventos.
 
 ## Evolución
 

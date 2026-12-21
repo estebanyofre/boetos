@@ -67,6 +67,8 @@
     "allow-workflow-run",
     "allow-workflow-runs",
     "allow-workflow-cancel",
+    "allow-workflow-scheduler",
+    "allow-workflow-scheduler-set",
     "allow-cron-preview",
     "allow-client-log",
     "allow-mcp-manage",

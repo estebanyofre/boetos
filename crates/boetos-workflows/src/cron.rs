@@ -1,4 +1,4 @@
-//! Expresiones cron para las automatizaciones.
+//! Expresiones cron compartidas por automatizaciones y workflows.
 //!
 //! Se aceptan **5 campos** (`min hora día mes díaSemana`) o **6** (`seg min hora día mes
 //! díaSemana`, con los segundos primero). Cada campo admite `*`, un valor, un rango `a-b`,

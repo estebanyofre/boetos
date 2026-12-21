@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::engine::scheduler::MIN_TRIGGER_SECS;
+
 use crate::{
     catalog::{Catalog, Category, ComponentSpec, PermissionNeed},
     expr::{ExprError, Expressions, ROOTS, is_template},
@@ -793,6 +795,90 @@ impl<'a> Run<'a> {
             if spec.type_id == "trigger.poll" {
                 self.check_poll(position, params);
             }
+            if spec.type_id == "trigger.schedule" {
+                self.check_cron(position, params);
+            }
+            if matches!(spec.type_id.as_str(), "trigger.interval" | "trigger.poll") {
+                let base = format!("{base}/params/every");
+                let every = params
+                    .get("every")
+                    .and_then(Value::as_str)
+                    .and_then(crate::engine::util::parse_duration)
+                    .map(|duration| duration.as_secs());
+                if every.is_some_and(|seconds| seconds < MIN_TRIGGER_SECS) {
+                    self.issue(
+                        base,
+                        "trigger.interval_too_short",
+                        "El período mínimo es de 60 segundos.",
+                    );
+                }
+            }
+        }
+        // Un workflow que se dispara solo no puede exigir entradas: ningún
+        // disparador automático se las va a pasar.
+        let automatic = def.triggers.iter().any(|trigger| {
+            matches!(
+                split_kind(&trigger.kind).map(|(name, _)| name),
+                Some("trigger.schedule" | "trigger.interval" | "trigger.poll" | "trigger.hook")
+            )
+        });
+        let required: Vec<&str> = def
+            .inputs
+            .get("required")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|name| {
+                def.inputs
+                    .pointer(&format!("/properties/{name}/default"))
+                    .is_none()
+            })
+            .collect();
+        if automatic && !required.is_empty() {
+            self.issue(
+                "/inputs/required",
+                "trigger.inputs_required",
+                format!(
+                    "Este workflow se dispara solo, así que nadie le va a pasar las entradas obligatorias {}. Agregales `default` o dejalo para ejecutar a mano.",
+                    required.join(", ")
+                ),
+            );
+        }
+    }
+
+    /// Instante fijo (2023-11-14 22:13:20 UTC) con el que se mide la separación
+    /// de un cron: el resultado no depende de cuándo se valida.
+    const CRON_REFERENCE: u64 = 1_700_000_000;
+
+    /// El cron debe poder leerse y no disparar más de una vez por minuto.
+    fn check_cron(&mut self, position: usize, params: &Value) {
+        let text = params
+            .get("cron")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if text.is_empty() {
+            // Faltante o vacío: ya lo señala el esquema de parámetros.
+            return;
+        }
+        let base = format!("/triggers/{position}/params/cron");
+        let Ok(schedule) = text.parse::<crate::cron::CronSchedule>() else {
+            self.issue(
+                base,
+                "trigger.cron_invalid",
+                format!("«{text}» no es un cron de 5 o 6 campos."),
+            );
+            return;
+        };
+        if schedule
+            .min_gap_secs(Self::CRON_REFERENCE, 64)
+            .is_some_and(|gap| gap < MIN_TRIGGER_SECS)
+        {
+            self.issue(
+                base,
+                "trigger.cron_too_frequent",
+                "El cron dispara más de una vez por minuto; el mínimo es de 60 segundos entre disparos.",
+            );
         }
     }
 
@@ -813,6 +899,36 @@ impl<'a> Run<'a> {
         };
         let mut allowed = self.ancestors[probe_index].clone();
         allowed.insert(probe_index);
+        // La medición no deja historial: la sonda y lo que corre antes solo
+        // pueden leer. Un efecto ahí pasaría sin dejar rastro.
+        if let Some(member) = allowed.iter().find_map(|&member| {
+            let spec = self.specs[member]?;
+            (spec.is_control() || spec.risk != crate::catalog::Risk::Read).then_some(member)
+        }) {
+            self.issue(
+                format!("{base}/probe"),
+                "trigger.probe_not_readonly",
+                format!(
+                    "«{}» corre antes que la sonda y no puede medir: la sonda y lo que la precede solo admiten pasos de lectura, sin efectos ni control de flujo.",
+                    self.def.nodes[member].id
+                ),
+            );
+        }
+        // La sonda tiene que llevar a algún paso: si no, el disparo no hace nada.
+        let leads_somewhere = self.def.edges.iter().any(|edge| {
+            edge.from == probe
+                && self
+                    .index
+                    .get(edge.to.as_str())
+                    .is_some_and(|target| !allowed.contains(target))
+        });
+        if !leads_somewhere {
+            self.issue(
+                format!("{base}/probe"),
+                "trigger.probe_dead_end",
+                "La sonda no lleva a ningún paso: conectala con lo que debe correr cuando hay un cambio.",
+            );
+        }
         let Some(spec) = self.catalog.resolve(&self.def.triggers[position].kind) else {
             return;
         };

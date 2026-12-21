@@ -19,8 +19,9 @@
 mod exec;
 pub mod host;
 mod nodes;
+pub mod scheduler;
 pub mod store;
-mod util;
+pub(crate) mod util;
 
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -32,7 +33,7 @@ use std::{
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast, oneshot},
+    sync::{Mutex, broadcast, mpsc, oneshot},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -47,7 +48,7 @@ use crate::{
     repository::{StoreError, WorkflowStatus, WorkflowStore},
     validate::validate,
 };
-use exec::{Abort, RunShared};
+use exec::{Abort, RunShared, TraceMode};
 
 /// Límites globales del motor. Los workflows pueden pedir menos, nunca más.
 #[derive(Clone, Debug)]
@@ -160,6 +161,21 @@ struct Prepared {
     def: Arc<Workflow>,
     pinned: BTreeMap<String, Value>,
     reuse: HashMap<String, StepRecord>,
+    /// Salidas de la sonda medidas antes de disparar (solo `trigger.poll`).
+    probe: Option<exec::Probe>,
+}
+
+/// Aviso de que un run real terminó, para encadenar workflows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FinishedRun {
+    pub workflow_id: String,
+    pub run_id: String,
+    /// `completed` o `failed`.
+    pub state: RunState,
+    /// Mensaje de error o salida del run, recortada.
+    pub detail: String,
+    /// Workflows que ya dispararon a este, según su disparador.
+    pub lineage: Vec<String>,
 }
 
 pub(crate) struct Inner {
@@ -172,6 +188,34 @@ pub(crate) struct Inner {
     slots: Mutex<HashMap<String, Slot>>,
     llm_gate: Mutex<()>,
     events: broadcast::Sender<EngineEvent>,
+    /// Runs reales que terminaron. Es una cola sin pérdida: los avisos de
+    /// `events` se pueden saltear, y encadenar workflows no puede perderse.
+    finished: mpsc::UnboundedSender<FinishedRun>,
+    /// El único receptor de `finished`, hasta que el host lo retire.
+    finished_rx: std::sync::Mutex<Option<mpsc::UnboundedReceiver<FinishedRun>>>,
+}
+
+/// Detalle breve de un run terminado: el error, o la salida como texto.
+fn detail_of(run: &RunRecord) -> String {
+    let text = run.error.clone().unwrap_or_else(|| match &run.output {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    });
+    text.chars().take(2048).collect()
+}
+
+/// Workflows que dispararon a este run, según su disparador.
+fn lineage_of(trigger: &Value) -> Vec<String> {
+    trigger
+        .get("lineage")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl Inner {
@@ -180,6 +224,20 @@ impl Inner {
             workflow_id: workflow_id.to_owned(),
             run_id: run_id.to_owned(),
         });
+    }
+
+    /// Avisa de un run real terminado. Las pruebas en seco y los runs
+    /// ignorados no encadenan nada.
+    fn announce(&self, run: &RunRecord) {
+        if !run.dry_run && matches!(run.state, RunState::Completed | RunState::Failed) {
+            let _ = self.finished.send(FinishedRun {
+                workflow_id: run.workflow_id.clone(),
+                run_id: run.id.clone(),
+                state: run.state,
+                detail: detail_of(run),
+                lineage: lineage_of(&run.trigger),
+            });
+        }
     }
 }
 
@@ -196,6 +254,29 @@ pub(crate) fn now_secs() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
+/// Las entradas de un workflow que se dispara solo: los `default` de su
+/// esquema. Un disparador automático no recibe valores de nadie.
+pub(crate) fn default_inputs(def: &Workflow) -> Value {
+    fill_defaults(&def.inputs, json!({}))
+}
+
+/// Completa `inputs` con los `default` del esquema para las claves ausentes.
+fn fill_defaults(schema: &Value, mut inputs: Value) -> Value {
+    if let (Some(properties), Some(map)) = (
+        schema.get("properties").and_then(Value::as_object),
+        inputs.as_object_mut(),
+    ) {
+        for (name, property) in properties {
+            if let Some(default) = property.get("default")
+                && !map.contains_key(name)
+            {
+                map.insert(name.clone(), default.clone());
+            }
+        }
+    }
+    inputs
+}
+
 impl Engine {
     pub fn new(
         workflows: Arc<dyn WorkflowStore>,
@@ -205,6 +286,7 @@ impl Engine {
         limits: EngineLimits,
     ) -> Self {
         let (events, _) = broadcast::channel(256);
+        let (finished, finished_rx) = mpsc::unbounded_channel();
         Self {
             inner: Arc::new(Inner {
                 workflows,
@@ -216,6 +298,8 @@ impl Engine {
                 slots: Mutex::new(HashMap::new()),
                 llm_gate: Mutex::new(()),
                 events,
+                finished,
+                finished_rx: std::sync::Mutex::new(Some(finished_rx)),
             }),
         }
     }
@@ -224,6 +308,18 @@ impl Engine {
     /// recibir `Lagged`, volver a pedir el estado.
     pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
         self.inner.events.subscribe()
+    }
+
+    /// Runs reales que terminaron, en orden y sin pérdidas. El host lo usa
+    /// para los hooks `workflow_finished` y `workflow_failed`; los runs en
+    /// seco, ignorados, cancelados e interrumpidos no avisan. Solo hay un
+    /// receptor: la segunda llamada devuelve `None`.
+    pub fn finished(&self) -> Option<mpsc::UnboundedReceiver<FinishedRun>> {
+        self.inner
+            .finished_rx
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 
     /// Al arrancar la app: los runs que quedaron vivos pasan a `interrupted`
@@ -251,12 +347,53 @@ impl Engine {
     /// Ver [`EngineError`]. Una ejecución en seco no consume la concurrencia ni
     /// los topes diarios y puede hacerse sobre un borrador.
     pub async fn start(&self, request: StartRequest) -> Result<StartOutcome, EngineError> {
-        Ok(self.start_inner(request, false).await?.0)
+        Ok(self.start_inner(request, false, None, None).await?.0)
     }
 
     /// Como [`Engine::start`], pero espera a que el run termine y lo devuelve.
     pub async fn run_to_end(&self, request: StartRequest) -> Result<RunRecord, EngineError> {
-        let (outcome, done) = self.start_inner(request, true).await?;
+        self.wait_for_run(request, None, None).await
+    }
+
+    /// Corre un disparo automático del planificador y espera a que termine.
+    ///
+    /// Solo arranca si `workflow_id` sigue `active` en su versión `version`:
+    /// si la persona lo editó o pausó en el medio, el disparo se descarta.
+    /// `trigger` es lo que verán las expresiones como `trigger.*`, y `probe`
+    /// las salidas ya medidas de una sonda. Devuelve el registro final, también
+    /// cuando el run se ignoró por concurrencia o topes.
+    ///
+    /// # Errores
+    /// [`EngineError::NotApproved`] si la versión dejó de estar activa; el
+    /// resto, los de [`Engine::start`].
+    pub(crate) async fn run_automatic(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        probe: Option<exec::Probe>,
+    ) -> Result<RunRecord, EngineError> {
+        self.wait_for_run(
+            StartRequest {
+                workflow_id: workflow_id.to_owned(),
+                trigger,
+                ..Default::default()
+            },
+            Some(version),
+            probe,
+        )
+        .await
+    }
+
+    async fn wait_for_run(
+        &self,
+        request: StartRequest,
+        active_version: Option<u32>,
+        probe: Option<exec::Probe>,
+    ) -> Result<RunRecord, EngineError> {
+        let (outcome, done) = self
+            .start_inner(request, true, active_version, probe)
+            .await?;
         match (outcome, done) {
             (StartOutcome::Ignored { run }, _) => Ok(*run),
             (_, Some(done)) => done
@@ -310,9 +447,13 @@ impl Engine {
         &self,
         request: StartRequest,
         want_result: bool,
+        active_version: Option<u32>,
+        probe: Option<exec::Probe>,
     ) -> Result<(StartOutcome, Option<oneshot::Receiver<RunRecord>>), EngineError> {
         let inner = &self.inner;
-        let mut prepared = self.prepare(request).await?;
+        let mut prepared = self.prepare(request, active_version).await?;
+        // Un reintento conserva la medición del run original si no llega una nueva.
+        prepared.probe = probe.or(prepared.probe);
         let (tx, rx) = oneshot::channel();
         let done = want_result.then_some(tx);
         let receiver = want_result.then_some(rx);
@@ -421,7 +562,11 @@ impl Engine {
     }
 
     /// Valida el pedido y arma el run: versión, entradas, pasos a reutilizar.
-    async fn prepare(&self, request: StartRequest) -> Result<Prepared, EngineError> {
+    async fn prepare(
+        &self,
+        request: StartRequest,
+        active_version: Option<u32>,
+    ) -> Result<Prepared, EngineError> {
         let payload_bytes = request.inputs.to_string().len()
             + request.trigger.to_string().len()
             + request
@@ -440,9 +585,16 @@ impl Engine {
             .get(&request.workflow_id)
             .await?
             .ok_or(EngineError::NotFound)?;
+        if active_version.is_some_and(|version| {
+            record.summary.status != WorkflowStatus::Active
+                || record.summary.current_version != version
+        }) {
+            return Err(EngineError::NotApproved);
+        }
         let mut inputs = request.inputs;
         let mut trigger = request.trigger;
         let mut reuse = HashMap::new();
+        let mut probe = None;
         let def = record.definition;
         let version = record.summary.current_version;
         let hash = record.hash;
@@ -474,6 +626,11 @@ impl Engine {
             }
             if trigger.is_null() {
                 trigger = previous.trigger.clone();
+                // La medición de la sonda viaja en el disparador del run.
+                probe = previous
+                    .trigger
+                    .get("probe")
+                    .and_then(exec::Probe::from_outputs);
             }
             for step in inner.runs.steps(previous_id).await? {
                 if step.state == StepState::Running {
@@ -494,7 +651,11 @@ impl Engine {
                 issue.message, issue.path
             )));
         }
-        let inputs = if inputs.is_null() { json!({}) } else { inputs };
+        // Las entradas ausentes toman el `default` de su esquema.
+        let inputs = fill_defaults(
+            &def.inputs,
+            if inputs.is_null() { json!({}) } else { inputs },
+        );
         check_inputs(&def, &inputs)?;
         let trigger = if trigger.is_null() {
             json!({"kind": "manual"})
@@ -529,6 +690,7 @@ impl Engine {
             def: Arc::new(def),
             pinned: request.pinned,
             reuse,
+            probe,
         })
     }
 
@@ -604,6 +766,7 @@ async fn panic_record(inner: &Arc<Inner>, run_id: &str) -> Option<RunRecord> {
     run.ended_at = Some(now_secs());
     let _ = inner.runs.update_run(&run).await;
     inner.emit(&run.workflow_id, &run.id);
+    inner.announce(&run);
     Some(run)
 }
 /// Valida `inputs` contra el JSON Schema del workflow, si declara uno.
@@ -632,6 +795,7 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         def,
         pinned,
         reuse,
+        probe,
     } = prepared;
     let started = Instant::now();
     let shared = RunShared {
@@ -646,6 +810,7 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         dry: run.dry_run,
         pinned,
         reuse,
+        trace: TraceMode::History,
     };
     let body = exec::run_body(
         &inner,
@@ -655,6 +820,7 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         run.trigger.clone(),
         Vec::new(),
         String::new(),
+        probe,
     );
     let result = tokio::select! {
         biased;
@@ -694,5 +860,6 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
     }
     let _ = inner.runs.update_run(&run).await;
     inner.emit(&run.workflow_id, &run.id);
+    inner.announce(&run);
     run
 }

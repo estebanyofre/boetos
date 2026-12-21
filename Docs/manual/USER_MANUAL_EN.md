@@ -176,6 +176,19 @@ It accepts `*`, lists (`1,15`), ranges (`1-5`), steps (`*/10`) and names (`mon`,
 
 When a schedule finishes successfully, Boetos leaves the result in a **new chat** and shows a **system notification** (unless the agent already notified you itself). An hourly cap prevents bursts. What an agent creates may wait for your approval.
 
+Automations only run **while Boetos is open**: if the computer was off or suspended, a schedule's missed times are dropped.
+
+### Automatic workflows
+
+Besides agent schedules and hooks, Boetos can run **workflows** on their own, without spending the agent on every measurement. An **active** workflow fires like this:
+
+- **On a schedule** (`trigger.schedule`): a cron expression in local time, as above. If the computer was off or suspended, the `catchup` policy decides: **drop** what was missed, **run once** on return, or **recover every** missed firing (with a cap).
+- **Every so often** (`trigger.interval`): every N, counted from the last run.
+- **When something changed** (`trigger.poll`): it measures a value every so often and only continues when the result changed (a different value, a new id, or a larger number or date). The first measurement on activation only stores the value, without notifying. You can require the change to hold for a while before firing (`for`): if it reverts sooner, nothing happens. If the workflow fails, the change is detected again at the next measurement.
+- **When something happens** (`trigger.hook`): the same events as hooks, plus `workflow_finished` and `workflow_failed`, to chain workflows or react to a failure.
+
+Automatic workflow firings have their own caps (per hour and simultaneous) and a switch to **pause all workflows**. There is no screen to view or edit them yet: it comes with the workflows window.
+
 ## 9. Projects and terminal tools
 
 **Settings › Projects.** A project is a working folder. Register the folders you want Boetos to help with.

@@ -11,7 +11,10 @@ use boetos_tasks::SqliteRepository;
 use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
     WorkflowStatus, WorkflowStore,
-    engine::{LlmReply, LlmRequest, NodeHost, RunState, RunStore},
+    engine::{
+        LlmReply, LlmRequest, NodeHost, RunState, RunStore,
+        scheduler::{Scheduler, SchedulerStore, TICK_SECS},
+    },
     validate,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -21,7 +24,8 @@ use crate::{
     chat_ipc::ChatService,
     contract::{
         AGENT_INBOX_EVENT, PANEL_LABEL, WORKFLOW_CHANGED_EVENT, WorkflowAction, WorkflowRunInput,
-        WorkflowRunsView, WorkflowStarted, WorkflowView,
+        WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView, WorkflowStarted,
+        WorkflowView,
     },
     orchestrator::Orchestrator,
     shell,
@@ -31,7 +35,36 @@ pub struct WorkflowService {
     db: Arc<SqliteRepository>,
     engine: Engine,
     catalog: Catalog,
+    scheduler: Scheduler,
     edits: tokio::sync::Mutex<()>,
+}
+
+/// El planificador, para que el orquestador le reenvíe sus eventos sin que
+/// tenga que conocer este módulo: `orchestrator::fire_event` lo consulta.
+/// Se registra una sola vez, en `setup`.
+static SCHEDULER: std::sync::OnceLock<Arc<Scheduler>> = std::sync::OnceLock::new();
+
+/// Reenvía un evento de la app (`app_started`, `run_completed`, …) a los hooks
+/// de workflows. Sin planificador registrado (pruebas sin shell) no hace nada.
+pub(crate) fn forward_hook(event: &str, detail: &str) {
+    let Some(scheduler) = SCHEDULER.get() else {
+        return;
+    };
+    let scheduler = Arc::clone(scheduler);
+    let event = event.to_owned();
+    let detail = detail.to_owned();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = scheduler.hook(&event, None, &detail, &[]).await {
+            log_warn!("workflows: no se pudieron atender los hooks de «{event}»: {error}");
+        }
+    });
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 struct DesktopWorkflowHost(AppHandle);
@@ -138,6 +171,9 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         EngineLimits::default(),
     );
     tauri::async_runtime::block_on(engine.recover())?;
+    let config = tauri::async_runtime::block_on(db.config())?;
+    let scheduler = Scheduler::new(engine.clone(), db.clone(), config);
+    let _ = SCHEDULER.set(Arc::new(scheduler.clone()));
     let mut events = engine.subscribe();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -147,10 +183,35 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
             changed(&handle);
         }
     });
+    // El reloj del planificador: el primer tick recupera según `catchup`
+    // lo que se perdió con el equipo apagado o suspendido.
+    let ticking = scheduler.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut recovering = true;
+        loop {
+            if let Err(error) = ticking.tick(unix_now(), recovering).await {
+                log_warn!("workflows: el tick del planificador falló: {error}");
+            }
+            recovering = false;
+            tokio::time::sleep(std::time::Duration::from_secs(TICK_SECS)).await;
+        }
+    });
+    // Los runs reales que terminan encadenan `workflow_finished`/`workflow_failed`.
+    if let Some(mut finished) = engine.finished() {
+        let announce = scheduler.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(run) = finished.recv().await {
+                if let Err(error) = announce.announce(&run).await {
+                    log_warn!("workflows: no se pudieron encadenar hooks tras un run: {error}");
+                }
+            }
+        });
+    }
     app.manage(WorkflowService {
         db,
         engine,
         catalog,
+        scheduler,
         edits: Default::default(),
     });
     Ok(())
@@ -234,9 +295,19 @@ pub async fn workflow_manage(
                 WorkflowAction::Pause { id } => (id, WorkflowStatus::Paused),
                 _ => unreachable!(),
             };
-            db.set_status(&id, status, now)
-                .await
-                .map_err(|error| error.to_string())?;
+            // Activar o pausar pasa por el planificador: activar reinicia los
+            // cursores, para que un sondeo cebe su primera medición.
+            if status == WorkflowStatus::Approved {
+                db.set_status(&id, status, now)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            } else {
+                service
+                    .scheduler
+                    .set_status(&id, status, now)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
             changed(window.app_handle());
         }
     }
@@ -313,4 +384,37 @@ pub async fn workflow_cancel(
 ) -> Result<bool, String> {
     authorize(&window)?;
     Ok(service.engine.cancel(&run_id).await)
+}
+
+/// Topes e interruptor del planificador y el cursor de cada disparador con
+/// tiempo, para mostrar cuándo dispara cada workflow.
+#[tauri::command]
+pub async fn workflow_scheduler(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+) -> Result<WorkflowSchedulerView, String> {
+    authorize(&window)?;
+    let (config, triggers) = service
+        .scheduler
+        .view()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(WorkflowSchedulerView { config, triggers })
+}
+
+/// Cambia topes e interruptor («pausar todos los workflows») y los guarda.
+#[tauri::command]
+pub async fn workflow_scheduler_set(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+    request: WorkflowSchedulerInput,
+) -> Result<WorkflowSchedulerView, String> {
+    authorize(&window)?;
+    service
+        .scheduler
+        .configure(request.config)
+        .await
+        .map_err(|error| error.to_string())?;
+    changed(window.app_handle());
+    workflow_scheduler(window, service).await
 }
