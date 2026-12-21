@@ -207,6 +207,8 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 **Ver y editar workflows.** Abrí la ventana de workflows desde el panel, elegí uno de la lista y tocá **Editar**. Agregá pasos con **Agregar** (o Ctrl+K) buscando por nombre, arrastrá de un puerto a otro para conectar (Boetos rechaza lo que cerraría un ciclo y te dice por qué) y completá los parámetros en el panel lateral. Ejemplo: un sondeo que mide los correos sin leer, una condición que mira si hay más que antes y un aviso de escritorio. **Ensayar** corre todo en seco, sin efectos; podés fijar la salida de un paso y usar «Ejecutar hasta aquí» o «Reejecutar desde aquí». Cada guardado crea una versión nueva en borrador que tenés que aprobar, y si la edición amplía lo que el workflow puede leer, escribir o enviar, te pide confirmar. Cuando el agente propone cambios, **Ver cambios** muestra qué cambió y podés aprobar o rechazar.
 
+**Cuando algo falla y topes.** En un run fallido, interrumpido o cancelado, **Reintentar desde el paso fallido** retoma sin repetir lo ya hecho (si no cambiaste el workflow). Debajo de la lista están los **topes globales** de disparos por hora y ejecuciones a la vez. Por seguridad, lo que escribe un modelo, una página o un archivo no puede elegir a qué ruta o dirección actúa un paso.
+
 ## 9. Proyectos y herramientas de terminal
 
 **Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas en las que querés que Boetos ayude.

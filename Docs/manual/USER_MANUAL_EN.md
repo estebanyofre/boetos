@@ -207,6 +207,8 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 **Viewing and editing workflows.** Open the workflows window from the panel, pick one from the list and press **Edit**. Add steps with **Add** (or Ctrl+K) by searching for a name, drag from one port to another to connect (Boetos refuses anything that would close a loop and tells you why) and fill in the parameters in the side panel. Example: a poll that counts unread mail, a condition that checks whether there is more than before, and a desktop notice. **Rehearse** runs everything as a dry run, with no effects; you can pin a step's output and use "Run up to here" or "Re-run from here". Every save creates a new draft version that you must approve, and if the edit widens what the workflow may read, write or send, it asks you to confirm. When the agent proposes changes, **See changes** shows what differs and you can approve or reject.
 
+**When something fails, and limits.** On a failed, interrupted or cancelled run, **Retry from the failed step** resumes without repeating what was done (as long as the workflow didn't change). Below the list are the **global limits** for runs per hour and runs at once. For safety, text written by a model, a page or a file can't choose which path or address a step acts on.
+
 ## 9. Projects and terminal tools
 
 **Settings › Projects.** A project is a working folder. Register the folders you want Boetos to help with.
