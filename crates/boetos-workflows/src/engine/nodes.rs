@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use super::{
     exec::{Ctx, RunShared},
-    host::LlmRequest,
+    files,
+    host::{HttpRequest, LlmRequest, check_domain},
     util,
 };
 use crate::{engine::Inner, model::Workflow};
@@ -218,6 +219,10 @@ pub(super) async fn run(
                 .note(format!("[{level}] {message}")))
         }
         "llm.call" => llm_node(env, params, key).await,
+        kind if kind.starts_with("file.") => file_node(env, kind, params).await,
+        "mcp.call" | "mcp.query" => mcp_node(env, kind, params, key).await,
+        "http.request" => http_node(env, params, key).await,
+        "rss.read" => rss_node(env, params, key).await,
         other => Err(format!("el motor no sabe ejecutar `{other}`")),
     }
 }
@@ -343,6 +348,187 @@ async fn llm_node(env: &Env<'_>, params: &Value, key: &str) -> Result<Done, Stri
     Ok(Done {
         output,
         tokens,
+        untrusted: true,
+        note: None,
+    })
+}
+
+/// Recorta un texto para un mensaje de error.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(max).collect();
+    cut.push('…');
+    cut
+}
+
+/// Nodos `file.*`: corren fuera del hilo del motor y solo dentro de `permissions.fs`.
+async fn file_node(env: &Env<'_>, kind: &str, params: &Value) -> Result<Done, String> {
+    let fs = &env.def.permissions.fs;
+    let (read, write) = (fs.read.clone(), fs.write.clone());
+    let (kind_owned, params_owned) = (kind.to_owned(), params.clone());
+    let output = tokio::task::spawn_blocking(move || {
+        files::run(
+            &files::Roots::new(&read, &write),
+            &kind_owned,
+            &params_owned,
+        )
+    })
+    .await
+    .map_err(|_| "la operación de archivo se interrumpió")??;
+    let mut done = Done::of(output);
+    done.untrusted = kind == "file.read";
+    Ok(done)
+}
+
+/// Un par `servidor:herramienta` tiene que estar declarado.
+fn require_mcp_permission(env: &Env<'_>, server: &str, tool: &str) -> Result<(), String> {
+    let pair = format!("{server}:{tool}");
+    if env.def.permissions.mcp.contains(&pair) {
+        Ok(())
+    } else {
+        Err(format!(
+            "«{pair}» no está declarado en `permissions.mcp` del workflow"
+        ))
+    }
+}
+
+/// Servidor y herramienta son texto fijo de la definición, nunca una expresión.
+fn fixed<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
+    let value = need(params, key)?;
+    if value.contains("{{") || value.contains("{%") {
+        return Err(format!(
+            "`{key}` es fijo en la definición: no puede venir de una expresión"
+        ));
+    }
+    Ok(value)
+}
+
+fn mcp_output(reply: &super::host::McpReply) -> Result<Done, String> {
+    if reply.is_error {
+        return Err(format!(
+            "la herramienta informó un error: {}",
+            clip(&reply.text, 300)
+        ));
+    }
+    let parsed = serde_json::from_str::<Value>(&reply.text).unwrap_or(Value::Null);
+    Ok(Done {
+        output: json!({"text": reply.text, "json": parsed}),
+        tokens: 0,
+        untrusted: true,
+        note: None,
+    })
+}
+
+/// `mcp.call` y `mcp.query` (la segunda solo acepta herramientas de solo lectura).
+async fn mcp_node(env: &Env<'_>, kind: &str, params: &Value, key: &str) -> Result<Done, String> {
+    let server = fixed(params, "server")?;
+    let tool = fixed(params, "tool")?;
+    require_mcp_permission(env, server, tool)?;
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(value) if value.is_object() => value.clone(),
+        Some(_) => return Err("`arguments` debe ser un objeto".into()),
+    };
+    let reply = env
+        .inner
+        .host
+        .mcp_call(key, server, tool, arguments, kind == "mcp.query")
+        .await?;
+    mcp_output(&reply)
+}
+
+const HTTP_MAX_BYTES: usize = 1024 * 1024;
+
+/// Arma el pedido, exige el dominio y lo manda al host.
+async fn fetch(
+    env: &Env<'_>,
+    key: &str,
+    method: &str,
+    params: &Value,
+) -> Result<super::host::HttpReply, String> {
+    let url = need(params, "url")?;
+    let net = &env.def.permissions.net;
+    check_domain(url, net)?;
+    let headers = params
+        .get("headers")
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.iter()
+                .map(|(name, value)| (name.clone(), as_text(value)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let body = match params.get("body") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(as_text(value)),
+    };
+    let timeout = params
+        .get("timeout_secs")
+        .and_then(Value::as_u64)
+        .unwrap_or(20)
+        .clamp(1, 60);
+    let max_bytes =
+        params
+            .get("max_bytes")
+            .and_then(Value::as_u64)
+            .map_or(HTTP_MAX_BYTES, |asked| {
+                usize::try_from(asked)
+                    .unwrap_or(HTTP_MAX_BYTES)
+                    .min(HTTP_MAX_BYTES)
+            });
+    env.inner
+        .host
+        .http(
+            key,
+            HttpRequest {
+                method: method.to_owned(),
+                url: url.to_owned(),
+                headers,
+                body,
+                timeout_ms: timeout * 1000,
+                max_bytes,
+                allowed_domains: net.clone(),
+            },
+        )
+        .await
+}
+
+async fn http_node(env: &Env<'_>, params: &Value, key: &str) -> Result<Done, String> {
+    let method = text(params, "method").unwrap_or("GET").to_ascii_uppercase();
+    if !["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].contains(&method.as_str()) {
+        return Err(format!("el método `{method}` no está permitido"));
+    }
+    let reply = fetch(env, key, &method, params).await?;
+    let parsed = serde_json::from_str::<Value>(&reply.body).unwrap_or(Value::Null);
+    Ok(Done {
+        output: json!({
+            "status": reply.status,
+            "ok": (200..300).contains(&reply.status),
+            "body": reply.body,
+            "json": parsed,
+            "truncated": reply.truncated,
+        }),
+        tokens: 0,
+        untrusted: true,
+        note: None,
+    })
+}
+
+async fn rss_node(env: &Env<'_>, params: &Value, key: &str) -> Result<Done, String> {
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_u64)
+        .map_or(20, |asked| asked.clamp(1, 100));
+    let reply = fetch(env, key, "GET", params).await?;
+    if !(200..300).contains(&reply.status) {
+        return Err(format!("el sitio respondió {}", reply.status));
+    }
+    let items = util::parse_feed(&reply.body, usize::try_from(limit).unwrap_or(20));
+    Ok(Done {
+        output: json!({"items": items, "count": items.len()}),
+        tokens: 0,
         untrusted: true,
         note: None,
     })

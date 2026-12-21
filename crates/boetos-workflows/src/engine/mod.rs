@@ -17,6 +17,7 @@
 //!   salida simulada (o una fijada) y dicen qué habrían hecho.
 
 mod exec;
+mod files;
 pub mod host;
 mod nodes;
 pub mod scheduler;
@@ -38,7 +39,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub use host::{LlmReply, LlmRequest, NodeHost};
+pub use host::{HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, NodeHost};
 pub use store::{MemoryRunStore, RunRecord, RunState, RunStore, StepRecord, StepState, Usage};
 
 use crate::{

@@ -28,6 +28,87 @@ pub struct LlmReply {
     pub output_tokens: u64,
 }
 
+/// Resultado de una herramienta MCP o de la lectura de un recurso.
+#[derive(Clone, Debug, PartialEq)]
+pub struct McpReply {
+    /// Texto del resultado. Es dato no confiable.
+    pub text: String,
+    /// La herramienta informó un error propio.
+    pub is_error: bool,
+}
+
+/// Pedido HTTP ya validado por el motor contra `permissions.net`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<String>,
+    pub timeout_ms: u64,
+    /// Tope de bytes de la respuesta; el resto se descarta.
+    pub max_bytes: usize,
+    /// Dominios permitidos: el host los vuelve a exigir en cada redirección.
+    pub allowed_domains: Vec<String>,
+}
+
+/// Respuesta HTTP con el cuerpo como texto.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HttpReply {
+    pub status: u16,
+    pub body: String,
+    /// El cuerpo se recortó al tope pedido.
+    pub truncated: bool,
+}
+
+/// Dominio de una URL `http(s)`, en minúsculas y sin puerto ni credenciales.
+///
+/// # Errores
+/// La URL no es `http`/`https`, trae usuario o contraseña, o no tiene dominio.
+pub fn url_host(url: &str) -> Result<String, String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or("la URL debe empezar con http:// o https://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return Err("la URL no puede llevar usuario ni contraseña".into());
+    }
+    let host = if let Some(inner) = authority.strip_prefix('[') {
+        inner.split(']').next().unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+    if host.is_empty() {
+        return Err("la URL no tiene dominio".into());
+    }
+    Ok(host.to_ascii_lowercase())
+}
+
+/// Si el dominio de `url` está en la lista. Cada entrada es un dominio exacto
+/// (`api.ejemplo.com`) o un comodín de subdominios (`*.ejemplo.com`).
+///
+/// # Errores
+/// La URL no es válida o su dominio no está permitido.
+pub fn check_domain(url: &str, allowed: &[String]) -> Result<(), String> {
+    let host = url_host(url)?;
+    let ok = allowed.iter().any(|entry| {
+        let entry = entry.to_ascii_lowercase();
+        match entry.strip_prefix("*.") {
+            Some(suffix) => host.len() > suffix.len() && host.ends_with(&format!(".{suffix}")),
+            None => host == entry,
+        }
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "«{host}» no está en los dominios permitidos del workflow (`permissions.net`)"
+        ))
+    }
+}
+
+const UNAVAILABLE: &str = "esta capacidad no está disponible en este equipo";
+
 /// Capacidades de la app que usan los nodos con efectos.
 ///
 /// Los errores son texto para la persona: llegan tal cual al historial del run.
@@ -41,4 +122,57 @@ pub trait NodeHost: Send + Sync {
     async fn show_in_panel(&self, key: &str, title: &str, body: &str) -> Result<(), String>;
     /// Consulta al modelo. El contenido sale hacia el proveedor configurado.
     async fn llm(&self, key: &str, request: LlmRequest) -> Result<LlmReply, String>;
+
+    /// Llama a la herramienta `tool` del servidor MCP `server` (ambos fijos en
+    /// la definición). El host exige el permiso «siempre» de esa herramienta.
+    /// Con `read_only` rechaza las que el servidor no declara de solo lectura.
+    async fn mcp_call(
+        &self,
+        _key: &str,
+        _server: &str,
+        _tool: &str,
+        _arguments: Value,
+        _read_only: bool,
+    ) -> Result<McpReply, String> {
+        Err(UNAVAILABLE.into())
+    }
+
+    /// Pedido HTTP. Nunca sigue una redirección a un dominio fuera de la lista.
+    async fn http(&self, _key: &str, _request: HttpRequest) -> Result<HttpReply, String> {
+        Err(UNAVAILABLE.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_host_of_a_url_ignores_port_case_and_rejects_credentials() {
+        assert_eq!(
+            url_host("https://API.Ejemplo.com:8443/x?y=1").unwrap(),
+            "api.ejemplo.com"
+        );
+        assert!(url_host("https://user:pass@a.com/").is_err());
+        assert!(url_host("ftp://a.com").is_err());
+        assert!(url_host("https:///x").is_err());
+    }
+
+    #[test]
+    fn domains_match_exactly_or_by_explicit_wildcard() {
+        let allowed = list(&["api.ejemplo.com", "*.cdn.com"]);
+        assert!(check_domain("https://api.ejemplo.com/a", &allowed).is_ok());
+        assert!(check_domain("https://x.cdn.com/a", &allowed).is_ok());
+        assert!(
+            check_domain("https://cdn.com/a", &allowed).is_err(),
+            "el comodín no incluye la raíz"
+        );
+        assert!(check_domain("https://ejemplo.com/a", &allowed).is_err());
+        assert!(check_domain("https://api.ejemplo.com.evil.com/a", &allowed).is_err());
+        assert!(check_domain("https://evil.com/?https://api.ejemplo.com", &allowed).is_err());
+    }
 }

@@ -1029,6 +1029,45 @@ impl<'a> Run<'a> {
                     );
                 }
             }
+            if matches!(spec.type_id.as_str(), "mcp.call" | "mcp.query") {
+                let param = |name: &str| {
+                    node.params
+                        .get(name)
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                };
+                let server = param("server");
+                let tool = param("tool");
+                if server.contains("{{")
+                    || server.contains("{%")
+                    || tool.contains("{{")
+                    || tool.contains("{%")
+                {
+                    self.issue(
+                        format!("/nodes/{position}/params"),
+                        "mcp.not_fixed",
+                        format!(
+                            "«{}»: servidor y herramienta son fijos; no pueden venir de una expresión.",
+                            node.id
+                        ),
+                    );
+                } else if !server.is_empty()
+                    && !tool.is_empty()
+                    && !permissions
+                        .mcp
+                        .iter()
+                        .any(|entry| *entry == format!("{server}:{tool}"))
+                {
+                    self.issue(
+                        "/permissions/mcp",
+                        "permissions.mcp_missing",
+                        format!(
+                            "«{}» usa «{server}:{tool}», que falta en `permissions.mcp`.",
+                            node.id
+                        ),
+                    );
+                }
+            }
         }
     }
 

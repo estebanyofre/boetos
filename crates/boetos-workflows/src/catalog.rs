@@ -359,8 +359,8 @@ fn expr(description: &str) -> Value {
 }
 
 fn builtin_components() -> Vec<ComponentSpec> {
-    use Category::{Ai, Data, Flow, Io, Trigger};
-    use PermissionNeed::Llm;
+    use Category::{Ai, Data, Flow, Integration, Io, Trigger};
+    use PermissionNeed::{Fs, Llm, Mcp, Net};
     let mut all = Vec::new();
 
     // --- Disparadores -------------------------------------------------------
@@ -1086,5 +1086,203 @@ fn builtin_components() -> Vec<ComponentSpec> {
         .core(),
     );
 
+    // --- Archivos -----------------------------------------------------------
+    let path = || text("Ruta absoluta dentro de las carpetas de `permissions.fs`.");
+    let file_tags = ["archivo", "file", "carpeta", "disco", "ruta"];
+    let file = |id: &str,
+                title: &str,
+                what: &str,
+                risk: Risk,
+                props: Value,
+                required: &[&str],
+                example: Value,
+                extra: &[&str]| {
+        let mut tags: Vec<&str> = file_tags.to_vec();
+        tags.extend_from_slice(extra);
+        ComponentSpec::new(id, Io, title, what)
+            .tags(&tags)
+            .params(props, required)
+            .risk(risk)
+            .needs(&[Fs])
+            .example(example)
+    };
+    all.push(file(
+        "file.read",
+        "Leer un archivo",
+        "Lee un archivo de texto (hasta 1 MiB, UTF-8) y deja el contenido en `output.text`. Es dato no confiable.",
+        Risk::Read,
+        json!({"path": path()}),
+        &["path"],
+        json!({"path": "C:/Users/yo/Documents/notas.txt"}),
+        &["leer", "read", "abrir", "contenido"],
+    ));
+    all.push(file(
+        "file.write",
+        "Escribir un archivo",
+        "Crea o reemplaza un archivo de texto en una carpeta de `permissions.fs.write`.",
+        Risk::LocalWrite,
+        json!({"path": path(), "text": text("Plantilla del contenido.")}),
+        &["path", "text"],
+        json!({"path": "C:/Users/yo/Documents/resumen.txt", "text": "{{ nodes.resumir.output.text }}"}),
+        &["escribir", "write", "guardar", "save", "crear"],
+    ));
+    all.push(file(
+        "file.append",
+        "Agregar a un archivo",
+        "Agrega texto al final de un archivo (lo crea si no existe).",
+        Risk::LocalWrite,
+        json!({"path": path(), "text": text("Plantilla del texto a agregar.")}),
+        &["path", "text"],
+        json!({"path": "C:/Users/yo/Documents/registro.txt", "text": "{{ trigger.value }}\n"}),
+        &["agregar", "append", "anexar", "registro", "log"],
+    ));
+    all.push(file(
+        "file.list",
+        "Listar una carpeta",
+        "Devuelve las entradas de una carpeta (nombre, si es carpeta y tamaño), hasta 1000.",
+        Risk::Read,
+        json!({"path": path()}),
+        &["path"],
+        json!({"path": "C:/Users/yo/Descargas"}),
+        &["listar", "list", "directorio", "contenido"],
+    ));
+    all.push(file(
+        "file.exists",
+        "Existe un archivo",
+        "Devuelve `true` si la ruta existe.",
+        Risk::Read,
+        json!({"path": path()}),
+        &["path"],
+        json!({"path": "C:/Users/yo/Documents/notas.txt"}),
+        &["existe", "exists", "comprobar"],
+    ));
+    all.push(file(
+        "file.stat",
+        "Datos de un archivo",
+        "Devuelve tamaño, tipo y fecha de modificación (segundos Unix).",
+        Risk::Read,
+        json!({"path": path()}),
+        &["path"],
+        json!({"path": "C:/Users/yo/Documents/notas.txt"}),
+        &["tamano", "size", "fecha", "modificado", "stat"],
+    ));
+    all.push(file(
+        "file.copy",
+        "Copiar un archivo",
+        "Copia un archivo a otra ruta; no pisa el destino salvo con `overwrite`.",
+        Risk::LocalWrite,
+        json!({"from": path(), "to": path(), "overwrite": {"type": "boolean", "default": false}}),
+        &["from", "to"],
+        json!({"from": "C:/Users/yo/a.txt", "to": "C:/Users/yo/copia/a.txt"}),
+        &["copiar", "copy", "duplicar"],
+    ));
+    all.push(file(
+        "file.move",
+        "Mover un archivo",
+        "Mueve o renombra un archivo; ambas rutas deben estar en carpetas de escritura.",
+        Risk::LocalWrite,
+        json!({"from": path(), "to": path(), "overwrite": {"type": "boolean", "default": false}}),
+        &["from", "to"],
+        json!({"from": "C:/Users/yo/Descargas/a.pdf", "to": "C:/Users/yo/Documentos/a.pdf"}),
+        &["mover", "move", "renombrar", "rename", "ordenar"],
+    ));
+    all.push(file(
+        "file.delete",
+        "Borrar un archivo",
+        "Borra un archivo o una carpeta vacía. No se puede deshacer.",
+        Risk::Destructive,
+        json!({"path": path()}),
+        &["path"],
+        json!({"path": "C:/Users/yo/Descargas/viejo.tmp"}),
+        &["borrar", "delete", "eliminar", "remove", "limpiar"],
+    ));
+
+    // --- Red ----------------------------------------------------------------
+    all.push(
+        ComponentSpec::new(
+            "http.request",
+            Integration,
+            "Pedido HTTP",
+            "Hace un pedido HTTP(S) a un dominio de `permissions.net`. No sigue redirecciones a otro dominio; la respuesta (hasta 1 MiB) es dato no confiable en `output.body` y `output.json`.",
+        )
+        .tags(&["http", "api", "web", "url", "get", "post", "webhook", "rest", "pedido", "request", "descargar"])
+        .params(
+            json!({
+                "url": text("URL completa; el dominio debe estar en `permissions.net`."),
+                "method": {"enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"], "default": "GET"},
+                "headers": {"type": "object", "description": "Cabeceras; los valores son texto."},
+                "body": {"description": "Cuerpo: texto u objeto (se envía como JSON)."},
+                "timeout_secs": {"type": "integer", "minimum": 1, "maximum": 60, "default": 20},
+                "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1_048_576}
+            }),
+            &["url"],
+        )
+        .risk(Risk::External)
+        .needs(&[Net])
+        .outputs(json!({"type": "object", "properties": {"status": {"type": "integer"}, "ok": {"type": "boolean"}, "body": {"type": "string"}, "json": {}}}))
+        .example(json!({"url": "https://api.ejemplo.com/estado", "method": "GET"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "rss.read",
+            Integration,
+            "Leer un feed RSS o Atom",
+            "Descarga un feed de un dominio de `permissions.net` y devuelve sus entradas (título, enlace, id, fecha). Solo lee: sirve de sonda de un sondeo.",
+        )
+        .tags(&["rss", "atom", "feed", "noticias", "blog", "novedades", "news"])
+        .params(
+            json!({"url": text("URL del feed."), "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}}),
+            &["url"],
+        )
+        .risk(Risk::Read)
+        .needs(&[Net])
+        .outputs(json!({"type": "object", "properties": {"items": {"type": "array"}, "count": {"type": "integer"}}}))
+        .example(json!({"url": "https://blog.ejemplo.com/feed.xml", "limit": 10})),
+    );
+
+    // --- MCP ----------------------------------------------------------------
+    let server = || text("Nombre o id del servidor MCP. Fijo: no admite expresiones.");
+    all.push(
+        ComponentSpec::new(
+            "mcp.call",
+            Integration,
+            "Llamar a una herramienta MCP",
+            "Llama a una herramienta de un servidor MCP. Servidor y herramienta son fijos y deben figurar como `servidor:herramienta` en `permissions.mcp`; la herramienta tiene que tener el permiso «siempre» de Ajustes › MCP. El resultado es dato no confiable.",
+        )
+        .tags(&["mcp", "herramienta", "tool", "servidor", "correo", "gmail", "calendario", "integracion"])
+        .params(
+            json!({
+                "server": server(),
+                "tool": text("Nombre de la herramienta. Fijo: no admite expresiones."),
+                "arguments": {"type": "object", "description": "Argumentos de la herramienta; admiten plantillas."}
+            }),
+            &["server", "tool"],
+        )
+        .risk(Risk::External)
+        .needs(&[Mcp])
+        .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}, "json": {}}}))
+        .example(json!({"server": "correo", "tool": "enviar", "arguments": {"para": "a@b.com", "texto": "{{ nodes.resumir.output.text }}"}})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "mcp.query",
+            Integration,
+            "Consultar con una herramienta MCP de solo lectura",
+            "Como «Llamar a una herramienta MCP», pero solo acepta herramientas que el servidor declara de solo lectura. Por eso puede ser la sonda de un sondeo (por ejemplo, contar los correos sin leer).",
+        )
+        .tags(&["mcp", "consultar", "leer", "query", "correo", "no leidos", "contar", "sonda", "gmail"])
+        .params(
+            json!({
+                "server": server(),
+                "tool": text("Nombre de la herramienta. Fijo: no admite expresiones."),
+                "arguments": {"type": "object", "description": "Argumentos de la herramienta."}
+            }),
+            &["server", "tool"],
+        )
+        .risk(Risk::Read)
+        .needs(&[Mcp])
+        .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}, "json": {}}}))
+        .example(json!({"server": "correo", "tool": "contar_no_leidos", "arguments": {}})),
+    );
     all
 }

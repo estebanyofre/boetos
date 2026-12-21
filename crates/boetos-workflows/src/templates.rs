@@ -9,7 +9,12 @@ use crate::Workflow;
 
 /// Las plantillas incluidas, en un orden estable.
 pub fn templates() -> Vec<Workflow> {
-    vec![when_value_changes(), daily_summary()]
+    vec![
+        when_value_changes(),
+        daily_summary(),
+        new_mail(),
+        file_summary(),
+    ]
 }
 
 /// Aviso cuando un valor medido cambia: sondeo cada 10 minutos que avisa solo
@@ -110,6 +115,91 @@ fn daily_summary() -> Workflow {
     serde_json::from_value(definition).expect("la plantilla «resumen diario» es válida")
 }
 
+/// Aviso de correo nuevo: cada 10 minutos cuenta los correos sin leer con una
+/// herramienta MCP de solo lectura y avisa solo cuando el contador cambia. El
+/// servidor y la herramienta (`correo:contar_no_leidos`) se reemplazan por los
+/// del servidor MCP real, y se declaran también en `permissions.mcp`.
+fn new_mail() -> Workflow {
+    let definition = serde_json::json!({
+        "schema": "boetos.workflow/v1",
+        "id": "correo_nuevo_aviso",
+        "name": "Aviso de correo nuevo",
+        "description": "Cada 10 minutos cuenta los correos sin leer y avisa solo cuando el contador cambió.",
+        "triggers": [{
+            "id": "sondeo",
+            "type": "trigger.poll",
+            "params": {
+                "every": "10m",
+                "probe": "contar",
+                "detect": {
+                    "strategy": "changed",
+                    "key": "nodes.contar.output.text",
+                    "prime_on_enable": true
+                }
+            }
+        }],
+        "permissions": {"mcp": ["correo:contar_no_leidos"]},
+        "nodes": [
+            {
+                "id": "contar",
+                "type": "mcp.query",
+                "params": {"server": "correo", "tool": "contar_no_leidos", "arguments": {}}
+            },
+            {
+                "id": "avisar",
+                "type": "notify.toast",
+                "params": {
+                    "title": "Correo nuevo",
+                    "body": "Sin leer: {{ trigger.value }} (antes: {{ trigger.previous }})."
+                }
+            }
+        ],
+        "edges": [{"from": "contar", "to": "avisar"}]
+    });
+    serde_json::from_value(definition).expect("la plantilla «correo nuevo» es válida")
+}
+
+/// Lee un archivo de texto, lo resume con el modelo y guarda el resumen en otro
+/// archivo. Las carpetas se declaran en `permissions.fs` y las rutas se pasan
+/// como entradas.
+fn file_summary() -> Workflow {
+    let definition = serde_json::json!({
+        "schema": "boetos.workflow/v1",
+        "id": "archivo_resumen",
+        "name": "Resumir un archivo",
+        "description": "Lee un archivo de texto, lo resume con el modelo y guarda el resumen en otro archivo.",
+        "inputs": {
+            "type": "object",
+            "properties": {
+                "origen": {"type": "string", "description": "Ruta absoluta del archivo a resumir."},
+                "destino": {"type": "string", "description": "Ruta absoluta del resumen."}
+            },
+            "required": ["origen", "destino"]
+        },
+        "permissions": {
+            "fs": {"read": ["C:/Users/yo/Documentos"], "write": ["C:/Users/yo/Documentos"]},
+            "llm": {"max_tokens_per_run": 2000}
+        },
+        "nodes": [
+            {"id": "leer", "type": "file.read", "params": {"path": "{{ inputs.origen }}"}},
+            {
+                "id": "resumir",
+                "type": "llm.call",
+                "params": {"prompt": "Resumí en cinco líneas: {{ nodes.leer.output.text }}", "max_tokens": 600}
+            },
+            {
+                "id": "guardar",
+                "type": "file.write",
+                "params": {"path": "{{ inputs.destino }}", "text": "{{ nodes.resumir.output.text }}"}
+            }
+        ],
+        "edges": [
+            {"from": "leer", "to": "resumir"},
+            {"from": "resumir", "to": "guardar"}
+        ]
+    });
+    serde_json::from_value(definition).expect("la plantilla «resumir un archivo» es válida")
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,8 +217,10 @@ mod tests {
     #[test]
     fn template_ids_are_stable_and_unique() {
         let templates = templates();
-        assert_eq!(templates.len(), 2);
+        assert_eq!(templates.len(), 4);
         assert_eq!(templates[0].id, "aviso_cuando_cambia");
         assert_eq!(templates[1].id, "resumen_diario");
+        assert_eq!(templates[2].id, "correo_nuevo_aviso");
+        assert_eq!(templates[3].id, "archivo_resumen");
     }
 }

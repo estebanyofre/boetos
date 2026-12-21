@@ -12,7 +12,8 @@ use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
     WorkflowStatus, WorkflowStore,
     engine::{
-        LlmReply, LlmRequest, NodeHost, RunState, RunStore,
+        HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, NodeHost, RunState, RunStore,
+        host::check_domain,
         scheduler::{Scheduler, SchedulerStore, TICK_SECS},
     },
     summarize::{summarize, widens_permissions},
@@ -168,6 +169,87 @@ impl NodeHost for DesktopWorkflowHost {
             text,
             input_tokens,
             output_tokens,
+        })
+    }
+
+    /// Llama a una herramienta MCP por la misma pasarela del agente: solo si
+    /// está habilitada, asignada y con el permiso «siempre» vigente.
+    async fn mcp_call(
+        &self,
+        _key: &str,
+        server: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+        read_only: bool,
+    ) -> Result<McpReply, String> {
+        use boetos_tasks::GatewayError;
+        let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
+        let wanted = server.trim().to_lowercase();
+        let found = gateway
+            .agent_tools()
+            .await
+            .map_err(|_| "error de almacenamiento al buscar la herramienta".to_owned())?
+            .into_iter()
+            .find(|candidate| {
+                candidate.descriptor.name == tool
+                    && (candidate.server.id == server.trim()
+                        || candidate.server.name.to_lowercase() == wanted)
+            })
+            .ok_or_else(|| {
+                format!("no hay una herramienta habilitada «{server}:{tool}» (Ajustes › MCP)")
+            })?;
+        if !found.granted {
+            return Err(format!(
+                "«{server}:{tool}» no tiene el permiso «siempre»: dáselo en Ajustes › MCP antes de activar el workflow"
+            ));
+        }
+        if read_only && !found.descriptor.annotations.read_only {
+            return Err(format!(
+                "el servidor no declara «{tool}» de solo lectura: usá «Llamar a una herramienta MCP»"
+            ));
+        }
+        let outcome = gateway
+            .agent_call(
+                found.server.id.clone(),
+                tool.to_owned(),
+                arguments,
+                &CancellationToken::new(),
+                true,
+            )
+            .await
+            .map_err(|error| match error {
+                GatewayError::Denied => {
+                    "la herramienta ya no está habilitada o se revocó el permiso".to_owned()
+                }
+                GatewayError::Declined => "la llamada no fue aprobada".to_owned(),
+                GatewayError::Cancelled => "la llamada se canceló".to_owned(),
+                GatewayError::Transport => "falló la comunicación con el servidor MCP".to_owned(),
+                GatewayError::Store(_) => "error de almacenamiento".to_owned(),
+            })?;
+        Ok(McpReply {
+            text: outcome.text(),
+            is_error: outcome.is_error,
+        })
+    }
+
+    async fn http(&self, _key: &str, request: HttpRequest) -> Result<HttpReply, String> {
+        let allowed = request.allowed_domains.clone();
+        let fetched = boetos_provider::fetch::fetch(
+            &boetos_provider::fetch::FetchRequest {
+                method: request.method,
+                url: request.url,
+                headers: request.headers,
+                body: request.body,
+                timeout_ms: request.timeout_ms,
+                max_bytes: request.max_bytes,
+            },
+            |url| check_domain(url, &allowed),
+        )
+        .await?;
+        Ok(HttpReply {
+            status: fetched.status,
+            body: fetched.body,
+            truncated: fetched.truncated,
         })
     }
 }

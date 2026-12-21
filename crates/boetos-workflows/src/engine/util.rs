@@ -100,3 +100,69 @@ pub fn single_expression(text: &str) -> Option<&str> {
     }
     Some(inner.trim())
 }
+
+/// Contenido de la primera etiqueta `<name>` de `block`, sin CDATA ni entidades.
+fn tag_text(block: &str, name: &str) -> Option<String> {
+    let open = block.find(&format!("<{name}"))?;
+    let after = &block[open..];
+    let start = after.find('>')? + 1;
+    if after[..start].ends_with("/>") {
+        return None;
+    }
+    let end = after.find(&format!("</{name}>"))?;
+    let raw = after.get(start..end)?.trim();
+    let raw = raw
+        .strip_prefix("<![CDATA[")
+        .and_then(|inner| inner.strip_suffix("]]>"))
+        .unwrap_or(raw);
+    Some(
+        raw.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&"),
+    )
+}
+
+/// Entradas de un feed RSS (`<item>`) o Atom (`<entry>`): `title`, `link`, `id`
+/// y `published`, hasta `limit`. Es una lectura tolerante, no un validador XML.
+pub fn parse_feed(xml: &str, limit: usize) -> Vec<Value> {
+    let (open, close) = if xml.contains("<item") {
+        ("<item", "</item>")
+    } else {
+        ("<entry", "</entry>")
+    };
+    let mut items = Vec::new();
+    let mut rest = xml;
+    while items.len() < limit
+        && let Some(start) = rest.find(open)
+    {
+        let Some(len) = rest[start..].find(close) else {
+            break;
+        };
+        let block = &rest[start..start + len];
+        let link = tag_text(block, "link")
+            .filter(|text| !text.is_empty())
+            .or_else(|| {
+                let at = block.find("<link")?;
+                let tag = &block[at..block[at..].find('>').map_or(block.len(), |end| at + end)];
+                let href = tag.split("href=\"").nth(1)?;
+                Some(href.split('"').next()?.to_owned())
+            });
+        let id = tag_text(block, "guid")
+            .or_else(|| tag_text(block, "id"))
+            .or_else(|| link.clone())
+            .unwrap_or_default();
+        items.push(serde_json::json!({
+            "title": tag_text(block, "title").unwrap_or_default(),
+            "link": link.unwrap_or_default(),
+            "id": id,
+            "published": tag_text(block, "pubDate")
+                .or_else(|| tag_text(block, "published"))
+                .or_else(|| tag_text(block, "updated"))
+                .unwrap_or_default(),
+        }));
+        rest = &rest[start + len + close.len()..];
+    }
+    items
+}

@@ -13,7 +13,8 @@ use boetos_workflows::{
     Catalog, Engine, EngineError, EngineLimits, SaveWorkflow, StartOutcome, StartRequest,
     WorkflowOrigin, WorkflowStatus, WorkflowStore,
     engine::{
-        LlmReply, LlmRequest, MemoryRunStore, NodeHost, RunRecord, RunState, RunStore, StepState,
+        HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, MemoryRunStore, NodeHost,
+        RunRecord, RunState, RunStore, StepState,
     },
 };
 use serde_json::{Value, json};
@@ -24,6 +25,10 @@ struct FakeHost {
     /// Título → cuántas veces más debe fallar.
     failures: Mutex<std::collections::HashMap<String, u32>>,
     llm_tokens: Mutex<u64>,
+    /// Lo que respondió el servidor MCP de prueba, en orden de llamada.
+    mcp_calls: Mutex<Vec<(String, String, bool)>>,
+    mcp_text: Mutex<String>,
+    http_calls: Mutex<Vec<String>>,
 }
 
 impl FakeHost {
@@ -74,6 +79,33 @@ impl NodeHost for FakeHost {
             text: "hola".into(),
             input_tokens: *self.llm_tokens.lock().unwrap(),
             output_tokens: 0,
+        })
+    }
+
+    async fn mcp_call(
+        &self,
+        _key: &str,
+        server: &str,
+        tool: &str,
+        _arguments: Value,
+        read_only: bool,
+    ) -> Result<McpReply, String> {
+        self.mcp_calls
+            .lock()
+            .unwrap()
+            .push((server.into(), tool.into(), read_only));
+        Ok(McpReply {
+            text: self.mcp_text.lock().unwrap().clone(),
+            is_error: false,
+        })
+    }
+
+    async fn http(&self, _key: &str, request: HttpRequest) -> Result<HttpReply, String> {
+        self.http_calls.lock().unwrap().push(request.url);
+        Ok(HttpReply {
+            status: 200,
+            body: "<rss><channel><item><title>Uno &amp; dos</title><link>https://a.com/1</link></item></channel></rss>".into(),
+            truncated: false,
         })
     }
 }
@@ -851,4 +883,198 @@ async fn a_sub_workflow_returns_its_result_to_the_caller() {
     assert_eq!(run.output, json!(42));
     let paths: Vec<String> = h.steps(&run).await.into_iter().map(|(p, _)| p).collect();
     assert!(paths.contains(&"llamar/p".to_owned()), "{paths:?}");
+}
+
+fn mcp_workflow(node_type: &str, server: &str, tool: &str, declared: &[&str]) -> Value {
+    json!({
+        "permissions": {"mcp": declared},
+        "nodes": [{"id": "m", "type": node_type, "params": {"server": server, "tool": tool}}],
+        "edges": []
+    })
+}
+
+#[tokio::test]
+async fn an_mcp_node_calls_only_the_declared_pair_and_marks_its_output_untrusted() {
+    let h = Harness::new();
+    *h.host.mcp_text.lock().unwrap() = "7".into();
+    let id = h
+        .add(
+            mcp_workflow("mcp.query", "correo", "contar", &["correo:contar"]),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(
+        h.host.mcp_calls.lock().unwrap().as_slice(),
+        [("correo".to_owned(), "contar".to_owned(), true)],
+        "mcp.query pide solo lectura"
+    );
+    let step = &h.runs.steps(&run.id).await.unwrap()[0];
+    assert!(step.untrusted);
+    assert_eq!(step.output["json"], 7);
+}
+
+#[tokio::test]
+async fn an_mcp_pair_that_is_not_declared_is_refused_before_running() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            mcp_workflow("mcp.call", "correo", "borrar", &["correo:contar"]),
+            true,
+        )
+        .await;
+    let refused = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id,
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("permissions.mcp"), "{refused}");
+    assert!(h.host.mcp_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_mcp_server_chosen_by_an_expression_is_never_called() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            mcp_workflow(
+                "mcp.call",
+                "{{ inputs.s }}",
+                "contar",
+                &["{{ inputs.s }}:contar"],
+            ),
+            true,
+        )
+        .await;
+    let refused = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id,
+            ..Default::default()
+        })
+        .await;
+    assert!(refused.is_err());
+    assert!(h.host.mcp_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn http_to_a_domain_outside_the_list_never_reaches_the_host() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "permissions": {"net": ["api.ejemplo.com", "*.cdn.com"]},
+                "nodes": [
+                    {"id": "ok", "type": "http.request", "params": {"url": "https://api.ejemplo.com/x"}},
+                    {"id": "sub", "type": "http.request", "params": {"url": "https://a.cdn.com/x"}},
+                    {"id": "mal", "type": "http.request", "params": {"url": "https://evil.com/x"}}
+                ],
+                "edges": [{"from": "ok", "to": "sub"}, {"from": "sub", "to": "mal"}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.error.unwrap().contains("evil.com"));
+    assert_eq!(
+        h.host.http_calls.lock().unwrap().as_slice(),
+        ["https://api.ejemplo.com/x", "https://a.cdn.com/x"]
+    );
+}
+
+#[tokio::test]
+async fn an_rss_node_returns_entries_with_decoded_text() {
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "permissions": {"net": ["a.com"]},
+                "nodes": [{"id": "feed", "type": "rss.read", "params": {"url": "https://a.com/feed"}}],
+                "edges": []
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    let step = &h.runs.steps(&run.id).await.unwrap()[0];
+    assert_eq!(step.output["items"][0]["title"], "Uno & dos");
+    assert_eq!(step.output["items"][0]["link"], "https://a.com/1");
+}
+
+#[tokio::test]
+async fn file_nodes_stay_inside_the_declared_folders() {
+    let dir = std::env::temp_dir().join(format!("boetos-engine-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let inside = dir.join("a.txt");
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "permissions": {"fs": {"read": [], "write": [dir.to_string_lossy()]}},
+                "nodes": [
+                    {"id": "w", "type": "file.write", "params": {"path": inside.to_string_lossy(), "text": "hola"}},
+                    {"id": "r", "type": "file.read", "params": {"path": inside.to_string_lossy()}}
+                ],
+                "edges": [{"from": "w", "to": "r"}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "hola");
+    let outside = std::env::temp_dir().join("boetos-fuera.txt");
+    let escape = h
+        .add(
+            json!({
+                "id": "escape",
+                "permissions": {"fs": {"read": [], "write": [dir.to_string_lossy()]}},
+                "nodes": [{"id": "w", "type": "file.write", "params": {"path": outside.to_string_lossy(), "text": "x"}}],
+                "edges": []
+            }),
+            true,
+        )
+        .await;
+    let blocked = h.run(&escape).await;
+    assert_eq!(blocked.state, RunState::Failed);
+    assert!(!outside.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_dry_run_simulates_file_writes_and_deletes() {
+    let dir = std::env::temp_dir().join(format!("boetos-engine-dry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("no.txt");
+    let h = Harness::new();
+    let id = h
+        .add(
+            json!({
+                "permissions": {"fs": {"read": [], "write": [dir.to_string_lossy()]}},
+                "nodes": [{"id": "w", "type": "file.write", "params": {"path": target.to_string_lossy(), "text": "x"}}],
+                "edges": []
+            }),
+            true,
+        )
+        .await;
+    let run = h
+        .engine
+        .run_to_end(StartRequest {
+            workflow_id: id,
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(run.state, RunState::Completed);
+    assert!(!target.exists(), "en seco no se escribe");
+    let _ = std::fs::remove_dir_all(&dir);
 }

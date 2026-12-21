@@ -9,6 +9,7 @@ pub mod catalog;
 mod chat;
 mod coordinator;
 pub mod eval;
+pub mod fetch;
 pub mod judge;
 mod models;
 pub mod oauth;

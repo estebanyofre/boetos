@@ -14,7 +14,8 @@ use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartRequest, WorkflowOrigin, WorkflowStatus,
     WorkflowStore,
     engine::{
-        LlmReply, LlmRequest, MemoryRunStore, NodeHost, RunRecord, RunState, RunStore, StepState,
+        LlmReply, LlmRequest, McpReply, MemoryRunStore, NodeHost, RunRecord, RunState, RunStore,
+        StepState,
         scheduler::{
             MemorySchedulerStore, Scheduler, SchedulerConfig, SchedulerStore, TriggerState,
         },
@@ -26,6 +27,8 @@ use serde_json::{Value, json};
 struct Host {
     titles: Mutex<Vec<String>>,
     failures: Mutex<std::collections::HashMap<String, u32>>,
+    /// Lo que cuenta el servidor MCP de prueba (correos sin leer).
+    unread: Mutex<String>,
 }
 
 impl Host {
@@ -62,6 +65,21 @@ impl NodeHost for Host {
 
     async fn llm(&self, _key: &str, _request: LlmRequest) -> Result<LlmReply, String> {
         Err("sin modelo en las pruebas".into())
+    }
+
+    async fn mcp_call(
+        &self,
+        _key: &str,
+        server: &str,
+        tool: &str,
+        _arguments: Value,
+        read_only: bool,
+    ) -> Result<McpReply, String> {
+        assert!(read_only && server == "correo" && tool == "contar_no_leidos");
+        Ok(McpReply {
+            text: self.unread.lock().unwrap().clone(),
+            is_error: false,
+        })
     }
 }
 
@@ -842,4 +860,44 @@ async fn an_edited_version_discards_the_old_cursor_and_its_fires() {
     h.tick(start + 2 * MINUTE).await;
     assert!(h.runs_of("v").await.is_empty());
     assert_eq!(h.cursor("v", "i").await.unwrap().version, 2);
+}
+
+/// La plantilla «correo nuevo → aviso» contra un servidor MCP de prueba: avisa
+/// una sola vez cuando el contador cambia y se queda callada si no cambió.
+#[tokio::test(start_paused = true)]
+async fn the_new_mail_template_notifies_only_when_the_unread_count_changes() {
+    let h = Harness::new(SchedulerConfig::default());
+    *h.host.unread.lock().unwrap() = "3".into();
+    let template = boetos_workflows::templates::templates()
+        .into_iter()
+        .find(|t| t.id == "correo_nuevo_aviso")
+        .expect("la plantilla existe");
+    h.workflows
+        .save(SaveWorkflow {
+            definition: template,
+            author: WorkflowOrigin::User,
+            now: 1,
+        })
+        .await
+        .expect("se guarda");
+    h.activate("correo_nuevo_aviso").await;
+    let start = nine_am();
+
+    // Cebado: mide 3 y no avisa.
+    h.tick(start).await;
+    assert!(h.runs_of("correo_nuevo_aviso").await.is_empty());
+    assert!(h.host.titles().is_empty());
+
+    // Sin cambios, a los 10 minutos: nada.
+    h.tick(start + 10 * MINUTE).await;
+    assert!(h.host.titles().is_empty());
+
+    // Llega un correo: un solo aviso.
+    *h.host.unread.lock().unwrap() = "4".into();
+    h.tick(start + 20 * MINUTE).await;
+    assert_eq!(h.host.titles(), ["Correo nuevo"]);
+
+    // El 4 ya es lo normal: no vuelve a avisar.
+    h.tick(start + 30 * MINUTE).await;
+    assert_eq!(h.host.titles().len(), 1);
 }

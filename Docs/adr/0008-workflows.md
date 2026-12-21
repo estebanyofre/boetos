@@ -58,6 +58,7 @@ No se relajó la regla de `llm.call`: como es `external`, un workflow con LLM nu
 - Un workflow editado se vuelve a aprobar aunque el cambio sea menor; es deliberado.
 - Los parámetros de texto con `{{` o `{%` se tratan como plantillas: un patrón de `text.regex` que los contenga necesita otra forma de escribirse.
 - Dependencias directas nuevas: `minijinja`, `jsonschema` (sin las funciones de red) y `petgraph` (sin las opcionales). Con las transitivas entran 28 paquetes en `Cargo.lock`, todos MIT, MIT-0 o Apache-2.0 (verificado con `cargo metadata`).
+- Actualización (TK #59, primer tramo): entran `file.*`, `http.request`, `rss.read`, `mcp.call` y `mcp.query` como puertos nuevos del `NodeHost` (`mcp_call`, `http`; los archivos los hace el motor con `permissions.fs`). `mcp.query` existe aparte de `mcp.call` porque una sonda solo puede ser de riesgo `read` y `mcp.call` es `external`. Sin dependencias nuevas: el cliente HTTP vive en `boetos-provider::fetch` (ya usaba `reqwest`) y las redirecciones se siguen a mano. Quedan para otro TK: webhook local, vigilancia de carpetas, `human.*`, utilidades de flujo, `mcp.read_resource` y pedir el permiso «siempre» al aprobar.
 - Pendiente para aceptarla: ejecución, disparadores y editor (#54 a #58) y la medición de CPU en reposo del planificador (#55).
 
 ## Validación
