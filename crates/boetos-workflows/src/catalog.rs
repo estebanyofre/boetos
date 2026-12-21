@@ -255,13 +255,26 @@ impl ComponentSpec {
         }
     }
 
-    /// ¿El componente abre un cuerpo repetido (`each` o `body`)?
-    pub fn loop_port(&self) -> Option<&'static str> {
+    /// Puertos cuyo subgrafo es un **cuerpo** que el nodo ejecuta por su cuenta
+    /// (cero, una o varias veces) en vez de seguir el grafo principal.
+    pub fn body_ports(&self) -> &'static [&'static str] {
         match self.type_id.as_str() {
-            "flow.for_each" => Some("each"),
-            "flow.while" => Some("body"),
-            _ => None,
+            "flow.for_each" => &["each"],
+            "flow.while" => &["body"],
+            "flow.try" => &["try", "catch"],
+            _ => &[],
         }
+    }
+
+    /// ¿Repite su cuerpo? Solo dentro de un bucle existe `loop.*`.
+    pub fn is_loop(&self) -> bool {
+        matches!(self.type_id.as_str(), "flow.for_each" | "flow.while")
+    }
+
+    /// ¿Lo resuelve el motor (cuerpos, sub-workflows, esperas) y no un nodo
+    /// simple? En una ejecución en seco estos corren de verdad: no tienen efectos.
+    pub fn is_control(&self) -> bool {
+        self.type_id.starts_with("flow.")
     }
 }
 
@@ -563,7 +576,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
             "flow.while",
             Flow,
             "Mientras (while)",
-            "Repite el cuerpo (puerto `body`) mientras la condición sea verdadera, hasta `max_iterations`. Al terminar sigue por `done`.",
+            "Repite el cuerpo (puerto `body`) mientras la condición sea verdadera, con `loop.index`. Al terminar sigue por `done`. Si al llegar a `max_iterations` la condición sigue verdadera, el nodo falla: nunca queda un bucle sin fin.",
         )
         .tags(&["while", "mientras", "repetir hasta", "until", "bucle", "loop", "reintentar"])
         .params(
@@ -618,10 +631,11 @@ fn builtin_components() -> Vec<ComponentSpec> {
             "flow.try",
             Flow,
             "Intentar y capturar (try / catch)",
-            "Corre el puerto `try`; si algo falla dentro, sigue por `catch` con el error en `nodes.<id>.output.error`. Si no falla, sigue por `done`.",
+            "Corre el cuerpo del puerto `try`. Si algo falla dentro, corre el cuerpo de `catch` con el error en `nodes.<id>.output.error`. Después sigue por `done` en ambos casos (`output.error` es null si no hubo fallo). Un `flow.stop` y una cancelación no se capturan.",
         )
         .tags(&["try", "catch", "error", "manejo de errores", "fallo", "excepcion", "capturar"])
         .ports(&["try", "catch", "done"])
+        .outputs(json!({"type": "object", "properties": {"error": {"type": ["string", "null"]}}}))
         .example(json!({})),
     );
     all.push(
@@ -924,7 +938,8 @@ fn builtin_components() -> Vec<ComponentSpec> {
         )
         .tags(&["fecha", "hora", "ahora", "now", "date", "time", "hoy"])
         .params(
-            json!({"tz": text("Zona horaria IANA; por defecto la local.")}),
+            json!({"tz": {"enum": ["local", "utc"], "default": "local",
+                "description": "Zona horaria: la del equipo o UTC."}}),
             &[],
         )
         .example(json!({}))

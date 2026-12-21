@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workflow-manage"
+description = "Enables the workflow_manage command without any pre-configured scope."
+commands.allow = ["workflow_manage"]
+
+[[permission]]
+identifier = "deny-workflow-manage"
+description = "Denies the workflow_manage command without any pre-configured scope."
+commands.deny = ["workflow_manage"]

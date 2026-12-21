@@ -1,4 +1,11 @@
 // Generado desde src-tauri/src/contract.rs. No editar.
+import type { Workflow } from './workflow-ipc/Workflow';
+import type { WorkflowRecord } from './workflow-ipc/WorkflowRecord';
+import type { WorkflowSummary } from './workflow-ipc/WorkflowSummary';
+import type { RunRecord } from './workflow-ipc/RunRecord';
+import type { RunState } from './workflow-ipc/RunState';
+import type { StepRecord } from './workflow-ipc/StepRecord';
+export const WORKFLOW_CHANGED_EVENT = "workflow_changed";
 export const SCHEMA_VERSION = 1;
 export const TASK_SCHEMA_VERSION = 1;
 export const TASK_ACTIVITY_EVENT = "task_activity";
@@ -181,6 +188,11 @@ export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerV
  * Los agentes crean y lanzan sin pedir aprobación.
  */
 autonomous: boolean, };
+export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, } | { "action": "approve", id: string, version: number, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, };
+export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>, } | { "kind": "definition", record: WorkflowRecord, };
+export type WorkflowRunInput = { workflow_id: string, inputs: JsonValue, dry_run: boolean, pinned: { [key in string]: JsonValue }, resume_from: string | null, };
+export type WorkflowStarted = { run_id: string, state: RunState, };
+export type WorkflowRunsView = { "kind": "list", runs: Array<RunRecord>, } | { "kind": "detail", run: RunRecord, steps: Array<StepRecord>, };
 export type McpAction = { "action": "list" } | { "action": "register", name: string, version: string, command: string, args: Array<string>,
 /**
  * Servidor remoto (https): si viene, `command` va vacío.

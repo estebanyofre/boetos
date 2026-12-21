@@ -16,6 +16,14 @@ En el MVP, el host Rust media toda operación sensible. En la revisión, el mode
 | Historial sensible | Borrado y retención configurables; evitar copiar entradas completas en auditoría. Documentar cómo se protegen o eliminan exportaciones y copias. Las ejecuciones de agentes guardan objetivo, resultado y el texto de cada paso (acciones con sus argumentos incluidas): se eliminan con el agente y no tienen retención configurable. Un hook sobre `conversation_message` guarda un recorte del mensaje de la persona como objetivo de otra ejecución, y la cola de salida de un trabajo de terminal también queda en la base. |
 | Casos de evaluación con datos reales | El golden set del repositorio solo contiene código propio o de licencia compatible. Exportar un caso del usuario es una acción explícita que muestra qué se copiará, se guarda localmente y no se envía a ningún servicio sin otra confirmación. |
 
+## Workflows
+
+El motor valida catálogo, esquemas y permisos antes de correr; un borrador solo admite pruebas en seco. `llm.call` requiere presupuesto en ambos workflows si se llama a través de un sub-workflow, y usa el proveedor configurado en el shell. Las credenciales no se entregan al motor. Las salidas del modelo se marcan como no confiables; en esta versión no hay nodos que las puedan convertir en rutas de archivos, URLs de destino o nombres de herramientas. Los sub-workflows se eligen por id literal.
+
+En seco no se llama al proveedor, no se notifica ni se persiste `state.set`; se pueden fijar resultados para probar el grafo sin efectos. El historial almacena contenido de entradas y salidas, por lo que los parámetros e inputs de workflows no son un almacén de secretos. El shell excluye la credencial del proveedor de las respuestas destinadas al motor. El presupuesto de salida se solicita al proveedor y se contrasta con el consumo que informa (estimación por bytes cuando no lo informa).
+
+Un intento con efectos se registra antes de delegar al host. Un reintento puede reutilizar salidas confirmadas solo con la misma versión e inputs; ante un efecto sin confirmar, el motor bloquea el reintento para evitar repetirlo.
+
 ## Antes de integrar acciones o agentes externos
 
 - Una aprobación se vincula al agente, acción, recurso, destino y argumentos revisados. Especificar vigencia y uso; cualquier cambio relevante requiere reevaluación. El modelo no concede permisos.

@@ -760,7 +760,12 @@ impl Orchestrator {
     }
 
     /// Crea un chat con un mensaje del agente y avisa al panel. `None` si no se pudo guardar.
-    async fn open_chat(&self, title: &str, message: &str, speak: bool) -> Option<String> {
+    pub(crate) async fn open_chat(
+        &self,
+        title: &str,
+        message: &str,
+        speak: bool,
+    ) -> Option<String> {
         let chat = self.0.db.create_conversation(title).await.ok()?;
         self.0
             .db

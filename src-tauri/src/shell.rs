@@ -165,6 +165,10 @@ pub fn run() -> tauri::Result<()> {
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
             orchestra_ipc::cron_preview,
+            crate::workflow_ipc::workflow_manage,
+            crate::workflow_ipc::workflow_run,
+            crate::workflow_ipc::workflow_runs,
+            crate::workflow_ipc::workflow_cancel,
             log::client_log,
             mcp_ipc::mcp_manage,
             mcp_ipc::mcp_run,
@@ -267,6 +271,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     log::stage("orquestaci�n", || {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
         orchestrator::setup(app.handle(), Arc::clone(&repository))?;
+        crate::workflow_ipc::setup(app.handle(), Arc::clone(&repository))?;
         let host = desktop_host::DesktopHost::setup(app.handle(), Arc::clone(&repository));
         app.state::<orchestrator::Orchestrator>().set_host(host);
         Ok::<(), Box<dyn std::error::Error>>(())

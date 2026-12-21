@@ -14,6 +14,8 @@ La migración 0008 agrega la orquestación. `agent` guarda agentes configurables
 
 La migración 0014 agrega los workflows ([ADR-0008](adr/0008-workflows.md)). `workflow` guarda el estado (`draft`, `approved`, `active`, `paused`), el origen (`user` o `agent`) y la versión vigente; `workflow_version` guarda cada versión como JSON, inmutable, con el hash de su contenido (sin `ui`) y quién la escribió. Guardar contenido distinto agrega una versión y vuelve el workflow a `draft`; guardar el mismo contenido solo actualiza las posiciones del lienzo. La definición se valida en el dominio (`boetos-workflows`), no en la base: SQLite solo garantiza los estados permitidos y que no haya versiones huérfanas. Los workflows no se relacionan con `agent_trigger`: conviven.
 
+La migración 0015 agrega `workflow_run` (versión, hash, disparador, estado, tiempos y consumo), `workflow_step` (intento, datos recortados, puertos, duración, error y clave de idempotencia) y `workflow_state` (valores persistentes por clave). Cada intento tiene una única fila por `(run_id, path, attempt)`. Un efecto queda en `running` antes de llamar al host y en un estado terminal al registrar el resultado; si hubo un corte entre ambos, el reintento queda bloqueado hasta que la persona revise qué pasó.
+
 La migración 0009 guarda proyectos (una carpeta de trabajo cada uno) y trabajos de terminal: una herramienta externa (Codex, Claude Code u OpenCode) lanzada dentro de la carpeta de un proyecto. Lo que propone un agente queda pendiente hasta que la persona lo aprueba. Borrar un proyecto se lleva sus trabajos en cascada; la carpeta no se toca. `cli_job.output` conserva solo la cola de la salida (20 000 caracteres), que es contenido producido por una herramienta externa dentro de SQLite.
 
 ```mermaid
@@ -127,6 +129,9 @@ erDiagram
     AGENT_RUN ||--o{ AGENT_RUN_STEP : run_id
     AGENT ||--o{ AGENT_TRIGGER : agent_id
     WORKFLOW ||--o{ WORKFLOW_VERSION : workflow_id
+    WORKFLOW ||--o{ WORKFLOW_RUN : workflow_id
+    WORKFLOW_RUN ||--o{ WORKFLOW_STEP : run_id
+    WORKFLOW ||--o{ WORKFLOW_STATE : workflow_id
     PROJECT ||--o{ CLI_JOB : project_id
 
     CATALOG_ITEM {
@@ -276,4 +281,7 @@ erDiagram
 | `agent_run_step.run_id` → `agent_run` | `CASCADE` |
 | `agent_trigger.agent_id` → `agent` | `CASCADE` |
 | `workflow_version.workflow_id` → `workflow` | `CASCADE` |
+| `workflow_run.workflow_id` → `workflow` | `CASCADE` |
+| `workflow_step.run_id` → `workflow_run` | `CASCADE` |
+| `workflow_state.workflow_id` → `workflow` | `CASCADE` |
 | `cli_job.project_id` → `project` | `CASCADE` |

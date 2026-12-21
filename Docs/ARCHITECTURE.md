@@ -52,7 +52,7 @@ crates/
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
   boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones
   boetos-voice/                     # Voz: reconocimiento (STT) y síntesis (TTS) detrás de traits y un registro de motores; sin Tauri ni SQLite
-  boetos-workflows/                 # Workflows: modelo, validación, catálogo de componentes con búsqueda y puerto de almacenamiento (código puro; ADR-0008)
+  boetos-workflows/                 # Workflows: modelo, validación y catálogo puros; módulo engine/ asíncrono sobre Tokio (ADR-0008)
     src/bin/export-types.rs         # Genera los tipos TypeScript de workflows
 tests/e2e/                          # Humo de frontend (Edge headless) y flujo nativo
 scripts/                            # Medición y pruebas locales por script
@@ -69,6 +69,7 @@ Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importa
 | `TaskRepository` y `ActivityReader` (el servicio los consume juntos como `TaskStore`) | SQLite; memoria para pruebas | Cargar tarea e intentos, deduplicar creación, validar transiciones concurrentes y guardar estado, evento y resultado atómicamente; leer proyección y cursor consistentes. |
 | `ConversationRepository`, `PreferencesRepository`, `FeedbackRepository` | SQLite; memoria para pruebas | Orden estable de mensajes y borrado según [DER](DER.md); preferencias con valores predeterminados compatibles con datos antiguos; una valoración por intento. Cuando borrar abarca conversaciones y tareas, usar una operación transaccional compartida. |
 | `WorkflowStore` | SQLite (`boetos-tasks`, migración 0014); memoria para pruebas | Versiones inmutables con hash de contenido que excluye `ui`; guardar contenido distinto crea la versión siguiente y vuelve a `draft`; transiciones de estado solo por el ciclo `draft → approved → active ↔ paused`. Los errores de dominio se detectan antes de escribir. |
+| `RunStore`, `NodeHost` | SQLite (`boetos-tasks`, migración 0015) y adaptador Tauri (`src-tauri/src/workflow_ipc.rs`); memoria y host falso en pruebas | El motor registra runs y pasos, limita la concurrencia y recupera runs al reiniciar. Pide avisos, voz, chat o modelo por el puerto `NodeHost`. Las credenciales solo pasan del almacén del SO al proveedor en el shell. |
 | `ProfileRepository`, `CatalogRepository` | SQLite; memoria para pruebas | Perfiles permanentes y temporales; ítems del catálogo y sus asignaciones por perfil, con revocación inmediata. |
 | `TaskExecutor` | Simulador; flujo con modelo (revisión directa o dividida) | Declarar capacidades, informar etapas observables y distinguir resultado, error clasificado, pérdida de sesión y cancelación confirmada. |
 | `ModelProvider` | Revisión: cliente compatible con OpenAI (cubre OpenAI, compatibles y Ollama local) y reproductor de respuestas grabadas para pruebas. El chat del panel habla además con Gemini y Anthropic. | Declarar capacidades (salida estructurada, streaming, contexto máximo), destino local/remoto, uso de tokens y errores clasificados. La aplicación decide si puede enviar datos y qué proveedor asigna. |

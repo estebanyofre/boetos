@@ -33,7 +33,7 @@ Opción 3.
 - **Permisos declarados** en el workflow (`fs`, `net`, `mcp`, `llm`). Un componente declara qué necesita y la validación comprueba que el workflow lo concede. Aplicarlos al ejecutar es del motor, no de los nodos.
 - **Catálogo con búsqueda.** El agente no recibe los componentes en el prompt: busca con BM25 local (español e inglés, sin tildes, con coincidencia por raíz). Solo un núcleo mínimo va siempre visible (`trigger.manual`, `trigger.schedule`, `trigger.poll`, `flow.if`, `llm.call`, `notify.toast`).
 - **Convivencia.** `agent_trigger` no se migra: los schedules y hooks actuales siguen como están y los workflows son un sistema aparte (decisión de la persona, 2026-12-21).
-- **Crate.** `boetos-workflows` es dominio puro (sin Tauri, Tokio ni SQLite) y define el puerto `WorkflowStore`; el adaptador SQLite vive en `boetos-tasks` (migración 0014).
+- **Crate.** Los módulos de dominio de `boetos-workflows` son puros (sin Tauri, Tokio ni SQLite). `engine/` ejecuta sobre Tokio, con puertos `RunStore` y `NodeHost`; los adaptadores de persistencia viven en `boetos-tasks` (migraciones 0014 y 0015), y los efectos de escritorio en `src-tauri`.
 
 ### Dónde se apartó del texto del TK #53
 

@@ -6,6 +6,7 @@
 //! en `boetos-tasks`). Ver [ADR-0008](../../../Docs/adr/0008-workflows.md).
 
 pub mod catalog;
+pub mod engine;
 pub mod expr;
 pub mod model;
 pub mod repository;
@@ -13,6 +14,7 @@ pub mod search;
 pub mod validate;
 
 pub use catalog::{Catalog, Category, ComponentSpec, ComponentSummary, PermissionNeed, Risk};
+pub use engine::{Engine, EngineError, EngineEvent, EngineLimits, StartOutcome, StartRequest};
 pub use expr::{ExprError, Expressions};
 pub use model::*;
 pub use repository::{

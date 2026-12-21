@@ -33,6 +33,7 @@ mod theme_ipc;
 mod themes;
 mod ui_settings;
 mod voice_ipc;
+mod workflow_ipc;
 
 pub fn run() -> tauri::Result<()> {
     shell::run()

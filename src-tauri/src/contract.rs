@@ -874,6 +874,80 @@ pub enum ProfileIpcError {
 
 /// Evento (sin carga) al panel cuando cambian ejecuciones, agentes o disparadores.
 pub const ORCHESTRA_EVENT: &str = "orchestra_changed";
+
+/// Invalida la vista de workflows e historial. El evento no transporta datos.
+pub const WORKFLOW_CHANGED_EVENT: &str = "workflow_changed";
+
+/// Operaciones del editor sobre las definiciones guardadas.
+#[derive(serde::Deserialize, ts_rs::TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum WorkflowAction {
+    List,
+    Get {
+        id: String,
+    },
+    Save {
+        definition: Box<boetos_workflows::Workflow>,
+    },
+    Approve {
+        id: String,
+        version: u32,
+    },
+    Activate {
+        id: String,
+    },
+    Pause {
+        id: String,
+    },
+    Delete {
+        id: String,
+    },
+}
+
+/// Resultado de una operación del editor; los cambios devuelven la lista vigente.
+#[derive(serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkflowView {
+    List {
+        workflows: Vec<boetos_workflows::WorkflowSummary>,
+    },
+    Definition {
+        record: Box<boetos_workflows::WorkflowRecord>,
+    },
+}
+
+/// Disparo manual; `pinned` solo se aplica a pruebas en seco.
+#[derive(serde::Deserialize, ts_rs::TS)]
+pub struct WorkflowRunInput {
+    pub workflow_id: String,
+    #[serde(default)]
+    pub inputs: serde_json::Value,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub pinned: std::collections::BTreeMap<String, serde_json::Value>,
+    pub resume_from: Option<String>,
+}
+
+/// Identificador y estado inicial de un disparo.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowStarted {
+    pub run_id: String,
+    pub state: boetos_workflows::engine::RunState,
+}
+
+/// Historial reciente de un workflow o detalle de un solo run.
+#[derive(serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkflowRunsView {
+    List {
+        runs: Vec<boetos_workflows::engine::RunRecord>,
+    },
+    Detail {
+        run: Box<boetos_workflows::engine::RunRecord>,
+        steps: Vec<boetos_workflows::engine::StepRecord>,
+    },
+}
 /// Un agente abrió un chat nuevo y/o pide decir algo en voz alta: `{conversation_id, speak}`.
 /// El avatar debe desvanecerse porque la app se está cerrando.
 pub const AVATAR_VANISH_EVENT: &str = "avatar_vanish";

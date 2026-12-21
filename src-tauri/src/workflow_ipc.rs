@@ -1,0 +1,316 @@
+//! Composición del motor con SQLite, el proveedor configurado y el IPC.
+
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use async_trait::async_trait;
+use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
+use boetos_tasks::SqliteRepository;
+use boetos_workflows::{
+    Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
+    WorkflowStatus, WorkflowStore,
+    engine::{LlmReply, LlmRequest, NodeHost, RunState, RunStore},
+    validate,
+};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri_plugin_notification::NotificationExt;
+
+use crate::{
+    chat_ipc::ChatService,
+    contract::{
+        AGENT_INBOX_EVENT, PANEL_LABEL, WORKFLOW_CHANGED_EVENT, WorkflowAction, WorkflowRunInput,
+        WorkflowRunsView, WorkflowStarted, WorkflowView,
+    },
+    orchestrator::Orchestrator,
+    shell,
+};
+
+pub struct WorkflowService {
+    db: Arc<SqliteRepository>,
+    engine: Engine,
+    catalog: Catalog,
+    edits: tokio::sync::Mutex<()>,
+}
+
+struct DesktopWorkflowHost(AppHandle);
+
+#[async_trait]
+impl NodeHost for DesktopWorkflowHost {
+    async fn notify(&self, _key: &str, title: &str, body: &str) -> Result<(), String> {
+        self.0
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|_| "no se pudo mostrar el aviso".into())
+    }
+
+    async fn speak(&self, _key: &str, text: &str) -> Result<(), String> {
+        if self.0.get_webview_window(PANEL_LABEL).is_none() {
+            return Err("el panel de reproducción de voz no está disponible".into());
+        }
+        self.0
+            .emit_to(
+                PANEL_LABEL,
+                AGENT_INBOX_EVENT,
+                serde_json::json!({"conversation_id": null, "speak": text}),
+            )
+            .map_err(|_| "no se pudo enviar el texto al sintetizador".into())
+    }
+
+    async fn show_in_panel(&self, _key: &str, title: &str, body: &str) -> Result<(), String> {
+        self.0
+            .state::<Orchestrator>()
+            .open_chat(title, body, false)
+            .await
+            .map(|_| ())
+            .ok_or_else(|| "no se pudo guardar el chat".into())
+    }
+
+    async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, String> {
+        let provider = self.0.state::<ChatService>().provider().await?;
+        let mut messages = Vec::new();
+        if let Some(content) = request.system {
+            messages.push(ChatMessage {
+                role: ChatRole::System,
+                content,
+            });
+        }
+        if let Some(schema) = request.output_schema {
+            messages.push(ChatMessage {
+                role: ChatRole::System,
+                content: format!("Respondé solo con JSON que cumpla este esquema: {schema}"),
+            });
+        }
+        messages.push(ChatMessage {
+            role: ChatRole::User,
+            content: request.prompt,
+        });
+        let reply = boetos_provider::chat_bounded(
+            provider.kind,
+            provider.base.as_deref(),
+            provider.secret.as_ref().map(|secret| secret.as_str()),
+            request.model.as_deref().unwrap_or(&provider.model),
+            &messages,
+            &CancellationToken::new(),
+            request.max_tokens.ok_or("falta el presupuesto de salida")?,
+        )
+        .await
+        .map_err(|error| error.code())?;
+        // Los compatibles pueden omitir el consumo. En ese caso usamos un
+        // estimado conservador por bytes y no registramos el contenido en logs.
+        let (input_tokens, output_tokens) = reply.usage.map_or_else(
+            || {
+                (
+                    messages
+                        .iter()
+                        .map(|message| message.content.len() as u64)
+                        .sum(),
+                    reply.text.len() as u64,
+                )
+            },
+            |usage| (usage.input_tokens, usage.output_tokens),
+        );
+        let text = match provider.secret.as_ref() {
+            Some(secret) => reply.text.replace(secret.as_str(), "[credencial omitida]"),
+            None => reply.text,
+        };
+        Ok(LlmReply {
+            text,
+            input_tokens,
+            output_tokens,
+        })
+    }
+}
+
+/// Registra el servicio después de chat y orquestación. Si la recuperación de
+/// SQLite falla, devuelve ese error al arranque antes de admitir ejecuciones.
+pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
+    let catalog = Catalog::builtin();
+    let engine = Engine::new(
+        db.clone(),
+        db.clone(),
+        Arc::new(DesktopWorkflowHost(app.clone())),
+        catalog.clone(),
+        EngineLimits::default(),
+    );
+    tauri::async_runtime::block_on(engine.recover())?;
+    let mut events = engine.subscribe();
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
+            events.recv().await
+        {
+            changed(&handle);
+        }
+    });
+    app.manage(WorkflowService {
+        db,
+        engine,
+        catalog,
+        edits: Default::default(),
+    });
+    Ok(())
+}
+
+/// Invalida la vista autorizada al cambiar definiciones o historial.
+fn changed(app: &AppHandle) {
+    shell::report(app.emit_to(PANEL_LABEL, WORKFLOW_CHANGED_EVENT, ()));
+}
+
+/// Autoriza el único cliente de este TK en el shell además de la ACL de Tauri.
+fn authorize(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == PANEL_LABEL {
+        Ok(())
+    } else {
+        Err("forbidden".into())
+    }
+}
+
+/// Lista, lee o modifica definiciones. Aprobar exige la versión que se revisó;
+/// las modificaciones IPC se serializan para que guardar y aprobar no se crucen.
+#[tauri::command]
+pub async fn workflow_manage(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+    request: WorkflowAction,
+) -> Result<WorkflowView, String> {
+    authorize(&window)?;
+    let _edit = service.edits.lock().await;
+    let db = service.db.as_ref();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    match request {
+        WorkflowAction::List => {}
+        WorkflowAction::Get { id } => {
+            let record = db
+                .get(&id)
+                .await
+                .map_err(|error| error.to_string())?
+                .ok_or("not_found")?;
+            return Ok(WorkflowView::Definition {
+                record: Box::new(record),
+            });
+        }
+        WorkflowAction::Save { definition } => {
+            db.save(SaveWorkflow {
+                definition: *definition,
+                author: WorkflowOrigin::User,
+                now,
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+            changed(window.app_handle());
+        }
+        WorkflowAction::Delete { id } => {
+            if service.engine.has_live(&id).await {
+                return Err("el workflow tiene ejecuciones en marcha".into());
+            }
+            db.delete(&id).await.map_err(|error| error.to_string())?;
+            changed(window.app_handle());
+        }
+        action => {
+            let (id, status) = match action {
+                WorkflowAction::Approve { id, version } => {
+                    let record = db
+                        .get(&id)
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .ok_or("not_found")?;
+                    if record.summary.current_version != version {
+                        return Err("la versión cambió desde la revisión".into());
+                    }
+                    if let Some(issue) = validate(&record.definition, &service.catalog).first() {
+                        return Err(format!("{}: {}", issue.path, issue.message));
+                    }
+                    (id, WorkflowStatus::Approved)
+                }
+                WorkflowAction::Activate { id } => (id, WorkflowStatus::Active),
+                WorkflowAction::Pause { id } => (id, WorkflowStatus::Paused),
+                _ => unreachable!(),
+            };
+            db.set_status(&id, status, now)
+                .await
+                .map_err(|error| error.to_string())?;
+            changed(window.app_handle());
+        }
+    }
+    Ok(WorkflowView::List {
+        workflows: db.list().await.map_err(|error| error.to_string())?,
+    })
+}
+
+/// Inicia un run manual o una prueba en seco. Devuelve el id y estado inicial.
+#[tauri::command]
+pub async fn workflow_run(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+    request: WorkflowRunInput,
+) -> Result<WorkflowStarted, String> {
+    authorize(&window)?;
+    let _edit = service.edits.lock().await;
+    let outcome = service
+        .engine
+        .start(StartRequest {
+            workflow_id: request.workflow_id,
+            inputs: request.inputs,
+            dry_run: request.dry_run,
+            pinned: request.pinned,
+            resume_from: request.resume_from,
+            ..Default::default()
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+    let (run_id, state) = match outcome {
+        StartOutcome::Started { run_id } => (run_id, RunState::Running),
+        StartOutcome::Queued { run_id } => (run_id, RunState::Queued),
+        StartOutcome::Ignored { run } => (run.id, run.state),
+    };
+    Ok(WorkflowStarted { run_id, state })
+}
+
+/// Lee hasta 100 ejecuciones del workflow o el detalle identificado por `run_id`.
+#[tauri::command]
+pub async fn workflow_runs(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+    workflow_id: String,
+    run_id: Option<String>,
+) -> Result<WorkflowRunsView, String> {
+    authorize(&window)?;
+    let db = service.db.as_ref();
+    if let Some(id) = run_id {
+        let run = db
+            .get_run(&id)
+            .await
+            .map_err(|error| error.to_string())?
+            .filter(|run| run.workflow_id == workflow_id)
+            .ok_or("not_found")?;
+        let steps = db.steps(&id).await.map_err(|error| error.to_string())?;
+        return Ok(WorkflowRunsView::Detail {
+            run: Box::new(run),
+            steps,
+        });
+    }
+    let runs = db
+        .list_runs(&workflow_id, 100)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(WorkflowRunsView::List { runs })
+}
+
+/// Cancela el run por id. Devuelve `false` si no estaba vivo.
+#[tauri::command]
+pub async fn workflow_cancel(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+    run_id: String,
+) -> Result<bool, String> {
+    authorize(&window)?;
+    Ok(service.engine.cancel(&run_id).await)
+}

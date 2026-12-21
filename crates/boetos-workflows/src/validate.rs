@@ -592,50 +592,65 @@ impl<'a> Run<'a> {
             self.ancestors[position] = reach(&self.graph, position, Direction::Incoming, |_| true);
         }
         for (position, node) in def.nodes.iter().enumerate() {
-            let Some(loop_port) = self.specs[position].and_then(ComponentSpec::loop_port) else {
+            let Some(spec) = self.specs[position] else {
                 continue;
             };
-            let edges_of = |inside: bool| -> BTreeSet<usize> {
-                let mut found = BTreeSet::new();
-                for edge in def.edges.iter().filter(|e| e.from == node.id) {
-                    let on_loop_port = edge.port.as_deref() == Some(loop_port);
-                    if on_loop_port == inside
-                        && let Some(target) = self.index.get(edge.to.as_str())
-                    {
-                        found.insert(*target);
-                        found.extend(reach(&self.graph, *target, Direction::Outgoing, |_| true));
+            let body_ports = spec.body_ports();
+            if body_ports.is_empty() {
+                continue;
+            }
+            let (body, empty, shared) = {
+                let edges_of = |ports: &[&str], inside: bool| -> BTreeSet<usize> {
+                    let mut found = BTreeSet::new();
+                    for edge in def.edges.iter().filter(|e| e.from == node.id) {
+                        let on_body = edge.port.as_deref().is_some_and(|p| ports.contains(&p));
+                        if on_body == inside
+                            && let Some(target) = self.index.get(edge.to.as_str())
+                        {
+                            found.insert(*target);
+                            found
+                                .extend(reach(&self.graph, *target, Direction::Outgoing, |_| true));
+                        }
                     }
+                    found
+                };
+                let body = edges_of(body_ports, true);
+                let after = edges_of(body_ports, false);
+                let mut shared = body.intersection(&after).next().copied();
+                if shared.is_none() && body_ports.len() > 1 {
+                    // `try` y `catch` tampoco pueden compartir nodos.
+                    let tried = edges_of(&body_ports[..1], true);
+                    let caught = edges_of(&body_ports[1..], true);
+                    shared = tried.intersection(&caught).next().copied();
                 }
-                found
+                let empty = edges_of(&body_ports[..1], true).is_empty();
+                (body, empty, shared)
             };
-            let body = edges_of(true);
-            let after = edges_of(false);
-            if body.is_empty() {
+            let first = body_ports[0];
+            if empty {
                 self.issue(
                     format!("/nodes/{position}"),
                     "loop.empty_body",
-                    format!(
-                        "«{}» no tiene nada conectado al puerto «{loop_port}».",
-                        node.id
-                    ),
+                    format!("«{}» no tiene nada conectado al puerto «{first}».", node.id),
                 );
             }
-            if let Some(shared) = body.intersection(&after).next() {
+            if let Some(shared) = shared {
                 self.issue(
                     format!("/nodes/{position}"),
                     "loop.body_escapes",
                     format!(
-                        "El cuerpo de «{}» y lo que sigue al bucle comparten el nodo «{}»: separá las ramas.",
-                        node.id, def.nodes[*shared].id
+                        "Los cuerpos de «{}» y lo que le sigue comparten el nodo «{}»: separá las ramas.",
+                        node.id, def.nodes[shared].id
                     ),
                 );
             }
-            for member in body {
-                self.in_loop[member] = true;
+            if spec.is_loop() {
+                for member in body {
+                    self.in_loop[member] = true;
+                }
             }
         }
     }
-
     // --- Referencias entre datos ----------------------------------------------
 
     fn references(&mut self) {

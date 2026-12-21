@@ -424,6 +424,7 @@ dependencies = [
  "boetos-review",
  "boetos-tasks",
  "boetos-voice",
+ "boetos-workflows",
  "keyring-core",
  "muda",
  "objc2",
@@ -521,15 +522,20 @@ name = "boetos-workflows"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "futures-util",
  "jsonschema",
  "minijinja",
  "petgraph",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "ts-rs",
+ "uuid",
 ]
 
 [[package]]

@@ -30,6 +30,7 @@ pub mod memories;
 pub mod orchestration;
 pub mod projects;
 pub mod skills;
+pub mod workflow_runs;
 pub mod workflows;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_tasks.sql"),
@@ -46,6 +47,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0012_trigger_cron.sql"),
     include_str!("../migrations/0013_mcp_grant.sql"),
     include_str!("../migrations/0014_workflows.sql"),
+    include_str!("../migrations/0015_workflow_runs.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
