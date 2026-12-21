@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addComponent, addNote, ancestors, connect, connectionProblem, copyItems, diffDefinitions, disconnect, extractToSub,
+  addComponent, addNote, ancestors, connect, connectionProblem, copyItems, diffDefinitions, disconnect, extractToSub, reusableOutputs,
   fieldChanges, freeId, inputRows, inputsSchema, isEmptyDiff, issueTarget, notes, pasteItems, patchNode, positions,
   mergeForDiff, removeItems, resolvePath, setPath, setPosition, suggestions,
 } from '../../src/workflows/edit.ts';
@@ -153,7 +153,7 @@ test('el diff marca nodos agregados, quitados y cambiados, parámetros y permiso
 
 test('extraer a sub-workflow reemplaza el grupo por una llamada y respeta entradas y salidas únicas', () => {
   const d = def(
-    [node('a'), node('b'), node('c'), node('d')],
+    ['a', 'b', 'c', 'd'].map((id) => node(id, 'notify.toast')),
     [
       { from: 'a', to: 'b', port: null, when: 'success' },
       { from: 'b', to: 'c', port: null, when: 'success' },
@@ -168,7 +168,7 @@ test('extraer a sub-workflow reemplaza el grupo por una llamada y respeta entrad
   assert.deepEqual(result.parent.edges.map((e) => `${e.from}>${e.to}`), ['a>llamar', 'llamar>d']);
   assert.deepEqual(result.parent.nodes.at(-1).params, { workflow: 'grupo' });
   assert.equal(extractToSub(d, ['b'], 'x', 'X').error, 'wf.extract.few');
-  const forked = def([node('a'), node('b'), node('c')], [{ from: 'a', to: 'b', port: null, when: 'success' }, { from: 'a', to: 'c', port: null, when: 'success' }]);
+  const forked = def(['a', 'b', 'c'].map((id) => node(id, 'notify.toast')), [{ from: 'a', to: 'b', port: null, when: 'success' }, { from: 'a', to: 'c', port: null, when: 'success' }]);
   assert.equal(extractToSub(forked, ['b', 'c'], 'x', 'X').error, 'wf.extract.entries');
   assert.equal(freeId(d, 'nodo con espacios'), 'nodo_con_espacios');
 });
@@ -182,4 +182,40 @@ test('el diff visual junta lo nuevo y lo quitado en un solo grafo con marcas', (
   assert.equal(marks.get('b'), 'removed');
   assert.equal(marks.get('c'), 'added');
   assert.equal(merged.edges.length, 2, 'la arista quitada también se dibuja');
+});
+test('extraer pasa como entradas lo que cruza el borde y rechaza lo que no puede', () => {
+  const node = (id: string, params: unknown) => ({ id, type: 'x', params, timeout: null, retry: null, on_error: 'fail', note: null });
+  const edge = (from: string, to: string) => ({ from, to, port: null, when: 'success' });
+  const def = {
+    id: 'w', name: 'w', triggers: [], ui: {}, inputs: {}, outputs: {},
+    nodes: [
+      node('a', {}),
+      node('b', { text: '{{ nodes.a.output.n }} {{ inputs.q }} nodes.a.output' }),
+      node('c', { text: '{{ nodes.b.output }}' }),
+      node('d', { text: '{{ nodes.c.output.x }}' }),
+    ],
+    edges: [edge('a', 'b'), edge('b', 'c'), edge('c', 'd')],
+  } as never;
+  const result = extractToSub(def, ['b', 'c'], 'g', 'G');
+  assert.ok('sub' in result);
+  assert.equal((result.sub.nodes[0].params as { text: string }).text, '{{ inputs.a_output.n }} {{ inputs.q }} nodes.a.output');
+  assert.deepEqual((result.parent.nodes.find((n) => n.id === result.call)!.params as { inputs: unknown }).inputs, {
+    a_output: '{{ nodes.a.output }}', q: '{{ inputs.q }}',
+  });
+  assert.equal((result.parent.nodes.find((n) => n.id === 'd')!.params as { text: string }).text, `{{ nodes.${result.call}.output.x }}`);
+  const middle = structuredClone(def) as { nodes: { params: unknown }[] };
+  middle.nodes[3].params = { text: '{{ nodes.b.output }}' };
+  assert.deepEqual(extractToSub(middle as never, ['b', 'c'], 'g', 'G'), { error: 'wf.extract.refs' });
+});
+
+test('reejecutar desde un paso solo reutiliza lo que no cambió', () => {
+  const node = (id: string, value: number) => ({ id, type: 'x', params: { value }, timeout: null, retry: null, on_error: 'fail', note: null });
+  const edge = (from: string, to: string) => ({ from, to, port: null, when: 'success' });
+  const ran = { nodes: [node('a', 1), node('b', 1), node('c', 1)], edges: [edge('a', 'b'), edge('b', 'c')] } as never;
+  const step = (id: string, output: unknown) => ({ node_id: id, path: id, state: 'completed', output });
+  const steps = [step('a', 1), step('b', 2)];
+  assert.deepEqual(reusableOutputs(ran, ran, steps, 'c'), { a: 1, b: 2 });
+  const changed = { nodes: [node('a', 9), node('b', 1), node('c', 1)], edges: (ran as { edges: unknown[] }).edges } as never;
+  assert.deepEqual(reusableOutputs(changed, ran, steps, 'c'), {});
+  assert.deepEqual(reusableOutputs(ran, ran, [step('a', { _truncated: true }), step('b', 2)], 'c'), { b: 2 });
 });

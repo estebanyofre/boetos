@@ -85,11 +85,16 @@ export function paramLine(params: unknown): string {
   return line.length > 56 ? `${line.slice(0, 55)}…` : line;
 }
 
-/** Puertos de salida de un nodo: los de su ficha más los que usan las aristas. */
-export function sourcePorts(spec: ComponentSpec | undefined, used: string[]): string[] {
-  const ports = [...(spec?.ports ?? [])];
+/** Puertos de salida de un nodo: los de su ficha (en `flow.switch`, sus casos y
+ * `default`) más los que usan las aristas. */
+export function sourcePorts(spec: ComponentSpec | undefined, used: string[], params?: unknown): string[] {
+  const cases = spec?.type === 'flow.switch' ? (params as { cases?: { name?: unknown }[] } | null)?.cases : undefined;
+  const ports = Array.isArray(cases)
+    ? [...cases.map((item) => item?.name).filter((name): name is string => typeof name === 'string'), 'default']
+    : [...(spec?.ports ?? [])];
   for (const port of used) if (!ports.includes(port)) ports.push(port);
-  return ports.length === 0 ? ['out'] : ports;
+  // Sin repetidos: dos casos con el mismo nombre son un solo puerto.
+  return ports.length === 0 ? ['out'] : [...new Set(ports)];
 }
 
 /** Alto de un nodo: cabecera, línea de parámetros y una fila por puerto extra. */
@@ -144,7 +149,7 @@ export function buildFlow(
     note: string | null,
   ): FlowNode => {
     const spec = catalog.get(baseType(kind));
-    const ports = sourcePorts(spec, usedPorts.get(id) ?? []);
+    const ports = sourcePorts(spec, usedPorts.get(id) ?? [], params);
     const step = stepOf?.get(id);
     const sub = baseType(kind) === 'flow.sub_workflow' ? subTarget(params) : null;
     const saved = savedPosition(def, id);

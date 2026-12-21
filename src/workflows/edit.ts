@@ -114,6 +114,12 @@ export function reaches(def: Workflow, from: string, to: string): boolean {
 export function outputPorts(def: Workflow, id: string, catalog: Map<string, ComponentSpec>): string[] {
   const node = def.nodes.find((n) => n.id === id);
   const spec = node ? catalog.get(base(node.type)) : undefined;
+  // Los puertos de `flow.switch` salen de sus casos, no de la ficha (como `output_ports` en Rust).
+  if (node && spec?.type === 'flow.switch') {
+    const cases = (node.params as { cases?: { name?: unknown }[] } | null)?.cases;
+    const names = (Array.isArray(cases) ? cases : []).map((item) => item?.name).filter((name): name is string => typeof name === 'string');
+    return [...new Set([...names, 'default'])];
+  }
   return spec?.ports?.length ? spec.ports : ['out'];
 }
 
@@ -422,16 +428,73 @@ export function isEmptyDiff(diff: Diff): boolean {
   );
 }
 
+/** `raíz.nombre`, con `.output` aparte para saber si se lee la salida de un paso. */
+const REF = /(?<![\w.])(nodes|inputs|vars|state|trigger|loop)\.([A-Za-z_][\w-]*)(\.output\b)?/g;
+
+/** Aplica `change` al código de `params`: el interior de `{{ }}` / `{% %}`, o el texto
+ * entero si el parámetro es una expresión. El texto suelto no se toca. */
+function rewriteRefs(node: Node, catalog: Map<string, ComponentSpec>, change: (code: string) => string): Node {
+  const expressions = catalog.get(base(node.type))?.expression_params ?? [];
+  const walk = (value: unknown, dotted: string): unknown => {
+    if (typeof value === 'string') {
+      return expressions.includes(dotted) ? change(value) : value.replace(/\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g, change);
+    }
+    if (Array.isArray(value)) return value.map((item) => walk(item, dotted));
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, walk(child, dotted ? `${dotted}.${key}` : key)]));
+    }
+    return value;
+  };
+  return { ...clone(node), params: walk(node.params, '') as never };
+}
+
+/**
+ * Qué salidas de una traza se pueden reutilizar al «reejecutar desde `from`»: las de
+ * ancestros que corrieron bien, no quedaron recortadas y no cambiaron (ni ellos ni
+ * nada de lo que tienen antes) respecto de `ran`, la definición que produjo la traza.
+ * Las demás se vuelven a ejecutar.
+ */
+export function reusableOutputs(
+  def: Workflow,
+  ran: Workflow,
+  steps: { node_id: string; path: string; state: string; output: unknown }[],
+  from: string,
+): Record<string, unknown> {
+  const same = (id: string) => {
+    const shape = (w: Workflow) => {
+      const node = w.nodes.find((n) => n.id === id);
+      return JSON.stringify([node?.type, node?.params, w.edges.filter((e) => e.to === id).map(edgeKey).sort()]);
+    };
+    return shape(def) === shape(ran);
+  };
+  const out: Record<string, unknown> = {};
+  const before = new Set(ancestors(def, from));
+  for (const step of steps) {
+    const id = step.node_id;
+    if (!before.has(id) || step.path !== id || (step.state !== 'completed' && step.state !== 'reused')) continue;
+    if ((step.output as { _truncated?: unknown } | null)?._truncated) continue;
+    if (same(id) && ancestors(def, id).every(same)) out[id] = step.output;
+  }
+  return out;
+}
+
 /**
  * Extrae los nodos elegidos a un workflow nuevo y los reemplaza por un `flow.sub_workflow`.
  * Vale solo si el grupo tiene una única entrada desde afuera (o ninguna) y una única salida
  * hacia afuera (o ninguna); si no, devuelve la razón (clave `wf.extract.*`).
+ *
+ * Los datos que cruzan el borde se reescriben: lo que el grupo lee de afuera
+ * (`inputs.*`, `nodes.x.output`) pasa a ser una entrada del hijo, y lo que
+ * afuera se lee del paso de salida pasa a leerse de la llamada. Cualquier otro
+ * cruce (variables, estado, disparador, bucle, un paso interno) se rechaza con
+ * `wf.extract.refs`. `catalog` dice qué parámetros son expresiones sin llaves.
  */
 export function extractToSub(
   def: Workflow,
   ids: string[],
   subId: string,
   subName: string,
+  catalog: Map<string, ComponentSpec> = new Map(),
 ): { parent: Workflow; sub: Workflow; call: string } | { error: string } {
   const group = new Set(ids.filter((id) => def.nodes.some((n) => n.id === id)));
   if (group.size < 2) return { error: 'wf.extract.few' };
@@ -439,28 +502,63 @@ export function extractToSub(
   const outgoing = def.edges.filter((e) => group.has(e.from) && !group.has(e.to));
   if (new Set(incoming.map((e) => e.to)).size > 1) return { error: 'wf.extract.entries' };
   if (new Set(outgoing.map((e) => e.from)).size > 1) return { error: 'wf.extract.exits' };
-  const nodes = def.nodes.filter((n) => group.has(n.id));
+  const call = freeId(def, 'llamar');
+  const inside = def.nodes.filter((n) => group.has(n.id));
+  // El hijo devuelve la salida de su último paso: el de la arista de salida o el único sin sucesores.
+  const sinks = inside.filter((n) => !def.edges.some((e) => e.from === n.id && group.has(e.to)));
+  const exit = outgoing[0]?.from ?? (sinks.length === 1 ? sinks[0].id : null);
+  const passed = new Map<string, string>();
+  let blocked = false;
+  const uses = (type: string, ids: (id: string) => boolean) => def.nodes.some((n) => ids(n.id) && base(n.type).startsWith(type));
+  if (uses('state.', (id) => group.has(id))) blocked = true;
+  if (uses('var.', (id) => group.has(id)) && uses('var.', (id) => !group.has(id))) blocked = true;
+  const nodes = inside.map((node) => {
+    const named = (node.params as { name?: unknown } | null)?.name;
+    if (base(node.type) === 'param' && typeof named === 'string') passed.set(named, `{{ inputs.${named} }}`);
+    return rewriteRefs(node, catalog, (code) => code.replace(REF, (whole, root: string, name: string, output?: string) => {
+      if (root === 'inputs') passed.set(name, `{{ inputs.${name} }}`);
+      else if (root === 'nodes') {
+        if (group.has(name)) return whole;
+        if (!output) blocked = true;
+        else {
+          passed.set(`${name}_output`, `{{ nodes.${name}.output }}`);
+          return `inputs.${name}_output`;
+        }
+      } else if (root !== 'vars') blocked = true;
+      else if (uses('var.', (id) => !group.has(id))) blocked = true;
+      return whole;
+    }));
+  });
+  const outside = def.nodes.filter((n) => !group.has(n.id)).map((node) =>
+    rewriteRefs(node, catalog, (code) => code.replace(REF, (whole, root: string, name: string, output?: string) => {
+      if (root !== 'nodes' || !group.has(name)) return whole;
+      if (name !== exit || !output) {
+        blocked = true;
+        return whole;
+      }
+      return `nodes.${call}.output`;
+    })));
+  if (blocked) return { error: 'wf.extract.refs' };
   const sub: Workflow = {
     ...clone(def),
     id: subId,
     name: subName,
     description: '',
-    inputs: {},
+    inputs: (passed.size ? { type: 'object', properties: Object.fromEntries([...passed.keys()].map((name) => [name, {}])) } : {}) as Workflow['inputs'],
     outputs: {},
     triggers: [{ id: 'llamado', type: 'trigger.agent', params: {} as never }],
     nodes: clone(nodes),
     edges: clone(def.edges.filter((e) => group.has(e.from) && group.has(e.to))),
     ui: {},
   };
-  const call = freeId(def, 'llamar');
   const callNode: Node = {
-    id: call, type: 'flow.sub_workflow', params: { workflow: subId } as never, timeout: null, retry: null, on_error: 'fail', note: null,
+    id: call, type: 'flow.sub_workflow', params: { workflow: subId, ...(passed.size ? { inputs: Object.fromEntries(passed) } : {}) } as never, timeout: null, retry: null, on_error: 'fail', note: null,
   };
   const pos = positions(def);
   const first = nodes.find((n) => pos[n.id]);
   let parent: Workflow = {
     ...clone(def),
-    nodes: [...def.nodes.filter((n) => !group.has(n.id)), callNode],
+    nodes: [...outside, callNode],
     edges: [
       ...def.edges.filter((e) => !group.has(e.from) && !group.has(e.to)),
       ...incoming.map((e) => ({ ...clone(e), to: call })),

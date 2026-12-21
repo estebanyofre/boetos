@@ -36,6 +36,8 @@ CATALOG = [
     spec("trigger.poll", "Sondeo con detección de cambio", "trigger"),
     spec("trigger.manual", "A mano", "trigger"),
     spec("state.get", "Leer estado", "data"),
+    spec("trigger.schedule", "Horario", "trigger", props={"cron": {"type": "string"}}),
+    spec("flow.switch", "Según el caso", "flow", props={}),
     spec("flow.if", "Condición", "flow", ports=["true", "false"], props={"cond": {"type": "string"}}),
     spec("flow.sub_workflow", "Llamar a un workflow", "flow"),
     spec("llm.call", "Modelo", "ai", risk="external", props={"model": {"type": "string", "format": "llm-model"}}),
@@ -82,7 +84,7 @@ window.backend = __BACKEND__;
 const theme = {id: 'boetos-robot', builtin: true, name: {es: 'x'}, greeting: {}, pitch: 1, wave: '', silhouette: [], svg: null,
   appear: {kind: 'ring', color: '#a6fff2', particles: 10, duration_ms: 800}, vanish: {kind: 'ring', color: '#a6fff2', particles: 10, duration_ms: 850},
   palette: {base: '#0b1a24', surface: '#10252f', line: '#28414c', ink: '#edfaf8', muted: '#a4bfca', accent: '#a9f4dd', accent_ink: '#0f3440'}};
-const issuesFor = (def) => (def.id ? [] : [{path: '/id', code: 'workflow.id', message: 'falta el id'}]);
+const issuesFor = (def) => (def.id ? def.nodes.flatMap((n, i) => (n.params?.title === 'MAL' ? [{path: `/nodes/${i}/params/title`, code: 'params', message: 'título inválido'}] : [])) : [{path: '/id', code: 'workflow.id', message: 'falta el id'}]);
 const summaryOf = (def) => ({triggers: def.triggers.map((t) => 'Mide cada 10m y sigue solo si el valor cambia.'), reads: ['estado «sin_leer»'],
   writes: ['avisos de escritorio'], sends: [], risk: 'notify', cost: 'No usa el modelo.', permissions: []});
 window.__TAURI_INTERNALS__ = {
@@ -97,6 +99,7 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|unlisten': return null;
       case 'get_active_theme': return theme;
       case 'client_log': return null;
+      case 'cron_preview': return {valid: true, too_frequent: false, next: []};
       case 'workflow_scheduler': return {config: b.config, triggers: b.triggers};
       case 'workflow_scheduler_set': b.config = args.request.config; return {config: b.config, triggers: b.triggers};
       case 'workflow_runs': {
@@ -354,12 +357,46 @@ with sync_playwright() as playwright:
     # Salir y comparar versiones: el diff marca lo que cambió.
     page.get_by_test_id("wf:discard").click()
     page.evaluate("backend.defs.correo_nuevo.__old = {...backend.defs.correo_nuevo, nodes: backend.defs.correo_nuevo.nodes.slice(0, 3)}")
-    page.get_by_test_id("wf:row:correo_nuevo").click()
     page.get_by_test_id("wf:compare:1").click()
     expect(page.get_by_test_id("wf:diff")).to_be_visible()
     expect(page.get_by_test_id("wf:diff")).to_contain_text("toast")
     assert not errors, errors
     page.close()
+    # Cron del inspector, casos de `switch`, salto desde un error y aprobar desde el diff.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.evaluate("""backend.defs.correo_nuevo.triggers.push({id: 'hora', type: 'trigger.schedule', params: {cron: '0 9 * * *'}});
+      backend.defs.correo_nuevo.nodes.push({id: 'caso', type: 'flow.switch', params: {value: '1', cases: [{name: 'urgente', equals: 1}]}, timeout: null, retry: null, on_error: 'fail', note: null});""")
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    page.get_by_test_id("wf:edit").click()
+    page.get_by_test_id("wf:view:steps").click()
+    page.get_by_test_id("wf:step:caso").click()
+    expect(page.get_by_test_id("wf:inspector")).to_contain_text("urgente")
+    page.get_by_test_id("wf:view:canvas").click()
+    page.get_by_test_id("wf:node:hora").click()
+    page.get_by_test_id("cron-expression").fill("30 7 * * *")
+    page.get_by_test_id("wf:cron-apply").click()
+    page.get_by_test_id("wf:view:steps").click()
+    page.get_by_test_id("wf:step:avisar").click()
+    page.get_by_test_id("wf:input:title").fill("MAL")
+    page.get_by_test_id("wf:input:title").blur()
+    page.get_by_test_id("wf:step:hay").click()
+    page.get_by_test_id("wf:side:problems").click()
+    page.get_by_test_id("wf:jump").click()
+    expect(page.get_by_test_id("wf:input:title")).to_have_value("MAL")
+    page.get_by_test_id("wf:input:title").fill("Bien")
+    page.get_by_test_id("wf:save").click()
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["definition"]
+    assert next(x for x in saved["triggers"] if x["id"] == "hora")["params"]["cron"] == "30 7 * * *", saved["triggers"]
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    page.get_by_test_id("wf:discard").click()
+    expect(page.get_by_test_id("wf:editing")).to_have_count(0)
+    page.evaluate("backend.defs.correo_nuevo.__old = {...backend.defs.correo_nuevo, nodes: backend.defs.correo_nuevo.nodes.slice(0, 3)}")
+    page.get_by_test_id("wf:compare:1").click()
+    page.get_by_test_id("wf:cmp-approve").click()
+    expect(page.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Aprobado")
+    assert not errors, errors
+    page.close()
+
     # Modelo de llm.call: la lista sale del proveedor configurado; vacío = el configurado.
     def add_llm(page):
         page.get_by_test_id("wf:edit").click()

@@ -49,6 +49,8 @@ export const wf = $state({
   selection: [] as string[],
   /** Comparación con otra versión (diff visual). */
   cmp: null as { version: number; definition: Workflow } | null,
+  /** Versión por restaurar que amplía permisos y espera confirmación. */
+  widenRestore: null as number | null,
   view: 'canvas' as ViewMode,
   error: null as string | null,
   busy: false,
@@ -263,17 +265,20 @@ export function clearCompare() {
 }
 
 /** Restaura una versión vieja como versión nueva (vuelve a borrador y pide aprobación). */
-export async function restore(version: number) {
+export async function restore(version: number, confirm = false) {
   const id = currentId();
   if (!id) return;
   try {
     const view = await api.manage({ action: 'version', id, version });
     if (view.kind !== 'version_definition') return;
-    await api.manage({ action: 'save', definition: view.definition as never, confirm_widening: true });
+    await api.manage({ action: 'save', definition: view.definition as never, confirm_widening: confirm });
+    wf.widenRestore = null;
     wf.cmp = null;
     wf.error = null;
   } catch (error) {
-    fail(error);
+    // La versión vieja pide más que la aprobada: hace falta que la persona lo diga.
+    if (String(error) === 'widens_permissions') wf.widenRestore = version;
+    else fail(error);
   }
   await refresh();
 }

@@ -16,10 +16,10 @@
   <dl>
     {#each rows as [label, items] (label)}
       <dt>{t(label)}</dt>
-      <dd>{#if items.length}<ul>{#each items as item (item)}<li>{item}</li>{/each}</ul>{:else}<span class="muted">{t('wf.none')}</span>{/if}</dd>
+      <dd>{#if items.length}<ul>{#each items as item, index (index)}<li>{item}</li>{/each}</ul>{:else}<span class="muted">{t('wf.none')}</span>{/if}</dd>
     {/each}
     <dt>{t('wf.mcp')}</dt>
-    <dd>{#if definition.permissions.mcp.length}<ul>{#each definition.permissions.mcp as tool (tool)}<li>{tool}</li>{/each}</ul>{:else}<span class="muted">{t('wf.none')}</span>{/if}</dd>
+    <dd>{#if definition.permissions.mcp.length}<ul>{#each definition.permissions.mcp as tool, index (index)}<li>{tool}</li>{/each}</ul>{:else}<span class="muted">{t('wf.none')}</span>{/if}</dd>
     <dt>{t('wf.budget')}</dt>
     <dd>{definition.permissions.llm.max_tokens_per_run ?? '—'}</dd>
   </dl>

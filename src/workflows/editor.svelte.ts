@@ -10,7 +10,7 @@ import type { Issue } from '../shared/workflow-ipc/Issue';
 import type { Workflow } from '../shared/workflow-ipc/Workflow';
 import * as api from './api';
 import {
-  addComponent, ancestors, type Clip, connect, copyItems, disconnect, extractToSub, freeId, notes, pasteItems, patchNode,
+  addComponent, ancestors, type Clip, connect, copyItems, disconnect, extractToSub, freeId, reusableOutputs, notes, pasteItems, patchNode,
   patchNote, positions, removeItems, setPosition, addNote,
 } from './edit';
 import { buildFlow } from './graph';
@@ -206,7 +206,7 @@ export async function extractSelection(name: string): Promise<boolean> {
   const taken = new Set(wf.list.map((item) => item.id));
   let finalId = subId;
   for (let i = 2; taken.has(finalId); i++) finalId = `${subId}_${i}`;
-  const result = extractToSub(ed.def, ed.selection, finalId, name);
+  const result = extractToSub(ed.def, ed.selection, finalId, name, wf.catalog);
   if ('error' in result) {
     ed.message = result.error;
     return false;
@@ -265,8 +265,8 @@ export function unpin(nodeId: string) {
 
 /**
  * Ensayo en seco del borrador (se guarda antes: el motor corre definiciones guardadas).
- * `until` termina en ese nodo; `from` reutiliza las salidas de sus ancestros en la traza elegida
- * y vuelve a correr solo ese nodo y lo que sigue.
+ * `until` termina en ese nodo; `from` reutiliza las salidas de los ancestros que no cambiaron
+ * desde la traza elegida (ver `reusableOutputs`) y vuelve a correr el resto.
  */
 export async function rehearse(options: { until?: string; from?: string } = {}) {
   if (!ed.def) return;
@@ -276,12 +276,14 @@ export async function rehearse(options: { until?: string; from?: string } = {}) 
   }
   if (!(await save(false))) return;
   const pinned: Record<string, unknown> = {};
-  if (options.from && wf.runDetail) {
-    const before = new Set(ancestors(ed.def, options.from));
-    for (const step of wf.runDetail.steps) if (before.has(step.node_id) && step.path === step.node_id) pinned[step.node_id] = step.output;
-  }
-  Object.assign(pinned, ed.pins);
   try {
+    if (options.from && wf.runDetail) {
+      const view = await api.manage({ action: 'version', id: ed.def.id, version: wf.runDetail.run.version });
+      if (view.kind === 'version_definition') {
+        Object.assign(pinned, reusableOutputs(ed.def, view.definition, wf.runDetail.steps, options.from));
+      }
+    }
+    Object.assign(pinned, ed.pins);
     const started = await api.run({
       workflow_id: ed.def.id, inputs: {} as never, dry_run: true, pinned: pinned as never, resume_from: null, until: options.until ?? null,
     });

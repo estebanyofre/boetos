@@ -442,7 +442,7 @@
         {#if shown.description && !editing}<p class="muted wf-desc">{shown.description}</p>{/if}
         {#if !editing}
           <ul class="wf-triggers" aria-label={t('wf.triggers')}>
-            {#each detail?.summary.triggers ?? [] as sentence (sentence)}<li>{sentence}</li>{/each}
+            {#each detail?.summary.triggers ?? [] as sentence, index (index)}<li>{sentence}</li>{/each}
           </ul>
           {#if record}
             {#each record.definition.triggers.filter((trigger) => baseType(trigger.type) === 'trigger.webhook') as trigger (trigger.id)}
@@ -459,7 +459,7 @@
         {/if}
         {#if issues.length && !editing}
           <ul class="wf-issues" role="alert" data-testid="wf:issues">
-            {#each issues as issue (issue.path + issue.code)}<li><code>{issue.path}</code> {issue.message}</li>{/each}
+            {#each issues as issue, index (index)}<li><code>{issue.path}</code> {issue.message}</li>{/each}
           </ul>
         {/if}
 
@@ -525,7 +525,7 @@
           {:else if sideTab === 'problems'}
             {#if ed.issues.length === 0}<p class="ok" role="status" data-testid="wf:valid">{t('wf.valid')}</p>{/if}
             <ul class="wf-issues plain" data-testid="wf:problems">
-              {#each ed.issues as issue (issue.path + issue.code)}
+              {#each ed.issues as issue, index (index)}
                 <li><button class="wf-link" data-testid="wf:jump" onclick={() => jumpTo(issue.path)}><code>{issue.path}</code> {issue.message}</button></li>
               {/each}
             </ul>
@@ -570,6 +570,19 @@
       </div>
     </div>
   {/if}
+  {#if wf.widenRestore !== null}
+    <div class="wf-modal" role="presentation">
+      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.widening.title')} data-testid="wf:widening-restore">
+        <h3>{t('wf.widening.title')}</h3>
+        <p>{t('wf.widening.body')}</p>
+        <div class="wf-actions">
+          <button class="wf-btn" onclick={() => (wf.widenRestore = null)}>{t('wf.no')}</button>
+          <button class="wf-btn danger" data-testid="wf:widening-restore-yes" onclick={() => void restore(wf.widenRestore!, true)}>{t('wf.widening.confirm')}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
   {#if ed.widening}
     <div class="wf-modal" role="presentation">
       <div class="wf-dialog" role="alertdialog" aria-label={t('wf.widening.title')} data-testid="wf:widening">

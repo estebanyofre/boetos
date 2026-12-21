@@ -841,6 +841,7 @@ export const en: Record<MessageKey, string> = {
   'wf.extract.entries': 'The group takes connections from more than one outside step.',
   'wf.extract.exits': 'The group leaves toward more than one destination.',
   'wf.extract.few': 'Pick at least two steps.',
+  'wf.extract.refs': "The steps share data with the rest (variables, state, trigger or a middle step), so they can't be split out like this.",
   'wf.extract.help': 'The chosen steps move to a new workflow (draft) and are replaced here by a call.',
   'wf.guard.body': 'You have unsaved changes in this workflow.',
   'wf.guard.cancel': 'Keep editing',

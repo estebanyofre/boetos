@@ -839,6 +839,7 @@ export const es = {
   'wf.extract.entries': 'El grupo recibe conexiones desde más de un paso de afuera.',
   'wf.extract.exits': 'El grupo sale hacia más de un destino.',
   'wf.extract.few': 'Elegí al menos dos pasos.',
+  'wf.extract.refs': "Los pasos comparten datos con el resto (variables, estado, disparador o un paso intermedio): no se pueden separar así.",
   'wf.extract.help': 'Los pasos elegidos pasan a un workflow nuevo (borrador) y acá quedan reemplazados por una llamada.',
   'wf.guard.body': 'Tenés cambios sin guardar en este workflow.',
   'wf.guard.cancel': 'Seguir editando',

@@ -35,6 +35,10 @@
   const list = $derived(Array.isArray(value) ? (value as unknown[]) : []);
   let cronOk = $state(false);
   let pathText = $state('');
+  let cronText = $state('0 9 * * *');
+  $effect(() => {
+    cronText = String(value ?? '0 9 * * *');
+  });
   $effect(() => {
     pathText = String(value ?? '');
   });
@@ -71,9 +75,9 @@
         <span>{label}</span></label>
     {:else if name === 'cron' && type === 'string'}
       <span class="lbl">{label}</span>
-      <CronEditor value={String(value ?? '0 9 * * *')} bind:ok={cronOk} />
+      <CronEditor bind:value={cronText} bind:ok={cronOk} />
       <button type="button" class="wf-btn" disabled={!cronOk} data-testid="wf:cron-apply"
-        onclick={() => set(path, String(value ?? '0 9 * * *'))}>{t('wf.cron.apply')}</button>
+        onclick={() => set(path, cronText)}>{t('wf.cron.apply')}</button>
     {:else if schema.format === 'llm-model'}
       <span class="lbl">{label}</span>
       <ModelField value={String(value ?? '')} {label} {suggestions} onchange={(next) => set(path, next || undefined)} />
