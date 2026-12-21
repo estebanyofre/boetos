@@ -50,7 +50,8 @@ async fn kill_tree(child: &mut tokio::process::Child) {
     let _ = child.kill().await;
 }
 
-/// Lanza `program` con `args` en `cwd` y espera a que termine.
+/// Lanza `program` con `args` en `cwd`, sumando `env` al entorno heredado, y
+/// espera a que termine.
 ///
 /// `on_output` recibe texto a medida que llega (con reemplazo de bytes
 /// inválidos). Con `cancel` se mata el árbol de procesos y devuelve
@@ -61,6 +62,7 @@ async fn kill_tree(child: &mut tokio::process::Child) {
 pub async fn run_process(
     program: &Path,
     args: &[String],
+    env: &[(&str, &str)],
     cwd: &Path,
     cancel: &CancellationToken,
     on_output: &mut (dyn FnMut(&str) + Send),
@@ -68,6 +70,7 @@ pub async fn run_process(
     let mut command = Command::new(program);
     command
         .args(args)
+        .envs(env.iter().copied())
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -124,6 +127,7 @@ mod tests {
         let exit = run_process(
             &program,
             &args,
+            &[],
             &std::env::temp_dir(),
             &CancellationToken::new(),
             &mut |t| seen.push_str(t),
@@ -132,6 +136,28 @@ mod tests {
         .unwrap();
         assert_eq!(exit, Exit::Code(Some(3)));
         assert!(seen.contains("hola"), "{seen:?}");
+    }
+
+    #[tokio::test]
+    async fn extra_environment_reaches_the_process() {
+        let script = if cfg!(windows) {
+            "echo %BOETOS_PRUEBA%"
+        } else {
+            "echo $BOETOS_PRUEBA"
+        };
+        let (program, args) = shell(script);
+        let mut seen = String::new();
+        run_process(
+            &program,
+            &args,
+            &[("BOETOS_PRUEBA", "llegó")],
+            &std::env::temp_dir(),
+            &CancellationToken::new(),
+            &mut |t| seen.push_str(t),
+        )
+        .await
+        .unwrap();
+        assert!(seen.contains("lleg"), "{seen:?}");
     }
 
     #[tokio::test]
@@ -151,9 +177,16 @@ mod tests {
             trigger.cancel();
         });
         let started = std::time::Instant::now();
-        let exit = run_process(&program, &args, &std::env::temp_dir(), &cancel, &mut |_| {})
-            .await
-            .unwrap();
+        let exit = run_process(
+            &program,
+            &args,
+            &[],
+            &std::env::temp_dir(),
+            &cancel,
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
         assert_eq!(exit, Exit::Cancelled);
         assert!(started.elapsed().as_secs() < 10);
     }
@@ -163,6 +196,7 @@ mod tests {
         let missing = PathBuf::from("boetos-no-existe-xyz");
         let result = run_process(
             &missing,
+            &[],
             &[],
             &std::env::temp_dir(),
             &CancellationToken::new(),

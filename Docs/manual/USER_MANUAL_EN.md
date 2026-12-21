@@ -207,7 +207,7 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 **Settings › Projects.** A project is a working folder. Register the folders you want Boetos to help with.
 
-Boetos can **inspect a project** (git status, recently touched files, running tools) and **launch terminal tools** inside the folder: `codex`, `claude` and `opencode`. They are restricted to that list, with no command shell. You see them in the activity view; if a tool goes **5 minutes without any sign of life** it is marked as *stalled* and you get a system notification. They can be cancelled. Claude runs with your user settings only: it ignores the folder's hooks, MCP servers and `CLAUDE.md`. OpenCode does run the MCP servers and plugins the folder ships: only use it in folders you trust.
+Boetos can **inspect a project** (git status, recently touched files, running tools) and **launch terminal tools** inside the folder: `codex`, `claude` and `opencode`. They are restricted to that list, with no command shell. You see them in the activity view; if a tool goes **5 minutes without any sign of life** it is marked as *stalled* and you get a system notification. They can be cancelled. Claude and OpenCode run with your user settings only: they ignore the folder's hooks, MCP servers and plugins, and do not read its `CLAUDE.md` or `AGENTS.md`.
 
 ## 10. Memory
 

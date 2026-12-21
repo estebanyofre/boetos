@@ -367,6 +367,7 @@ impl Orchestrator {
             }
             Some(program) => {
                 let args = job.tool.args(&job.prompt);
+                let env = job.tool.env();
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                 let cwd = std::path::PathBuf::from(&job.project_path);
                 let cancel = token.clone();
@@ -374,7 +375,7 @@ impl Orchestrator {
                     let mut send = |text: &str| {
                         let _ = tx.send(text.to_owned());
                     };
-                    run_process(&program, &args, &cwd, &cancel, &mut send).await
+                    run_process(&program, &args, env, &cwd, &cancel, &mut send).await
                 };
                 let drain = async {
                     while let Some(mut chunk) = rx.recv().await {
