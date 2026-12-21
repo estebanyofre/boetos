@@ -58,6 +58,8 @@ window.__TAURI_INTERNALS__ = {
         return window.mockTheme ?? null;
       case 'get_shell_snapshot':
         return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
+      case 'workflow_waiting':
+        return true;
       case 'set_avatar_hit_mask':
         window.hitMasks.push(args.regions);
         return null;
@@ -240,6 +242,7 @@ window.result = (summary) => ({
   output_schema_version: 1, summary, result: {}, references: [], validation: {}, omissions: [],
 });
 window.task = (id, objective, attempts) => ({id, objective, created_at: '2026-12-17T10:00:00Z', attempts});
+window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 window.__TAURI_INTERNALS__ = {
   metadata: {currentWindow: {label: 'panel'}, currentWebview: {windowLabel: 'panel', label: 'panel'}},
   transformCallback(callback) { return callbacks.push(callback) - 1; },
@@ -486,6 +489,8 @@ window.__TAURI_INTERNALS__ = {
       case 'set_autostart':
         window.backend.autostart = args.enabled;
         return args.enabled;
+      case 'workflow_pauses': return window.backend.pauses ?? [];
+      case 'workflow_answer': window.backend.pauses = []; window.mockEvent('workflow_changed', null); return null;
       case 'chat_get_config':
         return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
       case 'pick_path':
@@ -878,6 +883,36 @@ with sync_playwright() as playwright:
     if os.environ.get("SHOTS_ONLY"):
         print("capturas en", shots)
         sys.exit(0)
+
+    # --- Pausas de workflows: tarjeta en el panel y pose del avatar ---------------------------------
+    page = native_panel(browser, snapshot_of(1), conversations=convs, messages=thread, view=None)
+    expect(page.get_by_test_id("panel:pauses")).to_have_count(0)
+    page.evaluate("""() => {
+      backend.pauses = [{workflow_id: 'w', workflow_name: 'Envío semanal', step: {run_id: 'r9', seq: 1, path: 'p', node_id: 'p',
+        node_type: 'human.approve', attempt: 1, state: 'waiting', input: {title: '¿Envío el resumen?'}, output: null, error: null,
+        ports: [], started_at: 1, duration_ms: 0, tokens: 0, untrusted: false, note: null, idempotency_key: 'k'}}];
+      mockEvent('workflow_changed', null);
+    }""")
+    card = page.get_by_test_id("panel:pauses")
+    expect(card).to_contain_text("Envío semanal")
+    expect(card).to_contain_text("¿Envío el resumen?")
+    page.screenshot(path=shots / "pauses.png")
+    card.get_by_test_id("wf:human-accept").click()
+    expect(card).to_have_count(0)
+    assert args_of(page, "workflow_answer") == {"runId": "r9", "path": "p", "accept": True, "value": None}
+    page.close()
+
+    context = browser.new_context(viewport={"width": 256, "height": 256})
+    context.add_init_script(AVATAR_MOCK)
+    waiting = context.new_page()
+    waiting.on("pageerror", lambda error: page_errors.append(str(error)))
+    waiting.goto(f"{origin}/avatar.html", wait_until="networkidle")
+    expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(1)
+    waiting.wait_for_timeout(500)
+    waiting.screenshot(path=shots / "avatar-approval.png")
+    waiting.evaluate("mockEvent('workflow_waiting', false)")
+    expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(0)
+    context.close()
 
     # --- Demo en navegador: panel y avatar compartidos por localStorage ---------------------------
     context = browser.new_context(viewport={"width": 848, "height": 698})

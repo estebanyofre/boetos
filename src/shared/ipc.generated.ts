@@ -210,6 +210,11 @@ until: string | null, };
 export type WorkflowStarted = { run_id: string, state: RunState, };
 export type WorkflowRunsView = { "kind": "list", runs: Array<RunRecord>, } | { "kind": "detail", run: RunRecord, steps: Array<StepRecord>, };
 export type WorkflowSchedulerView = { config: SchedulerConfig, triggers: Array<WorkflowTriggerView>, };
+export type WorkflowPause = { workflow_id: string, workflow_name: string,
+/**
+ * El paso en espera: su `input` lleva la pregunta.
+ */
+step: StepRecord, };
 export type WorkflowSchedulerInput = { config: SchedulerConfig, };
 export type McpAction = { "action": "list" } | { "action": "register", name: string, version: string, command: string, args: Array<string>,
 /**

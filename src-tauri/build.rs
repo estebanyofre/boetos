@@ -60,6 +60,8 @@ fn main() {
         "cron_preview",
         "workflow_list_models",
         "workflow_answer",
+        "workflow_pauses",
+        "workflow_waiting",
         "workflow_webhook_token",
         "workflow_manage",
         "workflow_run",

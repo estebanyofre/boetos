@@ -13,6 +13,7 @@ use boetos_workflows::{
     WorkflowStatus, WorkflowStore,
     engine::{
         HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, NodeHost, RunState, RunStore,
+        StepState,
         host::check_domain,
         scheduler::{Scheduler, SchedulerStore, TICK_SECS},
     },
@@ -25,9 +26,10 @@ use tauri_plugin_notification::NotificationExt;
 use crate::{
     chat_ipc::ChatService,
     contract::{
-        AGENT_INBOX_EVENT, PANEL_LABEL, WORKFLOW_CHANGED_EVENT, WORKFLOWS_LABEL, WorkflowAction,
-        WorkflowRunInput, WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView,
-        WorkflowStarted, WorkflowSummaryView, WorkflowView,
+        AGENT_INBOX_EVENT, AVATAR_LABEL, PANEL_LABEL, WORKFLOW_CHANGED_EVENT,
+        WORKFLOW_WAITING_EVENT, WORKFLOWS_LABEL, WorkflowAction, WorkflowPause, WorkflowRunInput,
+        WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView, WorkflowStarted,
+        WorkflowSummaryView, WorkflowView,
     },
     orchestrator::Orchestrator,
     shell, workflow_grants,
@@ -278,11 +280,19 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     }
     let mut events = engine.subscribe();
     let handle = app.clone();
+    let waiting_db = db.clone();
     tauri::async_runtime::spawn(async move {
         while let Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
             events.recv().await
         {
             changed(&handle);
+            if let Ok(runs) = waiting_db.list_waiting().await {
+                shell::report(handle.emit_to(
+                    AVATAR_LABEL,
+                    WORKFLOW_WAITING_EVENT,
+                    !runs.is_empty(),
+                ));
+            }
         }
     });
     // El reloj del planificador: el primer tick recupera según `catchup`
@@ -574,8 +584,62 @@ pub async fn workflow_runs(
     Ok(WorkflowRunsView::List { runs })
 }
 
-/// Responde la pausa `human.*` abierta en el paso `path` del run. Solo la
-/// ventana de workflows: es la persona quien decide, no el agente.
+/// Las pausas `human.*` abiertas, de la más vieja a la más nueva.
+///
+/// # Errores
+/// `"forbidden"` fuera del panel y de la ventana de workflows; texto si falla
+/// la lectura.
+#[tauri::command]
+pub async fn workflow_pauses(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+) -> Result<Vec<WorkflowPause>, String> {
+    authorize(&window)?;
+    let db = service.db.as_ref();
+    let mut pauses = Vec::new();
+    for run in db.list_waiting().await.map_err(|error| error.to_string())? {
+        let name = db
+            .get(&run.workflow_id)
+            .await
+            .map_err(|error| error.to_string())?
+            .map_or_else(|| run.workflow_id.clone(), |record| record.summary.name);
+        let steps = db.steps(&run.id).await.map_err(|error| error.to_string())?;
+        pauses.extend(
+            steps
+                .into_iter()
+                .filter(|step| step.state == StepState::Waiting)
+                .map(|step| WorkflowPause {
+                    workflow_id: run.workflow_id.clone(),
+                    workflow_name: name.clone(),
+                    step,
+                }),
+        );
+    }
+    Ok(pauses)
+}
+
+/// Si hay alguna pausa esperando: lo único que el avatar necesita saber.
+///
+/// # Errores
+/// `"forbidden"` fuera del avatar; texto si falla la lectura.
+#[tauri::command]
+pub async fn workflow_waiting(
+    window: WebviewWindow,
+    service: State<'_, WorkflowService>,
+) -> Result<bool, String> {
+    if window.label() != AVATAR_LABEL {
+        return Err("forbidden".into());
+    }
+    let runs = service
+        .db
+        .list_waiting()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(!runs.is_empty())
+}
+
+/// Responde la pausa `human.*` abierta en el paso `path` del run. Solo desde el
+/// panel o la ventana de workflows: es la persona quien decide, no el agente.
 ///
 /// # Errores
 /// `"forbidden"` desde otra ventana; texto si el paso ya no espera o la
@@ -589,9 +653,7 @@ pub async fn workflow_answer(
     accept: bool,
     value: Option<serde_json::Value>,
 ) -> Result<(), String> {
-    if window.label() != WORKFLOWS_LABEL {
-        return Err("forbidden".into());
-    }
+    authorize(&window)?;
     service
         .engine
         .answer(&run_id, &path, accept, value.unwrap_or_default())

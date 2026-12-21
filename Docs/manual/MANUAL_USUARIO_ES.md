@@ -193,7 +193,7 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 **Permisos al aprobar.** Si un workflow usa herramientas de un servidor MCP, al aprobarlo se te pide darles permiso «siempre» (corre solo y no puede preguntarte cada vez). Ese permiso vale también para el agente y se revoca en Ajustes > MCP.
 
-**Un workflow que te pregunta.** Un paso puede pedirte que apruebes, completes datos, elijas una opción o corrijas un texto. Te llega un aviso y el run queda como **Te espera** en Ejecuciones: abrilo en la ventana de workflows y respondé. Si no respondés en 24 horas (o el plazo del paso) vence sin aprobar nada.
+**Un workflow que te pregunta.** Un paso puede pedirte que apruebes, completes datos, elijas una opción o corrijas un texto. Te llega un aviso y el run queda como **Te espera** en Ejecuciones: respondé desde la tarjeta que aparece en el chat del panel o desde la ventana de workflows; mientras tanto el avatar levanta la mano. Si no respondés en 24 horas (o el plazo del paso) vence sin aprobar nada.
 
 **Elegir el modelo.** En un paso que consulta al modelo, la lista **Modelo** muestra lo que ofrece tu proveedor configurado; «El configurado» usa el de siempre.
 

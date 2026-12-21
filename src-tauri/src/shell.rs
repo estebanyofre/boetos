@@ -168,6 +168,8 @@ pub fn run() -> tauri::Result<()> {
             orchestra_ipc::cron_preview,
             crate::local_triggers::workflow_webhook_token,
             crate::workflow_ipc::workflow_answer,
+            crate::workflow_ipc::workflow_pauses,
+            crate::workflow_ipc::workflow_waiting,
             crate::workflow_ipc::workflow_manage,
             crate::workflow_ipc::workflow_run,
             crate::workflow_ipc::workflow_runs,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkflowPauses from './WorkflowPauses.svelte';
   import { onMount, tick } from 'svelte';
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
@@ -466,6 +467,7 @@
   <main bind:this={viewport}>
     {#if currentView === 'chat'}
       <section class="chat" aria-label={t('panel.chat')}>
+        <WorkflowPauses />
         <div class="messages-scroll" bind:this={scroller}>
           {#if conversations?.messages.length || conversations?.replying}
             <ul class="messages" data-testid="panel:message-list">

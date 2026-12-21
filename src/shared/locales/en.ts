@@ -773,6 +773,7 @@ export const en: Record<MessageKey, string> = {
   'wf.grants.title': 'Permission to use tools',
   'wf.grants.body': 'This workflow runs on its own and needs the “always” permission for these tools. It applies to the agent too, which will be able to use them without asking. Revoke it under Settings > MCP.',
   'wf.grants.confirm': 'Grant and approve',
+  'wf.pauses': 'Workflows waiting for you',
   'wf.human.approve': 'Approve',
   'wf.human.reject': 'Reject',
   'wf.human.send': 'Send',

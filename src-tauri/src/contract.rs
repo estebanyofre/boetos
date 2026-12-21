@@ -1007,6 +1007,15 @@ pub struct WorkflowStarted {
     pub state: boetos_workflows::engine::RunState,
 }
 
+/// Una pausa `human.*` abierta, para responderla desde el panel.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowPause {
+    pub workflow_id: String,
+    pub workflow_name: String,
+    /// El paso en espera: su `input` lleva la pregunta.
+    pub step: boetos_workflows::engine::StepRecord,
+}
+
 /// Historial reciente de un workflow o detalle de un solo run.
 #[derive(serde::Serialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1039,6 +1048,8 @@ pub const AVATAR_VANISH_EVENT: &str = "avatar_vanish";
 /// Atajo global de push-to-talk apretado o soltado: `{pressed}`.
 pub const PUSH_TO_TALK_EVENT: &str = "push_to_talk";
 pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
+/// Al avatar: si hay alguna pausa de workflow esperando (`true`/`false`).
+pub const WORKFLOW_WAITING_EVENT: &str = "workflow_waiting";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]

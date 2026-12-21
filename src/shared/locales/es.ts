@@ -771,6 +771,7 @@ export const es = {
   'wf.grants.title': 'Permiso para usar herramientas',
   'wf.grants.body': 'Este workflow corre solo y necesita permiso «siempre» para estas herramientas. El permiso vale también para el agente, que podrá usarlas sin preguntar. Se revoca en Ajustes > MCP.',
   'wf.grants.confirm': 'Dar permiso y aprobar',
+  'wf.pauses': 'Workflows que te esperan',
   'wf.human.approve': 'Aprobar',
   'wf.human.reject': 'Rechazar',
   'wf.human.send': 'Enviar',

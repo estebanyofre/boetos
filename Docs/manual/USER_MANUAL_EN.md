@@ -193,7 +193,7 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 **Permissions on approval.** If a workflow uses tools from an MCP server, approving it asks you to give them the “always” permission (it runs on its own and can't ask each time). That permission applies to the agent too and can be revoked under Settings > MCP.
 
-**A workflow that asks you.** A step can ask you to approve, fill in data, pick an option or fix a text. You get a notification and the run shows as **Waiting for you** under Runs: open it in the workflows window and answer. If you don't answer within 24 hours (or the step's time limit) it expires without approving anything.
+**A workflow that asks you.** A step can ask you to approve, fill in data, pick an option or fix a text. You get a notification and the run shows as **Waiting for you** under Runs: answer from the card in the panel's chat or from the workflows window; meanwhile the avatar raises its hand. If you don't answer within 24 hours (or the step's time limit) it expires without approving anything.
 
 **Choosing the model.** In a step that asks the model, the **Model** list shows what your configured provider offers; "The configured one" keeps your usual model.
 
