@@ -209,6 +209,16 @@ pub fn widens_permissions(current: &Workflow, next: &Workflow) -> bool {
         || next.permissions.llm.max_tokens_per_run > current.permissions.llm.max_tokens_per_run
 }
 
+/// ¿`next` pide algo que **alguna** de las versiones guardadas no pedía? Es la
+/// pregunta que decide si la autonomía puede aprobar sola: no queda registrado
+/// cuál aprobó la persona, así que un borrador intermedio (por ejemplo, el que
+/// deja un ensayo) no puede servir de base para ampliar permisos.
+pub fn widens_any<'a>(versions: impl IntoIterator<Item = &'a Workflow>, next: &Workflow) -> bool {
+    versions
+        .into_iter()
+        .any(|version| widens_permissions(version, next))
+}
+
 /// Riesgo máximo de un workflow según el catálogo (desconocidos cuentan como lectura).
 pub fn max_risk(def: &Workflow, catalog: &Catalog) -> Risk {
     def.nodes
@@ -311,6 +321,16 @@ mod tests {
         );
         assert!(widens_permissions(&base, &wider));
         assert!(!widens_permissions(&wider, &base));
+    }
+
+    #[test]
+    fn an_intermediate_draft_does_not_hide_a_widening() {
+        let approved = crate::templates().remove(0);
+        let mut draft = approved.clone();
+        draft.permissions.net = vec!["a.com".into()];
+        assert!(!widens_permissions(&draft, &draft));
+        assert!(widens_any([&approved, &draft], &draft));
+        assert!(!widens_any([&approved], &approved));
     }
 
     #[test]

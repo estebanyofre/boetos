@@ -23,10 +23,10 @@ use boetos_tasks::{
     is_env_name, is_remote_url, proposal_fence,
 };
 use boetos_workflows::{
-    Catalog, Risk, SaveWorkflow, StartRequest, Workflow, WorkflowLookup, WorkflowOrigin,
-    WorkflowStatus, WorkflowStore, describe,
+    Catalog, PermissionNeed, Risk, SaveWorkflow, StartRequest, Workflow, WorkflowLookup,
+    WorkflowOrigin, WorkflowStatus, WorkflowStore, describe,
     engine::{RunStore as _, scheduler::Scheduler},
-    max_risk, search, summarize, templates, validate, validate_sub_workflows, widens_permissions,
+    max_risk, search, summarize, templates, validate, validate_sub_workflows, widens_any,
 };
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -210,6 +210,46 @@ fn parse_workflow(value: &Value) -> Result<Workflow, String> {
 }
 
 /// Etiqueta breve de un riesgo, en lenguaje llano.
+/// Los permisos que un componente exige, con el nombre que llevan en la definición.
+fn needs_label(needs: &[PermissionNeed]) -> String {
+    if needs.is_empty() {
+        return "ninguno".into();
+    }
+    needs
+        .iter()
+        .map(|need| match need {
+            PermissionNeed::Llm => "permissions.llm.max_tokens_per_run",
+            PermissionNeed::Fs => "permissions.fs",
+            PermissionNeed::Net => "permissions.net",
+            PermissionNeed::Mcp => "permissions.mcp",
+            PermissionNeed::McpResources => "permissions.mcp_resources",
+            PermissionNeed::ClipboardRead => "permissions.clipboard.read",
+            PermissionNeed::ClipboardWrite => "permissions.clipboard.write",
+            PermissionNeed::Apps => "permissions.apps",
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Resumen de un `params_schema`: nombres, con `*` en los obligatorios.
+fn param_names(schema: &Value) -> String {
+    let required = schema["required"].as_array();
+    let names: Vec<String> = schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| {
+            let needed = required.is_some_and(|list| list.iter().any(|item| item == name));
+            format!("{name}{}", if needed { "*" } else { "" })
+        })
+        .collect();
+    if names.is_empty() {
+        "ninguno".into()
+    } else {
+        names.join(", ")
+    }
+}
+
 fn risk_label(risk: Risk) -> &'static str {
     match risk {
         Risk::Read => "solo lee",
@@ -1312,14 +1352,29 @@ impl AgentHost for DesktopHost {
         let mut lines: Vec<String> = hits
             .iter()
             .map(|hit| {
-                format!(
-                    "{}@{} — {}: {} (riesgo: {})",
+                let line = format!(
+                    "{}@{} - {}: {} (riesgo: {})",
                     hit.type_id,
                     hit.version,
                     hit.title,
                     clip(&hit.description, 160),
                     risk_label(hit.risk),
-                )
+                );
+                match describe(&catalog, &hit.type_id) {
+                    Some(spec) => format!(
+                        "{line}\n  Permisos: {} · Parámetros: {} · Ejemplo: {}",
+                        needs_label(&spec.needs),
+                        param_names(&spec.params_schema),
+                        clip(
+                            &spec
+                                .examples
+                                .first()
+                                .map_or_else(|| "{}".into(), ToString::to_string),
+                            200,
+                        ),
+                    ),
+                    None => line,
+                }
             })
             .collect();
         lines.push("Pedí describe_component {\"type\"} para la ficha completa de uno.".into());
@@ -1340,13 +1395,14 @@ impl AgentHost for DesktopHost {
             );
         };
         format!(
-            "{}@{} — {}\n{}\nRiesgo: {} · Puertos de salida: {}\nParámetros: {}\nSalida: {}\nEjemplo: {}",
+            "{}@{} — {}\n{}\nRiesgo: {} · Puertos de salida: {}\nPermisos: {}\nParámetros: {}\nSalida: {}\nEjemplo: {}",
             spec.type_id,
             spec.version,
             spec.title,
             clip(&spec.description, 400),
             risk_label(spec.risk),
             spec.output_ports(&Value::Null).join(", "),
+            needs_label(&spec.needs),
             clip(&spec.params_schema.to_string(), 1400),
             clip(&spec.outputs_schema.to_string(), 700),
             clip(
@@ -1394,6 +1450,7 @@ impl AgentHost for DesktopHost {
         inputs: Option<Value>,
         mocks: BTreeMap<String, Value>,
     ) -> String {
+        let mut temporary = None;
         let id = match (id, definition) {
             (Some(id), _) => id,
             (None, Some(value)) => {
@@ -1416,16 +1473,30 @@ impl AgentHost for DesktopHost {
                             .join("\n")
                     );
                 }
+                // Guardar sobre un workflow ya aprobado lo devolvería a borrador:
+                // en ese caso se ensaya una copia que después se borra.
+                let mut draft = def.clone();
+                if self
+                    .db
+                    .get(&def.id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some_and(|record| record.summary.status != WorkflowStatus::Draft)
+                {
+                    draft.id = format!("ensayo_{}", uuid::Uuid::new_v4().simple());
+                    temporary = Some(draft.id.clone());
+                }
                 match self
                     .db
                     .save(SaveWorkflow {
-                        definition: def.clone(),
+                        definition: draft.clone(),
                         author: WorkflowOrigin::Agent,
                         now: now(),
                     })
                     .await
                 {
-                    Ok(_) => def.id,
+                    Ok(_) => draft.id,
                     Err(error) => return format!("No pude guardar el borrador: {error}"),
                 }
             }
@@ -1440,7 +1511,7 @@ impl AgentHost for DesktopHost {
             Ok(engine) => engine,
             Err(error) => return error,
         };
-        let run = match engine
+        let run = engine
             .run_to_end(StartRequest {
                 workflow_id: id.clone(),
                 inputs: inputs.unwrap_or(Value::Null),
@@ -1448,12 +1519,18 @@ impl AgentHost for DesktopHost {
                 pinned: mocks,
                 ..Default::default()
             })
-            .await
-        {
+            .await;
+        let steps = match &run {
+            Ok(run) => self.db.steps(&run.id).await.unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        if let Some(copy) = &temporary {
+            let _ = self.db.delete(copy).await;
+        }
+        let run = match run {
             Ok(run) => run,
             Err(error) => return format!("El ensayo no arrancó: {error}"),
         };
-        let steps = self.db.steps(&run.id).await.unwrap_or_default();
         let mut lines = vec![format!(
             "Ensayo en seco de «{id}» (versión {}): terminó {}. No tuvo ningún efecto.",
             record.summary.current_version,
@@ -1495,9 +1572,23 @@ impl AgentHost for DesktopHost {
             return Err(workflow_grants::unavailable_message(&grants.unavailable));
         }
         let previous = self.db.get(&def.id).await.ok().flatten();
-        let widens = previous
-            .as_ref()
-            .is_some_and(|record| widens_permissions(&record.definition, &def));
+        let mut earlier = Vec::new();
+        if let Some(record) = previous.as_ref() {
+            for info in self
+                .db
+                .versions(&record.summary.id)
+                .await
+                .map_err(|error| format!("No pude leer las versiones: {error}"))?
+            {
+                earlier.extend(
+                    self.db
+                        .get_version(&record.summary.id, info.version)
+                        .await
+                        .map_err(|error| format!("No pude leer las versiones: {error}"))?,
+                );
+            }
+        }
+        let widens = widens_any(&earlier, &def);
         let saved = self
             .db
             .save(SaveWorkflow {

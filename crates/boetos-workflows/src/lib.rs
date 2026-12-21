@@ -26,6 +26,6 @@ pub use repository::{
     WorkflowStore, WorkflowSummary, WorkflowVersionInfo, check_saveable,
 };
 pub use search::{describe, search};
-pub use summarize::{WorkflowSummaryText, max_risk, summarize, widens_permissions};
+pub use summarize::{WorkflowSummaryText, max_risk, summarize, widens_any, widens_permissions};
 pub use templates::templates;
 pub use validate::{Issue, WorkflowLookup, validate, validate_sub_workflows};
