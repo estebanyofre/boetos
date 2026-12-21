@@ -4,13 +4,15 @@ use crate::{
         McpAction, McpApproval, McpAuditView, McpResult, McpServerView, McpToolView, McpView,
         PANEL_LABEL,
     },
+    credential_ipc::DesktopCredentials,
+    credentials::CredentialStore,
     data_dir,
     profile_ipc::load_model_options,
 };
 use boetos_provider::CancellationToken;
 use boetos_tasks::{
-    CatalogItem, CatalogKind, GatewayError, McpServerDefinition, McpStdio, SqliteRepository,
-    ToolGateway, ToolPreview,
+    BEARER_SECRET, CatalogItem, CatalogKind, GatewayError, McpServerDefinition, McpStdio,
+    SqliteRepository, ToolGateway, ToolPreview,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -22,7 +24,8 @@ use uuid::Uuid;
 
 type Reply<T> = Result<T, &'static str>;
 pub struct McpService {
-    gateway: ToolGateway,
+    gateway: Arc<ToolGateway>,
+    credentials: Arc<CredentialStore>,
     active: Mutex<Option<Call>>,
 }
 struct Call {
@@ -48,20 +51,46 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     let dir = root.join("mcp");
     std::fs::create_dir_all(&dir)?;
     let models = root.join("modelos.json");
+    let credentials = app.state::<DesktopCredentials>().store();
+    let host_credentials = Arc::clone(&credentials);
     app.manage(McpService {
-        gateway: ToolGateway::new(
-            db,
-            McpStdio::new(dir),
-            move || load_model_options(&models),
-            || {
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(u64::MAX, |d| d.as_secs())
-            },
+        gateway: Arc::new(
+            ToolGateway::new(
+                db,
+                McpStdio::new(dir),
+                move || load_model_options(&models),
+                || {
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(u64::MAX, |d| d.as_secs())
+                },
+            )
+            // Los secretos de cada servidor se leen del almacén del SO justo antes de la llamada.
+            .with_secrets(Arc::new(move |item, index| {
+                credentials
+                    .get(&secret_ref(item, index))
+                    .ok()
+                    .flatten()
+                    .map(|secret| secret.expose().to_owned())
+            })),
         ),
+        credentials: host_credentials,
         active: Mutex::default(),
     });
     Ok(())
+}
+
+/// Referencia del almacén de credenciales para el secreto `index` del servidor `item`
+/// (posición en `secret_env`). Los ids son UUID en minúsculas, válidos como referencia.
+pub fn secret_ref(item: &str, index: usize) -> String {
+    format!("mcp-{item}-{index}")
+}
+
+impl McpService {
+    /// La pasarela compartida con el motor de agentes.
+    pub fn gateway(&self) -> Arc<ToolGateway> {
+        Arc::clone(&self.gateway)
+    }
 }
 
 /// Segunda barrera además de la capability: la etiqueta proviene de Tauri.
@@ -94,7 +123,56 @@ pub async fn mcp_manage(
     request: McpAction,
 ) -> Reply<McpView> {
     panel(window.label())?;
-    manage(&service.gateway, request).await
+    // El token de un servidor remoto va al almacén del SO y no vuelve a la vista.
+    let token = match &request {
+        McpAction::Register {
+            token: Some(token), ..
+        } if !token.trim().is_empty() => Some(token.trim().to_owned()),
+        _ => None,
+    };
+    let removed = match &request {
+        McpAction::Remove { id } => Some(id.clone()),
+        _ => None,
+    };
+    let before: Vec<String> = if token.is_some() {
+        service
+            .gateway
+            .servers()
+            .await
+            .map_err(|_| "storage")?
+            .into_iter()
+            .map(|(item, _)| item.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let view = manage(&service.gateway, request).await?;
+    if let Some(token) = token {
+        let id = view
+            .servers
+            .iter()
+            .map(|s| s.id.clone())
+            .find(|id| !before.contains(id))
+            .ok_or("storage")?;
+        let store = Arc::clone(&service.credentials);
+        let reference = secret_ref(&id, 0);
+        let saved =
+            tauri::async_runtime::spawn_blocking(move || store.set(&reference, &token)).await;
+        if !matches!(saved, Ok(Ok(()))) {
+            let _ = service.gateway.remove(id).await;
+            return Err("storage");
+        }
+    }
+    if let Some(id) = removed {
+        let store = Arc::clone(&service.credentials);
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            for index in 0..8 {
+                let _ = store.delete(&secret_ref(&id, index));
+            }
+        })
+        .await;
+    }
+    Ok(view)
 }
 
 /// Aplica una operación ya autorizada y devuelve servidores e historial sin depender de una ventana.
@@ -106,6 +184,8 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
             version,
             command,
             args,
+            url,
+            token,
         } => {
             if name.chars().count() > 100
                 || version.chars().count() > 50
@@ -122,7 +202,17 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
                         kind: CatalogKind::McpServer,
                         read_only: false,
                     },
-                    McpServerDefinition { command, args },
+                    McpServerDefinition {
+                        command,
+                        args,
+                        url,
+                        secret_env: if token.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+                            vec![BEARER_SECRET.to_owned()]
+                        } else {
+                            Vec::new()
+                        },
+                        ..Default::default()
+                    },
                 )
                 .await
                 .map_err(|_| "invalid")?;
@@ -171,6 +261,7 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
             version: item.version,
             command: definition.command,
             args: definition.args,
+            url: definition.url,
             tools,
         });
     }
@@ -321,7 +412,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(SqliteRepository::open(dir.join("tasks.db")).await.unwrap());
         let service = McpService {
-            gateway: ToolGateway::new(
+            gateway: Arc::new(ToolGateway::new(
                 db.clone(),
                 McpStdio::new(&dir),
                 || {
@@ -332,7 +423,8 @@ mod tests {
                     }]
                 },
                 || 100,
-            ),
+            )),
+            credentials: Arc::new(crate::credentials::CredentialStore::mock()),
             active: Mutex::default(),
         };
         let node = std::process::Command::new("node")
@@ -351,6 +443,8 @@ mod tests {
                 .into(),
                 "ok".into(),
             ],
+            url: None,
+            token: None,
         };
         let view = manage(&service.gateway, request).await.unwrap();
         let id = view.servers[0].id.clone();

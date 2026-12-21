@@ -70,6 +70,11 @@ fn main() {
         "assign_catalog_item",
         "revoke_catalog_item",
         "revoke_catalog_item_everywhere",
+        "proposal_resolve",
+        "setting_undo",
+        "mcp_grants",
+        "ui_settings_get",
+        "ui_settings_set",
     ]);
     if let Err(error) =
         tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))

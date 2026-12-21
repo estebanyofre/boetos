@@ -39,6 +39,11 @@
 - **Rendimiento:** los números de [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md) son referencias de pasadas cortas. No hay presupuestos acordados. El humo nativo no mide memoria ni CPU en reposo.
 - **Skills sin asignación efectiva:** el orquestador inyecta todas las skills aprobadas en cada ejecución; la asignación de skills a perfiles se guarda, pero hoy no cambia el prompt de ningún agente.
 
+## Versiones mayores no adoptadas (TK #43, 2026-12-20)
+
+- **npm:** `@types/node` se mantiene en 24.x (24.19.5) para que TypeScript valide las API de Node 24.21.0, fijado en [`.node-version`](../.node-version). Los tipos 26.x podrían dar por disponibles API que Node 24 no ofrece.
+- **Rust:** las últimas versiones estables de las 36 dependencias directas externas del workspace en crates.io están dentro de los rangos declarados en los `Cargo.toml`, incluidas las dependencias de desarrollo, compilación y plataforma.
+
 ## Decisiones que necesita el proyecto
 
 1. **Equipo macOS** para probar la parte gráfica nativa y medir el rendimiento.
@@ -100,6 +105,13 @@ Según el código y las pruebas locales descritas abajo; ver [ADR-0006](adr/0006
 
 - **Existe:** acción `ask_user` ([protocolo](AGENT_PROTOCOL.md#preguntas-a-la-persona-ask_user)). El agente del chat manda de 1 a 6 preguntas (título, pregunta, descripción y selección simple o múltiple, con 2 a 6 opciones de texto y descripción). El host las normaliza, agrega siempre al final la respuesta libre, guarda el bloque dentro del mensaje y termina la vuelta. Subagentes y automatizaciones no pueden preguntar. El panel (`QuestionFlow.svelte`) muestra una pregunta por paso, con barra de progreso, opciones en tarjetas (radio o casilla), atajos `1–9`, `Enter` y `Alt+←/→`, y un resumen final con «Enviar respuestas». Ese botón manda todas las respuestas en un solo mensaje. El bloque queda luego en solo lectura, como respondido o descartado. Lo elegido se conserva en `localStorage` hasta enviar. La voz lee las preguntas, no el JSON.
 - **Verificado:** pruebas de dominio (lectura, topes, opción libre, escape de comillas invertidas y bloques falsificados) y del orquestador con un modelo falso: en el chat la vuelta termina con el bloque sin otra llamada; sin chat se contesta «no hay nadie a quien preguntar»; un bloque escrito por el modelo se desarma. El e2e headless con IPC simulado cubre obligatoriedad, ida y vuelta, teclado, resumen, envío único, solo lectura y descarte. **No verificado:** la app nativa y un proveedor real (que el modelo use bien la acción).
+
+## El agente cambia ajustes y usa MCP (#48 a #51, ADR-0007)
+
+- **Existe:** acciones `get_settings`, `change_setting`, `open_settings`, `list_mcp_servers`, `add_mcp_server`, `remove_mcp_server`, `set_mcp_tool`, `list_mcp_tools` y `call_mcp_tool` ([protocolo](AGENT_PROTOCOL.md#ajustes-y-mcp-por-pedido-tk-48-a-51-adr-0007)). Registro de ajustes con sensibilidad (`settings_registry.rs`): lo inofensivo rige con «Deshacer», lo sensible y todo lo de MCP pide aprobación en una tarjeta del chat (`ProposalCard.svelte`, `ChangeCard.svelte`) aunque la autonomía esté activa. Copia de los ajustes de interfaz en el host (`ui-settings.json`). Permisos «siempre» por herramienta (migración 0013, `mcp_grants`) con revocación en Ajustes → MCP. Servidores remotos por HTTP con token en el almacén del SO (`McpHttp`) y alta manual desde Ajustes. Servidores `npx`/`uvx` en Windows se envuelven con `cmd.exe /d /c`.
+- **Verificado:** pruebas de dominio y de pasarela (`tests/agent_tools.rs`: asignación, permisos, revocación, descriptor cambiado, remoto con token correcto e incorrecto), del registro de ajustes, del parseo y de la neutralización de bloques; e2e headless de la tarjeta (secreto obligatorio, casilla, resolución y «Deshacer»). Evaluaciones grabadas sin regresiones.
+- **No verificado:** la app nativa en Windows (arranque real de `npx`/`uvx`, tarjetas con la ACL de Tauri) y un proveedor real (que el modelo use bien las acciones): la evaluación con proveedor real es facturable y se corre a mano.
+- **Falta:** OAuth para servidores MCP remotos (hoy solo token Bearer); aislamiento del proceso local propuesto por el agente.
 
 ## Inicio con el sistema (#14)
 

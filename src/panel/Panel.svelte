@@ -3,7 +3,10 @@
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
   import AnswerCard from './AnswerCard.svelte';
-  import { answersMessage, answersOf, blockStatuses, type AnswerBlock } from '../shared/questions';
+  import ResolutionCard from './ResolutionCard.svelte';
+  import { resolutionMessage, type ProposalBlock, type ProposalButton } from '../shared/proposals';
+  import { invoke } from '@tauri-apps/api/core';
+  import { answersMessage, answersOf, blockStatuses, proposalStatuses, resolutionOf, type AnswerBlock } from '../shared/questions';
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
@@ -26,6 +29,7 @@
   import { Listener, ackPhrase, listenPrefs, type ListenHooks } from './listen.svelte';
   import { VoiceController } from './voice.svelte';
   import { restorePanelSize, watchPanelSize } from './window-size';
+  import { syncUiFromHost, watchAgent } from './ui-apply';
 
   type View = 'chat' | 'settings' | 'activity';
   type SettingsTab = 'system' | 'voice' | 'memory' | 'provider' | 'agents' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
@@ -131,9 +135,12 @@
 
   onMount(() => {
     let stopSize = () => {};
+    let stopAgent = () => {};
     if (native) {
       void voice.load();
       void restorePanelSize();
+      void syncUiFromHost();
+      void watchAgent((tab) => openSettingsTab(tab as SettingsTab)).then((stop) => { if (closed) stop(); else stopAgent = stop; });
       stopSize = watchPanelSize();
     }
     let current: TaskSync | undefined;
@@ -202,6 +209,7 @@
       closed = true;
       listener.stop();
       stopSize();
+      stopAgent();
       current?.stop();
       currentChats?.stop();
       stopShell();
@@ -311,6 +319,31 @@
 
   /** Estado (pendiente, respondido o descartado) de cada bloque de preguntas del chat abierto. */
   const blockStatus = $derived(blockStatuses(conversations?.messages ?? []));
+
+  const proposalStatus = $derived(proposalStatuses(conversations?.messages ?? []));
+
+  /**
+   * La persona decide una propuesta del agente: el host la aplica y el resultado vuelve al agente
+   * como mensaje con su decisión. Si la propuesta venció, se informa igual para que el agente la repita.
+   */
+  async function resolveProposal(block: ProposalBlock, decision: ProposalButton, secrets: Record<string, string>, assign: boolean): Promise<boolean> {
+    if (!conversations || conversations.sending || conversations.replying) return false;
+    let result = { ok: false, text: t('proposal.failed') };
+    try {
+      result = await invoke<{ ok: boolean; text: string }>('proposal_resolve', { id: block.id, decision, secrets, assign });
+    } catch (error) {
+      if (error === 'missing_secret') return false;
+      result = { ok: false, text: error === 'expired' ? 'La propuesta venció; pedila de nuevo.' : t('proposal.failed') };
+    }
+    return conversations.send(resolutionMessage({ proposal: block.id, decision, ok: result.ok, text: result.text }));
+  }
+
+  /** Deshace un cambio de ajuste del agente. */
+  async function undoChange(changeId: string): Promise<boolean> {
+    try {
+      return (await invoke<{ ok: boolean }>('setting_undo', { changeId })).ok;
+    } catch { return false; }
+  }
 
   /**
    * Envía de una vez las respuestas de un bloque de preguntas como mensaje de la persona;
@@ -436,7 +469,9 @@
                 <li data-role={message.role}>
                   {#if message.role === 'assistant'}
                     <div class="content md"><RichContent source={message.content} statusOf={(id) => blockStatus.get(id)}
-                      onanswer={conversations?.replying ? undefined : sendAnswers}/></div>
+                      onanswer={conversations?.replying ? undefined : sendAnswers}
+                      proposalOf={(id) => proposalStatus.get(id)} onresolve={native && !conversations?.replying ? resolveProposal : undefined}
+                      onundo={native ? undoChange : undefined}/></div>
                     {#if native && voice.view}
                       <div class="bubble-tools">
                         <button type="button" class="icon-btn mini" data-testid="panel:message-play"
@@ -448,6 +483,8 @@
                         </button>
                       </div>
                     {/if}
+                  {:else if resolutionOf(message.content)}
+                    <ResolutionCard resolution={resolutionOf(message.content)!} />
                   {:else if answersOf(message.content)}
                     <AnswerCard answers={answersOf(message.content)!} />
                   {:else}

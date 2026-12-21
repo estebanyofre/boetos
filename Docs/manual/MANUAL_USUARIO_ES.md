@@ -201,6 +201,16 @@ Podés agregar, relacionar y borrar. Boetos también puede guardar, buscar y olv
 
 **Ajustes › Servidores MCP.** Conectá servidores del protocolo MCP para darle herramientas adicionales a los agentes. Cada servidor se ejecuta aislado y solo con lo que le asignes; podés revocar el acceso cuando quieras.
 
+### Pedirle al agente que cambie ajustes o agregue servidores
+
+Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» o «agregá el servidor de git». Lo inofensivo (idioma, personaje, sonidos, movimiento reducido, tamaño del panel, voz y escucha) lo aplica enseguida y te muestra un aviso con **Deshacer**. Lo demás **siempre te pregunta**, aunque la autonomía esté activa, con una tarjeta que dice exactamente qué va a pasar:
+
+- cambiar el proveedor, el modelo o la dirección del chat, o el inicio con el sistema;
+- **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta, y te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
+- **usar una herramienta MCP**: «Permitir esta vez», «Permitir siempre» o «Rechazar».
+
+Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propia autonomía, el borrado del historial ni los perfiles. Una propuesta sin responder vence a la hora. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
+
 ## 13. Perfiles de modelo
 
 **Ajustes › Perfiles.** Un perfil agrupa proveedor, modelo y nivel de razonamiento para un tipo de trabajo. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales, y asignarlos a agentes.

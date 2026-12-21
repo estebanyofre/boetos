@@ -1,5 +1,6 @@
 /**
- * Bloques de preguntas del agente a la persona (acción `ask_user`).
+ * Bloques del agente a la persona dentro de un mensaje: preguntas (acción `ask_user`) y,
+ * ver proposals.ts, propuestas, cambios y resoluciones.
  *
  * El host guarda las preguntas normalizadas dentro del mensaje del asistente, en un bloque
  * cercado ```` ```boetos-questions ```` con un JSON de una línea; el panel responde con un
@@ -7,6 +8,11 @@
  * texto del mensaje (sin migración) y el modelo los lee del historial. Formato del lado del
  * host: `crates/boetos-tasks/src/orchestration.rs` (`QuestionBlock`).
  */
+
+import {
+  asChange, asProposal, asResolution,
+  type ChangeBlock, type ProposalBlock, type ProposalStatus, type Resolution,
+} from './proposals';
 
 /** Opción de una pregunta. La última es siempre la de texto libre (`free`), con `label` vacío. */
 export type QuestionOption = { id: string; label: string; description: string; free: boolean };
@@ -26,9 +32,12 @@ export type Pick = { ids: string[]; other: string };
 /** Tramo de un mensaje que no es texto común. */
 export type BlockSegment =
   | { kind: 'questions'; block: QuestionBlock }
-  | { kind: 'answers'; answers: AnswerBlock };
+  | { kind: 'answers'; answers: AnswerBlock }
+  | { kind: 'proposal'; block: ProposalBlock }
+  | { kind: 'change'; block: ChangeBlock }
+  | { kind: 'resolution'; resolution: Resolution };
 
-const FENCE = /```boetos-(questions|answers)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|resolution)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -61,6 +70,18 @@ function parse(kind: string, json: string): BlockSegment | undefined {
       };
     }
     if (kind === 'answers' && isAnswerBlock(value)) return { kind: 'answers', answers: value };
+    if (kind === 'proposal') {
+      const block = asProposal(value);
+      if (block) return { kind: 'proposal', block };
+    }
+    if (kind === 'change') {
+      const block = asChange(value);
+      if (block) return { kind: 'change', block };
+    }
+    if (kind === 'resolution') {
+      const resolution = asResolution(value);
+      if (resolution) return { kind: 'resolution', resolution };
+    }
   } catch {
     /* un bloque ilegible se deja como texto */
   }
@@ -98,6 +119,17 @@ export function questionsOf(content: string): QuestionBlock | undefined {
   return undefined;
 }
 
+/** Decisión sobre una propuesta que lleva un mensaje de la persona, si la tiene. */
+export function resolutionOf(content: string): Resolution | undefined {
+  for (const segment of splitBlocks(content)) if (typeof segment !== 'string' && segment.kind === 'resolution') return segment.resolution;
+  return undefined;
+}
+
+/** Propuestas de un mensaje del asistente, en orden. */
+export function proposalsOf(content: string): ProposalBlock[] {
+  return splitBlocks(content).flatMap((segment) => (typeof segment !== 'string' && segment.kind === 'proposal' ? [segment.block] : []));
+}
+
 /** Respuestas que lleva un mensaje de la persona, si las tiene. */
 export function answersOf(content: string): AnswerBlock | undefined {
   for (const segment of splitBlocks(content)) if (typeof segment !== 'string' && segment.kind === 'answers') return segment.answers;
@@ -112,6 +144,9 @@ export function blocksAsText(content: string): string {
   return splitBlocks(content).map((segment) => {
     if (typeof segment === 'string') return segment;
     if (segment.kind === 'questions') return segment.block.questions.map((q) => q.question).join('\n');
+    if (segment.kind === 'proposal') return segment.block.title;
+    if (segment.kind === 'change') return [segment.block.title, segment.block.to].join(': ');
+    if (segment.kind === 'resolution') return segment.resolution.text;
     return segment.answers.answers.map((a) => [...a.selected, a.other].filter(Boolean).join(', ')).join('\n');
   }).join('\n');
 }
@@ -150,6 +185,28 @@ export type BlockStatus =
   | { status: 'pending' }
   | { status: 'answered'; answers: AnswerBlock }
   | { status: 'dismissed' };
+
+/**
+ * Estado de cada propuesta de una conversación: resuelta si un mensaje posterior de la persona
+ * lleva su decisión, descartada si la persona escribió otra cosa después, pendiente si no.
+ */
+export function proposalStatuses(messages: { role: string; content: string }[]): Map<string, ProposalStatus> {
+  const statuses = new Map<string, ProposalStatus>();
+  messages.forEach((message, index) => {
+    if (message.role !== 'assistant') return;
+    for (const block of proposalsOf(message.content)) {
+      let status: ProposalStatus = { status: 'pending' };
+      for (const later of messages.slice(index + 1)) {
+        if (later.role !== 'user') continue;
+        const resolution = resolutionOf(later.content);
+        status = resolution?.proposal === block.id ? { status: 'resolved', resolution } : { status: 'dismissed' };
+        break;
+      }
+      statuses.set(block.id, status);
+    }
+  });
+  return statuses;
+}
 
 /**
  * Estado de cada bloque de preguntas de una conversación: respondido si un mensaje posterior de

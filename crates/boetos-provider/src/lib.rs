@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use chat::{ChatMessage, ChatReply, ChatRole, chat};
+pub use chat::{ChatDiagnostic, ChatMessage, ChatReply, ChatRole, chat, chat_diagnosed};
 pub use coordinator::{
     AgentCall, AgentExecutor, CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError,
     ReviewEvent, ReviewPlan, ReviewRun,

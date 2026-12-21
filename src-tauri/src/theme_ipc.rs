@@ -90,6 +90,30 @@ fn view(theme: &Theme) -> ThemeView {
 }
 
 impl ThemeService {
+    /// Ids de los temas válidos instalados, en el orden de la lista.
+    pub(crate) fn ids(&self) -> Vec<String> {
+        themes::all_themes(&self.data)
+            .0
+            .into_iter()
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Id del tema por defecto vigente.
+    pub(crate) fn default_id(&self) -> Option<String> {
+        self.list().ok().map(|list| list.default_id)
+    }
+
+    /// Fija el tema por defecto y avisa a avatar y panel. `invalid` si el id no existe.
+    pub(crate) fn set_default(&self, app: &AppHandle, id: &str) -> Reply<()> {
+        themes::write_default(&self.data, id).map_err(|error| {
+            log_warn!("temas: no se pudo fijar {id}: {error}");
+            "invalid"
+        })?;
+        notify(app);
+        Ok(())
+    }
+
     fn list(&self) -> Reply<ThemeListView> {
         let (all, warnings) = themes::all_themes(&self.data);
         let saved = themes::read_default(&self.data);

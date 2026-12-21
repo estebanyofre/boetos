@@ -1,3 +1,4 @@
+import { pushUi } from '../shared/ui-sync';
 import { createRecognizer, type RecognizerEvents, type SpeechRecognizer } from './recognizers';
 
 /** Preferencias de escucha del panel (no son secretos: viven en el almacenamiento local de la ventana). */
@@ -33,6 +34,7 @@ try {
 export function saveListenPrefs() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify($state.snapshot(listenPrefs)));
+    pushUi({ 'listen.live': listenPrefs.live, 'listen.silence_seconds': listenPrefs.silenceSeconds, 'listen.ack': listenPrefs.ack, 'listen.wake_phrase': listenPrefs.wakePhrase });
   } catch {
     /* almacenamiento no disponible: rige solo en esta sesión */
   }

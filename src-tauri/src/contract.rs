@@ -71,6 +71,12 @@
 //! El canal `preview` recibe McpApproval. `mcp_respond({ token, approve })`
 //! consume la decisión; después de aprobar solo admite cancelar. La configuración
 //! de inicio se almacena en claro y debe estar libre de credenciales.
+//! Agente (solo panel): `proposal_resolve({ id, decision, secrets, assign })` → ProposalResult
+//! (decide una propuesta: ajuste sensible, servidor MCP o permiso de herramienta),
+//! `setting_undo({ changeId })` → ProposalResult, `mcp_grants({ request })` → McpGrantView[],
+//! `ui_settings_get()` → objeto, `ui_settings_set({ patch })` → objeto. Eventos al panel:
+//! `agent_setting` ({ id, value }) y `agent_open_settings` ({ tab }). Los secretos de una
+//! propuesta viajan solo panel → host y van al almacén del SO.
 //! Eventos dirigidos: `window_visibility` (WindowVisibility),
 //! `demo_activity` (DemoActivity), `avatar_scale` (AvatarScaleEvent) y
 //! `gesture_click`, `gesture_drag_started`,
@@ -93,6 +99,10 @@ pub const GESTURE_DRAG_STARTED: &str = "gesture_drag_started";
 pub const GESTURE_HANG_STARTED: &str = "gesture_hang_started";
 pub const GESTURE_RELEASED: &str = "gesture_released";
 pub const GESTURE_CANCELLED: &str = "gesture_cancelled";
+/// El agente cambió un ajuste; el panel lo refleja. Carga `{ id, value }`.
+pub const AGENT_SETTING_EVENT: &str = "agent_setting";
+/// El agente pide abrir una pestaña de Ajustes. Carga `{ tab }`.
+pub const AGENT_OPEN_SETTINGS_EVENT: &str = "agent_open_settings";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -644,6 +654,10 @@ pub enum McpAction {
         version: String,
         command: String,
         args: Vec<String>,
+        /// Servidor remoto (https): si viene, `command` va vacío.
+        url: Option<String>,
+        /// Token Bearer del servidor remoto; va solo al almacén del SO, nunca vuelve a la UI.
+        token: Option<String>,
     },
     Discover {
         id: String,
@@ -770,6 +784,8 @@ pub struct McpServerView {
     pub version: String,
     pub command: String,
     pub args: Vec<String>,
+    /// Dirección del servidor si es remoto.
+    pub url: Option<String>,
     pub tools: Vec<McpToolView>,
 }
 
@@ -1094,6 +1110,32 @@ pub struct OrchestraView {
     pub cli_jobs: Vec<CliJobView>,
     /// Los agentes crean y lanzan sin pedir aprobación.
     pub autonomous: bool,
+}
+
+/// Resultado de decidir una propuesta del agente. `text` es lo que el panel guarda en el
+/// mensaje de resolución para que el agente lo lea; `ok` es falso si no se pudo aplicar.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ProposalResult {
+    pub ok: bool,
+    pub text: String,
+}
+
+/// Operaciones sobre los permisos «siempre» del agente.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum McpGrantAction {
+    List,
+    Revoke { item_id: String, tool: String },
+}
+
+/// Permiso «siempre» del agente para una herramienta MCP.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct McpGrantView {
+    pub item_id: String,
+    pub server: String,
+    pub tool: String,
+    /// `false` si el servidor cambió la herramienta desde que se concedió: ya no rige.
+    pub valid: bool,
 }
 
 /// Evento (sin carga) a avatar y panel cuando cambia el tema activo o la lista de temas.

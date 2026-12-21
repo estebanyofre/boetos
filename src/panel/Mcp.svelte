@@ -4,7 +4,7 @@
   import { onMount, tick } from 'svelte';
   import { Channel, invoke } from '@tauri-apps/api/core';
   import { locale, lookup, t } from '../shared/i18n.svelte';
-  import type { CatalogItemView, McpAction, McpApproval, McpResult, McpView, ProfileView } from '../shared/ipc.generated';
+  import type { CatalogItemView, McpAction, McpApproval, McpGrantView, McpResult, McpView, ProfileView } from '../shared/ipc.generated';
 
   let { profiles, initial, back }: {profiles: ProfileView[]; initial: string; back?: (id: string) => void} = $props();
   let profile = $state('');
@@ -16,6 +16,10 @@
   let assigned = $state(false);
   let adding = $state(false);
   let name = $state(''), version = $state(''), command = $state(''), args = $state('');
+  /** Alta de un servidor remoto: dirección https y token opcional (el token solo viaja al host). */
+  let remote = $state(false), url = $state(''), token = $state('');
+  /** Permisos «siempre» que la persona le dio al agente. */
+  let grants = $state<McpGrantView[]>([]);
   let input = $state('{}');
   let busy = $state(false);
   let revoking = $state(false);
@@ -31,11 +35,19 @@
     profile = initial;
     heading.focus();
     void manage();
+    void loadGrants();
     return () => {
       disposed = true;
       if (approval) void answer(approval.token, false);
     };
   });
+
+  /** Lista los permisos «siempre» del agente; evoke quita uno y devuelve la lista nueva. */
+  async function loadGrants(revoke?: McpGrantView) {
+    try {
+      grants = (await invoke<McpGrantView[]>('mcp_grants', {request: revoke ? {action: 'revoke', item_id: revoke.item_id, tool: revoke.tool} : {action: 'list'}})) ?? [];
+    } catch { error ||= t('profiles.error'); }
+  }
 
   /** Recarga las asignaciones efectivas del perfil actual. Ante un error, bloquea la llamada. */
   async function permissions() {
@@ -57,7 +69,8 @@
       if (request.action === 'register') {
         id = view.servers.find(s => !previous.some(old => old.id === s.id))?.id ?? '';
         adding = false;
-        name = version = command = args = '';
+        name = version = command = args = url = token = '';
+        remote = false;
       }
       if (request.action === 'register' || request.action === 'remove' || request.action === 'discover') {
         input = '{}';
@@ -157,15 +170,23 @@
   {#if adding}
     <form onsubmit={e => {
       e.preventDefault();
-      void manage({action:'register',name,version,command,args:args ? args.split('\n') : []});
+      void manage(remote
+        ? {action:'register',name,version,command:'',args:[],url,token:token || null}
+        : {action:'register',name,version,command,args:args ? args.split('\n') : [],url:null,token:null});
     }}>
       <fieldset disabled={busy}>
         <div class="row">
           <label>{t('profiles.name')}<input data-testid="mcp-name" required maxlength="100" bind:value={name} /></label>
           <label>{t('mcp.version')}<input data-testid="mcp-version" required maxlength="50" bind:value={version} /></label>
         </div>
-        <label>{t('mcp.path')}<PathInput mode="file" required title={t('mcp.path')} maxlength={500} bind:value={command} testid="mcp-path" /></label>
-        <label>{t('mcp.args')}<textarea data-testid="mcp-args" spellcheck="false" rows="3" bind:value={args}></textarea></label>
+        <label class="check"><input type="checkbox" data-testid="mcp-remote" bind:checked={remote} /> {t('mcp.remote')}</label>
+        {#if remote}
+          <label>{t('mcp.remoteUrl')}<input data-testid="mcp-url" required type="url" maxlength="2048" placeholder="https://" bind:value={url} /></label>
+          <label>{t('mcp.remoteToken')}<input data-testid="mcp-token" type="password" autocomplete="off" maxlength="4096" bind:value={token} /></label>
+        {:else}
+          <label>{t('mcp.path')}<PathInput mode="file" required title={t('mcp.path')} maxlength={500} bind:value={command} testid="mcp-path" /></label>
+          <label>{t('mcp.args')}<textarea data-testid="mcp-args" spellcheck="false" rows="3" bind:value={args}></textarea></label>
+        {/if}
         <p>{t('mcp.notice')}</p>
         <div class="row">
           <Btn icon="save" label={t('mcp.save')} variant="solid" data-testid="mcp-save" />
@@ -183,7 +204,7 @@
         </label>
         <Btn icon="trash" label={t('profiles.delete')} variant="danger" data-testid="mcp-remove" onclick={() => ask('remove')} />
       </div>
-      <code>{server.command}</code>
+      <code>{server.url ?? server.command}</code>
       <div class="row">
         <Btn icon="search" label={t('mcp.discover')} variant="outline" data-testid="mcp-discover" onclick={() => ask('discover')} />
       </div>
@@ -231,6 +252,16 @@
     </div>
   {/if}
   {#if !adding}
+    <details class="audit" data-testid="mcp-grants" open={grants.length > 0}>
+      <summary>{t('mcp.grantsTitle')} ({grants.length})</summary>
+      {#each grants as grant (grant.item_id + grant.tool)}
+        <div class="entry">
+          <strong>{grant.server} / {grant.tool}</strong>
+          {#if !grant.valid}<span>{t('mcp.grantStale')}</span>{/if}
+          <Btn icon="ban" label={t('mcp.grantRevoke')} variant="outline" data-testid="mcp-grant-revoke" onclick={() => loadGrants(grant)} />
+        </div>
+      {:else}<p>{t('mcp.grantsEmpty')}</p>{/each}
+    </details>
     <details class="audit" data-testid="mcp-audit">
       <summary>{t('mcp.audit')} ({view.audit.length})</summary>
       {#each view.audit as entry (entry.id)}
@@ -249,7 +280,7 @@
   <h1 id="mcp-question">{t(prompt === 'run' ? 'mcp.review' : prompt === 'remove' ? 'mcp.remove' : 'mcp.start')}</h1>
   {#if server}
     <strong>{approval?.name ?? server.name} · {approval?.version ?? server.version}</strong>
-    <pre>{JSON.stringify([approval?.command ?? server.command, ...(approval?.args ?? server.args)], null, 2)}</pre>
+    <pre>{JSON.stringify(server.url ? [server.url] : [approval?.command ?? server.command, ...(approval?.args ?? server.args)], null, 2)}</pre>
   {/if}
   {#if approval}
     <strong>{profiles.find(p => p.id === approval?.profile_id)?.name ?? approval.profile_id} / {approval.tool}</strong>

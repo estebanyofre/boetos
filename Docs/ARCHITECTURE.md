@@ -38,6 +38,7 @@ src/
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
   src/native/                       # Adaptadores por SO (windows.rs, macos.rs)
   src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
+  src/agent_host.rs, desktop_host.rs, settings_registry.rs, ui_settings.rs  # Ajustes y MCP por pedido del agente: puerto, propuestas y registro de ajustes (ADR-0007)
   src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel
   themes/                           # Temas integrados (empaquetados en el binario)
   capabilities/                     # Permisos de cada ventana (avatar, panel)
@@ -45,7 +46,7 @@ crates/
   boetos-tasks/                     # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
     migrations/                     # Migraciones SQLite versionadas
     src/sqlite/                     # Adaptador SQLite (escritor único)
-    src/mcp/                        # Transporte stdio y aislamiento de servidores MCP
+    src/mcp/                        # Transportes de servidores MCP: stdio (con aislamiento) y HTTP remoto
     src/projects.rs, cli_runner.rs, project_watch.rs   # Proyectos y herramientas externas en su carpeta
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
@@ -134,6 +135,20 @@ Valores iniciales configurables, a ajustar con mediciones:
 | `attempt_timeout` | Límite total superado | Reintentar o reducir selección |
 
 Ningún error dispara reintentos automáticos de efectos externos; el MVP solo reintenta la reparación de formato descrita arriba.
+
+### Errores del chat
+
+El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la conversación llega a la UI con un código `chat_*` que no menciona diffs ni revisiones (los de autenticación, límite de uso, `timeout` y configuración se comparten). `boetos-provider` observa el stream (`ChatDiagnostic`: estado HTTP, eventos leídos, motivo de cierre, motivo de bloqueo, código de error dentro del stream, partes que no son texto) y lo usa para clasificar; `chat_failure` (`src-tauri/src/chat_ipc.rs`) lo traduce.
+
+| Código | Causa | Qué ve la persona |
+|---|---|---|
+| `chat_empty_reply` | El stream terminó sin texto y sin motivo reconocible | Reformular o cambiar de modelo |
+| `chat_tool_call` | Sin texto, pero el modelo emitió llamadas a funciones o razonamiento (p. ej. `MALFORMED_FUNCTION_CALL`) | Ídem |
+| `chat_blocked` | Bloqueo de contenido informado por el proveedor (`SAFETY`, `blockReason`…) | Reformular o cambiar de modelo |
+| `chat_unreadable` | Evento que no es JSON, evento > 256 KiB o respuesta > 1 MiB | Detalle en el registro |
+| `chat_unavailable` / `chat_context` | Proveedor caído o error dentro del stream / contexto excedido | Reintentar / conversación nueva |
+
+El motivo exacto (p. ej. `finish=SAFETY`) **no** viaja a la UI: queda en el registro y como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
 
 ## IPC, ventanas y rendimiento
 

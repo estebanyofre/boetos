@@ -7,7 +7,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use boetos_provider::{CancellationToken, ChatMessage, ChatRole, ProviderError, ProviderKind};
+use boetos_provider::{
+    CancellationToken, ChatDiagnostic, ChatMessage, ChatRole, ProviderError, ProviderKind,
+};
 use boetos_tasks::{
     ConversationRepository, MessageRole, PreferencesPatch, PreferencesRepository, SqliteRepository,
 };
@@ -95,6 +97,31 @@ pub(crate) fn failure(error: ProviderError) -> &'static str {
     }
 }
 
+/// Errores de una respuesta de chat hacia la UI, más finos que [`failure`].
+///
+/// `failure` sirve al listado de modelos y a las claves; en el chat un
+/// `InvalidOutput` o un `ProviderUnavailable` no pueden mostrar los textos de la
+/// revisión ni del almacén de credenciales. Códigos propios (`chat_*`) distinguen
+/// respuesta vacía, intento de llamar a una herramienta, bloqueo del proveedor,
+/// stream ilegible, proveedor caído y contexto excedido; el resto sigue igual.
+/// El motivo exacto (finishReason, etc.) va al registro, no por IPC.
+pub(crate) fn chat_failure(error: ProviderError, diag: &ChatDiagnostic) -> &'static str {
+    match error {
+        ProviderError::InvalidOutput if diag.cause == Some("empty_reply") => {
+            if diag.non_text_parts {
+                "chat_tool_call"
+            } else {
+                "chat_empty_reply"
+            }
+        }
+        ProviderError::InvalidOutput => "chat_unreadable",
+        ProviderError::ContentRejected => "chat_blocked",
+        ProviderError::ContextExceeded => "chat_context",
+        ProviderError::ProviderUnavailable => "chat_unavailable",
+        other => failure(other),
+    }
+}
+
 /// Normaliza y valida la configuración sin usar la red.
 fn normalize(config: &ChatConfig) -> Option<ChatConfig> {
     let config = ChatConfig {
@@ -128,6 +155,33 @@ impl ChatService {
             model: config.model,
             secret: self.secret().await?,
         })
+    }
+
+    /// Configuración vigente, para los ajustes que consulta el agente.
+    pub(crate) async fn current_config(&self) -> Reply<Option<ChatConfig>> {
+        self.config().await
+    }
+
+    /// Cambia solo los campos dados de la configuración ya guardada y conserva la clave.
+    /// Falla con `not_configured` si todavía no hay proveedor elegido (el agente no lo crea
+    /// de cero: eso lo hace la persona en Ajustes) o con `invalid_input` si no se normaliza.
+    pub(crate) async fn patch_config(
+        &self,
+        kind: Option<ChatProviderKind>,
+        base_url: Option<String>,
+        model: Option<String>,
+    ) -> Reply<()> {
+        let mut config = self.config().await?.ok_or("not_configured")?;
+        if let Some(kind) = kind {
+            config.kind = kind;
+        }
+        if let Some(base_url) = base_url {
+            config.base_url = base_url;
+        }
+        if let Some(model) = model {
+            config.model = model;
+        }
+        self.set_config(config, None).await.map(|_| ())
     }
 
     async fn config(&self) -> Reply<Option<ChatConfig>> {
@@ -384,5 +438,33 @@ mod tests {
             "usage_limited"
         );
         assert_eq!(failure(ProviderError::Cancelled), "cancelled");
+    }
+
+    #[test]
+    fn chat_failures_are_told_apart() {
+        let none = ChatDiagnostic::default();
+        let empty = ChatDiagnostic {
+            cause: Some("empty_reply"),
+            ..ChatDiagnostic::default()
+        };
+        let tool = ChatDiagnostic {
+            non_text_parts: true,
+            ..empty.clone()
+        };
+        let code = |error, diag: &ChatDiagnostic| chat_failure(error, diag);
+        assert_eq!(
+            code(ProviderError::InvalidOutput, &empty),
+            "chat_empty_reply"
+        );
+        assert_eq!(code(ProviderError::InvalidOutput, &tool), "chat_tool_call");
+        assert_eq!(code(ProviderError::InvalidOutput, &none), "chat_unreadable");
+        assert_eq!(code(ProviderError::ContentRejected, &none), "chat_blocked");
+        assert_eq!(code(ProviderError::ContextExceeded, &none), "chat_context");
+        assert_eq!(
+            code(ProviderError::ProviderUnavailable, &none),
+            "chat_unavailable"
+        );
+        assert_eq!(code(ProviderError::AuthRequired, &none), "auth_required");
+        assert_eq!(code(ProviderError::ProviderTimeout, &none), "timeout");
     }
 }

@@ -1,8 +1,9 @@
 //! Pasarela de servidores locales de confianza. No ofrece aislamiento por ruta.
 use super::*;
 use crate::{
-    CatalogKind, McpServerDefinition, McpStdio, ToolDescriptor, ToolOutcome, ToolTransport,
-    TransportError, is_item_id, is_profile_id, is_tool_name, predefined_profiles,
+    CatalogKind, McpHttp, McpServerDefinition, McpStdio, PREDEFINED_FAST_ID, ToolDescriptor,
+    ToolOutcome, ToolTransport, TransportError, is_item_id, is_profile_id, is_tool_name,
+    predefined_profiles,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -47,9 +48,39 @@ pub struct ToolAudit {
 }
 
 /// Una instancia por host. El reloj y los modelos proceden del host, nunca del modelo.
+/// Perfil al que se asignan los servidores que usa el agente principal en el chat. Es el
+/// predefinido «rápido»: la asignación la hace la persona (nunca el agente).
+pub const AGENT_PROFILE_ID: &str = PREDEFINED_FAST_ID;
+
+/// Resuelve el secreto `(id del servidor, posición en `secret_env`)` guardado fuera de la base.
+pub type SecretResolver = Arc<dyn Fn(&str, usize) -> Option<String> + Send + Sync>;
+
+/// Herramienta habilitada de un servidor asignado al agente principal.
+#[derive(Debug, Clone)]
+pub struct AgentTool {
+    pub server: CatalogItem,
+    pub descriptor: ToolDescriptor,
+    /// La persona dejó «permitir siempre» para esta herramienta y el descriptor no cambió.
+    pub granted: bool,
+    /// El servidor es remoto (HTTP).
+    pub remote: bool,
+}
+
+/// Permiso «siempre» guardado, para revisarlo y revocarlo.
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolGrantRecord {
+    pub item_id: String,
+    pub server: String,
+    pub tool: String,
+    /// `false` si el servidor cambió la herramienta desde que se concedió: ya no rige.
+    pub valid: bool,
+}
+
 pub struct ToolGateway {
     db: Arc<SqliteRepository>,
     client: McpStdio,
+    http: McpHttp,
+    secrets: Option<SecretResolver>,
     models: Arc<dyn Fn() -> Vec<ModelOption> + Send + Sync>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
@@ -93,8 +124,72 @@ impl ToolGateway {
         Self {
             db,
             client,
+            http: McpHttp::new(),
+            secrets: None,
             models: Arc::new(models),
             clock: Arc::new(clock),
+        }
+    }
+
+    /// Reemplaza el transporte HTTP (plazos propios en pruebas).
+    pub fn with_http(mut self, http: McpHttp) -> Self {
+        self.http = http;
+        self
+    }
+
+    /// Conecta el almacén de secretos: se consulta en cada llamada para los `secret_env`.
+    pub fn with_secrets(mut self, resolver: SecretResolver) -> Self {
+        self.secrets = Some(resolver);
+        self
+    }
+
+    /// Copia la definición con los secretos resueltos para esta única llamada. Un secreto
+    /// ausente no es un error acá: el servidor lo notará (típicamente, `401` o un fallo propio).
+    fn resolved(&self, item_id: &str, definition: &McpServerDefinition) -> McpServerDefinition {
+        let mut out = definition.clone();
+        if let Some(resolve) = &self.secrets {
+            out.secrets = definition
+                .secret_env
+                .iter()
+                .enumerate()
+                .filter_map(|(index, name)| {
+                    resolve(item_id, index).map(|value| (name.clone(), value))
+                })
+                .collect();
+        }
+        out
+    }
+
+    /// Descubre herramientas por el transporte que corresponde a la definición.
+    async fn list_tools_for(
+        &self,
+        definition: &McpServerDefinition,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<ToolDescriptor>, TransportError> {
+        if definition.is_remote() {
+            self.http.list_tools(definition, cancel).await
+        } else {
+            self.client.list_tools(definition, cancel).await
+        }
+    }
+
+    /// Llama comprobando antes el descriptor y la autorización, por el transporte que corresponde.
+    async fn checked_call_for(
+        &self,
+        definition: &McpServerDefinition,
+        descriptor: &ToolDescriptor,
+        args: &Value,
+        cancel: &CancellationToken,
+        authorize: impl AsyncFnOnce(bool) -> bool,
+    ) -> Result<ToolOutcome, TransportError> {
+        if definition.is_remote() {
+            self.http
+                .checked_call(definition, descriptor, args, cancel, authorize)
+                .await
+        } else {
+            self.client
+                .checked_call(definition, descriptor, args, cancel, authorize)
+                .await
         }
     }
 
@@ -107,14 +202,13 @@ impl ToolGateway {
     ) -> Result<(), RepositoryError> {
         validate_item(&item)?;
         let path = Path::new(&definition.command);
-        if item.kind != CatalogKind::McpServer
-            || definition.validate().is_err()
-            || !path.is_absolute()
-            || (cfg!(windows)
-                && !path
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("exe")))
-        {
+        let launchable = definition.is_remote()
+            || (path.is_absolute()
+                && !(cfg!(windows)
+                    && !path
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("exe"))));
+        if item.kind != CatalogKind::McpServer || definition.validate().is_err() || !launchable {
             return Err(RepositoryError::InvalidInput);
         }
         self.db.write(move |db|{
@@ -147,8 +241,7 @@ impl ToolGateway {
         let key = id.clone();
         let (registration, _, definition) = self.db.read(move |db| server(db, &key)).await?;
         let tools = self
-            .client
-            .list_tools(&definition, cancel)
+            .list_tools_for(&self.resolved(&id, &definition), cancel)
             .await
             .map_err(transport)?;
         self.db
@@ -250,6 +343,239 @@ impl ToolGateway {
             .await
     }
 
+    /// Herramientas habilitadas de los servidores asignados al agente principal
+    /// ([`AGENT_PROFILE_ID`]), con si ya tienen el permiso «siempre» vigente. No inicia procesos.
+    pub async fn agent_tools(&self) -> Result<Vec<AgentTool>, RepositoryError> {
+        self.db
+            .read(|db| {
+                db.prepare(
+                    "SELECT c.id,c.name,c.kind,c.version,c.read_only,t.descriptor,
+                            EXISTS(SELECT 1 FROM mcp_grant g WHERE g.item_id=t.item_id
+                                   AND g.tool=t.name AND g.descriptor=t.descriptor),s.definition
+                     FROM catalog_item c JOIN mcp_server s ON s.item_id=c.id
+                     JOIN mcp_tool t ON t.item_id=c.id
+                     JOIN catalog_assignment a ON a.item_id=c.id AND a.profile_id=?
+                     WHERE t.enabled=1 ORDER BY c.name,c.id,t.name",
+                )
+                .map_err(storage)?
+                .query_map([AGENT_PROFILE_ID], |r| {
+                    let definition: McpServerDefinition = read_json(r, 7)?;
+                    Ok(AgentTool {
+                        server: read_catalog_item(r)?,
+                        descriptor: read_json(r, 5)?,
+                        granted: r.get(6)?,
+                        remote: definition.is_remote(),
+                    })
+                })
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+            })
+            .await
+    }
+
+    /// Ids de los servidores asignados al agente principal ([`AGENT_PROFILE_ID`]).
+    pub async fn assigned_servers(&self) -> Result<Vec<String>, RepositoryError> {
+        self.db
+            .read(|db| {
+                db.prepare(
+                    "SELECT item_id FROM catalog_assignment WHERE profile_id=?
+                     AND item_id IN (SELECT item_id FROM mcp_server)",
+                )
+                .map_err(storage)?
+                .query_map([AGENT_PROFILE_ID], |r| r.get(0))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+            })
+            .await
+    }
+
+    /// Deja «permitir siempre» para una herramienta habilitada, atado al descriptor actual.
+    /// `NotFound` si la herramienta no existe o no está habilitada.
+    pub async fn grant_tool(&self, item: String, tool: String) -> Result<(), RepositoryError> {
+        let now = (self.clock)();
+        self.db
+            .write(move |db| {
+                let count = db
+                    .execute(
+                        "INSERT OR REPLACE INTO mcp_grant(item_id,tool,descriptor,granted_at)
+                         SELECT item_id,name,descriptor,? FROM mcp_tool
+                         WHERE item_id=? AND name=? AND enabled=1",
+                        params![now, item, tool],
+                    )
+                    .map_err(storage)?;
+                if count == 0 {
+                    return Err(RepositoryError::NotFound);
+                }
+                Ok(())
+            })
+            .await
+    }
+
+    /// Retira el permiso «siempre» de una herramienta; no falla si no existía.
+    pub async fn revoke_grant(&self, item: String, tool: String) -> Result<(), RepositoryError> {
+        self.db
+            .write(move |db| {
+                db.execute(
+                    "DELETE FROM mcp_grant WHERE item_id=? AND tool=?",
+                    params![item, tool],
+                )
+                .map_err(storage)?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// Todos los permisos «siempre» guardados, con si siguen vigentes.
+    pub async fn grants(&self) -> Result<Vec<ToolGrantRecord>, RepositoryError> {
+        self.db
+            .read(|db| {
+                db.prepare(
+                    "SELECT g.item_id,c.name,g.tool,
+                            EXISTS(SELECT 1 FROM mcp_tool t WHERE t.item_id=g.item_id
+                                   AND t.name=g.tool AND t.descriptor=g.descriptor AND t.enabled=1)
+                     FROM mcp_grant g JOIN catalog_item c ON c.id=g.item_id ORDER BY c.name,g.tool",
+                )
+                .map_err(storage)?
+                .query_map([], |r| {
+                    Ok(ToolGrantRecord {
+                        item_id: r.get(0)?,
+                        server: r.get(1)?,
+                        tool: r.get(2)?,
+                        valid: r.get(3)?,
+                    })
+                })
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+            })
+            .await
+    }
+
+    /// Ejecuta una herramienta por pedido del agente principal, después de que la persona la
+    /// aprobó en el chat (o la dejó en «siempre»). No pasa por el perfil con modelo evaluado:
+    /// el chat usa su propio proveedor. Sí exige, en el momento de la llamada y de nuevo justo
+    /// antes de enviar los argumentos, que el servidor siga asignado a [`AGENT_PROFILE_ID`], que
+    /// la herramienta siga habilitada y con el mismo descriptor, y, si `require_grant`, que el
+    /// permiso «siempre» siga vigente. Revocar cualquiera de ellos mientras corre la corta.
+    /// Deja un registro en la auditoría (`tool_call`) con el perfil del agente.
+    ///
+    /// # Errores
+    /// `Denied` si algo de lo anterior falla; `Cancelled`; `Transport`; `Store`.
+    pub async fn agent_call(
+        &self,
+        item: String,
+        tool: String,
+        args: Value,
+        cancel: &CancellationToken,
+        require_grant: bool,
+    ) -> Result<ToolOutcome, GatewayError> {
+        if !is_item_id(&item)
+            || !is_tool_name(&tool)
+            || !args.is_object()
+            || serde_json::to_vec(&args).map_err(storage)?.len() > 65536
+        {
+            return Err(RepositoryError::InvalidInput.into());
+        }
+        let id = Uuid::new_v4().to_string();
+        let now = (self.clock)();
+        let (key, item_key, tool_key) = (id.clone(), item.clone(), tool.clone());
+        let prepared = self
+            .db
+            .write(move |db| {
+                let found: Option<(ToolDescriptor, bool)> = db
+                    .query_row(
+                        "SELECT t.descriptor,
+                                EXISTS(SELECT 1 FROM mcp_grant g WHERE g.item_id=t.item_id
+                                       AND g.tool=t.name AND g.descriptor=t.descriptor)
+                         FROM mcp_tool t JOIN catalog_assignment a ON a.item_id=t.item_id
+                         WHERE a.profile_id=? AND t.item_id=? AND t.name=? AND t.enabled=1",
+                        params![AGENT_PROFILE_ID, item_key, tool_key],
+                        |r| Ok((read_json(r, 0)?, r.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(storage)?;
+                let allowed = found.as_ref().is_some_and(|(_, granted)| *granted || !require_grant);
+                db.execute(
+                    "INSERT INTO tool_call(id,profile_id,item_id,version,tool,approved,state,started_at,finished_at)
+                     VALUES(?,?,?,coalesce((SELECT version FROM catalog_item WHERE id=?),''),?,?,?,?,?)",
+                    params![
+                        key,
+                        AGENT_PROFILE_ID,
+                        item_key,
+                        item_key,
+                        tool_key,
+                        allowed,
+                        if allowed { "running" } else { "denied" },
+                        now,
+                        (!allowed).then_some(now)
+                    ],
+                )
+                .map_err(storage)?;
+                match found.filter(|_| allowed) {
+                    Some((descriptor, _)) => {
+                        let (_, _, definition) = server(db, &item_key)?;
+                        Ok(Some((definition, descriptor)))
+                    }
+                    None => Ok(None),
+                }
+            })
+            .await?;
+        let (definition, descriptor) = prepared.ok_or(GatewayError::Denied)?;
+        let definition = self.resolved(&item, &definition);
+        let still_allowed = async || -> bool {
+            let (call, item, tool) = (id.clone(), item.clone(), tool.clone());
+            self.db
+                .read(move |db| {
+                    db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM tool_call c WHERE c.id=?1 AND c.state='running')
+                            AND EXISTS(SELECT 1 FROM mcp_tool t JOIN catalog_assignment a ON a.item_id=t.item_id
+                                       WHERE a.profile_id=?2 AND t.item_id=?3 AND t.name=?4 AND t.enabled=1)
+                            AND (?5=0 OR EXISTS(SELECT 1 FROM mcp_grant g JOIN mcp_tool t ON t.item_id=g.item_id AND t.name=g.tool
+                                       WHERE g.item_id=?3 AND g.tool=?4 AND g.descriptor=t.descriptor))",
+                        params![call, AGENT_PROFILE_ID, item, tool, require_grant],
+                        |r| r.get(0),
+                    )
+                    .map_err(storage)
+                })
+                .await
+                .unwrap_or(false)
+        };
+        let operation =
+            self.checked_call_for(&definition, &descriptor, &args, cancel, async |matches| {
+                matches && still_allowed().await
+            });
+        tokio::pin!(operation);
+        let mut tick = tokio::time::interval(Duration::from_millis(100));
+        let result = loop {
+            tokio::select! {biased;
+                _ = cancel.cancelled() => break Err(GatewayError::Cancelled),
+                result = &mut operation => break result.map_err(transport),
+                _ = tick.tick() => if !still_allowed().await { break Err(GatewayError::Denied) },
+            }
+        };
+        let state = match &result {
+            Ok(out) if out.is_error => "tool_error",
+            Ok(_) => "succeeded",
+            Err(GatewayError::Cancelled) => "cancelled",
+            Err(GatewayError::Denied) => "revoked",
+            Err(_) => "failed",
+        };
+        let (call, finished) = (id.clone(), (self.clock)());
+        self.db
+            .write(move |db| {
+                db.execute(
+                    "UPDATE tool_call SET state=?,finished_at=? WHERE id=? AND state='running'",
+                    params![state, finished, call],
+                )
+                .map_err(storage)?;
+                Ok(())
+            })
+            .await?;
+        result
+    }
+
     /// Devuelve las últimas decisiones, como máximo 500, incluso tras eliminar el servidor.
     pub async fn audit(&self, limit: usize) -> Result<Vec<ToolAudit>, RepositoryError> {
         self.db.read(move |db|{
@@ -339,9 +665,8 @@ impl ToolGateway {
             }
             self.transition(&id, "running").await?;
             let result = self
-                .client
-                .checked_call(
-                    &preview.definition,
+                .checked_call_for(
+                    &self.resolved(&preview.item.id, &preview.definition),
                     &preview.descriptor,
                     &preview.arguments,
                     cancel,

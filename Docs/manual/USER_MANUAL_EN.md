@@ -201,6 +201,16 @@ You can add, relate and delete. Boetos can also save, search and forget memories
 
 **Settings › MCP servers.** Connect MCP-protocol servers to give agents additional tools. Each server runs isolated and only with what you grant it; you can revoke access at any time.
 
+### Asking the agent to change settings or add servers
+
+You can tell it in the chat "lower the volume", "switch to Spanish" or "add the git server". Harmless things (language, character, sounds, reduced motion, panel size, voice and listening) are applied right away with a notice and an **Undo** button. Everything else **always asks you first**, even with autonomy on, with a card that says exactly what will happen:
+
+- changing the chat provider, model or address, or starting with the system;
+- **adding or removing an MCP server** (the card shows the command that will run or the domain it connects to, and asks for secret values: they never go through the model and are stored in the system keychain), with a "Let the agent use this server" checkbox;
+- **using an MCP tool**: "Allow this time", "Always allow" or "Reject".
+
+"Always" permissions are listed and revoked in **Settings > MCP servers > Agent permissions**; if the server changes the tool, the permission stops applying. The agent never touches your keys, its own autonomy, history deletion or profiles. An unanswered proposal expires after an hour. You can also add a **remote** server (https address and optional token) from the same panel.
+
 ## 13. Model profiles
 
 **Settings › Profiles.** A profile groups provider, model and reasoning level for a kind of work. There are predefined profiles and you can create your own, permanent or temporary, and assign them to agents.

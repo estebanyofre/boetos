@@ -1,5 +1,6 @@
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { pushUi } from './ui-sync';
 import {
   SCHEMA_VERSION,
   type AvatarPoint,
@@ -204,6 +205,7 @@ export function watchWake(react: () => void) {
 
 export function setReducedMotion(value: boolean) {
   localStorage.setItem(motionEvent, String(value));
+  pushUi({ 'motion.reduced': value });
   window.dispatchEvent(new CustomEvent(motionEvent, { detail: value }));
 }
 

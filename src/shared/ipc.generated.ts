@@ -181,13 +181,32 @@ export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerV
  * Los agentes crean y lanzan sin pedir aprobación.
  */
 autonomous: boolean, };
-export type McpAction = { "action": "list" } | { "action": "register", name: string, version: string, command: string, args: Array<string>, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
+export type McpAction = { "action": "list" } | { "action": "register", name: string, version: string, command: string, args: Array<string>,
+/**
+ * Servidor remoto (https): si viene, `command` va vacío.
+ */
+url: string | null,
+/**
+ * Token Bearer del servidor remoto; va solo al almacén del SO, nunca vuelve a la UI.
+ */
+token: string | null, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
 export type McpToolView = { name: string, description: string, schema: string, descriptor: string, enabled: boolean, };
-export type McpServerView = { id: string, name: string, version: string, command: string, args: Array<string>, tools: Array<McpToolView>, };
+export type McpServerView = { id: string, name: string, version: string, command: string, args: Array<string>,
+/**
+ * Dirección del servidor si es remoto.
+ */
+url: string | null, tools: Array<McpToolView>, };
 export type McpAuditView = { id: string, profile_id: string, item_id: string, version: string, tool: string, state: string, approved: boolean, started_at: number, };
 export type McpView = { servers: Array<McpServerView>, audit: Array<McpAuditView>, };
 export type McpApproval = { token: string, profile_id: string, name: string, version: string, command: string, args: Array<string>, tool: string, arguments: string, };
 export type McpResult = { text: string, is_error: boolean, };
+export type ProposalResult = { ok: boolean, text: string, };
+export type McpGrantAction = { "action": "list" } | { "action": "revoke", item_id: string, tool: string, };
+export type McpGrantView = { item_id: string, server: string, tool: string,
+/**
+ * `false` si el servidor cambió la herramienta desde que se concedió: ya no rige.
+ */
+valid: boolean, };
 export type DemoState = "idle" | "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";
 export type DemoStage = "preparing_input" | "sending" | "streaming" | "verifying" | "repairing" | "planning" | "delegating" | "consolidating";
 export type DemoActivity = { state: DemoState, stage: DemoStage | null, warnings?: boolean, };

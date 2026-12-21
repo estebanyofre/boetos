@@ -1,10 +1,12 @@
 //! Cliente stdio con lanzamiento aislado explícito o ejecución manual de confianza.
+mod http;
 #[cfg(windows)]
 mod sandbox;
 use crate::{
     McpServerDefinition, ToolContent, ToolDescriptor, ToolOutcome, ToolTransport,
     TransportError as Error, is_tool_name,
 };
+pub use http::McpHttp;
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -20,6 +22,29 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 const LIMIT: usize = 1024 * 1024;
+
+/// Variables del entorno de Boetos que un servidor local de confianza hereda. Ningún
+/// secreto de Boetos viaja en ellas; las del servidor se suman aparte (`env`, `secrets`).
+const INHERITED_ENV: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "ComSpec",
+    "SystemDrive",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "USERPROFILE",
+    "USERNAME",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "LANG",
+];
 
 /// Transporte sin permisos propios. Cada operación abre una sesión independiente.
 pub struct McpStdio {
@@ -99,76 +124,115 @@ impl Channel {
 
     /// Negocia versiones compatibles con herramientas; falla antes de enviar datos de usuario.
     async fn initialize(&mut self) -> Result<(), Error> {
-        let result=self.rpc(1,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"boetos","version":env!("CARGO_PKG_VERSION")}})).await?;
-        if !matches!(
-            result["protocolVersion"].as_str(),
-            Some("2025-06-18" | "2025-03-26" | "2024-11-05")
-        ) || !result["capabilities"]["tools"].is_object()
-        {
-            return Err(invalid());
-        }
-        self.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-            .await
+        initialize_session(self).await
     }
 
     /// Reúne hasta 16 páginas; una lista ambigua o truncada invalida el descubrimiento.
     async fn list(&mut self) -> Result<Vec<ToolDescriptor>, Error> {
-        let mut params = json!({});
-        let mut names = HashSet::new();
-        let mut tools = Vec::new();
-        for id in 2..18 {
-            let mut page = self.rpc(id, "tools/list", params).await?;
-            let items: Vec<ToolDescriptor> =
-                serde_json::from_value(page["tools"].take()).map_err(|_| invalid())?;
-            for item in items {
-                if !is_tool_name(&item.name)
-                    || !names.insert(item.name.clone())
-                    || item.input_schema["type"] != "object"
-                {
-                    return Err(invalid());
-                }
-                tools.push(item);
-            }
-            match page.get("nextCursor") {
-                None => return Ok(tools),
-                Some(Value::String(cursor)) if !cursor.is_empty() => {
-                    params = json!({"cursor":cursor})
-                }
-                _ => return Err(invalid()),
-            }
-        }
-        Err(invalid())
+        list_tools(self).await
     }
 
     /// Preserva bloques desconocidos como datos; rechaza textos y estados mal formados.
     async fn call(&mut self, name: &str, args: &Value) -> Result<ToolOutcome, Error> {
-        let result = self
-            .rpc(18, "tools/call", json!({"name":name,"arguments":args}))
-            .await?;
-        let is_error = match result.get("isError") {
-            None => false,
-            Some(v) => v.as_bool().ok_or_else(invalid)?,
-        };
-        let mut content = Vec::new();
-        for block in result["content"].as_array().ok_or_else(invalid)? {
-            let kind = block["type"].as_str().ok_or_else(invalid)?;
-            content.push(if kind == "text" {
-                ToolContent::Text {
-                    text: block["text"].as_str().ok_or_else(invalid)?.into(),
-                }
-            } else {
-                let mut data = block.as_object().ok_or_else(invalid)?.clone();
-                data.remove("type");
-                ToolContent::Other {
-                    kind: kind.into(),
-                    data: Value::Object(data),
-                }
-            });
-        }
-        Ok(ToolOutcome { is_error, content })
+        call_tool(self, name, args).await
     }
 }
 
+impl Rpc for Channel {
+    async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
+        Channel::rpc(self, id, method, params).await
+    }
+
+    async fn notify(&mut self, method: &str) -> Result<(), Error> {
+        self.send(json!({"jsonrpc":"2.0","method":method})).await
+    }
+}
+
+/// Lo mínimo que el protocolo MCP necesita de un transporte: una petición con
+/// respuesta por id y una notificación sin respuesta. Lo implementan stdio y HTTP.
+pub(crate) trait Rpc {
+    /// Envía la petición y devuelve su `result`, o el error JSON-RPC o de protocolo.
+    async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error>;
+    /// Envía una notificación (sin id, sin respuesta).
+    async fn notify(&mut self, method: &str) -> Result<(), Error>;
+}
+
+/// Mensaje de protocolo inválido o canal cerrado, sin detalles que puedan filtrar datos.
+pub(crate) fn protocol_error() -> Error {
+    invalid()
+}
+
+/// Negocia la versión y las capacidades; exige la capacidad `tools`.
+pub(crate) async fn initialize_session<R: Rpc>(rpc: &mut R) -> Result<(), Error> {
+    let result=rpc.rpc(1,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"boetos","version":env!("CARGO_PKG_VERSION")}})).await?;
+    if !matches!(
+        result["protocolVersion"].as_str(),
+        Some("2025-06-18" | "2025-03-26" | "2024-11-05")
+    ) || !result["capabilities"]["tools"].is_object()
+    {
+        return Err(invalid());
+    }
+    rpc.notify("notifications/initialized").await
+}
+
+/// Reúne hasta 16 páginas de `tools/list`; una lista ambigua o truncada es un error.
+pub(crate) async fn list_tools<R: Rpc>(rpc: &mut R) -> Result<Vec<ToolDescriptor>, Error> {
+    let mut params = json!({});
+    let mut names = HashSet::new();
+    let mut tools = Vec::new();
+    for id in 2..18 {
+        let mut page = rpc.rpc(id, "tools/list", params).await?;
+        let items: Vec<ToolDescriptor> =
+            serde_json::from_value(page["tools"].take()).map_err(|_| invalid())?;
+        for item in items {
+            if !is_tool_name(&item.name)
+                || !names.insert(item.name.clone())
+                || item.input_schema["type"] != "object"
+            {
+                return Err(invalid());
+            }
+            tools.push(item);
+        }
+        match page.get("nextCursor") {
+            None => return Ok(tools),
+            Some(Value::String(cursor)) if !cursor.is_empty() => params = json!({"cursor":cursor}),
+            _ => return Err(invalid()),
+        }
+    }
+    Err(invalid())
+}
+
+/// Llama a una herramienta; preserva bloques desconocidos como datos.
+pub(crate) async fn call_tool<R: Rpc>(
+    rpc: &mut R,
+    name: &str,
+    args: &Value,
+) -> Result<ToolOutcome, Error> {
+    let result = rpc
+        .rpc(18, "tools/call", json!({"name":name,"arguments":args}))
+        .await?;
+    let is_error = match result.get("isError") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(invalid)?,
+    };
+    let mut content = Vec::new();
+    for block in result["content"].as_array().ok_or_else(invalid)? {
+        let kind = block["type"].as_str().ok_or_else(invalid)?;
+        content.push(if kind == "text" {
+            ToolContent::Text {
+                text: block["text"].as_str().ok_or_else(invalid)?.into(),
+            }
+        } else {
+            let mut data = block.as_object().ok_or_else(invalid)?.clone();
+            data.remove("type");
+            ToolContent::Other {
+                kind: kind.into(),
+                data: Value::Object(data),
+            }
+        });
+    }
+    Ok(ToolOutcome { is_error, content })
+}
 impl McpStdio {
     /// Exige aislamiento para toda la sesión, incluido el descubrimiento. Usa `dir`
     /// como raíz privada del host. Sin soporte del SO, falla sin ejecutar el servidor.
@@ -270,6 +334,20 @@ impl McpStdio {
         }
         let mut cmd = Command::new(path);
         cmd.env_clear();
+        // Modo de confianza: el servidor corre con los permisos de la persona, así que
+        // recibe lo mínimo para ubicar programas y carpetas de usuario (los lanzadores de
+        // Node, Python o uv lo necesitan), no el resto del entorno de Boetos.
+        for name in INHERITED_ENV {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+        for (name, value) in &server.env {
+            cmd.env(name, value);
+        }
+        for (name, value) in &server.secrets {
+            cmd.env(name, value);
+        }
         #[cfg(windows)]
         {
             if !path

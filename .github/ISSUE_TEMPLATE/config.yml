@@ -1,3 +1,4 @@
-# Los issues en blanco están deshabilitados: todo TK usa la plantilla tk.md
-# (regla de AGENTS.md, sección «Flujo de trabajo»).
+# Los issues en blanco están deshabilitados. Hay dos plantillas:
+# - tk.md: tarea de desarrollo (la crea quien mantiene el repo; regla de AGENTS.md, «Flujo de trabajo»).
+# - bug.md: reporte de error de cualquier persona (reglas en CONTRIBUTING.md).
 blank_issues_enabled: false

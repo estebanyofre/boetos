@@ -521,6 +521,18 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'chat_reply': {
         if (!window.backend.chat.config) throw 'not_configured';
+        if (window.backend.chat.proposal) {
+          // Propuesta del agente: la primera vez la muestra; con la decisi\u00f3n, la comenta.
+          const list = window.backend.messages[args.conversationId];
+          const last = list[list.length - 1].content;
+          const content = last.startsWith('```boetos-resolution') ? 'Hecho, gracias.'
+            : 'Te propongo esto.\\n\\n```boetos-proposal\\n' + JSON.stringify(window.backend.chat.proposal) + '\\n```\\n\\n```boetos-change\\n'
+              + JSON.stringify({id: 'ch-1', title: 'Sonidos', from: 'S\u00ed', to: 'No'}) + '\\n```';
+          const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
+            ordinal: list.length + 1, role: 'assistant', content};
+          list.push(message);
+          return clone(message);
+        }
         if (window.backend.chat.ask) {
           // Bloque de preguntas (ask_user): la primera vez pregunta; con las respuestas, agradece.
           const list = window.backend.messages[args.conversationId];
@@ -640,6 +652,17 @@ window.__TAURI_INTERNALS__ = {
         window.pendingMcp.resolve(args.approve);
         window.pendingMcp = null;
         return null;
+      case 'proposal_resolve':
+        if (args.decision === 'reject') return {ok: true, text: 'Rechazada.'};
+        return {ok: true, text: 'Servidor registrado.'};
+      case 'setting_undo':
+        return {ok: true, text: 'Deshecho.'};
+      case 'mcp_grants':
+        return clone(window.backend.grants ??= []);
+      case 'ui_settings_get':
+        return {};
+      case 'ui_settings_set':
+        return {};
       case 'list_catalog':
         return clone(window.backend.profiles.items);
       case 'effective_catalog_items': {
@@ -1081,10 +1104,15 @@ with sync_playwright() as playwright:
     expect(avatar_native.get_by_test_id("avatar-fx")).to_have_count(0, timeout=4000)
     avatar_native.evaluate("""(() => {
       window.__osc = 0;
+      window.__hz = [];
       const node = () => ({connect() { return node(); }});
       window.AudioContext = class {
         constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
-        createOscillator() { window.__osc++; return {frequency: {}, connect() { return node(); }, start() {}, stop() {}}; }
+        createOscillator() {
+          window.__osc++;
+          const frequency = {set value(hz) { window.__hz.push(hz); }};
+          return {frequency, connect() { return node(); }, start() {}, stop() {}};
+        }
         createGain() { return {gain: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() { return node(); }}; }
         resume() {}
       };
@@ -1098,6 +1126,8 @@ with sync_playwright() as playwright:
     expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
     avatar_native.wait_for_function("window.__osc > 0")
+    # Ninguna nota baja de un tono audible, con el pitch que tenga el tema.
+    assert min(avatar_native.evaluate("window.__hz")) >= 180, "sonido demasiado grave para oírse"
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
     avatar_native.evaluate("localStorage.setItem('boetos.sfx', JSON.stringify({on: false, volume: 0.5})); window.__osc = 0")
     avatar_native.wait_for_timeout(500)
@@ -1586,6 +1616,41 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "ask-dismissed.png")
     page.close()
 
+    # Propuesta del agente (servidor MCP con secreto): la persona decide en la tarjeta y el agente lo lee.
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("""window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
+      window.backend.chat.proposal = {id: 'pp-1', kind: 'mcp_add', title: 'Agregar el servidor MCP «Git»',
+        rows: [{label: 'Nombre', value: 'Git'}, {label: 'Se ejecutaré', value: 'uvx.exe mcp-server-git'}],
+        warning: 'Va a ejecutar este programa con tus permisos.', secrets: ['TOKEN'], assign: false,
+        buttons: ['apply', 'reject']};""")
+    page.get_by_role("button", name="Nueva conversación").click()
+    page.locator("#chat-input").fill("Agregé el servidor de git")
+    page.get_by_role("button", name="Enviar").click()
+    card = page.get_by_test_id("proposal:card")
+    expect(card).to_contain_text("uvx.exe mcp-server-git")
+    expect(card).to_contain_text("con tus permisos")
+    # Sin el valor del secreto no se puede aprobar; rechazar siempre se puede.
+    expect(page.get_by_test_id("proposal:apply")).to_be_disabled()
+    expect(page.get_by_test_id("proposal:reject")).to_be_enabled()
+    page.get_by_test_id("proposal:secret").fill("tok-123")
+    page.get_by_test_id("proposal:assign").check()
+    page.wait_for_timeout(450)
+    page.screenshot(path=shots / "proposal-card.png")
+    page.get_by_test_id("proposal:apply").click()
+    resolve = args_of(page, "proposal_resolve")
+    assert resolve["id"] == "pp-1" and resolve["decision"] == "apply" and resolve["assign"] is True, resolve
+    assert resolve["secrets"] == {"TOKEN": "tok-123"}, resolve
+    sent = [i["args"]["content"] for i in page.evaluate("invocations") if i["command"] == "append_message"]
+    assert sent[-1].startswith("```boetos-resolution\n") and "tok-123" not in sent[-1], sent[-1]
+    expect(page.get_by_test_id("proposal:resolution")).to_contain_text("Aprobaste")
+    expect(page.get_by_test_id("proposal:state")).to_contain_text("Servidor registrado.")
+    expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hecho, gracias.")
+    assert "boetos-resolution" not in page.get_by_test_id("panel:message-list").inner_text()
+    # El cambio ya aplicado ofrece «Deshacer».
+    page.get_by_test_id("proposal:undo").first.click()
+    expect(page.get_by_text("Deshecho").first).to_be_visible()
+    assert args_of(page, "setting_undo")["changeId"] == "ch-1"
+    page.close()
     # Voz: motores intercambiables por lado, clave por motor y micrófono que deja el texto en el chat.
     page = native_panel(browser, snapshot_of(1))
     settings_tab(page, "voice")
