@@ -204,6 +204,10 @@ fn serve(stream: TcpStream, bearer: &str) {
             "tools/list" => {
                 json!({"tools": [{"name": "echo", "description": "", "inputSchema": {"type": "object"}}]})
             }
+            "resources/read" => {
+                let uri = request["params"]["uri"].clone();
+                json!({"contents": [{"uri": uri, "text": "desde la red"}]})
+            }
             "tools/call" => {
                 json!({"content": [{"type": "text", "text": request["params"]["arguments"]["text"]}]})
             }
@@ -260,6 +264,11 @@ async fn a_remote_server_is_discovered_and_called_with_its_token_from_the_keycha
         .await
         .unwrap();
     assert_eq!(out.text(), "desde la red");
+    let resource = g
+        .read_resource("web".into(), "file:///remoto.md".into(), &token)
+        .await
+        .unwrap();
+    assert_eq!(resource.text(), "desde la red");
 }
 
 #[tokio::test]
