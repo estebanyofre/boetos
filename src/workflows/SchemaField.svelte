@@ -4,6 +4,7 @@
   import { t } from '../shared/i18n.svelte';
   import SchemaField from './SchemaField.svelte';
   import ExpressionInput from './ExpressionInput.svelte';
+  import ModelField from './ModelField.svelte';
 
   type Schema = Record<string, unknown>;
   /**
@@ -73,6 +74,9 @@
       <CronEditor value={String(value ?? '0 9 * * *')} bind:ok={cronOk} />
       <button type="button" class="wf-btn" disabled={!cronOk} data-testid="wf:cron-apply"
         onclick={() => set(path, String(value ?? '0 9 * * *'))}>{t('wf.cron.apply')}</button>
+    {:else if schema.format === 'llm-model'}
+      <span class="lbl">{label}</span>
+      <ModelField value={String(value ?? '')} {label} {suggestions} onchange={(next) => set(path, next || undefined)} />
     {:else if options}
       <label><span class="lbl">{label}{required.includes(name) ? ' *' : ''}</span>
         <select value={String(value ?? '')} onchange={(event) => set(path, event.currentTarget.value || undefined)}>

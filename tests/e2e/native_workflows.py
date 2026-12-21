@@ -72,7 +72,13 @@ def find_page(browser, suffix, seconds=60):
             for page in context.pages:
                 if page.url.endswith(suffix):
                     return page
-        time.sleep(0.5)
+        # La espera tiene que pasar por Playwright: con `time.sleep` no procesa eventos y una
+        # página que aparece después de conectar nunca llega a `context.pages`.
+        pages = [page for context in browser.contexts for page in context.pages]
+        if pages:
+            pages[0].wait_for_timeout(500)
+        else:
+            time.sleep(0.5)
     found = [page.url for context in browser.contexts for page in context.pages]
     raise SystemExit(f"FALLA: no apareció la página {suffix}; páginas={found}")
 

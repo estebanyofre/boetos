@@ -1114,7 +1114,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
             json!({
                 "prompt": text("Plantilla del prompt."),
                 "system": text("Plantilla de las instrucciones de sistema."),
-                "model": text("Modelo; por defecto el configurado."),
+                "model": {"type": "string", "format": "llm-model", "description": "Modelo; por defecto el configurado."},
                 "max_tokens": {"type": "integer", "minimum": 1, "maximum": 100000},
                 "output_schema": {"type": "object", "description": "JSON Schema de la respuesta; si está, la salida es un objeto validado."}
             }),

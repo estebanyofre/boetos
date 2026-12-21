@@ -12,6 +12,7 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",
     "allow-get-active-theme",
+    "allow-workflow-list-models",
     "allow-workflow-webhook-token",
     "allow-workflow-manage",
     "allow-workflow-run",

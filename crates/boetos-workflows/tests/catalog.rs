@@ -41,6 +41,19 @@ fn component_ids_are_unique_and_versioned() {
 }
 
 #[test]
+fn the_llm_model_param_asks_for_the_provider_list() {
+    let catalog = Catalog::builtin();
+    let spec = catalog
+        .iter()
+        .find(|spec| spec.type_id == "llm.call")
+        .unwrap();
+    assert_eq!(
+        spec.params_schema["properties"]["model"]["format"],
+        "llm-model"
+    );
+}
+
+#[test]
 fn every_params_schema_is_a_valid_json_schema() {
     for spec in Catalog::builtin().iter() {
         jsonschema::meta::validate(&spec.params_schema)

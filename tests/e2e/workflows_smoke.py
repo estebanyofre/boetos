@@ -38,6 +38,7 @@ CATALOG = [
     spec("state.get", "Leer estado", "data"),
     spec("flow.if", "Condición", "flow", ports=["true", "false"], props={"cond": {"type": "string"}}),
     spec("flow.sub_workflow", "Llamar a un workflow", "flow"),
+    spec("llm.call", "Modelo", "ai", risk="external", props={"model": {"type": "string", "format": "llm-model"}}),
     spec("notify.toast", "Aviso", "io", risk="notify", props={"title": {"type": "string"}, "body": {"type": "string"}}),
 ]
 
@@ -105,6 +106,7 @@ window.__TAURI_INTERNALS__ = {
       }
       case 'workflow_run': b.lastRun = args.request; return {run_id: 'r-new', state: 'running'};
       case 'workflow_cancel': return true;
+      case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
         const r = args.request;
         if (r.action === 'list') return {kind: 'list', workflows: clone(b.list)};
@@ -355,6 +357,37 @@ with sync_playwright() as playwright:
     page.get_by_test_id("wf:compare:1").click()
     expect(page.get_by_test_id("wf:diff")).to_be_visible()
     expect(page.get_by_test_id("wf:diff")).to_contain_text("toast")
+    assert not errors, errors
+    page.close()
+    # Modelo de llm.call: la lista sale del proveedor configurado; vacío = el configurado.
+    def add_llm(page):
+        page.get_by_test_id("wf:edit").click()
+        page.get_by_test_id("wf:add").click()
+        page.get_by_test_id("wf:palette-query").fill("llm")
+        page.get_by_test_id("wf:hit:llm.call").click()
+        page.get_by_test_id("wf:view:steps").click()
+        page.locator('[data-testid^="wf:step:"]').last.click()
+
+    def saved_llm(page):
+        page.get_by_test_id("wf:save").click()
+        saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]
+        return next(n for n in saved["definition"]["nodes"] if n["type"].startswith("llm.call"))
+
+    page, errors = open_window(browser, "#correo_nuevo")
+    add_llm(page)
+    select = page.get_by_test_id("wf:model-select")
+    expect(select.locator("option")).to_have_text(["El configurado", "Modelo A", "modelo-b"])
+    expect(select).to_have_value("")
+    select.select_option("modelo-b")
+    assert saved_llm(page)["params"]["model"] == "modelo-b"
+    assert not errors, errors
+    page.close()
+    # Sin proveedor queda el campo de texto.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.evaluate("backend.noModels = true")
+    add_llm(page)
+    expect(page.get_by_test_id("wf:input:model")).to_be_visible()
+    expect(page.get_by_test_id("wf:model-select")).to_have_count(0)
     assert not errors, errors
     page.close()
     # Abrir desde la tarjeta: el fragmento de la URL elige el workflow.

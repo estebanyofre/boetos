@@ -768,6 +768,7 @@ export const en: Record<MessageKey, string> = {
   'wf.window.restore': 'Restore',
   'wf.split.left': 'Resize the list',
   'wf.split.right': 'Resize the side panel',
+  'wf.model.default': 'The configured one',
   'wf.webhook.show': 'Show token',
   'wf.webhook.rotate': 'Rotate token',
   'wf.tokens': 'tokens',

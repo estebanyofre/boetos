@@ -766,6 +766,7 @@ export const es = {
   'wf.window.restore': 'Restaurar',
   'wf.split.left': 'Ajustar el ancho de la lista',
   'wf.split.right': 'Ajustar el ancho del panel lateral',
+  'wf.model.default': 'El configurado',
   'wf.webhook.show': 'Ver token',
   'wf.webhook.rotate': 'Rotar token',
   'wf.tokens': 'tokens',

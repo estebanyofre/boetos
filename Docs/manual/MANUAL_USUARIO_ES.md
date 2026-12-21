@@ -191,6 +191,8 @@ Hay topes propios para los disparos automáticos de workflows (por hora y simult
 
 El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás; con la autonomía activa solo se aprueban solos los que nunca escriben ni envían nada fuera (los demás siempre te piden aprobación).
 
+**Elegir el modelo.** En un paso que consulta al modelo, la lista **Modelo** muestra lo que ofrece tu proveedor configurado; «El configurado» usa el de siempre.
+
 **Un workflow que despierta solo.** Además del sondeo, un workflow puede empezar con un **webhook local** (un programa de tu máquina hace un POST a `127.0.0.1:47821` con el token del workflow, que ves y rotás en la ventana) o con una **carpeta vigilada** (avisa cuando un archivo aparece, cambia o se borra dentro de las carpetas declaradas).
 
 **Correo, archivos y web en un workflow.** Con el servidor MCP de tu correo conectado (Ajustes › MCP) y la herramienta que cuenta los no leídos con «permitir siempre», la plantilla **Aviso de correo nuevo** mide cada 10 minutos y avisa una sola vez cuando el contador cambia. Los pasos de archivos solo trabajan dentro de las carpetas que el workflow declara; los de web, solo con los dominios que declara; y nada de eso se amplía sin que lo apruebes de nuevo.

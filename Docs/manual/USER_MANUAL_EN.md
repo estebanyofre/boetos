@@ -191,6 +191,8 @@ Automatic workflow firings have their own caps (per hour and simultaneous) and a
 
 The agent can also **build workflows for you** in the chat: it searches components, validates and dry-runs the graph, and proposes it in a card showing what triggers it, what it reads, what it writes, where it sends data, and which permissions it asks for. Nothing runs until you approve it; with autonomy on, only workflows that never write or send anything out are approved on their own (everything else always asks you).
 
+**Choosing the model.** In a step that asks the model, the **Model** list shows what your configured provider offers; "The configured one" keeps your usual model.
+
 **A workflow that wakes up on its own.** Besides polling, a workflow can start with a **local webhook** (a program on your machine POSTs to `127.0.0.1:47821` with the workflow's token, which you can view and rotate in the window) or a **watched folder** (it notices when a file appears, changes or is deleted inside the declared folders).
 
 **Mail, files and the web in a workflow.** With your mail MCP server connected (Settings › MCP) and the tool that counts unread messages set to "always allow", the **New mail notice** template checks every 10 minutes and notifies once when the counter changes. File steps only work inside the folders the workflow declares, web steps only with the domains it declares, and none of that widens without your approving it again.

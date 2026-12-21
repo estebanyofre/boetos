@@ -142,6 +142,7 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::chat_get_config,
             chat_ipc::chat_set_config,
             chat_ipc::chat_list_models,
+            chat_ipc::workflow_list_models,
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
             picker_ipc::pick_path,
