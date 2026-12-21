@@ -66,6 +66,15 @@ Según el código y los commits `8f64c80`, `44ed01f` y `66061fd`; sin corrida lo
 - **Límites:** cancelar una ejecución no cancela las que delegó; la ejecución no guarda proveedor, modelo ni versión del prompt; los resultados de subagentes no tienen esquema; la orquestación no emite etapas al avatar. El motor (`src-tauri/src/orchestrator.rs`) tiene pruebas en Rust con un modelo falso (delegación, filtrado de acciones y aprobaciones; `66061fd`), además de las de persistencia (`cargo test -p boetos-tasks --test orchestration --locked`) y el e2e con IPC simulado; todas requieren corrida local para confirmar.
 - **Sin confirmar en la app nativa:** ver «Permisos de orquestación» en Limitaciones conocidas.
 
+## Workflows (TK #53, en curso; [ADR-0008](adr/0008-workflows.md) en propuesta)
+
+Verificado con `cargo test -p boetos-workflows --locked` y `cargo test -p boetos-tasks --test workflows_sqlite --test migrations --locked`.
+
+- **Existe (TK #53):** el crate `boetos-workflows` con el modelo (`boetos.workflow/v1`), el validador (rutas JSON exactas y códigos estables; ciclos, puertos, referencias entre nodos, cuerpos de bucle, permisos, disparadores y sub-workflows), el catálogo de 37 componentes con su búsqueda (BM25 en español e inglés), el motor de expresiones sobre `minijinja` y el puerto `WorkflowStore` con una implementación en memoria. El adaptador SQLite está en `boetos-tasks` (migración 0014, `workflow` y `workflow_version`, con versiones inmutables y estados). Los tipos TypeScript se generan en `src/shared/workflow-ipc` con chequeo de drift.
+- **No existe todavía:** nada **ejecuta** un workflow ni dispara sus disparadores (TK #54 y #55), el agente no tiene acciones para crearlos (#56), no hay pantalla (#57 y #58) y no hay nodos de MCP, archivos ni HTTP (#59). Hoy un workflow es una definición que se valida y se guarda.
+- **Límites conocidos:** el validador comprueba que los permisos declarados cubran lo que un componente necesita (por ejemplo `llm.call` exige un tope de tokens), pero la verificación fina por ruta, dominio o herramienta llega con los componentes que la usan (#59); el cron de `trigger.schedule` se valida solo como texto (el parser está en `boetos-tasks`, TK #55); un parámetro de texto que contenga `{{` o `{%` se trata como plantilla.
+- **Convivencia:** los schedules y hooks de `agent_trigger` no cambian ni se migran.
+
 ## Proyectos y trabajos de terminal (TK #1)
 
 Según el código y el commit `df26876`; sin corrida local.

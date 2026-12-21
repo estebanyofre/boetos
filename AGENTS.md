@@ -2,7 +2,7 @@
 
 Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (queda en el nombre de la investigación original, `proyecto_brujula_investigacion_y_base_de_diseno.md`).
 
-La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en cuatro crates (`boetos-tasks`, `boetos-review`, `boetos-provider`, `boetos-voice`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
+La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en cinco crates (`boetos-tasks`, `boetos-review`, `boetos-provider`, `boetos-voice`, `boetos-workflows`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
 
 ## Fuentes de verdad
 
@@ -32,6 +32,7 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html` y `panel.html` 
 
 - Fuente única shell: `src-tauri/src/contract.rs` (ts-rs). Regenerar (la ruta de salida es **obligatoria**): `cargo run --locked -p boetos --bin export_ipc -- src/shared/ipc.generated.ts`; verificar drift como el CI: `cargo run --locked -p boetos --bin export_ipc -- --check src/shared/ipc.generated.ts`. No editar el generado a mano.
 - Tipos de tareas: `cargo run --locked -p boetos-tasks --bin export-types -- src/shared/task-ipc` (directorio exclusivo de generados, incluida su subcarpeta `serde_json/`); drift: `cargo run --locked -p boetos-tasks --bin export-types -- --check src/shared/task-ipc`.
+- Tipos de workflows: `cargo run --locked -p boetos-workflows --bin export-types -- src/shared/workflow-ipc` (también directorio exclusivo de generados); drift: `cargo run --locked -p boetos-workflows --bin export-types -- --check src/shared/workflow-ipc`.
 - Protocolo de eventos: suscribirse a `task_activity` y `task_activity_resync` **antes** de pedir el snapshot (`get_activity`); ante un salto de secuencia, pedir el snapshot de nuevo. Los fragmentos de `stream` son efímeros.
 
 ## Skills del agente de código

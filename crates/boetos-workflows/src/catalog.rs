@@ -1,0 +1,1075 @@
+//! Catálogo de componentes: qué nodos y disparadores existen y cómo se usan.
+//!
+//! Cada componente es una ficha ([`ComponentSpec`]) con su esquema de
+//! parámetros, la forma de su salida, un ejemplo, su riesgo y los permisos que
+//! exige. El catálogo es lo que valida un workflow ([`crate::validate`]), lo que
+//! busca el agente ([`crate::search`]) y lo que ofrece la paleta del editor.
+//!
+//! Los parámetros de un componente son lo que quien arma el workflow configura:
+//! no hay un `inputs_schema` aparte porque los datos de entrada de un nodo se
+//! leen por expresión desde `nodes.*`, `inputs.*`, etc. (ver [`crate::expr`]).
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use ts_rs::TS;
+
+use crate::model::split_kind;
+
+/// Agrupación para navegar y filtrar el catálogo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Trigger,
+    Flow,
+    Data,
+    Io,
+    Ai,
+    Integration,
+    Human,
+    Debug,
+    /// Workflows de partida que el agente puede instanciar.
+    Template,
+}
+
+impl Category {
+    /// Nombre estable usado en filtros y en la búsqueda.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Trigger => "trigger",
+            Self::Flow => "flow",
+            Self::Data => "data",
+            Self::Io => "io",
+            Self::Ai => "ai",
+            Self::Integration => "integration",
+            Self::Human => "human",
+            Self::Debug => "debug",
+            Self::Template => "template",
+        }
+    }
+
+    /// Inversa de [`Category::as_str`].
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::Trigger,
+            Self::Flow,
+            Self::Data,
+            Self::Io,
+            Self::Ai,
+            Self::Integration,
+            Self::Human,
+            Self::Debug,
+            Self::Template,
+        ]
+        .into_iter()
+        .find(|category| category.as_str() == value)
+    }
+}
+
+/// Qué puede causar un componente. Va de menor a mayor: el riesgo de un
+/// workflow es el máximo de sus nodos.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    /// Solo lee o calcula.
+    Read,
+    /// Avisa a la persona (aviso, voz, panel). No toca datos.
+    Notify,
+    /// Escribe en el equipo (archivos, estado persistente).
+    LocalWrite,
+    /// Envía datos fuera del equipo (red, proveedor de modelos, MCP remoto).
+    External,
+    /// Borra o no se puede deshacer.
+    Destructive,
+}
+
+/// Permiso declarado en el workflow que un componente necesita.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionNeed {
+    /// `permissions.llm.max_tokens_per_run > 0`.
+    Llm,
+    /// `permissions.fs` con alguna ruta.
+    Fs,
+    /// `permissions.net` con algún dominio.
+    Net,
+    /// `permissions.mcp` con algún par `servidor:herramienta`.
+    Mcp,
+}
+
+/// Ficha completa de un componente.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ComponentSpec {
+    /// Identificador estable (`flow.if`).
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub type_id: String,
+    /// Versión del componente; un cambio incompatible sube la versión.
+    pub version: u32,
+    pub category: Category,
+    pub title: String,
+    pub description: String,
+    /// Palabras para la búsqueda (español e inglés).
+    pub tags: Vec<String>,
+    /// JSON Schema de los parámetros del nodo.
+    pub params_schema: Value,
+    /// Forma de lo que el nodo deja en `nodes.<id>.output`.
+    pub outputs_schema: Value,
+    /// Puertos de salida. Vacío = un único puerto implícito, `out`.
+    pub ports: Vec<String>,
+    /// Parámetros (ruta con puntos) que son una expresión, no una plantilla.
+    pub expression_params: Vec<String>,
+    /// Parámetros de ejemplo, válidos contra `params_schema`.
+    pub examples: Vec<Value>,
+    pub risk: Risk,
+    pub needs: Vec<PermissionNeed>,
+    /// El agente lo ve siempre, sin buscarlo.
+    pub core: bool,
+}
+
+/// Lo mínimo para mostrar un resultado de búsqueda.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ComponentSummary {
+    #[serde(rename = "type")]
+    #[ts(rename = "type")]
+    pub type_id: String,
+    pub version: u32,
+    pub category: Category,
+    pub title: String,
+    pub description: String,
+    pub risk: Risk,
+    pub core: bool,
+}
+
+impl ComponentSpec {
+    fn new(type_id: &str, category: Category, title: &str, description: &str) -> Self {
+        Self {
+            type_id: type_id.into(),
+            version: 1,
+            category,
+            title: title.into(),
+            description: description.into(),
+            tags: Vec::new(),
+            params_schema: json!({"type": "object", "additionalProperties": false}),
+            outputs_schema: json!({}),
+            ports: Vec::new(),
+            expression_params: Vec::new(),
+            examples: Vec::new(),
+            risk: Risk::Read,
+            needs: Vec::new(),
+            core: false,
+        }
+    }
+
+    fn tags(mut self, tags: &[&str]) -> Self {
+        self.tags = tags.iter().map(|tag| (*tag).into()).collect();
+        self
+    }
+
+    /// `properties` y `required` con `additionalProperties: false`.
+    fn params(mut self, properties: Value, required: &[&str]) -> Self {
+        self.params_schema = json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false
+        });
+        self
+    }
+
+    fn schema(mut self, schema: Value) -> Self {
+        self.params_schema = schema;
+        self
+    }
+
+    fn outputs(mut self, schema: Value) -> Self {
+        self.outputs_schema = schema;
+        self
+    }
+
+    fn ports(mut self, ports: &[&str]) -> Self {
+        self.ports = ports.iter().map(|port| (*port).into()).collect();
+        self
+    }
+
+    fn exprs(mut self, paths: &[&str]) -> Self {
+        self.expression_params = paths.iter().map(|path| (*path).into()).collect();
+        self
+    }
+
+    fn example(mut self, params: Value) -> Self {
+        self.examples.push(params);
+        self
+    }
+
+    fn risk(mut self, risk: Risk) -> Self {
+        self.risk = risk;
+        self
+    }
+
+    fn needs(mut self, needs: &[PermissionNeed]) -> Self {
+        self.needs = needs.to_vec();
+        self
+    }
+
+    fn core(mut self) -> Self {
+        self.core = true;
+        self
+    }
+
+    /// Resumen para listas y resultados de búsqueda.
+    pub fn summary(&self) -> ComponentSummary {
+        ComponentSummary {
+            type_id: self.type_id.clone(),
+            version: self.version,
+            category: self.category,
+            title: self.title.clone(),
+            description: self.description.clone(),
+            risk: self.risk,
+            core: self.core,
+        }
+    }
+
+    /// Puertos de salida del nodo con esos `params`.
+    ///
+    /// Un componente sin puertos declarados tiene el implícito `out`. En
+    /// `flow.switch` los puertos son los nombres de sus casos más `default`.
+    pub fn output_ports(&self, params: &Value) -> Vec<String> {
+        if self.type_id == "flow.switch" {
+            let mut ports: Vec<String> = params
+                .get("cases")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|case| case.get("name").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect();
+            ports.push("default".into());
+            return ports;
+        }
+        if self.ports.is_empty() {
+            vec!["out".into()]
+        } else {
+            self.ports.clone()
+        }
+    }
+
+    /// ¿El componente abre un cuerpo repetido (`each` o `body`)?
+    pub fn loop_port(&self) -> Option<&'static str> {
+        match self.type_id.as_str() {
+            "flow.for_each" => Some("each"),
+            "flow.while" => Some("body"),
+            _ => None,
+        }
+    }
+}
+
+/// Registro de componentes por `(tipo, versión)`.
+#[derive(Clone, Debug, Default)]
+pub struct Catalog {
+    components: BTreeMap<(String, u32), ComponentSpec>,
+}
+
+impl Catalog {
+    /// Un catálogo sin componentes (para pruebas).
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Agrega o reemplaza una ficha.
+    pub fn register(&mut self, spec: ComponentSpec) {
+        self.components
+            .insert((spec.type_id.clone(), spec.version), spec);
+    }
+
+    /// Ficha de `tipo` en esa versión exacta.
+    pub fn get(&self, type_id: &str, version: u32) -> Option<&ComponentSpec> {
+        self.components.get(&(type_id.to_owned(), version))
+    }
+
+    /// Ficha de `tipo` o `tipo@versión` (sin `@` es la versión 1).
+    pub fn resolve(&self, kind: &str) -> Option<&ComponentSpec> {
+        let (name, version) = split_kind(kind)?;
+        self.get(name, version)
+    }
+
+    /// Última versión registrada de un tipo.
+    pub fn latest(&self, type_id: &str) -> Option<&ComponentSpec> {
+        self.components
+            .range((type_id.to_owned(), 0)..=(type_id.to_owned(), u32::MAX))
+            .next_back()
+            .map(|(_, spec)| spec)
+    }
+
+    /// Todas las fichas, ordenadas por tipo y versión.
+    pub fn iter(&self) -> impl Iterator<Item = &ComponentSpec> {
+        self.components.values()
+    }
+
+    pub fn len(&self) -> usize {
+        self.components.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.components.is_empty()
+    }
+
+    /// Componentes que el agente ve siempre, sin buscarlos.
+    pub fn core(&self) -> Vec<&ComponentSpec> {
+        self.iter().filter(|spec| spec.core).collect()
+    }
+
+    /// Catálogo con los componentes que trae Boetos.
+    pub fn builtin() -> Self {
+        let mut catalog = Self::empty();
+        for spec in builtin_components() {
+            catalog.register(spec);
+        }
+        catalog
+    }
+}
+
+const DURATION: &str = "^[0-9]+(ms|s|m|h|d)$";
+const IDENT: &str = "^[A-Za-z_][A-Za-z0-9_]{0,63}$";
+
+fn duration(description: &str) -> Value {
+    json!({"type": "string", "pattern": DURATION, "description": description})
+}
+
+fn text(description: &str) -> Value {
+    json!({"type": "string", "description": description})
+}
+
+fn expr(description: &str) -> Value {
+    json!({"type": "string", "minLength": 1, "description": description})
+}
+
+fn builtin_components() -> Vec<ComponentSpec> {
+    use Category::{Ai, Data, Flow, Io, Trigger};
+    use PermissionNeed::Llm;
+    let mut all = Vec::new();
+
+    // --- Disparadores -------------------------------------------------------
+    all.push(
+        ComponentSpec::new(
+            "trigger.manual",
+            Trigger,
+            "Manual",
+            "Se ejecuta a mano desde la ventana de workflows. Los datos de entrada son los `inputs` del workflow.",
+        )
+        .tags(&["manual", "boton", "button", "ejecutar", "run now", "a mano"])
+        .example(json!({}))
+        .core(),
+    );
+    all.push(
+        ComponentSpec::new(
+            "trigger.agent",
+            Trigger,
+            "Invocado por el agente",
+            "El agente lo ejecuta cuando lo pide la persona en el chat. Sin parámetros; usa los `inputs` del workflow.",
+        )
+        .tags(&["agente", "agent", "chat", "pedido", "invocar", "tool"])
+        .example(json!({})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "trigger.schedule",
+            Trigger,
+            "Programado (cron)",
+            "Corre en horarios fijos con una expresión cron (hora local). `catchup` define qué hacer con los disparos perdidos si el equipo estuvo apagado o suspendido.",
+        )
+        .tags(&[
+            "cron", "horario", "programar", "schedule", "cada dia", "diario", "todos los dias",
+            "semanal", "mañana", "daily", "weekly", "hora",
+        ])
+        .params(
+            json!({
+                "cron": text("Cron de 5 campos, o 6 con segundos primero. Mínimo 60 s entre disparos."),
+                "catchup": {"enum": ["skip", "once", "all"], "default": "once",
+                    "description": "skip: descarta lo perdido; once: corre una vez al volver; all: recupera todo (con tope)."}
+            }),
+            &["cron"],
+        )
+        .example(json!({"cron": "0 9 * * 1-5", "catchup": "once"}))
+        .core(),
+    );
+    all.push(
+        ComponentSpec::new(
+            "trigger.interval",
+            Trigger,
+            "Cada cierto tiempo",
+            "Corre cada N minutos u horas, contado desde el último run.",
+        )
+        .tags(&[
+            "intervalo",
+            "cada",
+            "every",
+            "interval",
+            "periodico",
+            "repetir",
+        ])
+        .params(
+            json!({"every": duration("Duración, por ejemplo `10m`. Mínimo `1m`.")}),
+            &["every"],
+        )
+        .example(json!({"every": "30m"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "trigger.hook",
+            Trigger,
+            "Ante un evento de la app",
+            "Corre cuando ocurre un evento de Boetos: arranque, fin o fallo de una ejecución, mensaje en una conversación, fin de un trabajo de terminal u otro workflow.",
+        )
+        .tags(&["evento", "hook", "event", "cuando termine", "al fallar", "encadenar", "arranque"])
+        .params(
+            json!({
+                "event": {"enum": ["app_started", "run_completed", "run_failed", "conversation_message",
+                    "cli_finished", "cli_failed", "cli_stalled", "workflow_finished", "workflow_failed"]},
+                "workflow": {"type": "string", "pattern": IDENT,
+                    "description": "Solo para workflow_finished y workflow_failed: id del workflow observado."}
+            }),
+            &["event"],
+        )
+        .example(json!({"event": "workflow_failed", "workflow": "resumen_diario"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "trigger.poll",
+            Trigger,
+            "Sondeo con detección de cambio",
+            "Mide algo cada cierto tiempo (por ejemplo cuántos correos sin leer hay) y sigue con el resto del workflow solo si el resultado cambió. Ideal para «avisame cuando llegue un correo nuevo» sin gastar al agente en cada medición.",
+        )
+        .tags(&[
+            "sondeo", "poll", "polling", "cambio", "change", "detectar", "correo nuevo", "email",
+            "mail", "novedad", "revisar cada", "avisar cuando", "contador", "monitorear", "watch",
+        ])
+        .params(
+            json!({
+                "every": duration("Cada cuánto medir, por ejemplo `10m`. Mínimo `1m`."),
+                "probe": {"type": "string", "pattern": IDENT,
+                    "description": "Id del nodo que mide. Es el primer nodo que corre en cada medición."},
+                "detect": {
+                    "type": "object",
+                    "properties": {
+                        "strategy": {"enum": ["changed", "unique", "greatest"],
+                            "description": "changed: el valor es distinto al anterior; unique: aparece un id no visto; greatest: un número o fecha supera al mayor visto."},
+                        "key": expr("Expresión sobre la salida de la sonda, por ejemplo `nodes.contar.output.unread`."),
+                        "prime_on_enable": {"type": "boolean", "default": true,
+                            "description": "La primera medición al activar solo guarda el valor y no dispara."},
+                        "for": duration("El cambio debe sostenerse este tiempo antes de disparar."),
+                        "from": expr("Condición sobre el valor anterior (`trigger.previous`)."),
+                        "to": expr("Condición sobre el valor nuevo (`trigger.value`)."),
+                        "history": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 1000,
+                            "description": "Ids recordados con `unique`."}
+                    },
+                    "required": ["strategy", "key"],
+                    "additionalProperties": false
+                }
+            }),
+            &["every", "probe", "detect"],
+        )
+        .exprs(&["detect.key", "detect.from", "detect.to"])
+        .example(json!({
+            "every": "10m", "probe": "contar",
+            "detect": {"strategy": "changed", "key": "nodes.contar.output.unread", "prime_on_enable": true}
+        }))
+        .core(),
+    );
+
+    // --- Flujo --------------------------------------------------------------
+    all.push(
+        ComponentSpec::new(
+            "flow.if",
+            Flow,
+            "Condicional (si / si no)",
+            "Sigue por `true` o por `false` según una condición.",
+        )
+        .tags(&[
+            "if",
+            "si",
+            "condicion",
+            "condition",
+            "sino",
+            "else",
+            "comparar",
+            "decidir",
+        ])
+        .params(
+            json!({"cond": expr("Expresión que da verdadero o falso.")}),
+            &["cond"],
+        )
+        .exprs(&["cond"])
+        .ports(&["true", "false"])
+        .example(json!({"cond": "trigger.value > trigger.previous"}))
+        .core(),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.switch",
+            Flow,
+            "Switch (varios casos)",
+            "Compara un valor con varios casos y sigue por el puerto del primero que coincide, o por `default`.",
+        )
+        .tags(&["switch", "caso", "case", "segun", "varias ramas", "elegir", "match"])
+        .params(
+            json!({
+                "value": expr("Expresión cuyo valor se compara."),
+                "cases": {
+                    "type": "array", "minItems": 1, "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string", "pattern": IDENT, "description": "Nombre del puerto de salida."},
+                            "equals": {"description": "Valor JSON con el que se compara."}
+                        },
+                        "required": ["name", "equals"],
+                        "additionalProperties": false
+                    }
+                }
+            }),
+            &["value", "cases"],
+        )
+        .exprs(&["value"])
+        .example(json!({"value": "inputs.prioridad", "cases": [
+            {"name": "alta", "equals": "alta"}, {"name": "baja", "equals": "baja"}]})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.for_each",
+            Flow,
+            "Para cada elemento (for each)",
+            "Repite el cuerpo (puerto `each`) por cada elemento de una lista, con `loop.item` y `loop.index`. Al terminar sigue por `done` con `results`.",
+        )
+        .tags(&["for each", "foreach", "para cada", "repetir", "bucle", "loop", "lista", "iterar", "recorrer"])
+        .params(
+            json!({
+                "items": expr("Expresión que da una lista."),
+                "max_items": {"type": "integer", "minimum": 1, "maximum": 10000, "default": 1000,
+                    "description": "Tope de elementos; si la lista es más larga el nodo falla."},
+                "concurrency": {"type": "integer", "minimum": 1, "maximum": 10, "default": 1,
+                    "description": "Iteraciones en paralelo."}
+            }),
+            &["items"],
+        )
+        .exprs(&["items"])
+        .ports(&["each", "done"])
+        .outputs(json!({"type": "object", "properties": {"results": {"type": "array"}}}))
+        .example(json!({"items": "nodes.listar.output.files", "max_items": 100})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.while",
+            Flow,
+            "Mientras (while)",
+            "Repite el cuerpo (puerto `body`) mientras la condición sea verdadera, hasta `max_iterations`. Al terminar sigue por `done`.",
+        )
+        .tags(&["while", "mientras", "repetir hasta", "until", "bucle", "loop", "reintentar"])
+        .params(
+            json!({
+                "cond": expr("Expresión que se evalúa antes de cada iteración."),
+                "max_iterations": {"type": "integer", "minimum": 1, "maximum": 1000,
+                    "description": "Obligatorio: nunca hay un bucle sin tope."}
+            }),
+            &["cond", "max_iterations"],
+        )
+        .exprs(&["cond"])
+        .ports(&["body", "done"])
+        .example(json!({"cond": "vars.intentos < 3", "max_iterations": 5})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.parallel",
+            Flow,
+            "En paralelo",
+            "Lanza a la vez todas las ramas que salen del puerto `out`. Se vuelven a unir con `flow.join`.",
+        )
+        .tags(&["parallel", "paralelo", "a la vez", "simultaneo", "fan out", "ramas"])
+        .params(
+            json!({"max_concurrency": {"type": "integer", "minimum": 1, "maximum": 10, "default": 4}}),
+            &[],
+        )
+        .example(json!({"max_concurrency": 2})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.join",
+            Flow,
+            "Unir ramas",
+            "Espera a que lleguen las ramas que entran (todas o la primera) y sigue una sola vez.",
+        )
+        .tags(&[
+            "join",
+            "unir",
+            "esperar ramas",
+            "merge",
+            "juntar",
+            "sincronizar",
+        ])
+        .params(
+            json!({"mode": {"enum": ["all", "any"], "default": "all"}}),
+            &[],
+        )
+        .example(json!({"mode": "all"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.try",
+            Flow,
+            "Intentar y capturar (try / catch)",
+            "Corre el puerto `try`; si algo falla dentro, sigue por `catch` con el error en `nodes.<id>.output.error`. Si no falla, sigue por `done`.",
+        )
+        .tags(&["try", "catch", "error", "manejo de errores", "fallo", "excepcion", "capturar"])
+        .ports(&["try", "catch", "done"])
+        .example(json!({})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.wait",
+            Flow,
+            "Esperar",
+            "Pausa el run una duración o hasta una fecha. La espera sobrevive a un reinicio de la app.",
+        )
+        .tags(&["wait", "esperar", "delay", "demora", "pausa", "sleep", "hasta"])
+        .schema(json!({
+            "type": "object",
+            "properties": {
+                "duration": duration("Cuánto esperar, por ejemplo `30s`."),
+                "until": expr("Expresión que da una fecha y hora ISO 8601.")
+            },
+            "oneOf": [{"required": ["duration"]}, {"required": ["until"]}],
+            "additionalProperties": false
+        }))
+        .exprs(&["until"])
+        .example(json!({"duration": "30s"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.stop",
+            Flow,
+            "Terminar",
+            "Termina el run (o el cuerpo del sub-workflow) con éxito o error y un valor de salida.",
+        )
+        .tags(&[
+            "stop", "terminar", "fin", "end", "return", "salir", "abortar", "cortar",
+        ])
+        .params(
+            json!({
+                "status": {"enum": ["success", "error"], "default": "success"},
+                "message": text("Plantilla del mensaje final."),
+                "output": {"description": "Valor devuelto; admite plantillas en sus textos."}
+            }),
+            &[],
+        )
+        .example(json!({"status": "error", "message": "Sin datos para {{ inputs.fecha }}"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "flow.sub_workflow",
+            Flow,
+            "Llamar a otro workflow",
+            "Ejecuta otro workflow como un componente y espera su resultado en `nodes.<id>.output`. Profundidad máxima 5; no puede llamarse a sí mismo.",
+        )
+        .tags(&["sub workflow", "subworkflow", "llamar", "componente", "reutilizar", "workflow", "anidar", "modulo"])
+        .params(
+            json!({
+                "workflow": {"type": "string", "pattern": IDENT, "description": "Id del workflow a llamar."},
+                "inputs": {"type": "object", "description": "Valores de entrada; los textos admiten plantillas."}
+            }),
+            &["workflow"],
+        )
+        .example(json!({"workflow": "resumir_texto", "inputs": {"texto": "{{ nodes.leer.output.text }}"}})),
+    );
+
+    // --- Datos --------------------------------------------------------------
+    all.push(
+        ComponentSpec::new(
+            "const",
+            Data,
+            "Constante",
+            "Un valor fijo, disponible en `nodes.<id>.output`.",
+        )
+        .tags(&["constante", "const", "valor fijo", "literal", "dato"])
+        .params(
+            json!({"value": {"description": "Cualquier valor JSON."}}),
+            &["value"],
+        )
+        .example(json!({"value": {"umbral": 5}})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "param",
+            Data,
+            "Parámetro de entrada",
+            "Lee un parámetro de los `inputs` del workflow, con valor por defecto si no vino.",
+        )
+        .tags(&["parametro", "param", "entrada", "input", "argumento"])
+        .params(
+            json!({"name": {"type": "string", "pattern": IDENT}, "default": {"description": "Valor si falta."}}),
+            &["name"],
+        )
+        .example(json!({"name": "carpeta", "default": "Documentos"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "var.set",
+            Data,
+            "Definir variable",
+            "Guarda un valor (o una transformación) en `vars.<name>` durante este run.",
+        )
+        .tags(&[
+            "variable",
+            "var",
+            "asignar",
+            "set",
+            "transformar",
+            "calcular",
+            "guardar valor",
+        ])
+        .params(
+            json!({"name": {"type": "string", "pattern": IDENT},
+                   "value": {"description": "Valor; los textos con `{{ }}` se evalúan."}}),
+            &["name", "value"],
+        )
+        .example(json!({"name": "total", "value": "{{ nodes.contar.output.n * 2 }}"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "var.get",
+            Data,
+            "Leer variable",
+            "Lee `vars.<name>` y lo deja como salida del nodo.",
+        )
+        .tags(&["variable", "var", "leer", "get"])
+        .params(
+            json!({"name": {"type": "string", "pattern": IDENT}}),
+            &["name"],
+        )
+        .example(json!({"name": "total"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "state.get",
+            Data,
+            "Leer estado persistente",
+            "Lee un valor que el workflow guardó en runs anteriores (sobrevive al reinicio).",
+        )
+        .tags(&[
+            "estado",
+            "state",
+            "persistente",
+            "recordar",
+            "ultimo valor",
+            "memoria del workflow",
+        ])
+        .params(
+            json!({"key": {"type": "string", "minLength": 1, "maxLength": 128}, "default": {}}),
+            &["key"],
+        )
+        .example(json!({"key": "ultimo_total", "default": 0})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "state.set",
+            Data,
+            "Guardar estado persistente",
+            "Guarda un valor para los próximos runs de este workflow.",
+        )
+        .tags(&[
+            "estado",
+            "state",
+            "persistente",
+            "guardar",
+            "recordar",
+            "set",
+        ])
+        .params(
+            json!({"key": {"type": "string", "minLength": 1, "maxLength": 128},
+                   "value": {"description": "Valor; los textos con `{{ }}` se evalúan."}}),
+            &["key", "value"],
+        )
+        .risk(Risk::LocalWrite)
+        .example(json!({"key": "ultimo_total", "value": "{{ vars.total }}"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "json.build",
+            Data,
+            "Armar objeto JSON",
+            "Construye un objeto o lista a partir de una plantilla; los textos con `{{ }}` se evalúan.",
+        )
+        .tags(&["json", "objeto", "object", "armar", "construir", "build", "estructura"])
+        .params(json!({"template": {"description": "Objeto o lista JSON."}}), &["template"])
+        .example(json!({"template": {"titulo": "{{ inputs.titulo }}", "n": 3}})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "json.parse",
+            Data,
+            "Leer JSON de un texto",
+            "Convierte un texto JSON en un valor.",
+        )
+        .tags(&["json", "parse", "parsear", "texto a json", "leer json"])
+        .params(
+            json!({"text": text("Plantilla con el texto JSON.")}),
+            &["text"],
+        )
+        .example(json!({"text": "{{ nodes.http.output.body }}"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "json.path",
+            Data,
+            "Extraer un campo (JSON Pointer)",
+            "Toma una parte de un valor con un JSON Pointer (RFC 6901), por ejemplo `/items/0/nombre`.",
+        )
+        .tags(&["json", "path", "pointer", "campo", "extraer", "seleccionar", "propiedad"])
+        .params(
+            json!({"input": expr("Expresión con el valor de origen."),
+                   "pointer": {"type": "string", "pattern": "^(/[^/]*)*$"},
+                   "default": {"description": "Valor si el camino no existe."}}),
+            &["input", "pointer"],
+        )
+        .exprs(&["input"])
+        .example(json!({"input": "nodes.http.output.json", "pointer": "/items/0/nombre"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "json.merge",
+            Data,
+            "Combinar objetos",
+            "Mezcla dos objetos; `patch` pisa a `base`.",
+        )
+        .tags(&[
+            "json",
+            "merge",
+            "combinar",
+            "mezclar",
+            "unir objetos",
+            "patch",
+        ])
+        .params(
+            json!({"base": expr("Expresión con el objeto base."),
+                       "patch": expr("Expresión con los cambios."),
+                       "deep": {"type": "boolean", "default": true}}),
+            &["base", "patch"],
+        )
+        .exprs(&["base", "patch"])
+        .example(json!({"base": "vars.config", "patch": "inputs.cambios"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "json.validate",
+            Data,
+            "Validar con un esquema",
+            "Comprueba un valor contra un JSON Schema; sigue por la salida con `valid` y la lista de errores.",
+        )
+        .tags(&["json", "validar", "schema", "esquema", "verificar", "validate"])
+        .params(
+            json!({"value": expr("Expresión con el valor a validar."), "schema": {"type": "object"}}),
+            &["value", "schema"],
+        )
+        .exprs(&["value"])
+        .outputs(json!({"type": "object", "properties": {
+            "valid": {"type": "boolean"}, "errors": {"type": "array", "items": {"type": "string"}}}}))
+        .example(json!({"value": "nodes.http.output.json", "schema": {"type": "object", "required": ["id"]}})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "text.template",
+            Data,
+            "Plantilla de texto",
+            "Arma un texto con `{{ }}` (Jinja).",
+        )
+        .tags(&[
+            "texto",
+            "plantilla",
+            "template",
+            "mensaje",
+            "formatear",
+            "concatenar",
+            "jinja",
+        ])
+        .params(
+            json!({"template": text("Texto con `{{ expresiones }}`.")}),
+            &["template"],
+        )
+        .outputs(json!({"type": "string"}))
+        .example(json!({"template": "Tenés {{ trigger.value }} correos sin leer"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "text.regex",
+            Data,
+            "Expresión regular",
+            "Busca (`match`), extrae grupos (`extract`) o reemplaza (`replace`) en un texto.",
+        )
+        .tags(&["regex", "expresion regular", "buscar texto", "extraer", "reemplazar", "patron"])
+        .params(
+            json!({"input": text("Plantilla con el texto de origen."),
+                   "pattern": {"type": "string", "minLength": 1},
+                   "mode": {"enum": ["match", "extract", "replace"], "default": "match"},
+                   "replacement": text("Solo con `replace`.")}),
+            &["input", "pattern"],
+        )
+        .example(json!({"input": "{{ nodes.leer.output.text }}", "pattern": "\\d{4}-\\d{2}-\\d{2}", "mode": "extract"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "date.now",
+            Data,
+            "Fecha y hora actual",
+            "Devuelve el momento actual en ISO 8601.",
+        )
+        .tags(&["fecha", "hora", "ahora", "now", "date", "time", "hoy"])
+        .params(
+            json!({"tz": text("Zona horaria IANA; por defecto la local.")}),
+            &[],
+        )
+        .example(json!({}))
+        .outputs(json!({"type": "string"})),
+    );
+    all.push(
+        ComponentSpec::new("date.format", Data, "Formatear fecha", "Da formato a una fecha con un patrón strftime.")
+            .tags(&["fecha", "formatear", "format", "date", "strftime"])
+            .params(
+                json!({"value": expr("Expresión con la fecha ISO 8601."), "format": {"type": "string", "minLength": 1}}),
+                &["value", "format"],
+            )
+            .exprs(&["value"])
+            .outputs(json!({"type": "string"}))
+            .example(json!({"value": "nodes.ahora.output", "format": "%d/%m/%Y"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "date.add",
+            Data,
+            "Sumar o restar tiempo",
+            "Suma a una fecha una duración (negativa para restar).",
+        )
+        .tags(&[
+            "fecha", "sumar", "restar", "add", "date", "duracion", "ayer", "mañana",
+        ])
+        .params(
+            json!({"value": expr("Expresión con la fecha ISO 8601."),
+                       "amount": {"type": "string", "pattern": "^-?[0-9]+(ms|s|m|h|d)$"}}),
+            &["value", "amount"],
+        )
+        .exprs(&["value"])
+        .outputs(json!({"type": "string"}))
+        .example(json!({"value": "nodes.ahora.output", "amount": "-1d"})),
+    );
+
+    // --- Entrada y salida ---------------------------------------------------
+    all.push(
+        ComponentSpec::new(
+            "notify.toast",
+            Io,
+            "Aviso del sistema",
+            "Muestra una notificación del sistema operativo, con título y texto.",
+        )
+        .tags(&[
+            "notificar",
+            "aviso",
+            "notificacion",
+            "toast",
+            "alerta",
+            "avisar",
+            "notify",
+            "alert",
+            "recordatorio",
+        ])
+        .params(
+            json!({"title": text("Plantilla del título."), "body": text("Plantilla del texto.")}),
+            &["body"],
+        )
+        .risk(Risk::Notify)
+        .example(json!({"title": "Correo", "body": "Tenés {{ trigger.value }} sin leer"}))
+        .core(),
+    );
+    all.push(
+        ComponentSpec::new(
+            "tts.speak",
+            Io,
+            "Decir en voz alta",
+            "Lee un texto con la voz configurada.",
+        )
+        .tags(&[
+            "voz",
+            "hablar",
+            "decir",
+            "speak",
+            "tts",
+            "leer en voz alta",
+            "audio",
+        ])
+        .params(
+            json!({"text": text("Plantilla del texto a decir.")}),
+            &["text"],
+        )
+        .risk(Risk::Notify)
+        .example(json!({"text": "Terminó el resumen"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "panel.show",
+            Io,
+            "Mostrar en el panel",
+            "Deja un resultado como chat nuevo en el panel, con un aviso del sistema.",
+        )
+        .tags(&["panel", "chat", "mostrar", "resultado", "show", "entregar", "bandeja de entrada"])
+        .params(
+            json!({"title": text("Título del chat."), "body": text("Plantilla del contenido (Markdown).")}),
+            &["body"],
+        )
+        .risk(Risk::Notify)
+        .example(json!({"title": "Resumen del día", "body": "{{ nodes.resumir.output.text }}"})),
+    );
+    all.push(
+        ComponentSpec::new(
+            "log",
+            Io,
+            "Registrar",
+            "Deja una línea en el historial del run. No va al archivo de registro de la app.",
+        )
+        .tags(&["log", "registrar", "depurar", "debug", "traza", "anotar"])
+        .params(
+            json!({"message": text("Plantilla del mensaje."),
+                       "level": {"enum": ["info", "warn", "error"], "default": "info"}}),
+            &["message"],
+        )
+        .example(json!({"message": "Procesé {{ vars.n }} elementos"})),
+    );
+
+    // --- IA -----------------------------------------------------------------
+    all.push(
+        ComponentSpec::new(
+            "llm.call",
+            Ai,
+            "Consultar al modelo (LLM)",
+            "Envía un prompt al modelo configurado y deja la respuesta en `nodes.<id>.output.text` (o un objeto, si pedís un esquema de salida). El contenido sale hacia el proveedor del modelo y la respuesta se trata como dato no confiable.",
+        )
+        .tags(&[
+            "llm", "ia", "ai", "modelo", "prompt", "resumir", "summarize", "clasificar", "extraer",
+            "traducir", "gpt", "claude", "gemini", "generar", "responder",
+        ])
+        .params(
+            json!({
+                "prompt": text("Plantilla del prompt."),
+                "system": text("Plantilla de las instrucciones de sistema."),
+                "model": text("Modelo; por defecto el configurado."),
+                "max_tokens": {"type": "integer", "minimum": 1, "maximum": 100000},
+                "output_schema": {"type": "object", "description": "JSON Schema de la respuesta; si está, la salida es un objeto validado."}
+            }),
+            &["prompt"],
+        )
+        .risk(Risk::External)
+        .needs(&[Llm])
+        .outputs(json!({"type": "object", "properties": {"text": {"type": "string"}}}))
+        .example(json!({"prompt": "Resumí en 3 líneas: {{ nodes.leer.output.text }}", "max_tokens": 400}))
+        .core(),
+    );
+
+    all
+}

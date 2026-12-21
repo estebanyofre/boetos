@@ -42,7 +42,16 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Aprobación | Decisión del usuario sobre una solicitud concreta (por ejemplo, una llamada a herramienta con ciertos argumentos). |
 | Pendiente de aprobación | Estado de un schedule, hook, skill o trabajo de terminal creado por un agente: no se dispara, no se inyecta ni arranca hasta que la persona lo aprueba. |
 | Origen | Quién creó un elemento: la persona (`user`) o un agente (`agent`). |
-| Disparador | Schedule o hook que despierta a un agente con un prompt. |
+| Disparador | Schedule o hook que despierta a un agente con un prompt. No confundir con el disparador de un workflow (ver abajo). |
+| Workflow | Grafo acíclico de nodos con disparadores, entradas, permisos y versiones inmutables (`boetos.workflow/v1`). Convive con los schedules y hooks: no los reemplaza ([ADR-0008](Docs/adr/0008-workflows.md)). |
+| Nodo | Un paso de un workflow: una instancia de un componente con sus parámetros. Lee datos de lo que corre antes que él (`nodes.<id>.output`). |
+| Componente | Ficha del catálogo que define un tipo de nodo o de disparador (`flow.if`, `notify.toast`): esquema de parámetros, forma de la salida, ejemplo, riesgo y permisos que exige. Se identifica por `tipo@versión`. |
+| Catálogo de componentes | Registro de componentes que el agente consulta con una búsqueda, en vez de recibirlos todos en el prompt. No es el catálogo de servidores MCP y skills. |
+| Puerto | Salida con nombre de un nodo (`true`/`false` de un `flow.if`, `each`/`done` de un `flow.for_each`). Una arista sale de un puerto. |
+| Sondeo | Disparador de workflow que mide algo cada cierto tiempo y sigue solo si el resultado cambió (`trigger.poll`). |
+| Detección de cambio | Regla de un sondeo para decidir si hay novedad: `changed` (valor distinto), `unique` (id no visto) o `greatest` (supera al mayor visto). |
+| Riesgo (de un componente) | Lo que un componente puede causar: `read`, `notify`, `local_write`, `external` o `destructive`. El de un workflow es el máximo de sus nodos. |
+| Run de workflow | Una ejecución de un workflow con la versión exacta con que arrancó. No es una ejecución de agente (`agent_run`). |
 | Schedule | Disparador periódico: repite un prompt cada cierto intervalo (mínimo 60 segundos). |
 | Hook | Disparador que reacciona a un evento interno. |
 | Evento de hook | Suceso interno que un hook puede escuchar: `app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_finished`, `cli_failed`, `cli_stalled`. |

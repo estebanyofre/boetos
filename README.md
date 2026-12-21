@@ -90,6 +90,7 @@ El contrato TypeScript se genera desde Rust (no editar a mano):
 ```bash
 cargo run --locked -p boetos --bin export_ipc -- src/shared/ipc.generated.ts
 cargo run --locked -p boetos-tasks --bin export-types -- src/shared/task-ipc
+cargo run --locked -p boetos-workflows --bin export-types -- src/shared/workflow-ipc
 # verificar drift: agregar --check antes de la ruta
 ```
 
@@ -172,6 +173,7 @@ Crates del workspace:
 | `boetos-review` | Calidad: preparación del diff, validación, evals (código puro y determinista) |
 | `boetos-provider` | Proveedores de modelos, prompts, streaming y respuestas grabadas |
 | `boetos-voice` | Reconocimiento y síntesis de voz |
+| `boetos-workflows` | Workflows: modelo, validación y catálogo de componentes con búsqueda |
 
 Ideas clave:
 
@@ -189,7 +191,7 @@ Detalle completo en [Arquitectura](Docs/ARCHITECTURE.md), [DER](Docs/DER.md) y [
 Cargo.toml, package.json, vite.config.ts   # Workspace Cargo y proyecto npm en la raíz
 src/                                       # Frontend Svelte: avatar/, panel/, shared/ (avatar, temas, i18n es/en, IPC generado)
 src-tauri/                                 # Shell Tauri: IPC, ventanas, bandeja, native/ (windows, macos), themes/, capabilities/
-crates/                                    # boetos-tasks, boetos-review, boetos-provider, boetos-voice
+crates/                                    # boetos-tasks, boetos-review, boetos-provider, boetos-voice, boetos-workflows
 tests/e2e/                                 # Humo de frontend y flujo nativo
 scripts/                                   # Instalador, medición y pruebas locales
 Docs/                                      # Especificación, manuales, ADR y registros

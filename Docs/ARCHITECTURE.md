@@ -23,7 +23,7 @@ flowchart LR
 La raíz del repo es a la vez el proyecto npm y el workspace Cargo; no hay un paquete `apps/desktop` ni un crate único de dominio.
 
 ```text
-Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y cuatro crates) y perfil release (LTO, un solo codegen)
+Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y cinco crates) y perfil release (LTO, un solo codegen)
 rust-toolchain.toml, .node-version  # Toolchains fijados: Rust 1.100.0 con clippy y rustfmt; Node 24.21.0
 package.json, vite.config.ts        # Proyecto npm en la raíz: dos entradas, avatar.html y panel.html
 src/
@@ -32,7 +32,7 @@ src/
   shared/
     avatar/                         # Robot por capas en SVG, catálogo de animaciones y proyección de estados
     theme/                          # Temas de personaje: paleta, carácter del sonido y dibujo SVG de un tema
-    task-ipc/, ipc.generated.ts     # Tipos generados desde Rust (no editar a mano)
+    task-ipc/, workflow-ipc/, ipc.generated.ts  # Tipos generados desde Rust (no editar a mano)
     locales/                        # Textos en español (es) e inglés (en)
                                     # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
@@ -52,6 +52,8 @@ crates/
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
   boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones
   boetos-voice/                     # Voz: reconocimiento (STT) y síntesis (TTS) detrás de traits y un registro de motores; sin Tauri ni SQLite
+  boetos-workflows/                 # Workflows: modelo, validación, catálogo de componentes con búsqueda y puerto de almacenamiento (código puro; ADR-0008)
+    src/bin/export-types.rs         # Genera los tipos TypeScript de workflows
 tests/e2e/                          # Humo de frontend (Edge headless) y flujo nativo
 scripts/                            # Medición y pruebas locales por script
 Docs/                               # Especificación, ADR y registros de medición (la evidencia gráfica es local)
@@ -66,6 +68,7 @@ Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importa
 |---|---|---|
 | `TaskRepository` y `ActivityReader` (el servicio los consume juntos como `TaskStore`) | SQLite; memoria para pruebas | Cargar tarea e intentos, deduplicar creación, validar transiciones concurrentes y guardar estado, evento y resultado atómicamente; leer proyección y cursor consistentes. |
 | `ConversationRepository`, `PreferencesRepository`, `FeedbackRepository` | SQLite; memoria para pruebas | Orden estable de mensajes y borrado según [DER](DER.md); preferencias con valores predeterminados compatibles con datos antiguos; una valoración por intento. Cuando borrar abarca conversaciones y tareas, usar una operación transaccional compartida. |
+| `WorkflowStore` | SQLite (`boetos-tasks`, migración 0014); memoria para pruebas | Versiones inmutables con hash de contenido que excluye `ui`; guardar contenido distinto crea la versión siguiente y vuelve a `draft`; transiciones de estado solo por el ciclo `draft → approved → active ↔ paused`. Los errores de dominio se detectan antes de escribir. |
 | `ProfileRepository`, `CatalogRepository` | SQLite; memoria para pruebas | Perfiles permanentes y temporales; ítems del catálogo y sus asignaciones por perfil, con revocación inmediata. |
 | `TaskExecutor` | Simulador; flujo con modelo (revisión directa o dividida) | Declarar capacidades, informar etapas observables y distinguir resultado, error clasificado, pérdida de sesión y cancelación confirmada. |
 | `ModelProvider` | Revisión: cliente compatible con OpenAI (cubre OpenAI, compatibles y Ollama local) y reproductor de respuestas grabadas para pruebas. El chat del panel habla además con Gemini y Anthropic. | Declarar capacidades (salida estructurada, streaming, contexto máximo), destino local/remoto, uso de tokens y errores clasificados. La aplicación decide si puede enviar datos y qué proveedor asigna. |
