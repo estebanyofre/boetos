@@ -21,18 +21,56 @@ pub const MAX_ARG_CHARS: usize = 2000;
 /// Tope de caracteres del nombre de una herramienta.
 pub const MAX_TOOL_NAME_CHARS: usize = 200;
 
-/// Un servidor MCP local que Boetos lanza y al que habla por stdin y stdout.
+/// Tope de variables de entorno (literales y secretas) de un servidor.
+pub const MAX_SERVER_ENV: usize = 32;
+/// Tope de caracteres de la URL de un servidor remoto.
+pub const MAX_URL_CHARS: usize = 2048;
+/// Nombre de la variable secreta que se envía como `Authorization: Bearer` a un servidor remoto.
+pub const BEARER_SECRET: &str = "TOKEN";
+
+/// Un servidor MCP que Boetos usa: un proceso local al que habla por stdin y
+/// stdout, o un servicio remoto por HTTP (`url`).
 ///
-/// `command` es el ejecutable y `args` sus argumentos, sin la intervención de
-/// una shell. El servidor corre con los permisos de la sesión: agregar uno es
-/// una decisión de confianza del usuario, no un aislamiento. Los argumentos se
-/// guardan en la base local, así que no deben llevar claves ni tokens.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// En un servidor local, `command` es el ejecutable y `args` sus argumentos, sin
+/// la intervención de una shell. El servidor corre con los permisos de la
+/// sesión: agregar uno es una decisión de confianza del usuario, no un
+/// aislamiento. Lo que se guarda en la base local no debe llevar claves ni
+/// tokens: los valores secretos (`secret_env`) viven en el almacén de
+/// credenciales del SO y el anfitrión los resuelve en `secrets` justo antes de
+/// cada llamada; ese campo nunca se serializa ni se imprime.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct McpServerDefinition {
-    /// Ejecutable a lanzar, tal cual se escribe (no se recorta ni se normaliza).
+    /// Ejecutable a lanzar, tal cual se escribe (no se recorta ni se normaliza). Vacío en un remoto.
     pub command: String,
     /// Argumentos en orden; cada uno se pasa como un argumento distinto.
     pub args: Vec<String>,
+    /// Variables de entorno literales `(nombre, valor)` del proceso (sin secretos).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<(String, String)>,
+    /// Nombres de variables cuyo valor es un secreto guardado fuera de la base.
+    /// En un servidor remoto, [`BEARER_SECRET`] es el token del encabezado `Authorization`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_env: Vec<String>,
+    /// URL del servicio si es remoto (HTTPS, o `http` solo en loopback).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Valores de `secret_env` ya resueltos por el anfitrión; efímeros, nunca persistidos.
+    #[serde(skip)]
+    pub secrets: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for McpServerDefinition {
+    /// Muestra la forma sin los valores secretos.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServerDefinition")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &self.env)
+            .field("secret_env", &self.secret_env)
+            .field("url", &self.url)
+            .field("secrets", &format_args!("<{} ocultos>", self.secrets.len()))
+            .finish()
+    }
 }
 
 /// Por qué una definición de servidor no es lanzable.
@@ -46,6 +84,10 @@ pub enum DefinitionError {
     TooLong,
     /// Más argumentos de los admitidos.
     TooManyArgs,
+    /// Variable de entorno con nombre inválido, repetida, o demasiadas.
+    InvalidEnv,
+    /// URL remota que no es HTTPS (ni `http` en loopback), con credenciales, consulta o fragmento.
+    InvalidUrl,
 }
 
 impl std::fmt::Display for DefinitionError {
@@ -57,21 +99,99 @@ impl std::fmt::Display for DefinitionError {
             }
             Self::TooLong => write!(f, "la definición del servidor supera el tamaño admitido"),
             Self::TooManyArgs => write!(f, "el servidor tiene demasiados argumentos"),
+            Self::InvalidEnv => write!(f, "las variables de entorno del servidor son inválidas"),
+            Self::InvalidUrl => write!(f, "la URL del servidor remoto no es admisible"),
         }
     }
 }
 
 impl std::error::Error for DefinitionError {}
 
+/// `true` si `name` es un nombre de variable de entorno admisible (`[A-Za-z_][A-Za-z0-9_]*`, hasta 100).
+pub fn is_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().count() <= 100
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// `true` si `url` es admisible para un servidor remoto: HTTPS, o `http` solo hacia
+/// loopback literal (`127.0.0.1` o `[::1]`); sin usuario ni contraseña, consulta ni fragmento.
+pub fn is_remote_url(url: &str) -> bool {
+    if url.chars().count() > MAX_URL_CHARS || url.chars().any(|c| c.is_control() || c == ' ') {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || rest.contains(['?', '#']) {
+        return false;
+    }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        stripped.split(']').next().map(|h| format!("[{h}]"))
+    } else {
+        authority.split(':').next().map(str::to_owned)
+    };
+    let Some(host) = host.filter(|h| !h.is_empty()) else {
+        return false;
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" => true,
+        "http" => host == "127.0.0.1" || host == "[::1]",
+        _ => false,
+    }
+}
+
 impl McpServerDefinition {
-    /// Comprueba que la definición tenga forma de comando lanzable: ejecutable
-    /// no vacío, sin caracteres de control y dentro de los topes. Devuelve el
-    /// primer incumplimiento en ese orden; el llamador lo trata como entrada
+    /// `true` si el servidor es remoto (se habla por HTTP, no se lanza un proceso).
+    pub fn is_remote(&self) -> bool {
+        self.url.is_some()
+    }
+
+    /// Comprueba que la definición tenga forma lanzable. Para un remoto, la URL debe
+    /// cumplir [`is_remote_url`]; para uno local: ejecutable no vacío, sin caracteres de
+    /// control y dentro de los topes. El entorno debe tener nombres válidos y sin repetir.
+    /// Devuelve el primer incumplimiento en ese orden; el llamador lo trata como entrada
     /// inválida y no guarda nada.
     pub fn validate(&self) -> Result<(), DefinitionError> {
         let bounded = |text: &str, limit: usize| {
             text.chars().count() <= limit && !text.chars().any(char::is_control)
         };
+        let names: Vec<&str> = self
+            .env
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .chain(self.secret_env.iter().map(String::as_str))
+            .collect();
+        let unique = names
+            .iter()
+            .enumerate()
+            .all(|(i, n)| !names[..i].contains(n));
+        if names.len() > MAX_SERVER_ENV
+            || !unique
+            || !names.iter().all(|n| is_env_name(n))
+            || self.env.iter().any(|(_, v)| !bounded(v, MAX_ARG_CHARS))
+        {
+            return Err(DefinitionError::InvalidEnv);
+        }
+        if let Some(url) = &self.url {
+            // Un remoto no lanza procesos: sin comando ni argumentos, y su único secreto es el token.
+            if !self.command.is_empty()
+                || !self.args.is_empty()
+                || !self.env.is_empty()
+                || self.secret_env.iter().any(|n| n != BEARER_SECRET)
+            {
+                return Err(DefinitionError::InvalidUrl);
+            }
+            return if is_remote_url(url) {
+                Ok(())
+            } else {
+                Err(DefinitionError::InvalidUrl)
+            };
+        }
         if self.command.trim().is_empty() {
             return Err(DefinitionError::BlankCommand);
         }
@@ -397,6 +517,7 @@ mod tests {
                 "-y".into(),
                 "@modelcontextprotocol/server-everything".into(),
             ],
+            ..Default::default()
         };
         assert_eq!(valid.validate(), Ok(()));
         for (definition, error) in [
@@ -404,6 +525,7 @@ mod tests {
                 McpServerDefinition {
                     command: "   ".into(),
                     args: vec![],
+                    ..Default::default()
                 },
                 DefinitionError::BlankCommand,
             ),
@@ -411,6 +533,7 @@ mod tests {
                 McpServerDefinition {
                     command: "npx\n".into(),
                     args: vec![],
+                    ..Default::default()
                 },
                 DefinitionError::ControlCharacter,
             ),
@@ -418,6 +541,7 @@ mod tests {
                 McpServerDefinition {
                     command: "npx".into(),
                     args: vec!["a\0b".into()],
+                    ..Default::default()
                 },
                 DefinitionError::ControlCharacter,
             ),
@@ -425,6 +549,7 @@ mod tests {
                 McpServerDefinition {
                     command: "x".repeat(MAX_COMMAND_CHARS + 1),
                     args: vec![],
+                    ..Default::default()
                 },
                 DefinitionError::TooLong,
             ),
@@ -432,6 +557,7 @@ mod tests {
                 McpServerDefinition {
                     command: "npx".into(),
                     args: vec!["x".repeat(MAX_ARG_CHARS + 1)],
+                    ..Default::default()
                 },
                 DefinitionError::TooLong,
             ),
@@ -439,6 +565,7 @@ mod tests {
                 McpServerDefinition {
                     command: "npx".into(),
                     args: vec!["-y".into(); MAX_SERVER_ARGS + 1],
+                    ..Default::default()
                 },
                 DefinitionError::TooManyArgs,
             ),

@@ -54,6 +54,28 @@ Cuando el agente no puede seguir sin un dato, pide `ask_user` con un bloque de p
 - **Respuesta:** el panel muestra una pregunta por paso. Todas son obligatorias; se puede ir atrás y adelante, y al final hay un resumen con «Enviar respuestas». Ese botón manda **un** mensaje de la persona con ```` ```boetos-answers ```` y `{"block","answers":[{"id","header","question","selected":[textos],"other"}]}`; ese mensaje empieza la vuelta siguiente. Si la persona escribe un mensaje común, el bloque queda descartado.
 - **Persistencia:** los dos bloques viven en el texto de los mensajes (sin migración): sobreviven al reinicio y el modelo los lee del historial. El host desarma (como ```` ```text ````) los bloques reservados que el modelo escriba por su cuenta. La voz lee las preguntas, nunca el JSON. Lo elegido antes de enviar se guarda en `localStorage` del panel (`boetos:ask:<id>`) y se borra al enviar.
 
+## Ajustes y MCP por pedido (TK #48 a #51, [ADR-0007](adr/0007-agente-ajustes-y-mcp.md))
+
+El agente del chat puede leer y cambiar ajustes y usar servidores MCP. Las acciones, todas en bloques `boetos-action` y solo dentro de un chat con la persona (subagentes y automatizaciones únicamente leen o usan lo que ya tiene «siempre»):
+
+| Acción | Efecto |
+|---|---|
+| `get_settings` (`ids` opcional) | Lista ajustes con su valor, qué admiten y si piden confirmación. |
+| `change_setting` (`id`, `value`) | Inofensivo: se aplica y el mensaje lleva un ```boetos-change``` con «Deshacer». Sensible (`chat.kind`, `chat.model`, `chat.base_url`, `autostart`): propuesta con «Aprobar / Rechazar». |
+| `open_settings` (`tab`) | Abre una pestaña de Ajustes (p. ej. para que la persona cargue una clave). |
+| `list_mcp_servers`, `list_mcp_tools` | Solo lectura. |
+| `add_mcp_server` (`name`, `command`+`args` o `url`, `env`, `secrets`, `why`) | Propuesta. La tarjeta muestra el comando pedido y el que se ejecutará, o el dominio remoto, con su advertencia, y pide el valor de cada secreto y una casilla «dejar que el agente use este servidor». |
+| `remove_mcp_server`, `set_mcp_tool` | Propuesta. |
+| `call_mcp_tool` (`server`, `tool`, `arguments`) | Con permiso «siempre» vigente se ejecuta; si no, propuesta con «Permitir esta vez / siempre / Rechazar». |
+
+**Propuestas.** El host guarda lo pendiente en memoria (vence a la hora y no sobrevive a un reinicio) y agrega al mensaje un bloque ```boetos-proposal``` (JSON de una línea: `id`, `kind`, `title`, `rows`, `warning`, `secrets`, `assign`, `buttons`). La vuelta termina: se atiende una propuesta por respuesta. La persona decide en la tarjeta; el panel llama a `proposal_resolve` (solo panel) y manda su decisión como mensaje propio con ```boetos-resolution``` (`proposal`, `decision`, `ok`, `text`), que el agente lee en la vuelta siguiente. Un bloque de propuesta, cambio o resolución escrito por el modelo se neutraliza. Los valores secretos viajan solo de la tarjeta al host y van al almacén del SO; no aparecen en el mensaje de resolución.
+
+**Siempre requiere aprobación, aunque la autonomía esté activa:** agregar o quitar un servidor, habilitar o deshabilitar una herramienta, llamar a una herramienta sin permiso «siempre» y los ajustes sensibles. **Fuera de alcance:** claves y credenciales, la autonomía, la retención del historial y los perfiles y asignaciones MCP (la asignación del servidor al agente la hace la persona con la casilla de la tarjeta).
+
+**Permisos «siempre».** Tabla `mcp_grant` (migración 0013), atada a nombre y descriptor de la herramienta: si el servidor la cambia, deja de regir. Se listan y revocan en Ajustes → MCP → Permisos del agente (`mcp_grants`). `ToolGateway::agent_call` exige en el momento y cada 100 ms mientras corre que el servidor siga asignado al agente principal, la herramienta habilitada con el mismo descriptor y, si corresponde, el permiso vigente; deja registro en la auditoría con el perfil del agente.
+
+**Servidores remotos.** `McpServerDefinition.url` (https, o http hacia loopback; sin usuario, consulta ni fragmento) usa el cliente `McpHttp` (Streamable HTTP, respuestas JSON o SSE, sin redirecciones, tope de 1 MiB). El token Bearer y los secretos de un servidor local se guardan en el almacén del SO por referencia (`mcp-<id>-<n>`) y se leen justo antes de cada llamada. Pendiente: OAuth para servidores remotos (hoy solo token Bearer).
+
 ## Disparadores
 
 Un schedule despierta a un agente cada cierto tiempo (mínimo 60 segundos); un hook, cuando ocurre un evento interno: `app_started`, `run_completed`, `run_failed` o `conversation_message`, a los que se suman `cli_finished`, `cli_failed` y `cli_stalled` con los trabajos de terminal. Los que crea la persona nacen aprobados; los que propone un agente no se disparan hasta que se aprueban. Solo corren con la app abierta y comparten un tope de 30 disparos automáticos por hora.

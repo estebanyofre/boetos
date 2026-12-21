@@ -157,6 +157,33 @@ impl ChatService {
         })
     }
 
+    /// Configuración vigente, para los ajustes que consulta el agente.
+    pub(crate) async fn current_config(&self) -> Reply<Option<ChatConfig>> {
+        self.config().await
+    }
+
+    /// Cambia solo los campos dados de la configuración ya guardada y conserva la clave.
+    /// Falla con `not_configured` si todavía no hay proveedor elegido (el agente no lo crea
+    /// de cero: eso lo hace la persona en Ajustes) o con `invalid_input` si no se normaliza.
+    pub(crate) async fn patch_config(
+        &self,
+        kind: Option<ChatProviderKind>,
+        base_url: Option<String>,
+        model: Option<String>,
+    ) -> Reply<()> {
+        let mut config = self.config().await?.ok_or("not_configured")?;
+        if let Some(kind) = kind {
+            config.kind = kind;
+        }
+        if let Some(base_url) = base_url {
+            config.base_url = base_url;
+        }
+        if let Some(model) = model {
+            config.model = model;
+        }
+        self.set_config(config, None).await.map(|_| ())
+    }
+
     async fn config(&self) -> Reply<Option<ChatConfig>> {
         let preferences = self.db.load().await.map_err(|_| "storage")?;
         Ok(serde_json::from_value(preferences.chat).ok())

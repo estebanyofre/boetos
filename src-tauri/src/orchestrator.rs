@@ -33,6 +33,7 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Semaphore;
 
 use crate::{
+    agent_host::{AddServer, AgentHost, Outcome},
     chat_ipc::{ChatService, Provider, chat_failure},
     contract::{AGENT_INBOX_EVENT, ORCHESTRA_EVENT, PANEL_LABEL},
     shell,
@@ -73,6 +74,8 @@ struct Inner {
     /// Archivo donde se recuerda la elección entre sesiones.
     autonomy_file: OnceLock<PathBuf>,
     db: Arc<SqliteRepository>,
+    /// Ajustes y MCP del anfitrión; ausente en las pruebas que no los usan.
+    host: OnceLock<Arc<dyn AgentHost>>,
     /// Avisa al panel que algo cambió.
     notify: Box<dyn Fn() + Send + Sync>,
     /// Aviso del sistema operativo (título, texto) para lo que necesita atención.
@@ -181,6 +184,7 @@ impl Orchestrator {
     ) -> Self {
         Self(Arc::new(Inner {
             db,
+            host: OnceLock::new(),
             notify,
             alert,
             inbox,
@@ -193,6 +197,11 @@ impl Orchestrator {
             autonomy_file: OnceLock::new(),
         }))
     }
+    /// Conecta el puerto de ajustes y MCP del anfitrión. Solo se puede una vez.
+    pub fn set_host(&self, host: Arc<dyn AgentHost>) {
+        let _ = self.0.host.set(host);
+    }
+
     /// Avisa al panel que algo cambió para que vuelva a pedir la foto.
     /// Dice si los agentes actúan sin pedir aprobación.
     pub fn autonomous(&self) -> bool {
@@ -960,6 +969,8 @@ impl Orchestrator {
             // Un bloque de preguntas corta la vuelta: el modelo sigue cuando la
             // persona conteste, en un mensaje nuevo con todas las respuestas.
             let mut asked: Option<String> = None;
+            // Una propuesta (ajuste sensible, servidor MCP, permiso) también corta la vuelta.
+            let mut waiting = false;
             for action in parsed.actions {
                 if cancel.is_cancelled() {
                     return Err("cancelled");
@@ -988,14 +999,35 @@ impl Orchestrator {
                 let note = format!("\n\n> \u{2699} {}\n\n", clip(&action_label(&action), 120));
                 sink(&note);
                 visible.push(note.trim().to_owned());
-                let outcome = self
-                    .perform(action, agent, run_id, conversation, cancel)
-                    .await;
+                let outcome = if is_host_action(&action) {
+                    let (text, block) = self
+                        .perform_host(action, conversation.is_some(), cancel)
+                        .await;
+                    match block {
+                        // Solo una propuesta que espera a la persona por respuesta.
+                        Some((_, true)) if asked.is_some() || waiting => {
+                            "Solo se atiende una propuesta por respuesta: esperá la decisión de la persona.".into()
+                        }
+                        Some((fence, cuts)) => {
+                            sink(&format!("\n\n{fence}\n"));
+                            visible.push(fence);
+                            waiting |= cuts;
+                            text
+                        }
+                        None => text,
+                    }
+                } else {
+                    self.perform(action, agent, run_id, conversation, cancel)
+                        .await
+                };
                 self.record(run_id, StepKind::Result, &outcome).await;
                 report.push_str(&format!("- {}\n", clip(&outcome, MAX_RESULT_CHARS)));
             }
             if let Some(fence) = asked {
                 visible.push(fence);
+                return Ok(visible.join("\n\n"));
+            }
+            if waiting {
                 return Ok(visible.join("\n\n"));
             }
             messages.push(ChatMessage {
@@ -1298,6 +1330,20 @@ impl Orchestrator {
                 }
             }
             Action::MemorySource { id } => self.memory_source(&id).await,
+            Action::GetSettings { .. }
+            | Action::ChangeSetting { .. }
+            | Action::OpenSettings { .. }
+            | Action::ListMcpServers
+            | Action::AddMcpServer { .. }
+            | Action::RemoveMcpServer { .. }
+            | Action::SetMcpTool { .. }
+            | Action::ListMcpTools { .. }
+            | Action::CallMcpTool { .. } => {
+                // Las atiende `perform_host` desde la vuelta del chat; acá solo llegan por otra vía.
+                self.perform_host(action, conversation.is_some(), cancel)
+                    .await
+                    .0
+            }
             Action::SaveSkill { name, instructions } => {
                 match db
                     .propose_skill(name, instructions, Origin::Agent, now())
@@ -1315,6 +1361,91 @@ impl Orchestrator {
                     Err(_) => "Skill inválida (nombre vacío o texto vacío/demasiado largo).".into(),
                 }
             }
+        }
+    }
+
+    /// Atiende las acciones de ajustes y MCP con el puerto del anfitrión.
+    ///
+    /// Devuelve el texto para el modelo y, si hay, un bloque para mostrar en el mensaje con si
+    /// corta la vuelta (una propuesta que espera a la persona). Lo que cambia algo necesita un
+    /// chat con la persona: un subagente o una automatización no puede cambiar ajustes ni
+    /// proponer servidores; sí puede leer y usar una herramienta que ya tenga «siempre».
+    async fn perform_host(
+        &self,
+        action: Action,
+        in_chat: bool,
+        cancel: &CancellationToken,
+    ) -> (String, Option<(String, bool)>) {
+        let Some(host) = self.0.host.get() else {
+            return (
+                "Los ajustes y MCP no están disponibles en este contexto.".into(),
+                None,
+            );
+        };
+        if !in_chat
+            && matches!(
+                action,
+                Action::ChangeSetting { .. }
+                    | Action::OpenSettings { .. }
+                    | Action::AddMcpServer { .. }
+                    | Action::RemoveMcpServer { .. }
+                    | Action::SetMcpTool { .. }
+            )
+        {
+            return (
+                "Esto necesita a la persona: solo se puede dentro de un chat con ella.".into(),
+                None,
+            );
+        }
+        let result: Result<Outcome, String> = match action {
+            Action::GetSettings { ids } => Ok(Outcome::Done(host.get_settings(&ids).await)),
+            Action::ChangeSetting { id, value } => host.change_setting(&id, value).await,
+            Action::OpenSettings { tab } => Ok(Outcome::Done(host.open_settings(tab.trim()))),
+            Action::ListMcpServers => Ok(Outcome::Done(host.list_mcp_servers().await)),
+            Action::ListMcpTools { server } => {
+                Ok(Outcome::Done(host.list_mcp_tools(server.as_deref()).await))
+            }
+            Action::AddMcpServer {
+                name,
+                command,
+                args,
+                env,
+                secrets,
+                url,
+                why,
+            } => {
+                host.add_mcp_server(AddServer {
+                    name,
+                    command,
+                    args,
+                    env: env.into_iter().collect(),
+                    secrets,
+                    url,
+                    why,
+                })
+                .await
+            }
+            Action::RemoveMcpServer { id } => host.remove_mcp_server(&id).await,
+            Action::SetMcpTool {
+                server,
+                tool,
+                enabled,
+            } => host.set_mcp_tool(&server, &tool, enabled).await,
+            Action::CallMcpTool {
+                server,
+                tool,
+                arguments,
+            } => host.call_mcp_tool(&server, &tool, arguments, cancel).await,
+            _ => Err("Acción no disponible aquí.".into()),
+        };
+        match result {
+            Ok(Outcome::Done(text)) => (text, None),
+            Ok(Outcome::Block { cuts: true, .. }) if !in_chat => (
+                "Necesita la aprobación de la persona y acá no hay nadie para dársela: no se ejecutó. Intentalo desde un chat.".into(),
+                None,
+            ),
+            Ok(Outcome::Block { text, fence, cuts }) => (text, Some((fence, cuts))),
+            Err(text) => (text, None),
         }
     }
 
@@ -1415,6 +1546,22 @@ impl Orchestrator {
     }
 }
 
+/// `true` para las acciones que atiende el puerto del anfitrión (ajustes y MCP).
+fn is_host_action(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::GetSettings { .. }
+            | Action::ChangeSetting { .. }
+            | Action::OpenSettings { .. }
+            | Action::ListMcpServers
+            | Action::AddMcpServer { .. }
+            | Action::RemoveMcpServer { .. }
+            | Action::SetMcpTool { .. }
+            | Action::ListMcpTools { .. }
+            | Action::CallMcpTool { .. }
+    )
+}
+
 /// Descripción corta y legible de una acción para mostrarla en el chat (no es parte de lo que
 /// dice el agente: el panel la dibuja como una nota de herramienta y no se lee en voz alta).
 fn action_label(action: &Action) -> String {
@@ -1443,6 +1590,21 @@ fn action_label(action: &Action) -> String {
         Action::Notify { title, .. } => format!("Avisar: {}", clip(title, 60)),
         Action::NewChat { title, .. } => format!("Abrir chat: {}", clip(title, 60)),
         Action::Speak { .. } => "Decir en voz alta".into(),
+        Action::GetSettings { .. } => "Leer los ajustes".into(),
+        Action::ChangeSetting { id, .. } => format!("Cambiar el ajuste {}", clip(id, 40)),
+        Action::OpenSettings { tab } => format!("Abrir Ajustes ({})", clip(tab, 20)),
+        Action::ListMcpServers => "Listar servidores MCP".into(),
+        Action::AddMcpServer { name, .. } => {
+            format!("Proponer el servidor MCP {}", clip(name, 60))
+        }
+        Action::RemoveMcpServer { .. } => "Proponer quitar un servidor MCP".into(),
+        Action::SetMcpTool { tool, .. } => {
+            format!("Proponer cambiar la herramienta {}", clip(tool, 60))
+        }
+        Action::ListMcpTools { .. } => "Listar herramientas MCP".into(),
+        Action::CallMcpTool { server, tool, .. } => {
+            format!("MCP: {}/{}", clip(server, 40), clip(tool, 60))
+        }
         Action::LinkMemories { .. } => "Relacionar recuerdos".into(),
         Action::MemorySource { .. } => "Ver el origen de un recuerdo".into(),
         Action::AskUser { questions } => match questions.len() {

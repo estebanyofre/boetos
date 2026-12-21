@@ -16,6 +16,7 @@ fn server(mode: &str) -> McpServerDefinition {
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp_fixture.cjs").into(),
             mode.into(),
         ],
+        ..Default::default()
     }
 }
 

@@ -26,7 +26,7 @@ use crate::{
     },
     conversation_ipc,
     credential_ipc::{self, DesktopCredentials},
-    data_dir, export_case_ipc, feedback_ipc,
+    data_dir, desktop_host, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
     log, mcp_ipc, memory_ipc, native, oauth_ipc, orchestra_ipc, orchestrator, picker_ipc,
     placement::Destination,
@@ -34,7 +34,7 @@ use crate::{
     review_executor::{PlanLimits, ReviewExecutor},
     review_ipc, skill_ipc, splash,
     task_ipc::{self, DesktopTasks},
-    theme_ipc, voice_ipc,
+    theme_ipc, ui_settings, voice_ipc,
 };
 
 pub const AVATAR_SIZE: f64 = 256.0;
@@ -177,6 +177,11 @@ pub fn run() -> tauri::Result<()> {
             profile_ipc::assign_catalog_item,
             profile_ipc::revoke_catalog_item,
             profile_ipc::revoke_catalog_item_everywhere,
+            desktop_host::proposal_resolve,
+            desktop_host::setting_undo,
+            desktop_host::mcp_grants,
+            ui_settings::ui_settings_get,
+            ui_settings::ui_settings_set,
             feedback_ipc::save_feedback,
             feedback_ipc::get_feedback,
             export_case_ipc::preview_export_case,
@@ -258,9 +263,13 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     memory_ipc::setup(app.handle(), Arc::clone(&repository))?;
     skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
     theme_ipc::setup(app.handle())?;
+    ui_settings::setup(app.handle())?;
     log::stage("orquestaci�n", || {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
-        orchestrator::setup(app.handle(), Arc::clone(&repository))
+        orchestrator::setup(app.handle(), Arc::clone(&repository))?;
+        let host = desktop_host::DesktopHost::setup(app.handle(), Arc::clone(&repository));
+        app.state::<orchestrator::Orchestrator>().set_host(host);
+        Ok::<(), Box<dyn std::error::Error>>(())
     })?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;

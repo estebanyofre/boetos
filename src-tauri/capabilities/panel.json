@@ -75,6 +75,11 @@
     "allow-effective-catalog-items",
     "allow-assign-catalog-item",
     "allow-revoke-catalog-item",
-    "allow-revoke-catalog-item-everywhere"
+    "allow-revoke-catalog-item-everywhere",
+    "allow-proposal-resolve",
+    "allow-setting-undo",
+    "allow-mcp-grants",
+    "allow-ui-settings-get",
+    "allow-ui-settings-set"
   ]
 }

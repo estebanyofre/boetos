@@ -306,6 +306,21 @@ impl VoiceService {
         })
     }
 
+    /// Si el agente lee en voz alta sus respuestas.
+    pub(crate) fn speak_replies(&self) -> bool {
+        self.current().is_ok_and(|config| config.speak_replies)
+    }
+
+    /// Enciende o apaga la lectura de respuestas y lo guarda en `voice.json`.
+    pub(crate) fn set_speak_replies(&self, on: bool) -> Reply<()> {
+        let mut config = self.current()?;
+        config.speak_replies = on;
+        let text = serde_json::to_string_pretty(&config).map_err(|_| "storage")?;
+        std::fs::write(&self.file, text).map_err(|_| "storage")?;
+        *self.config.lock().map_err(|_| "unavailable")? = config;
+        Ok(())
+    }
+
     fn current(&self) -> Reply<VoiceConfig> {
         self.config
             .lock()

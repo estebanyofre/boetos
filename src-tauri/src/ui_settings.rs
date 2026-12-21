@@ -1,0 +1,179 @@
+//! Ajustes de la interfaz que antes vivían solo en el almacenamiento del panel
+//! (sonidos, movimiento reducido, tamaño del panel y escucha).
+//!
+//! El anfitrión guarda la copia que manda (`ui-settings.json` en el directorio de datos) para
+//! que el agente pueda leerla y cambiarla aun cuando la ventana del panel no esté cargada. El
+//! panel conserva su `localStorage` solo como caché de lectura inmediata (el avatar lo lee al
+//! sonar): al abrirse pide estas claves, aplica las que el host tiene y le informa las que no.
+//! Los valores se validan con el [`settings_registry`](crate::settings_registry).
+
+use std::{path::PathBuf, sync::Mutex};
+
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+
+use crate::{
+    contract::PANEL_LABEL,
+    data_dir,
+    settings_registry::{self, Sensitivity},
+};
+
+type Reply<T> = Result<T, &'static str>;
+
+/// Claves que este almacén guarda; el resto de los ajustes tiene su propio dueño.
+pub const KEYS: &[&str] = &[
+    "sounds.on",
+    "sounds.volume",
+    "motion.reduced",
+    "panel.size",
+    "listen.live",
+    "listen.silence_seconds",
+    "listen.ack",
+    "listen.wake_phrase",
+];
+
+/// Copia del anfitrión de los ajustes de interfaz.
+pub struct UiSettings {
+    file: Option<PathBuf>,
+    map: Mutex<Map<String, Value>>,
+}
+
+impl UiSettings {
+    /// Lee el archivo si existe; un archivo roto o con claves ajenas empieza vacío o las ignora.
+    pub fn open(file: Option<PathBuf>) -> Self {
+        let mut map: Map<String, Value> = file
+            .as_ref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        map.retain(|key, value| {
+            settings_registry::spec(key)
+                .is_some_and(|spec| settings_registry::normalize(spec, value, &[]).is_ok())
+                && KEYS.contains(&key.as_str())
+        });
+        Self {
+            file,
+            map: Mutex::new(map),
+        }
+    }
+
+    /// El valor guardado de una clave, si lo hay.
+    pub fn get(&self, key: &str) -> Option<Value> {
+        self.map.lock().ok()?.get(key).cloned()
+    }
+
+    /// Todo lo guardado, como objeto JSON.
+    pub fn all(&self) -> Value {
+        Value::Object(self.map.lock().map(|m| m.clone()).unwrap_or_default())
+    }
+
+    /// Valida y guarda `value` bajo `key`. `Err` con un texto para el modelo si la clave no
+    /// es de este almacén o el valor no cumple; un fallo de disco se registra y el valor rige
+    /// igual hasta cerrar la app.
+    pub fn set(&self, key: &str, value: &Value) -> Result<Value, String> {
+        if !KEYS.contains(&key) {
+            return Err(format!("«{key}» no es un ajuste de interfaz."));
+        }
+        let spec = settings_registry::spec(key).ok_or_else(|| format!("«{key}» no existe."))?;
+        debug_assert_eq!(spec.sensitivity, Sensitivity::Immediate);
+        let value = settings_registry::normalize(spec, value, &[])?;
+        let mut map = self
+            .map
+            .lock()
+            .map_err(|_| "No se pudo guardar el ajuste.".to_owned())?;
+        map.insert(key.to_owned(), value.clone());
+        if let Some(file) = &self.file
+            && let Err(error) = std::fs::write(
+                file,
+                serde_json::to_string_pretty(&*map).unwrap_or_else(|_| "{}".into()),
+            )
+        {
+            log_warn!("ajustes de interfaz: no se pudo guardar: {error}");
+        }
+        Ok(value)
+    }
+}
+
+/// Registra el almacén en el directorio de datos.
+pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let file = data_dir::resolve(app)?.join("ui-settings.json");
+    app.manage(UiSettings::open(Some(file)));
+    Ok(())
+}
+
+fn panel(window: &WebviewWindow) -> Reply<()> {
+    if window.label() == PANEL_LABEL {
+        Ok(())
+    } else {
+        Err("denied")
+    }
+}
+
+/// Lo que el host tiene guardado de los ajustes de interfaz (solo panel).
+///
+/// El panel aplica estas claves a su almacenamiento local al abrirse. Falla con `denied`
+/// desde otra ventana.
+#[tauri::command]
+pub fn ui_settings_get(window: WebviewWindow, store: State<'_, UiSettings>) -> Reply<Value> {
+    panel(&window)?;
+    Ok(store.all())
+}
+
+/// El panel informa ajustes que la persona cambió a mano o que el host aún no tenía
+/// (solo panel). `patch` es un objeto `clave → valor`; cada clave se valida y se ignoran
+/// las ajenas o inválidas. Devuelve lo guardado. No emite evento: quien cambió ya lo aplicó.
+#[tauri::command]
+pub fn ui_settings_set(
+    window: WebviewWindow,
+    store: State<'_, UiSettings>,
+    patch: Value,
+) -> Reply<Value> {
+    panel(&window)?;
+    let Value::Object(patch) = patch else {
+        return Err("invalid");
+    };
+    for (key, value) in &patch {
+        if let Err(reason) = store.set(key, value) {
+            log_warn!("ajustes de interfaz: se ignoró «{key}»: {reason}");
+        }
+    }
+    Ok(store.all())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn values_are_validated_and_normalized() {
+        let store = UiSettings::open(None);
+        assert_eq!(store.set("sounds.volume", &json!("0.3")), Ok(json!(0.3)));
+        assert_eq!(store.get("sounds.volume"), Some(json!(0.3)));
+        assert!(store.set("sounds.volume", &json!(2)).is_err());
+        assert_eq!(store.get("sounds.volume"), Some(json!(0.3)));
+        assert!(store.set("language", &json!("en")).is_err());
+        assert!(store.set("nadie", &json!(1)).is_err());
+    }
+
+    #[test]
+    fn the_file_round_trips_and_drops_foreign_or_invalid_entries() {
+        let dir = std::env::temp_dir().join(format!("boetos-ui-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ui-settings.json");
+        let store = UiSettings::open(Some(file.clone()));
+        store.set("panel.size", &json!("large")).unwrap();
+        store.set("listen.silence_seconds", &json!(4)).unwrap();
+        let again = UiSettings::open(Some(file.clone()));
+        assert_eq!(again.get("panel.size"), Some(json!("large")));
+        assert_eq!(again.get("listen.silence_seconds"), Some(json!(4)));
+        std::fs::write(
+            &file,
+            r#"{"panel.size":"huge","chat.model":"x","sounds.on":true}"#,
+        )
+        .unwrap();
+        let cleaned = UiSettings::open(Some(file));
+        assert_eq!(cleaned.all(), json!({"sounds.on": true}));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

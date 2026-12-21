@@ -65,3 +65,6 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Insignia de micrófono | Círculo rojo con micrófono sobre el avatar mientras el micrófono está abierto. |
 | Sonidos del avatar | Sonidos sintetizados al cambiar de animación o al aparecer/desaparecer; se apagan y regulan en Ajustes › General. |
 | OAuth (inicio de sesión) | Forma de usar un modelo con la cuenta de una plataforma: la persona inicia sesión en su sitio y el token resultante se guarda en el almacén del SO y se envía como Bearer. Usa PKCE y una redirección de loopback. |
+| Propuesta | Algo que el agente quiere hacer y que necesita a la persona (un ajuste sensible, agregar un servidor MCP, usar una herramienta). No se ejecuta: queda en el host y el chat muestra una tarjeta con «Aprobar» o «Rechazar». Viaja como bloque `boetos-proposal`; la decisión vuelve como `boetos-resolution`. |
+| Permiso «siempre» | Permiso de la persona para que el agente use una herramienta MCP sin preguntar cada vez. Queda atado al descriptor de la herramienta (si el servidor la cambia, deja de regir) y se revoca en Ajustes → MCP. |
+| Servidor MCP remoto | Servidor MCP al que Boetos habla por HTTP (https) en lugar de lanzar un programa; su token vive en el almacén del SO. No confundir con el servidor local, que es un proceso en el equipo. |

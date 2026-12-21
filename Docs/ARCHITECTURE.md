@@ -38,6 +38,7 @@ src/
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
   src/native/                       # Adaptadores por SO (windows.rs, macos.rs)
   src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
+  src/agent_host.rs, desktop_host.rs, settings_registry.rs, ui_settings.rs  # Ajustes y MCP por pedido del agente: puerto, propuestas y registro de ajustes (ADR-0007)
   src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel
   themes/                           # Temas integrados (empaquetados en el binario)
   capabilities/                     # Permisos de cada ventana (avatar, panel)
@@ -45,7 +46,7 @@ crates/
   boetos-tasks/                     # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
     migrations/                     # Migraciones SQLite versionadas
     src/sqlite/                     # Adaptador SQLite (escritor único)
-    src/mcp/                        # Transporte stdio y aislamiento de servidores MCP
+    src/mcp/                        # Transportes de servidores MCP: stdio (con aislamiento) y HTTP remoto
     src/projects.rs, cli_runner.rs, project_watch.rs   # Proyectos y herramientas externas en su carpeta
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)

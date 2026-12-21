@@ -2,6 +2,9 @@
   import Icon from '../shared/Icon.svelte';
   import Markdown from '../shared/Markdown.svelte';
   import { splitBlocks, type AnswerBlock, type BlockStatus, type QuestionBlock } from '../shared/questions';
+  import type { ChangeBlock, ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
+  import ProposalCard from './ProposalCard.svelte';
+  import ChangeCard from './ChangeCard.svelte';
   import { splitToolNotes, type Segment } from '../shared/tool-notes';
   import QuestionFlow from './QuestionFlow.svelte';
 
@@ -11,16 +14,20 @@
    * descartó; `onanswer` envía las respuestas (devuelve `true` si salieron); `running` marca
    * el borrador en vivo, que no se puede contestar todavía.
    */
-  let { source, running = false, statusOf, onanswer }: {
+  let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo }: {
     source: string;
     running?: boolean;
     statusOf?: (blockId: string) => BlockStatus | undefined;
     onanswer?: (answers: AnswerBlock) => Promise<boolean> | boolean;
+    /** Estado de una propuesta del agente y cómo decidirla / deshacer un cambio. */
+    proposalOf?: (id: string) => ProposalStatus | undefined;
+    onresolve?: (block: ProposalBlock, decision: ProposalButton, secrets: Record<string, string>, assign: boolean) => Promise<boolean> | boolean;
+    onundo?: (changeId: string) => Promise<boolean> | boolean;
   } = $props();
 
-  type Part = Segment | { kind: 'questions'; block: QuestionBlock };
+  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock };
   const segments = $derived(splitBlocks(source).flatMap((part): Part[] =>
-    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' ? [part] : []));
+    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' || part.kind === 'proposal' || part.kind === 'change' ? [part] : []));
 </script>
 
 {#each segments as segment, index (index)}
@@ -31,6 +38,11 @@
     </div>
   {:else if segment.kind === 'questions'}
     <QuestionFlow block={segment.block} status={statusOf?.(segment.block.id)} disabled={running || !onanswer} onsubmit={onanswer} />
+  {:else if segment.kind === 'proposal'}
+    <ProposalCard block={segment.block} status={proposalOf?.(segment.block.id)} disabled={running}
+      onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />
+  {:else if segment.kind === 'change'}
+    <ChangeCard block={segment.block} onundo={running ? undefined : onundo} />
   {:else}
     <div class="md"><Markdown source={segment.text}/></div>
   {/if}

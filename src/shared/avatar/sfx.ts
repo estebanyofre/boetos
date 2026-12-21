@@ -1,3 +1,4 @@
+import { pushUi } from '../ui-sync';
 import type { AnimationId } from './catalog';
 
 /**
@@ -33,6 +34,7 @@ export function loadSfx(): SfxPrefs {
 /** Guarda la preferencia; el avatar la relee al sonar, sin reiniciar. */
 export function saveSfx(prefs: SfxPrefs) {
   localStorage.setItem(KEY, JSON.stringify(prefs));
+  pushUi({ 'sounds.on': prefs.on, 'sounds.volume': prefs.volume });
 }
 
 /** Una nota: frecuencia (Hz), cuándo empieza (s), cuánto dura (s) y forma de onda. */
