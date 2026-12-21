@@ -20,7 +20,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
+use boetos_provider::{CancellationToken, ChatDiagnostic, ChatMessage, ChatRole};
 use boetos_tasks::{
     Action, Agent, AgentDraft, CliJob, CliState, CliTool, ConversationRepository, DAY_SECS, Exit,
     FenceFilter, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole,
@@ -33,7 +33,7 @@ use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Semaphore;
 
 use crate::{
-    chat_ipc::{ChatService, Provider, failure},
+    chat_ipc::{ChatService, Provider, chat_failure},
     contract::{AGENT_INBOX_EVENT, ORCHESTRA_EVENT, PANEL_LABEL},
     shell,
 };
@@ -898,7 +898,8 @@ impl Orchestrator {
             if step > 0 && !visible.is_empty() {
                 sink("\n\n");
             }
-            let reply = boetos_provider::chat(
+            let mut diag = ChatDiagnostic::default();
+            let outcome = boetos_provider::chat_diagnosed(
                 provider.kind,
                 provider.base.as_deref(),
                 provider.secret.as_ref().map(|s| s.as_str()),
@@ -911,12 +912,29 @@ impl Orchestrator {
                         sink(&out);
                     }
                 },
+                &mut diag,
             )
-            .await
-            .map_err(|error| {
-                log_warn!("orquestación: el modelo falló ({}): {error:?}", agent.name);
-                failure(error)
-            })?;
+            .await;
+            let reply = match outcome {
+                Ok(reply) => reply,
+                Err(error) => {
+                    // Qué falló y dónde, sin contenido de la conversación ni cuerpos remotos.
+                    let detail = format!(
+                        "{error:?} ({}) {:?}/{model} paso={step} mensajes={} entrada={} caracteres: {diag}",
+                        error.code(),
+                        provider.kind,
+                        messages.len(),
+                        messages
+                            .iter()
+                            .map(|m| m.content.chars().count())
+                            .sum::<usize>(),
+                    );
+                    log_warn!("orquestación: el modelo falló ({}): {detail}", agent.name);
+                    self.record(run_id, StepKind::Note, &format!("modelo falló: {detail}"))
+                        .await;
+                    return Err(chat_failure(error, &diag));
+                }
+            };
             if let Some(rest) = filter.finish() {
                 shown.push_str(&rest);
                 sink(&rest);

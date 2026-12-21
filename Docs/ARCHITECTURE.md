@@ -135,6 +135,20 @@ Valores iniciales configurables, a ajustar con mediciones:
 
 Ningún error dispara reintentos automáticos de efectos externos; el MVP solo reintenta la reparación de formato descrita arriba.
 
+### Errores del chat
+
+El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la conversación llega a la UI con un código `chat_*` que no menciona diffs ni revisiones (los de autenticación, límite de uso, `timeout` y configuración se comparten). `boetos-provider` observa el stream (`ChatDiagnostic`: estado HTTP, eventos leídos, motivo de cierre, motivo de bloqueo, código de error dentro del stream, partes que no son texto) y lo usa para clasificar; `chat_failure` (`src-tauri/src/chat_ipc.rs`) lo traduce.
+
+| Código | Causa | Qué ve la persona |
+|---|---|---|
+| `chat_empty_reply` | El stream terminó sin texto y sin motivo reconocible | Reformular o cambiar de modelo |
+| `chat_tool_call` | Sin texto, pero el modelo emitió llamadas a funciones o razonamiento (p. ej. `MALFORMED_FUNCTION_CALL`) | Ídem |
+| `chat_blocked` | Bloqueo de contenido informado por el proveedor (`SAFETY`, `blockReason`…) | Reformular o cambiar de modelo |
+| `chat_unreadable` | Evento que no es JSON, evento > 256 KiB o respuesta > 1 MiB | Detalle en el registro |
+| `chat_unavailable` / `chat_context` | Proveedor caído o error dentro del stream / contexto excedido | Reintentar / conversación nueva |
+
+El motivo exacto (p. ej. `finish=SAFETY`) **no** viaja a la UI: queda en el registro y como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+
 ## IPC, ventanas y rendimiento
 
 Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).

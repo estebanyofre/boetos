@@ -54,6 +54,178 @@ pub struct ChatReply {
     pub usage: Option<TokenUsage>,
 }
 
+/// Qué pasó en una llamada de chat, para el registro y para distinguir las causas
+/// de un fallo que el tipo de error por sí solo no distingue.
+///
+/// Solo guarda metadatos del protocolo (códigos fijos del proveedor, ya filtrados a
+/// `[A-Za-z0-9_-]` y recortados); nunca texto de la conversación, claves ni cuerpos
+/// remotos. Se llena aunque la llamada falle: el llamador la consulta tras el error.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatDiagnostic {
+    /// Estado HTTP de la respuesta, si llegó a haberla.
+    pub http_status: Option<u16>,
+    /// Eventos SSE leídos hasta el final o hasta el fallo.
+    pub events: u32,
+    /// Último motivo de cierre informado (`finishReason`, `finish_reason`, `stop_reason`).
+    pub finish_reason: Option<String>,
+    /// Motivo de bloqueo del pedido (`promptFeedback.blockReason`).
+    pub block_reason: Option<String>,
+    /// Código de un error informado dentro del stream (`status`, `code` o `type`).
+    pub stream_error: Option<String>,
+    /// Hubo partes que no son texto (llamada a función/herramienta, razonamiento).
+    pub non_text_parts: bool,
+    /// Causa concreta cuando el resultado es `InvalidOutput`: `empty_reply`,
+    /// `malformed_event`, `event_too_large` o `reply_too_large`.
+    pub cause: Option<&'static str>,
+}
+
+impl std::fmt::Display for ChatDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let show = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".into());
+        write!(
+            f,
+            "causa={} http={} eventos={} finish={} bloqueo={} error_stream={} partes_no_texto={}",
+            self.cause.unwrap_or("-"),
+            self.http_status
+                .map_or_else(|| "-".to_owned(), |s| s.to_string()),
+            self.events,
+            show(&self.finish_reason),
+            show(&self.block_reason),
+            show(&self.stream_error),
+            if self.non_text_parts { "si" } else { "no" },
+        )
+    }
+}
+
+/// Deja solo `[A-Za-z0-9_-]` y recorta: un código del proveedor es seguro de registrar,
+/// cualquier otra cosa podría arrastrar contenido.
+fn safe_code(value: &str) -> Option<String> {
+    let code: String = value
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .take(48)
+        .collect();
+    (!code.is_empty()).then_some(code)
+}
+
+/// Texto o número de un campo de código, ya saneado.
+fn code_of(value: &Value) -> Option<String> {
+    match value {
+        Value::String(s) => safe_code(s),
+        Value::Number(n) => safe_code(&n.to_string()),
+        _ => None,
+    }
+}
+
+/// Anota en `diag` lo que un evento dice sobre cómo termina la respuesta, sin tocar
+/// el texto. Un evento ilegible se ignora aquí; `parse_event` es quien lo rechaza.
+fn inspect(kind: ProviderKind, data: &[u8], diag: &mut ChatDiagnostic) {
+    let Ok(json) = serde_json::from_slice::<Value>(data) else {
+        return;
+    };
+    let error = &json["error"];
+    if !error.is_null() || json["type"] == "error" {
+        let error = if error.is_null() { &json } else { error };
+        diag.stream_error = ["status", "code", "type"]
+            .iter()
+            .find_map(|k| code_of(&error[k]))
+            .or_else(|| Some("unknown".into()));
+    }
+    match kind {
+        ProviderKind::Anthropic => {
+            if let Some(reason) = json["delta"]["stop_reason"].as_str().and_then(safe_code) {
+                diag.finish_reason = Some(reason);
+            }
+            if json["content_block"]["type"] == "tool_use" {
+                diag.non_text_parts = true;
+            }
+        }
+        ProviderKind::Gemini => {
+            if let Some(reason) = json["promptFeedback"]["blockReason"]
+                .as_str()
+                .and_then(safe_code)
+            {
+                diag.block_reason = Some(reason);
+            }
+            let candidate = &json["candidates"][0];
+            if let Some(reason) = candidate["finishReason"].as_str().and_then(safe_code) {
+                diag.finish_reason = Some(reason);
+            }
+            if let Some(parts) = candidate["content"]["parts"].as_array()
+                && parts
+                    .iter()
+                    .any(|p| p.get("text").is_none() || p["thought"] == true)
+            {
+                diag.non_text_parts = true;
+            }
+        }
+        _ => {
+            let choice = &json["choices"][0];
+            if let Some(reason) = choice["finish_reason"].as_str().and_then(safe_code) {
+                diag.finish_reason = Some(reason);
+            }
+            let delta = &choice["delta"];
+            if [
+                "tool_calls",
+                "function_call",
+                "reasoning_content",
+                "refusal",
+            ]
+            .iter()
+            .any(|k| !delta[k].is_null() && delta[k] != "")
+            {
+                diag.non_text_parts = true;
+            }
+        }
+    }
+}
+
+/// Clasifica una respuesta sin texto o con error interno según el diagnóstico.
+///
+/// Un bloqueo de contenido es `ContentRejected`; un error del stream es
+/// `UsageLimited` (cuota/límite) o `ProviderUnavailable`; lo demás es `InvalidOutput`.
+fn classify_stream(diag: &mut ChatDiagnostic) -> ProviderError {
+    let blocked = diag.block_reason.is_some()
+        || diag.finish_reason.as_deref().is_some_and(|r| {
+            let r = r.to_ascii_uppercase();
+            [
+                "SAFETY",
+                "PROHIBITED",
+                "BLOCKLIST",
+                "SPII",
+                "RECITATION",
+                "CONTENT_FILTER",
+                "REFUSAL",
+            ]
+            .iter()
+            .any(|b| r.contains(b))
+        });
+    if let Some(code) = diag.stream_error.as_deref() {
+        let code = code.to_ascii_uppercase();
+        return if [
+            "RESOURCE_EXHAUSTED",
+            "429",
+            "RATE_LIMIT",
+            "OVERLOADED",
+            "QUOTA",
+        ]
+        .iter()
+        .any(|l| code.contains(l))
+        {
+            ProviderError::UsageLimited {
+                retry_after_secs: None,
+            }
+        } else {
+            ProviderError::ProviderUnavailable
+        };
+    }
+    if blocked {
+        return ProviderError::ContentRejected;
+    }
+    diag.cause = Some("empty_reply");
+    ProviderError::InvalidOutput
+}
+
 /// Cuerpo y URL de la petición según la familia.
 fn request(
     kind: ProviderKind,
@@ -215,6 +387,69 @@ pub async fn chat(
     cancel: &CancellationToken,
     on_fragment: &mut (dyn for<'a> FnMut(&'a str) + Send),
 ) -> Result<ChatReply, ProviderError> {
+    chat_diagnosed(
+        kind,
+        base_url,
+        credential,
+        model,
+        messages,
+        cancel,
+        on_fragment,
+        &mut ChatDiagnostic::default(),
+    )
+    .await
+}
+
+/// Igual que [`chat`], pero deja en `diag` lo que se pudo observar de la respuesta.
+///
+/// Existe para que el llamador registre *por qué* falló una llamada (bloqueo de
+/// contenido, respuesta vacía, error dentro del stream…) sin que `ProviderError`
+/// cambie. `diag` se reinicia al entrar y queda válido también tras un error.
+///
+/// # Errores
+/// Los de [`chat`], con una clasificación más fina: un bloqueo informado por el
+/// proveedor es `ContentRejected` y un error dentro del stream es `UsageLimited` o
+/// `ProviderUnavailable`; `diag.cause` explica cada `InvalidOutput`.
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_diagnosed(
+    kind: ProviderKind,
+    base_url: Option<&str>,
+    credential: Option<&str>,
+    model: &str,
+    messages: &[ChatMessage],
+    cancel: &CancellationToken,
+    on_fragment: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    diag: &mut ChatDiagnostic,
+) -> Result<ChatReply, ProviderError> {
+    *diag = ChatDiagnostic::default();
+    let result = run_chat(
+        kind,
+        base_url,
+        credential,
+        model,
+        messages,
+        cancel,
+        on_fragment,
+        diag,
+    )
+    .await;
+    if matches!(result, Err(ProviderError::InvalidOutput)) && diag.cause.is_none() {
+        diag.cause = Some("malformed_event");
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_chat(
+    kind: ProviderKind,
+    base_url: Option<&str>,
+    credential: Option<&str>,
+    model: &str,
+    messages: &[ChatMessage],
+    cancel: &CancellationToken,
+    on_fragment: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    diag: &mut ChatDiagnostic,
+) -> Result<ChatReply, ProviderError> {
     if model.trim().is_empty()
         || model.chars().any(char::is_control)
         || messages.is_empty()
@@ -256,6 +491,7 @@ pub async fn chat(
         })?,
     };
     let status = response.status();
+    diag.http_status = Some(status.as_u16());
     if !status.is_success() {
         // Se drena un tramo acotado para liberar la conexión; el cuerpo no se conserva.
         let mut drained = 0;
@@ -279,14 +515,23 @@ pub async fn chat(
         };
         let Some(chunk) = chunk else { break };
         for &byte in chunk.iter() {
-            let Some(event) = decoder.push(byte)? else {
+            let Some(event) = decoder.push(byte).inspect_err(|_| {
+                diag.cause = Some("event_too_large");
+            })?
+            else {
                 continue;
             };
             if event == b"[DONE]" {
                 done = true;
                 break;
             }
-            let (fragment, counted) = parse_event(kind, &event)?;
+            diag.events += 1;
+            inspect(kind, &event, diag);
+            let (fragment, counted) = parse_event(kind, &event).inspect_err(|error| {
+                if *error == ProviderError::InvalidOutput {
+                    diag.cause = Some("malformed_event");
+                }
+            })?;
             usage = match (usage, counted) {
                 (Some(a), Some(b)) => Some(TokenUsage {
                     input_tokens: a.input_tokens.max(b.input_tokens),
@@ -296,6 +541,7 @@ pub async fn chat(
             };
             if let Some(fragment) = fragment {
                 if text.len() + fragment.len() > MAX_REPLY_BYTES {
+                    diag.cause = Some("reply_too_large");
                     return Err(ProviderError::InvalidOutput);
                 }
                 on_fragment(&fragment);
@@ -303,8 +549,10 @@ pub async fn chat(
             }
         }
     }
-    if text.is_empty() {
-        return Err(ProviderError::InvalidOutput);
+    // Un error informado dentro del stream invalida la respuesta aunque haya texto
+    // parcial; sin texto, el motivo de cierre dice si fue un bloqueo o un vacío.
+    if text.is_empty() || diag.stream_error.is_some() {
+        return Err(classify_stream(diag));
     }
     Ok(ChatReply { text, usage })
 }
@@ -585,6 +833,116 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error, ProviderError::Cancelled);
+    }
+
+    /// Llama con `body` como stream y devuelve el error y el diagnóstico.
+    async fn failing(
+        kind: ProviderKind,
+        base_path: &str,
+        body: &str,
+    ) -> (ProviderError, ChatDiagnostic) {
+        let (base, _) = serve(200, body.into()).await;
+        let mut diag = ChatDiagnostic::default();
+        let error = chat_diagnosed(
+            kind,
+            Some(&format!("{base}{base_path}")),
+            Some("k"),
+            "m",
+            &conversation(),
+            &CancellationToken::new(),
+            &mut |_: &str| {},
+            &mut diag,
+        )
+        .await
+        .unwrap_err();
+        (error, diag)
+    }
+
+    #[tokio::test]
+    async fn gemini_block_without_text_is_content_rejected() {
+        let body = "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n";
+        let (error, diag) = failing(ProviderKind::Gemini, "/v1beta", body).await;
+        assert_eq!(error, ProviderError::ContentRejected);
+        assert_eq!(diag.finish_reason.as_deref(), Some("SAFETY"));
+        assert_eq!((diag.events, diag.http_status), (1, Some(200)));
+
+        let body = "data: {\"promptFeedback\":{\"blockReason\":\"PROHIBITED_CONTENT\"}}\n\n";
+        let (error, diag) = failing(ProviderKind::Gemini, "/v1beta", body).await;
+        assert_eq!(error, ProviderError::ContentRejected);
+        assert_eq!(diag.block_reason.as_deref(), Some("PROHIBITED_CONTENT"));
+    }
+
+    #[tokio::test]
+    async fn function_call_without_text_is_an_empty_reply_with_the_reason() {
+        let body = concat!(
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"x\"}}]},",
+            "\"finishReason\":\"MALFORMED_FUNCTION_CALL\"}]}\n\n"
+        );
+        let (error, diag) = failing(ProviderKind::Gemini, "/v1beta", body).await;
+        assert_eq!(error, ProviderError::InvalidOutput);
+        assert_eq!(diag.cause, Some("empty_reply"));
+        assert!(diag.non_text_parts);
+        assert_eq!(
+            diag.finish_reason.as_deref(),
+            Some("MALFORMED_FUNCTION_CALL")
+        );
+        let line = diag.to_string();
+        assert!(
+            line.contains("finish=MALFORMED_FUNCTION_CALL") && line.contains("partes_no_texto=si")
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_reasoning_only_stream_is_an_empty_reply() {
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"pienso\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let (error, diag) = failing(ProviderKind::Compatible, "", body).await;
+        assert_eq!(error, ProviderError::InvalidOutput);
+        assert_eq!(diag.cause, Some("empty_reply"));
+        assert!(diag.non_text_parts);
+        assert_eq!(diag.finish_reason.as_deref(), Some("stop"));
+        assert!(!diag.to_string().contains("pienso"));
+    }
+
+    #[tokio::test]
+    async fn errors_inside_the_stream_are_classified_by_their_code() {
+        let body = "data: {\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"secreto\"}}\n\n";
+        let (error, diag) = failing(ProviderKind::Gemini, "/v1beta", body).await;
+        assert_eq!(
+            error,
+            ProviderError::UsageLimited {
+                retry_after_secs: None
+            }
+        );
+        assert_eq!(diag.stream_error.as_deref(), Some("RESOURCE_EXHAUSTED"));
+        assert!(!diag.to_string().contains("secreto"));
+
+        // Con texto parcial previo el error también invalida la respuesta.
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Ho\"}}]}\n\n",
+            "data: {\"error\":{\"type\":\"server_error\"}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let (error, diag) = failing(ProviderKind::Compatible, "", body).await;
+        assert_eq!(error, ProviderError::ProviderUnavailable);
+        assert_eq!(diag.stream_error.as_deref(), Some("server_error"));
+    }
+
+    #[tokio::test]
+    async fn malformed_event_records_its_cause() {
+        let (error, diag) = failing(ProviderKind::Compatible, "", "data: no-json\n\n").await;
+        assert_eq!(error, ProviderError::InvalidOutput);
+        assert_eq!(diag.cause, Some("malformed_event"));
+    }
+
+    #[test]
+    fn provider_codes_are_sanitized_before_logging() {
+        assert_eq!(safe_code("SAFE TY\n{x}").as_deref(), Some("SAFETYx"));
+        assert_eq!(safe_code("¿?"), None);
+        assert_eq!(safe_code(&"A".repeat(200)).unwrap().len(), 48);
     }
 
     #[tokio::test]
