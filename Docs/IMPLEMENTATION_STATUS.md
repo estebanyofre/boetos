@@ -202,3 +202,8 @@ ew_chat y speak; un schedule terminado deja su resultado en un chat nuevo y un a
 - OAuth 2.0 con PKCE por navegador (loopback), configurable por plataforma en Ajustes; tokens en el almacén del SO y usados como Bearer por el chat (#25). Falta la prueba con una plataforma real (registrar la app y su client ID).
 
 - Reconocimiento de voz nativo de Windows (motor `system`, SAPI por PowerShell, sin red): implementado y registrado detrás de la interfaz de voz a texto (#32). Requiere el idioma de voz instalado en Windows; sin él avisa en el panel. No verificado con un reconocedor real (este equipo no tiene ninguno); macOS pendiente.
+
+## Markdown y diagramas en el chat (TK #77)
+
+- Existe: Markdown GFM (tablas, listas anidadas y de tareas, citas, tachado, código) sin HTML activo, y diagramas Mermaid de bloques ya cerrados, con alternancia diagrama/código y aviso si la sintaxis falla. Enlaces e imágenes se ven como texto.
+- Verificado: unitarios del parser y e2e headless en Edge con la CSP de la app. **No verificado**: la app nativa (WebView2), Linux, macOS y un proveedor real. El prompt del agente no menciona los diagramas.
