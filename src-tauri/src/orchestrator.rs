@@ -1,15 +1,16 @@
 //! Motor de orquestación: el agente principal conversa y coordina, los
 //! subagentes ejecutan en segundo plano, y los schedules y hooks los despiertan.
 //!
-//! El modelo pide acciones con bloques `boetos-action` ([`boetos_tasks::Action`]);
-//! este módulo decide qué se permite. Todas son internas: no tocan archivos,
+//! El modelo pide acciones ([`boetos_tasks::Action`]) con funciones nativas si el
+//! proveedor las admite o con bloques `boetos-action`; este módulo decide qué se
+//! permite. Si arma mal una, se le explica y se le da otra oportunidad. Todas son internas: no tocan archivos,
 //! red ni procesos. Con la autonomía activada (por defecto) lo que un agente crea
 //! (schedules, hooks, skills, trabajos de terminal) rige de inmediato; con ella
 //! desactivada queda pendiente hasta que la persona lo apruebe. Los disparos
 //! automáticos tienen un tope por hora en ambos casos.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     future::Future,
     path::PathBuf,
     pin::Pin,
@@ -20,13 +21,18 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use boetos_provider::{CancellationToken, ChatDiagnostic, ChatMessage, ChatRole};
+use boetos_provider::{
+    CancellationToken, ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, ProviderError,
+    ToolSpec, supports_tools,
+};
 use boetos_tasks::{
-    Action, Agent, AgentDraft, CliJob, CliState, CliTool, ConversationRepository, DAY_SECS, Exit,
-    FenceFilter, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole,
-    Origin, Project, RepositoryError, Run, RunSource, RunState, SqliteRepository, StepKind,
-    TriggerDraft, TriggerKind, action_help, find_program, git_status, neutralize_reserved_fences,
-    normalize_questions, parse_reply, questions_fence, recent_files, run_process, running_tools,
+    Action, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, CliJob, CliState, CliTool,
+    ConversationRepository, DAY_SECS, Exit, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
+    MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, Origin,
+    Project, RepositoryError, Run, RunSource, RunState, SavedSkill, SqliteRepository, StepKind,
+    TriggerDraft, TriggerKind, action_help, action_tools, decode_action, find_program, git_status,
+    groups_for, lesson, neutralize_reserved_fences, normalize_questions, parse_reply,
+    questions_fence, recent_files, run_process, running_tools,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -53,6 +59,12 @@ const CLI_STALL_SECS: u64 = 300;
 const MAX_LIVE_CLI: usize = 6;
 /// Tope de caracteres de un resultado de acción devuelto al modelo.
 const MAX_RESULT_CHARS: usize = 3_000;
+/// Ídem para las acciones del anfitrión: sus fichas y errores no sirven recortados.
+const MAX_HOST_RESULT_CHARS: usize = 12_000;
+/// Rondas extra seguidas que se le dan al modelo tras armar mal una acción o no contestar.
+const MAX_CORRECTIONS: u32 = 2;
+/// Mensajes de la persona que se miran para adelantar grupos de acciones.
+const HINT_MESSAGES: usize = 3;
 const MAIN_NAME: &str = "Boetos";
 const MAIN_PROMPT: &str = "Sos Boetos, el agente principal de la persona en su escritorio. \
 Conversás con ella en el idioma que use, de forma clara y breve, y coordinás el trabajo: \
@@ -93,6 +105,119 @@ struct Inner {
 /// Motor compartido (clonar es barato).
 #[derive(Clone)]
 pub struct Orchestrator(Arc<Inner>);
+
+/// Acciones que se le ofrecen al modelo durante una respuesta.
+struct Toolbox {
+    scope: ActionScope,
+    loaded: BTreeSet<ActionGroup>,
+    /// Se ofrecen como funciones nativas; si no, se piden con bloques de texto.
+    native: bool,
+}
+
+impl Toolbox {
+    fn specs(&self) -> Vec<ToolSpec> {
+        if !self.native {
+            return Vec::new();
+        }
+        action_tools(self.scope, &self.loaded)
+            .into_iter()
+            .map(|tool| ToolSpec {
+                name: tool.name.to_owned(),
+                description: tool.description,
+                parameters: tool.parameters,
+            })
+            .collect()
+    }
+
+    /// Suma un grupo. Devuelve el texto para el modelo y si cambió algo.
+    fn load(&mut self, group: &str) -> (String, bool) {
+        let Some(group) = ActionGroup::parse(group) else {
+            return (format!("No existe el grupo «{}».", clip(group, 40)), false);
+        };
+        let before: BTreeSet<&str> = self.names();
+        if !self.loaded.insert(group) {
+            return (
+                "Ese grupo ya estaba cargado: usá sus acciones.".into(),
+                false,
+            );
+        }
+        let added: Vec<&str> = self.names().difference(&before).copied().collect();
+        if added.is_empty() {
+            return (
+                "Ese grupo no está disponible en este contexto.".into(),
+                false,
+            );
+        }
+        (
+            format!("Grupo cargado. Ya podés usar: {}.", added.join(", ")),
+            true,
+        )
+    }
+
+    fn names(&self) -> BTreeSet<&'static str> {
+        action_tools(self.scope, &self.loaded)
+            .iter()
+            .map(|t| t.name)
+            .collect()
+    }
+}
+
+/// Lo que se va aprendiendo de los errores del modelo durante una respuesta.
+#[derive(Default)]
+struct Learning {
+    /// Fallas seguidas.
+    failures: u32,
+    /// Qué falló la última vez; vacío si la última ronda salió bien.
+    detail: String,
+    /// Acción que falló (si se sabe) y la lección en borrador. Se guarda recién cuando el
+    /// modelo logra armar esa acción; si no lo logra, se descarta.
+    draft: Option<(Option<String>, Lesson)>,
+}
+
+impl Learning {
+    /// Texto que se suma a las instrucciones del próximo intento.
+    fn correction(&self) -> String {
+        let mut out = String::new();
+        if !self.detail.is_empty() {
+            out.push_str(&format!(
+                "\n## Corrección\nTu respuesta anterior falló y se descartó lo que estaba mal: {}\n\
+Hacé de nuevo solo esa parte. No repitas las acciones cuyo resultado ya recibiste.\n",
+                self.detail
+            ));
+        }
+        if let Some((_, lesson)) = &self.draft {
+            out.push_str(&format!(
+                "\n## Skill: {}\n{}\n",
+                lesson.name, lesson.instructions
+            ));
+        }
+        out
+    }
+}
+
+/// Lo que respondió el modelo en texto, con las funciones que pidió escritas como bloques:
+/// es lo que queda en el registro y lo que se reenvía si hay que seguir sin funciones.
+fn reply_as_text(reply: &ChatReply) -> String {
+    let mut out = reply.text.clone();
+    for call in &reply.calls {
+        let mut block = serde_json::json!({ "action": call.name });
+        if let (Some(block), Some(args)) = (block.as_object_mut(), call.args.as_object()) {
+            for (key, value) in args {
+                block.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        out.push_str(&format!("\n```boetos-action\n{block}\n```"));
+    }
+    out.trim().to_owned()
+}
+
+/// Nombre de una acción en el protocolo (`add_mcp_server`).
+fn action_name(action: &Action) -> String {
+    serde_json::to_value(action)
+        .ok()
+        .and_then(|v| v["action"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
 
 fn now() -> u64 {
     SystemTime::now()
@@ -804,14 +929,14 @@ impl Orchestrator {
             .await
     }
 
-    async fn system_prompt(&self, agent: &Agent) -> String {
+    async fn system_prompt(&self, agent: &Agent, toolbox: &Toolbox) -> String {
         let mut prompt = if agent.system_prompt.trim().is_empty() {
             MAIN_PROMPT.to_owned()
         } else {
             agent.system_prompt.clone()
         };
         prompt.push_str("\n\n## Acciones\n");
-        prompt.push_str(&action_help(agent.can_delegate));
+        prompt.push_str(&action_help(toolbox.scope, &toolbox.loaded, toolbox.native));
         if agent.can_delegate
             && let Ok(agents) = self.0.db.agents().await
         {
@@ -868,7 +993,9 @@ impl Orchestrator {
     ///
     /// # Errores
     /// Códigos estables: los del proveedor (`auth_required`, `timeout`, …),
-    /// `cancelled`, `not_configured` y `max_steps` si agota las vueltas.
+    /// `cancelled`, `not_configured` y `max_steps` si agota las vueltas. Una respuesta vacía o
+    /// una acción mal armada (`chat_empty_reply`, `chat_tool_call`) solo llegan acá después de
+    /// [`MAX_CORRECTIONS`] intentos más.
     pub async fn converse(
         &self,
         agent: &Agent,
@@ -887,7 +1014,7 @@ impl Orchestrator {
     pub async fn converse_in(
         &self,
         agent: &Agent,
-        mut messages: Vec<ChatMessage>,
+        messages: Vec<ChatMessage>,
         run_id: Option<&str>,
         conversation: Option<&str>,
         cancel: &CancellationToken,
@@ -902,31 +1029,55 @@ impl Orchestrator {
         if model.is_empty() {
             return Err("not_configured");
         }
-        messages.insert(
-            0,
-            ChatMessage {
-                role: ChatRole::System,
-                content: self.system_prompt(agent).await,
+        let mut toolbox = Toolbox {
+            scope: ActionScope {
+                can_delegate: agent.can_delegate,
+                in_chat: conversation.is_some(),
             },
-        );
+            loaded: messages
+                .iter()
+                .rev()
+                .filter(|m| m.role == ChatRole::User)
+                .take(HINT_MESSAGES)
+                .flat_map(|m| groups_for(&m.content))
+                .collect(),
+            native: supports_tools(provider.kind),
+        };
+        let mut learning = Learning::default();
+        let mut instructions = String::new();
+        // El primer turno es el de sistema; se completa en cada vuelta.
+        let mut turns: Vec<ChatTurn> = std::iter::once(ChatMessage {
+            role: ChatRole::System,
+            content: String::new(),
+        })
+        .chain(messages)
+        .map(ChatTurn::from)
+        .collect();
         let mut visible: Vec<String> = Vec::new();
-        for step in 0..agent.max_steps {
+        let mut step = 0;
+        // Cargar acciones y corregir un error no gastan vueltas: ambas cosas tienen su tope.
+        while step < agent.max_steps {
+            if instructions.is_empty() {
+                instructions = self.system_prompt(agent, &toolbox).await;
+            }
+            turns[0].message.content = format!("{instructions}{}", learning.correction());
             let mut filter = FenceFilter::default();
-            let mut shown = String::new();
-            if step > 0 && !visible.is_empty() {
+            let mut shown = false;
+            if !visible.is_empty() {
                 sink("\n\n");
             }
             let mut diag = ChatDiagnostic::default();
-            let outcome = boetos_provider::chat_diagnosed(
+            let outcome = boetos_provider::chat_with_tools(
                 provider.kind,
                 provider.base.as_deref(),
                 provider.secret.as_ref().map(|s| s.as_str()),
                 &model,
-                &messages,
+                &turns,
+                &toolbox.specs(),
                 cancel,
                 &mut |text: &str| {
                     if let Some(out) = filter.push(text) {
-                        shown.push_str(&out);
+                        shown = true;
                         sink(&out);
                     }
                 },
@@ -938,55 +1089,153 @@ impl Orchestrator {
                 Err(error) => {
                     // Qué falló y dónde, sin contenido de la conversación ni cuerpos remotos.
                     let detail = format!(
-                        "{error:?} ({}) {:?}/{model} paso={step} mensajes={} entrada={} caracteres: {diag}",
+                        "{error:?} ({}) {:?}/{model} paso={step} correcciones={} mensajes={} entrada={} caracteres: {diag}",
                         error.code(),
                         provider.kind,
-                        messages.len(),
-                        messages
+                        learning.failures,
+                        turns.len(),
+                        turns
                             .iter()
-                            .map(|m| m.content.chars().count())
+                            .map(|t| t.message.content.chars().count())
                             .sum::<usize>(),
                     );
                     log_warn!("orquestación: el modelo falló ({}): {detail}", agent.name);
                     self.record(run_id, StepKind::Note, &format!("modelo falló: {detail}"))
                         .await;
+                    if toolbox.native && diag.http_status == Some(400) {
+                        log_warn!(
+                            "orquestación: el modelo no aceptó funciones nativas; sigue con bloques de texto"
+                        );
+                        toolbox.native = false;
+                        instructions.clear();
+                        continue;
+                    }
+                    // Solo se corrige lo que el modelo puede hacer distinto: red, cuota,
+                    // credenciales y bloqueos se informan tal cual.
+                    let retry = error == ProviderError::InvalidOutput
+                        && !cancel.is_cancelled()
+                        && match diag.cause {
+                            Some("malformed_call") => {
+                                let why = match &diag.failed_tool {
+                                    Some(name) => {
+                                        format!("la llamada a {name} estaba mal formada.")
+                                    }
+                                    None => "la llamada a una acción estaba mal formada.".into(),
+                                };
+                                self.correct(&mut learning, diag.failed_tool.clone(), why)
+                                    .await
+                            }
+                            Some("empty_reply") => {
+                                learning.failures += 1;
+                                learning.detail = "llegó vacía. Pedí la próxima acción o contestale a la persona con texto.".into();
+                                learning.failures <= MAX_CORRECTIONS
+                            }
+                            _ => false,
+                        };
+                    if retry {
+                        if shown {
+                            sink("\n\n");
+                        }
+                        continue;
+                    }
                     provider.rejected(error).await;
                     return Err(account_code(provider.kind, chat_failure(error, &diag)));
                 }
             };
             if let Some(rest) = filter.finish() {
-                shown.push_str(&rest);
                 sink(&rest);
             }
-            self.record(run_id, StepKind::Model, &reply.text).await;
+            let as_text = reply_as_text(&reply);
+            self.record(run_id, StepKind::Model, &as_text).await;
             let parsed = parse_reply(&reply.text);
             if !parsed.text.is_empty() {
                 visible.push(neutralize_reserved_fences(&parsed.text));
             }
-            messages.push(ChatMessage {
-                role: ChatRole::Assistant,
-                content: reply.text,
-            });
-            if parsed.actions.is_empty() && parsed.rejected == 0 {
+            // Primero las funciones nativas, en orden: cada una necesita su resultado. Un modelo
+            // con funciones igual puede escribir bloques, y se atienden.
+            let native_calls = reply.calls.len();
+            let mut accepted = 0;
+            let requests: Vec<Result<Action, ActionProblem>> = reply
+                .calls
+                .iter()
+                .map(|call| decode_action(&call.name, call.args.clone()))
+                .chain(parsed.actions.into_iter().map(Ok))
+                .chain(parsed.problems.into_iter().map(Err))
+                .map(|request| {
+                    accepted += usize::from(request.is_ok());
+                    if request.is_ok() && accepted > MAX_ACTIONS_PER_REPLY {
+                        Err(ActionProblem::over_cap())
+                    } else {
+                        request
+                    }
+                })
+                .collect();
+            if requests.is_empty() {
                 return Ok(visible.join("\n\n"));
             }
-            let mut report = String::new();
-            if parsed.rejected > 0 {
-                report.push_str(
-                    "Un bloque de acción no se pudo leer o no existe; revisá el formato.\n",
+            let malformed = requests
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .find(|p| p.malformed);
+            let failed = malformed.is_some();
+            if let Some(problem) = malformed {
+                log_warn!(
+                    "orquestación: acción mal armada ({}): {} intento={}",
+                    agent.name,
+                    problem.action.unwrap_or("desconocida"),
+                    learning.failures + 1
                 );
+                let action = problem.action.map(str::to_owned);
+                if !self
+                    .correct(&mut learning, action, problem.detail.clone())
+                    .await
+                {
+                    return Err("chat_tool_call");
+                }
+            } else {
+                learning.failures = 0;
+                learning.detail.clear();
+                let used: Vec<String> = requests.iter().flatten().map(action_name).collect();
+                if let Some(note) = self.learn(&mut learning, &used).await {
+                    let note = format!("> \u{2699} {note}");
+                    sink(&format!("\n\n{note}\n\n"));
+                    visible.push(note);
+                    instructions.clear();
+                }
             }
+            let mut results: Vec<String> = Vec::new();
+            let mut only_loaded = !failed;
             // Un bloque de preguntas corta la vuelta: el modelo sigue cuando la
             // persona conteste, en un mensaje nuevo con todas las respuestas.
             let mut asked: Option<String> = None;
             // Una propuesta (ajuste sensible, servidor MCP, permiso) también corta la vuelta.
             let mut waiting = false;
-            for action in parsed.actions {
+            for request in requests {
                 if cancel.is_cancelled() {
                     return Err("cancelled");
                 }
+                let action = match request {
+                    Ok(action) => action,
+                    Err(problem) => {
+                        self.record(run_id, StepKind::Result, &problem.detail).await;
+                        results.push(problem.detail);
+                        only_loaded = false;
+                        continue;
+                    }
+                };
                 let label = format!("{action:?}");
                 self.record(run_id, StepKind::Action, &label).await;
+                if let Action::LoadActions { group } = &action {
+                    let (outcome, changed) = toolbox.load(group);
+                    if changed {
+                        instructions.clear();
+                    }
+                    only_loaded &= changed;
+                    self.record(run_id, StepKind::Result, &outcome).await;
+                    results.push(outcome);
+                    continue;
+                }
+                only_loaded = false;
                 if let (Action::AskUser { questions }, Some(_)) = (&action, conversation) {
                     let outcome = if asked.is_some() {
                         "Solo se atiende un ask_user por respuesta.".to_owned()
@@ -1003,13 +1252,14 @@ impl Orchestrator {
                         }
                     };
                     self.record(run_id, StepKind::Result, &outcome).await;
-                    report.push_str(&format!("- {}\n", clip(&outcome, MAX_RESULT_CHARS)));
+                    results.push(clip(&outcome, MAX_RESULT_CHARS));
                     continue;
                 }
                 let note = format!("\n\n> \u{2699} {}\n\n", clip(&action_label(&action), 120));
                 sink(&note);
                 visible.push(note.trim().to_owned());
-                let outcome = if is_host_action(&action) {
+                let from_host = is_host_action(&action);
+                let outcome = if from_host {
                     let (text, block) = self
                         .perform_host(action, conversation.is_some(), cancel)
                         .await;
@@ -1031,7 +1281,12 @@ impl Orchestrator {
                         .await
                 };
                 self.record(run_id, StepKind::Result, &outcome).await;
-                report.push_str(&format!("- {}\n", clip(&outcome, MAX_RESULT_CHARS)));
+                let limit = if from_host {
+                    MAX_HOST_RESULT_CHARS
+                } else {
+                    MAX_RESULT_CHARS
+                };
+                results.push(clip(&outcome, limit));
             }
             if let Some(fence) = asked {
                 visible.push(fence);
@@ -1040,12 +1295,103 @@ impl Orchestrator {
             if waiting {
                 return Ok(visible.join("\n\n"));
             }
-            messages.push(ChatMessage {
-                role: ChatRole::User,
-                content: format!("Resultado de tus acciones:\n{report}"),
-            });
+            let report: String = results.iter().map(|r| format!("- {r}\n")).collect();
+            // Lo pedido con bloques no tiene un lugar propio entre los resultados nativos.
+            let written = results.split_off(native_calls);
+            if let Some(last) = results.last_mut() {
+                for result in written {
+                    last.push_str(&format!("\n\nResultado de un bloque de acción: {result}"));
+                }
+            }
+            turns.push(ChatTurn::reply(as_text, &reply));
+            turns.push(ChatTurn::results(
+                format!("Resultado de tus acciones:\n{report}"),
+                &reply.calls,
+                &results,
+            ));
+            step += u32::from(!failed && !only_loaded);
         }
         Err("max_steps")
+    }
+
+    /// Anota una acción mal armada y prepara la corrección para el próximo intento: la
+    /// primera vez, una lección en borrador; si vuelve a fallar (ahora o en otro chat, porque
+    /// la skill ya existe), la misma reforzada. Devuelve `false` si no quedan intentos.
+    async fn correct(
+        &self,
+        learning: &mut Learning,
+        action: Option<String>,
+        detail: String,
+    ) -> bool {
+        learning.failures += 1;
+        learning.detail = detail;
+        if learning.failures > MAX_CORRECTIONS {
+            return false;
+        }
+        let previous = learning.draft.take().map(|(action, _)| action);
+        let again = previous.is_some();
+        let action = action.or(previous.flatten());
+        let mut draft = lesson(action.as_deref(), again);
+        if !again
+            && let Ok(skills) = self.0.db.skills().await
+            && skills
+                .iter()
+                .any(|s| s.origin == Origin::Agent && s.name == draft.name)
+        {
+            draft = lesson(action.as_deref(), true);
+        }
+        learning.draft = Some((action, draft));
+        true
+    }
+
+    /// Guarda la lección en borrador si el modelo acaba de armar bien la acción que le
+    /// costaba. `used` son las acciones válidas de esta respuesta. Devuelve la nota para la
+    /// persona, o `None` si no había nada que guardar o la skill ya decía lo mismo.
+    async fn learn(&self, learning: &mut Learning, used: &[String]) -> Option<String> {
+        let proven = match &learning.draft.as_ref()?.0 {
+            Some(action) => used.contains(action),
+            None => used.iter().any(|name| name != "load_actions"),
+        };
+        if !proven {
+            return None;
+        }
+        let (_, lesson) = learning.draft.take()?;
+        let verb = match self
+            .store_skill(lesson.name.clone(), lesson.instructions)
+            .await
+        {
+            Ok(SavedSkill::Created(_)) => "Aprendido de un error",
+            Ok(SavedSkill::Updated(_)) => "Skill mejorada tras otro error",
+            Ok(SavedSkill::Unchanged(_)) => return None,
+            Err(error) => {
+                log_warn!("orquestación: no se guardó la lección: {error:?}");
+                return None;
+            }
+        };
+        let pending = if self.autonomous() {
+            ""
+        } else {
+            " (pendiente de tu aprobación)"
+        };
+        Some(format!("{verb}: {}{pending}", lesson.name))
+    }
+
+    /// Guarda o corrige una skill de un agente y, con autonomía, la deja activa.
+    async fn store_skill(
+        &self,
+        name: String,
+        instructions: String,
+    ) -> Result<SavedSkill, RepositoryError> {
+        let saved = self
+            .0
+            .db
+            .save_agent_skill(name, instructions, now())
+            .await?;
+        if self.autonomous() {
+            self.0.db.approve_skill(saved.id().to_owned()).await?;
+        }
+        self.changed();
+        Ok(saved)
     }
 
     async fn record(&self, run_id: Option<&str>, kind: StepKind, text: &str) {
@@ -1364,22 +1710,27 @@ impl Orchestrator {
                     .0
             }
             Action::SaveSkill { name, instructions } => {
-                match db
-                    .propose_skill(name, instructions, Origin::Agent, now())
-                    .await
-                {
-                    Ok(id) if self.autonomous() => {
-                        let _ = db.approve_skill(id).await;
-                        self.changed();
-                        "Skill guardada y activa.".into()
+                match self.store_skill(name, instructions).await {
+                    Ok(saved) => {
+                        let what = match saved {
+                            SavedSkill::Created(_) => "guardada",
+                            SavedSkill::Updated(_) => "modificada",
+                            SavedSkill::Unchanged(_) => "sin cambios",
+                        };
+                        if self.autonomous() {
+                            format!("Skill {what} y activa.")
+                        } else {
+                            format!("Skill {what}; se usará cuando la persona la apruebe.")
+                        }
                     }
-                    Ok(_) => {
-                        self.changed();
-                        "Skill propuesta; se usará cuando la persona la apruebe.".into()
+                    Err(RepositoryError::RequestConflict) => {
+                        "Ese nombre es de una skill de la persona y no podés cambiarla: usá otro.".into()
                     }
                     Err(_) => "Skill inválida (nombre vacío o texto vacío/demasiado largo).".into(),
                 }
             }
+            // La atiende `converse_in`, que es quien sabe qué se ofreció.
+            Action::LoadActions { .. } => "No hay nada que cargar en este contexto.".into(),
         }
     }
 
@@ -1430,9 +1781,10 @@ impl Orchestrator {
             Action::ChangeSetting { id, value } => host.change_setting(&id, value).await,
             Action::OpenSettings { tab } => Ok(Outcome::Done(host.open_settings(tab.trim()))),
             Action::ListMcpServers => Ok(Outcome::Done(host.list_mcp_servers().await)),
-            Action::ListMcpTools { server } => {
-                Ok(Outcome::Done(host.list_mcp_tools(server.as_deref()).await))
-            }
+            Action::ListMcpTools { server, tool } => Ok(Outcome::Done(
+                host.list_mcp_tools(server.as_deref(), tool.as_deref())
+                    .await,
+            )),
             Action::AddMcpServer {
                 name,
                 command,
@@ -1639,6 +1991,7 @@ fn is_host_action(action: &Action) -> bool {
 fn action_label(action: &Action) -> String {
     match action {
         Action::Delegate { agent, goal } => format!("Delegar a {agent}: {}", clip(goal, 60)),
+        Action::LoadActions { group } => format!("Cargar acciones ({})", clip(group, 20)),
         Action::ListAgents => "Listar agentes".into(),
         Action::ListRuns => "Listar ejecuciones".into(),
         Action::RunStatus { .. } => "Consultar una ejecución".into(),
@@ -1673,6 +2026,9 @@ fn action_label(action: &Action) -> String {
         Action::SetMcpTool { tool, .. } => {
             format!("Proponer cambiar la herramienta {}", clip(tool, 60))
         }
+        Action::ListMcpTools {
+            tool: Some(tool), ..
+        } => format!("Ver la herramienta MCP {}", clip(tool, 60)),
         Action::ListMcpTools { .. } => "Listar herramientas MCP".into(),
         Action::CallMcpTool { server, tool, .. } => {
             format!("MCP: {}/{}", clip(server, 40), clip(tool, 60))
@@ -1730,6 +2086,20 @@ mod tests {
     /// Servidor compatible con OpenAI que responde en streaming lo que decida
     /// `reply(cuerpo de la petición)`; atiende cualquier cantidad de peticiones.
     async fn fake_model(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> String {
+        fake_http(move |body| {
+            let content = serde_json::to_string(&reply(body)).unwrap();
+            (
+                200,
+                format!(
+                    "data: {{\"choices\":[{{\"delta\":{{\"content\":{content}}}}}]}}\n\ndata: [DONE]\n\n"
+                ),
+            )
+        })
+        .await
+    }
+
+    /// Servidor que contesta con el estado y el cuerpo crudo que decida `reply`.
+    async fn fake_http(reply: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let reply = Arc::new(reply);
@@ -1760,12 +2130,9 @@ mod tests {
                     }
                     let text = String::from_utf8_lossy(&request).into_owned();
                     let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
-                    let content = serde_json::to_string(&reply(body)).unwrap();
-                    let sse = format!(
-                        "data: {{\"choices\":[{{\"delta\":{{\"content\":{content}}}}}]}}\n\ndata: [DONE]\n\n"
-                    );
+                    let (status, sse) = reply(body);
                     let head = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        "HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                         sse.len()
                     );
                     let _ = socket.write_all(head.as_bytes()).await;
@@ -1791,6 +2158,14 @@ mod tests {
     /// Como `engine`, pero anota cada aviso del sistema (`alert:`) y cada entrega al panel
     /// (`inbox:`) en `log` para poder comprobarlos.
     async fn engine_logging(
+        base: String,
+        log: Arc<Mutex<Vec<String>>>,
+    ) -> (Orchestrator, Arc<SqliteRepository>, TempDir) {
+        engine_for(ProviderKind::Compatible, base, log).await
+    }
+
+    async fn engine_for(
+        kind: ProviderKind,
         base: String,
         log: Arc<Mutex<Vec<String>>>,
     ) -> (Orchestrator, Arc<SqliteRepository>, TempDir) {
@@ -1827,10 +2202,10 @@ mod tests {
                 Box::pin(async move {
                     Ok(Provider {
                         account: None,
-                        kind: ProviderKind::Compatible,
+                        kind,
                         base: Some(base),
                         model: "modelo".into(),
-                        secret: None,
+                        secret: (kind == ProviderKind::Gemini).then(|| "clave".to_owned().into()),
                     })
                 })
             }),
@@ -2361,7 +2736,7 @@ mod tests {
         async fn list_mcp_servers(&self) -> String {
             "servidores-del-fake".into()
         }
-        async fn list_mcp_tools(&self, _server: Option<&str>) -> String {
+        async fn list_mcp_tools(&self, _server: Option<&str>, _tool: Option<&str>) -> String {
             "herramientas-del-fake".into()
         }
         async fn add_mcp_server(&self, _request: AddServer) -> Result<Outcome, String> {
@@ -2547,5 +2922,310 @@ mod tests {
             1,
             "una propuesta corta la vuelta: el modelo no sigue hasta que la persona decida"
         );
+    }
+
+    /// Gemini falso: contesta en orden y repite la última respuesta. Guarda cada petición.
+    async fn gemini(
+        replies: Vec<(u16, String)>,
+    ) -> (
+        Orchestrator,
+        Arc<SqliteRepository>,
+        TempDir,
+        Arc<Mutex<Vec<Value>>>,
+        Arc<Mutex<Vec<String>>>,
+    ) {
+        let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let requests = Arc::clone(&seen);
+        let base = fake_http(move |body| {
+            let mut requests = requests.lock().unwrap();
+            let reply = replies[requests.len().min(replies.len() - 1)].clone();
+            requests.push(serde_json::from_str(body).unwrap());
+            reply
+        })
+        .await;
+        let log = Arc::default();
+        let (engine, db, dir) = engine_for(ProviderKind::Gemini, base, Arc::clone(&log)).await;
+        (engine, db, dir, seen, log)
+    }
+
+    fn parts(parts: Value) -> (u16, String) {
+        let event = serde_json::json!({"candidates": [{"content": {"parts": parts}, "finishReason": "STOP"}]});
+        (200, format!("data: {event}\n\n"))
+    }
+
+    fn says(text: &str) -> (u16, String) {
+        parts(serde_json::json!([{ "text": text }]))
+    }
+
+    fn calls(name: &str, args: Value) -> (u16, String) {
+        parts(serde_json::json!([{"functionCall": {"name": name, "args": args}}]))
+    }
+
+    /// Cómo corta Gemini cuando le sale mal una llamada.
+    fn garbled(name: &str) -> (u16, String) {
+        let event = serde_json::json!({"candidates": [{
+            "finishReason": "MALFORMED_FUNCTION_CALL",
+            "finishMessage": format!("Malformed function call: {name}(texto-del-modelo")
+        }]});
+        (200, format!("data: {event}\n\n"))
+    }
+
+    fn notify() -> (u16, String) {
+        calls(
+            "notify",
+            serde_json::json!({"title": "Hola", "body": "Listo"}),
+        )
+    }
+
+    async fn ask(engine: &Orchestrator, text: &str) -> Result<String, &'static str> {
+        let main = engine.main_agent().await.unwrap();
+        engine
+            .converse(
+                &main,
+                user(text),
+                None,
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+    }
+
+    fn system_of(request: &Value) -> &str {
+        request["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn gemini_acts_with_native_functions_and_loads_the_group_it_lacks() {
+        let (engine, _db, _dir, seen, _) = gemini(vec![
+            calls("load_actions", serde_json::json!({"group": "mcp"})),
+            calls("list_mcp_servers", serde_json::json!({})),
+            says("No hay ninguno."),
+        ])
+        .await;
+        engine.set_host(Arc::new(FakeHost::default()));
+        let text = ask(&engine, "¿qué servicios tengo conectados?")
+            .await
+            .unwrap();
+        assert!(text.ends_with("No hay ninguno."), "{text}");
+        assert!(!text.contains("load_actions") && !text.contains("Cargar"));
+        let seen = seen.lock().unwrap().clone();
+        let offered = |i: usize| seen[i]["tools"].to_string();
+        assert!(!offered(0).contains("list_mcp_servers"));
+        assert!(offered(1).contains("list_mcp_servers"));
+        assert!(!system_of(&seen[0]).contains("```boetos-action"));
+        assert!(
+            seen[2]["contents"]
+                .to_string()
+                .contains("servidores-del-fake")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_reported_request_starts_with_what_it_needs() {
+        let (engine, _db, _dir, seen, _) = gemini(vec![says("ok")]).await;
+        ask(
+            &engine,
+            "conectame un mcp de gmail y creá un workflow cada 30 min",
+        )
+        .await
+        .unwrap();
+        // Fuera de un chat no se ofrece proponer servidores, pero sí usar los que haya.
+        let offered = seen.lock().unwrap()[0]["tools"].to_string();
+        assert!(offered.contains("call_mcp_tool") && !offered.contains("add_mcp_server"));
+    }
+
+    #[tokio::test]
+    async fn a_malformed_action_is_corrected_and_the_lesson_kept_once_it_works() {
+        let (engine, db, _dir, seen, log) =
+            gemini(vec![garbled("notify"), notify(), says("Avisado.")]).await;
+        let text = ask(&engine, "hola").await.unwrap();
+        assert!(
+            text.contains("Aprendido de un error: Cómo usar notify"),
+            "{text}"
+        );
+        assert!(text.ends_with("Avisado."));
+        assert_eq!(*log.lock().unwrap(), ["alert:Hola|Listo"]);
+        let seen = seen.lock().unwrap().clone();
+        assert!(!system_of(&seen[0]).contains("## Corrección"));
+        let corrected = system_of(&seen[1]);
+        assert!(
+            corrected.contains("## Corrección") && corrected.contains("## Skill: Cómo usar notify")
+        );
+        assert!(!system_of(&seen[2]).contains("## Corrección"));
+        let skills = db.approved_skills().await.unwrap();
+        assert_eq!(skills.len(), 1);
+        assert!(!skills[0].instructions.contains("texto-del-modelo"));
+        assert!(!skills[0].instructions.contains("Volvió a fallar"));
+    }
+
+    #[tokio::test]
+    async fn a_second_failure_changes_the_same_skill_instead_of_adding_another() {
+        let (engine, db, _dir, ..) = gemini(vec![
+            garbled("notify"),
+            garbled("notify"),
+            notify(),
+            says("Listo."),
+        ])
+        .await;
+        ask(&engine, "hola").await.unwrap();
+        let skills = db.skills().await.unwrap();
+        assert_eq!(skills.len(), 1);
+        assert!(skills[0].instructions.contains("Volvió a fallar"));
+    }
+
+    #[tokio::test]
+    async fn failing_again_in_another_chat_strengthens_the_saved_skill() {
+        let (engine, db, _dir, ..) = gemini(vec![
+            garbled("notify"),
+            notify(),
+            says("Listo."),
+            garbled("notify"),
+            notify(),
+            says("Listo."),
+        ])
+        .await;
+        ask(&engine, "hola").await.unwrap();
+        let text = ask(&engine, "hola").await.unwrap();
+        assert!(text.contains("Skill mejorada"), "{text}");
+        let skills = db.skills().await.unwrap();
+        assert_eq!(skills.len(), 1);
+        assert!(skills[0].approved && skills[0].instructions.contains("Volvió a fallar"));
+    }
+
+    #[tokio::test]
+    async fn without_autonomy_the_lesson_waits_for_approval() {
+        let (engine, db, _dir, ..) =
+            gemini(vec![garbled("notify"), notify(), says("Listo.")]).await;
+        engine.set_autonomous(false);
+        let text = ask(&engine, "hola").await.unwrap();
+        assert!(text.contains("pendiente de tu aprobación"), "{text}");
+        assert!(db.approved_skills().await.unwrap().is_empty());
+        assert_eq!(db.skills().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn it_gives_up_after_three_attempts_and_learns_nothing() {
+        let (engine, db, _dir, seen, _) = gemini(vec![garbled("notify")]).await;
+        assert_eq!(ask(&engine, "hola").await.unwrap_err(), "chat_tool_call");
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        assert!(db.skills().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn answering_without_the_action_discards_the_lesson() {
+        let (engine, db, _dir, ..) = gemini(vec![garbled("notify"), says("No pude.")]).await;
+        assert_eq!(ask(&engine, "hola").await.unwrap(), "No pude.");
+        assert!(db.skills().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_action_that_already_ran_is_not_repeated_by_a_correction() {
+        let (engine, _db, _dir, seen, log) = gemini(vec![
+            parts(serde_json::json!([
+                {"functionCall": {"name": "notify", "args": {"title": "Hola", "body": "Listo"}}},
+                {"functionCall": {"name": "speak", "args": {}}}
+            ])),
+            garbled("speak"),
+            calls("speak", serde_json::json!({"text": "Hola"})),
+            says("Listo."),
+        ])
+        .await;
+        ask(&engine, "hola").await.unwrap();
+        let log = log.lock().unwrap().clone();
+        assert_eq!(log.iter().filter(|l| l.starts_with("alert:")).count(), 1);
+        // El segundo intento ve el resultado de lo que sí se hizo y el motivo de lo que no.
+        let seen = seen.lock().unwrap().clone();
+        let answers = seen[2]["contents"].as_array().unwrap().last().unwrap()["parts"].clone();
+        assert_eq!(
+            answers[0]["functionResponse"]["response"]["result"],
+            "Aviso mostrado."
+        );
+        assert!(answers[1].to_string().contains("«text»"), "{answers}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_reply_is_asked_again_without_learning() {
+        let (engine, db, _dir, seen, _) =
+            gemini(vec![parts(serde_json::json!([])), says("Acá estoy.")]).await;
+        assert_eq!(ask(&engine, "hola").await.unwrap(), "Acá estoy.");
+        assert!(system_of(&seen.lock().unwrap()[1]).contains("llegó vacía"));
+        assert!(db.skills().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_model_without_functions_goes_on_with_text_blocks() {
+        let (engine, db, _dir, seen, log) = gemini(vec![
+            (400, "{}".into()),
+            says("```boetos-action\n{\"action\":\"notify\",\"title\":\"Hola\",\"body\":\"Listo\"}\n```"),
+            says("Avisado."),
+        ])
+        .await;
+        let text = ask(&engine, "hola").await.unwrap();
+        assert!(text.ends_with("Avisado."), "{text}");
+        assert_eq!(log.lock().unwrap().len(), 1);
+        let seen = seen.lock().unwrap().clone();
+        assert!(seen[0].get("tools").is_some() && seen[1].get("tools").is_none());
+        assert!(system_of(&seen[1]).contains("```boetos-action"));
+        assert!(db.skills().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn network_quota_key_and_content_failures_are_not_retried() {
+        let blocked = "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n";
+        for (reply, code) in [
+            ((429, String::new()), "usage_limited"),
+            ((503, String::new()), "chat_unavailable"),
+            ((403, String::new()), "auth_required"),
+            ((200, blocked.to_owned()), "chat_blocked"),
+        ] {
+            let (engine, db, _dir, seen, _) = gemini(vec![reply]).await;
+            assert_eq!(ask(&engine, "hola").await.unwrap_err(), code);
+            assert_eq!(seen.lock().unwrap().len(), 1, "{code}");
+            assert!(db.skills().await.unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_stops_the_corrections() {
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let seen = Arc::new(Mutex::new(0));
+        let count = Arc::clone(&seen);
+        let base = fake_http(move |_| {
+            *count.lock().unwrap() += 1;
+            stop.cancel();
+            garbled("notify")
+        })
+        .await;
+        let (engine, _db, _dir) = engine_for(ProviderKind::Gemini, base, Arc::default()).await;
+        let main = engine.main_agent().await.unwrap();
+        assert!(
+            engine
+                .converse(&main, user("hola"), None, &cancel, &mut |_| {})
+                .await
+                .is_err()
+        );
+        assert_eq!(*seen.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_bad_text_block_is_corrected_for_the_other_providers_too() {
+        let base = fake_model(|body| {
+            if body.contains("Aviso mostrado") {
+                "Listo.".into()
+            } else if body.contains("## Corrección") {
+                "```boetos-action\n{\"action\":\"notify\",\"title\":\"Hola\",\"body\":\"x\"}\n```"
+                    .into()
+            } else {
+                "```boetos-action\n{\"action\":\"notify\",\"title\":\"Hola\"}\n```".into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let text = ask(&engine, "hola").await.unwrap();
+        assert!(text.ends_with("Listo."), "{text}");
+        assert_eq!(db.skills().await.unwrap()[0].name, "Cómo usar notify");
     }
 }

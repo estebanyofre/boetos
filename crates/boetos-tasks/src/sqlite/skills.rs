@@ -21,6 +21,26 @@ pub struct SkillContext {
     pub approved: bool,
 }
 
+/// Qué hizo [`SqliteRepository::save_agent_skill`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedSkill {
+    /// No había una con ese nombre; queda sin aprobar.
+    Created(String),
+    /// Reemplazó el texto de una existente, que vuelve a quedar sin aprobar.
+    Updated(String),
+    /// Ya decía exactamente eso; no se tocó (tampoco su aprobación).
+    Unchanged(String),
+}
+
+impl SavedSkill {
+    /// Id del ítem de catálogo.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Created(id) | Self::Updated(id) | Self::Unchanged(id) => id,
+        }
+    }
+}
+
 fn skill_origin(value: String) -> crate::Origin {
     crate::Origin::parse(&value).unwrap_or(crate::Origin::Agent)
 }
@@ -64,6 +84,71 @@ impl SqliteRepository {
             )
             .map_err(storage)?;
             Ok(())
+        })
+        .await
+    }
+
+    /// Guarda la skill de un agente: la crea o, si ya hay una suya con ese nombre (sin
+    /// distinguir mayúsculas), reemplaza su texto. Existe para que un agente corrija lo que
+    /// aprendió en vez de acumular versiones.
+    ///
+    /// `instructions` sigue los límites de [`install_skill`](Self::install_skill) y `name`
+    /// admite hasta 80 caracteres sin controles. Un texto nuevo queda sin aprobar: quien
+    /// llama decide si corresponde aprobarlo.
+    ///
+    /// # Errores
+    /// `InvalidInput` por nombre o texto fuera de límites; `RequestConflict` si el nombre es
+    /// de una skill de la persona, que un agente no puede cambiar.
+    pub async fn save_agent_skill(
+        &self,
+        name: String,
+        instructions: String,
+        now: u64,
+    ) -> Result<SavedSkill, RepositoryError> {
+        let name = name.trim().to_owned();
+        let same = name.to_lowercase();
+        let matching: Vec<_> = self
+            .skills()
+            .await?
+            .into_iter()
+            .filter(|s| s.name.to_lowercase() == same)
+            .collect();
+        let Some(found) = matching.iter().find(|s| s.origin == crate::Origin::Agent) else {
+            if !matching.is_empty() {
+                return Err(RepositoryError::RequestConflict);
+            }
+            return self
+                .propose_skill(name, instructions, crate::Origin::Agent, now)
+                .await
+                .map(SavedSkill::Created);
+        };
+        if found.instructions == instructions {
+            return Ok(SavedSkill::Unchanged(found.id.clone()));
+        }
+        if instructions.trim().is_empty()
+            || instructions.chars().count() > MAX_SKILL_CHARS
+            || instructions.contains('\0')
+        {
+            return Err(RepositoryError::InvalidInput);
+        }
+        let id = found.id.clone();
+        self.write(move |db| {
+            let changed = db
+                .execute(
+                    "UPDATE skill SET instructions=?,updated_at=?,approved=0
+                     WHERE item_id=? AND origin='agent'",
+                    params![instructions, now, id],
+                )
+                .map_err(storage)?;
+            if changed == 0 {
+                return Err(RepositoryError::NotFound);
+            }
+            db.execute(
+                "UPDATE catalog_item SET version=CAST(CAST(version AS INTEGER)+1 AS TEXT) WHERE id=?",
+                [&id],
+            )
+            .map_err(storage)?;
+            Ok(SavedSkill::Updated(id))
         })
         .await
     }

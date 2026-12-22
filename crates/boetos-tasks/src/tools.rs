@@ -270,6 +270,164 @@ pub struct ToolDescriptor {
     pub annotations: ToolAnnotations,
 }
 
+/// Tope de caracteres de la descripción y del esquema en [`describe_tool`].
+const MAX_CARD_CHARS: usize = 5_000;
+
+fn cut(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push_str("… (recortado)");
+    }
+    out
+}
+
+/// Tipo de un parámetro según su esquema, para mostrarlo.
+fn type_label(schema: &Value) -> String {
+    match &schema["type"] {
+        Value::String(kind) => kind.clone(),
+        Value::Array(kinds) => kinds
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" o "),
+        _ => "según el esquema".into(),
+    }
+}
+
+fn required(schema: &Value) -> Vec<&str> {
+    schema["required"]
+        .as_array()
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// Parámetros de una herramienta en una línea; los opcionales llevan `?`.
+pub fn tool_signature(tool: &ToolDescriptor) -> String {
+    let needed = required(&tool.input_schema);
+    let names: Vec<String> = tool.input_schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, schema)| {
+            let mark = if needed.contains(&name.as_str()) {
+                ""
+            } else {
+                "?"
+            };
+            format!("{name}{mark}: {}", type_label(schema))
+        })
+        .collect();
+    format!("({})", cut(&names.join(", "), 600))
+}
+
+/// Ficha completa de una herramienta para que un modelo sepa usarla: para qué sirve, cada
+/// parámetro explicado, qué declara el servidor sobre sus efectos y el esquema original.
+///
+/// Los textos son del servidor (contenido externo): quien los muestre debe tratarlos como
+/// datos. Cada parte se recorta a un tamaño acotado.
+pub fn describe_tool(tool: &ToolDescriptor) -> String {
+    let mut out = format!("{}{}\n", tool.name, tool_signature(tool));
+    let help = tool.description.trim();
+    out.push_str(&if help.is_empty() {
+        "El servidor no explica para qué sirve.\n".to_owned()
+    } else {
+        format!("Para qué sirve: {}\n", cut(help, MAX_CARD_CHARS))
+    });
+    out.push_str(if tool.annotations.read_only {
+        "Efectos: declara que solo lee.\n"
+    } else if tool.annotations.destructive {
+        "Efectos: puede modificar o borrar datos.\n"
+    } else {
+        "Efectos: puede modificar datos.\n"
+    });
+    let needed = required(&tool.input_schema);
+    match tool.input_schema["properties"].as_object() {
+        Some(properties) if !properties.is_empty() => {
+            out.push_str("Parámetros:\n");
+            for (name, schema) in properties.iter().take(60) {
+                let must = if needed.contains(&name.as_str()) {
+                    "obligatorio"
+                } else {
+                    "opcional"
+                };
+                out.push_str(&format!("- {name} ({}, {must})", type_label(schema)));
+                if let Some(text) = schema["description"].as_str() {
+                    out.push_str(&format!(": {}", cut(text.trim(), 600)));
+                }
+                if let Some(options) = schema["enum"].as_array() {
+                    let list: Vec<String> = options.iter().map(Value::to_string).collect();
+                    out.push_str(&format!(" Valores: {}.", cut(&list.join(", "), 400)));
+                }
+                if let Some(default) = schema.get("default") {
+                    out.push_str(&format!(
+                        " Si no se indica: {}.",
+                        cut(&default.to_string(), 100)
+                    ));
+                }
+                out.push('\n');
+            }
+        }
+        _ => out.push_str("No lleva parámetros.\n"),
+    }
+    out.push_str(&format!(
+        "Esquema: {}\n",
+        cut(&tool.input_schema.to_string(), MAX_CARD_CHARS)
+    ));
+    out
+}
+
+/// Revisa los argumentos de una llamada antes de molestar a la persona con el permiso.
+///
+/// Mira solo el primer nivel del esquema (obligatorios, tipos, opciones y, si el servidor
+/// los prohíbe, los nombres desconocidos); lo demás lo valida el servidor. `args` debe ser
+/// un objeto.
+///
+/// # Errores
+/// Todo lo que hay que corregir, en una frase para el modelo.
+pub fn check_arguments(tool: &ToolDescriptor, args: &Value) -> Result<(), String> {
+    let schema = &tool.input_schema;
+    let mut wrong: Vec<String> = required(schema)
+        .into_iter()
+        .filter(|name| args.get(name).is_none())
+        .map(|name| format!("falta «{name}»"))
+        .collect();
+    let properties = schema["properties"].as_object();
+    for (name, value) in args.as_object().into_iter().flatten() {
+        let Some(expected) = properties.and_then(|p| p.get(name)) else {
+            if schema["additionalProperties"] == false {
+                wrong.push(format!("«{}» no existe", cut(name, 60)));
+            }
+            continue;
+        };
+        if let Some(kind) = expected["type"].as_str() {
+            let fits = match kind {
+                "string" => value.is_string(),
+                "integer" => value.as_f64().is_some_and(|n| n.fract() == 0.0),
+                "number" => value.is_number(),
+                "boolean" => value.is_boolean(),
+                "array" => value.is_array(),
+                "object" => value.is_object(),
+                "null" => value.is_null(),
+                _ => true,
+            };
+            if !fits {
+                wrong.push(format!("«{name}» debe ser de tipo {kind}"));
+                continue;
+            }
+        }
+        if let Some(options) = expected["enum"].as_array()
+            && !options.contains(value)
+        {
+            wrong.push(format!("«{name}» no admite ese valor"));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{}.", wrong.join("; ")))
+    }
+}
+
 /// Nombre admisible para guardar: no vacío, sin caracteres de control y
 /// dentro del tope de caracteres. No se recorta ni se normaliza.
 pub fn is_tool_name(name: &str) -> bool {
@@ -455,6 +613,53 @@ pub fn decide(grant: &ToolGrant) -> ToolVerdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn search_tool() -> ToolDescriptor {
+        serde_json::from_value(serde_json::json!({
+            "name": "buscar", "description": "Busca correos.",
+            "inputSchema": {"type": "object", "additionalProperties": false, "required": ["q"],
+                "properties": {
+                    "q": {"type": "string", "description": "Consulta, como is:unread."},
+                    "max": {"type": "integer", "default": 10},
+                    "orden": {"type": "string", "enum": ["fecha", "autor"]}}}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tool_card_explains_every_parameter() {
+        let card = describe_tool(&search_tool());
+        for part in [
+            "Busca correos.",
+            "- q (string, obligatorio): Consulta, como is:unread.",
+            "- max (integer, opcional) Si no se indica: 10.",
+            "\"fecha\", \"autor\"",
+            "puede modificar o borrar",
+        ] {
+            assert!(card.contains(part), "{part} en {card}");
+        }
+        let line = tool_signature(&search_tool());
+        assert!(
+            line.contains("q: string") && line.contains("max?: integer"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn wrong_arguments_are_explained_all_at_once() {
+        let tool = search_tool();
+        let check = |args: Value| check_arguments(&tool, &args);
+        assert_eq!(check(serde_json::json!({"q": "x", "max": 5.0})), Ok(()));
+        let error = check(serde_json::json!({"max": "5", "orden": "peso", "otro": 1})).unwrap_err();
+        for part in [
+            "falta «q»",
+            "«max» debe ser de tipo integer",
+            "«orden» no admite",
+            "«otro» no existe",
+        ] {
+            assert!(error.contains(part), "{part} en {error}");
+        }
+    }
 
     #[test]
     fn a_missing_grant_is_denied_before_any_hint_is_consulted() {

@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use chat::{
-    ChatDiagnostic, ChatMessage, ChatReply, ChatRole, chat, chat_bounded, chat_diagnosed,
+    ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, ToolCall, ToolSpec, chat,
+    chat_bounded, chat_diagnosed, chat_with_tools, supports_tools,
 };
 pub use coordinator::{
     AgentCall, AgentExecutor, CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError,

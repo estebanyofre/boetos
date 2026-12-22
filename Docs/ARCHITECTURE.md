@@ -140,16 +140,16 @@ Valores iniciales configurables, a ajustar con mediciones:
 | `invalid_output` | La salida no superó validación tras reparar | Regenerar; reportar caso |
 | `attempt_timeout` | Límite total superado | Reintentar o reducir selección |
 
-Ningún error dispara reintentos automáticos de efectos externos; el MVP solo reintenta la reparación de formato descrita arriba.
+Ningún error dispara reintentos automáticos de efectos externos; solo se reintentan la reparación de formato descrita arriba y, en el chat, las [acciones mal armadas](AGENT_PROTOCOL.md#correcciones-y-skills-aprendidas).
 
 ### Errores del chat
 
-El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la conversación llega a la UI con un código `chat_*` que no menciona diffs ni revisiones (los de autenticación, límite de uso, `timeout` y configuración se comparten). `boetos-provider` observa el stream (`ChatDiagnostic`: estado HTTP, eventos leídos, motivo de cierre, motivo de bloqueo, código de error dentro del stream, partes que no son texto) y lo usa para clasificar; `chat_failure` (`src-tauri/src/chat_ipc.rs`) lo traduce.
+El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la conversación llega a la UI con un código `chat_*` que no menciona diffs ni revisiones (los de autenticación, límite de uso, `timeout` y configuración se comparten). `boetos-provider` observa el stream (`ChatDiagnostic`: estado HTTP, eventos leídos, motivo de cierre, motivo de bloqueo, código de error dentro del stream, partes que no son texto, función que falló) y lo usa para clasificar; `chat_failure` (`src-tauri/src/chat_ipc.rs`) lo traduce.
 
 | Código | Causa | Qué ve la persona |
 |---|---|---|
-| `chat_empty_reply` | El stream terminó sin texto y sin motivo reconocible | Reformular o cambiar de modelo |
-| `chat_tool_call` | Sin texto, pero el modelo emitió llamadas a funciones o razonamiento (p. ej. `MALFORMED_FUNCTION_CALL`) | Ídem |
+| `chat_empty_reply` | El modelo no escribió nada, tampoco en los 2 intentos extra | Reformular o cambiar de modelo |
+| `chat_tool_call` | El modelo armó mal una acción (p. ej. `MALFORMED_FUNCTION_CALL`, haya o no texto antes) y no la corrigió en 3 intentos | Pedirlo en partes más chicas o cambiar de modelo |
 | `chat_blocked` | Bloqueo de contenido informado por el proveedor (`SAFETY`, `blockReason`…) | Reformular o cambiar de modelo |
 | `chat_unreadable` | Evento que no es JSON, evento > 256 KiB o respuesta > 1 MiB | Detalle en el registro |
 | `chat_unavailable` / `chat_context` | Proveedor caído o error dentro del stream / contexto excedido | Reintentar / conversación nueva |

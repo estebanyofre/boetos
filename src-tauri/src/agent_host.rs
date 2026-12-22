@@ -50,8 +50,9 @@ pub trait AgentHost: Send + Sync {
     fn open_settings(&self, tab: &str) -> String;
     /// Servidores MCP registrados con su estado.
     async fn list_mcp_servers(&self) -> String;
-    /// Herramientas MCP que el agente puede usar (de un servidor o de todos).
-    async fn list_mcp_tools(&self, server: Option<&str>) -> String;
+    /// Herramientas MCP que el agente puede usar (de un servidor o de todos), una por línea.
+    /// Con `tool` (nombre exacto) devuelve su ficha completa.
+    async fn list_mcp_tools(&self, server: Option<&str>, tool: Option<&str>) -> String;
     /// Propone registrar un servidor; nunca lo registra sin la aprobación de la persona.
     async fn add_mcp_server(&self, request: AddServer) -> Result<Outcome, String>;
     /// Propone quitar un servidor.
