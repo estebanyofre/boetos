@@ -82,6 +82,15 @@ fn main() -> io::Result<()> {
         contract::TriggerInput::decl(&config),
         contract::OrchestraAction::decl(&config),
         contract::OrchestraView::decl(&config),
+        contract::WorkflowAction::decl(&config),
+        contract::WorkflowSummaryView::decl(&config),
+        contract::WorkflowView::decl(&config),
+        contract::WorkflowRunInput::decl(&config),
+        contract::WorkflowStarted::decl(&config),
+        contract::WorkflowRunsView::decl(&config),
+        contract::WorkflowSchedulerView::decl(&config),
+        contract::WorkflowPause::decl(&config),
+        contract::WorkflowSchedulerInput::decl(&config),
         contract::McpAction::decl(&config),
         contract::McpToolView::decl(&config),
         contract::McpServerView::decl(&config),
@@ -174,6 +183,28 @@ fn main() -> io::Result<()> {
         ReviewOmission::decl(&config),
     ];
     let mut output = String::from("// Generado desde src-tauri/src/contract.rs. No editar.\n");
+    output.push_str("import type { Workflow } from './workflow-ipc/Workflow';\n");
+    output.push_str("import type { Issue } from './workflow-ipc/Issue';\n");
+    output.push_str("import type { ComponentSummary } from './workflow-ipc/ComponentSummary';\n");
+    output.push_str("import type { ComponentSpec } from './workflow-ipc/ComponentSpec';\n");
+    output.push_str("import type { Risk } from './workflow-ipc/Risk';\n");
+    output.push_str(
+        "import type { WorkflowVersionInfo } from './workflow-ipc/WorkflowVersionInfo';\n",
+    );
+    output.push_str("import type { WorkflowRecord } from './workflow-ipc/WorkflowRecord';\n");
+    output.push_str("import type { TriggerDef } from './workflow-ipc/TriggerDef';\n");
+    output.push_str("import type { WorkflowSummary } from './workflow-ipc/WorkflowSummary';\n");
+    output.push_str("import type { RunRecord } from './workflow-ipc/RunRecord';\n");
+    output.push_str("import type { RunState } from './workflow-ipc/RunState';\n");
+    output.push_str("import type { StepRecord } from './workflow-ipc/StepRecord';\n");
+    output.push_str("import type { SchedulerConfig } from './workflow-ipc/SchedulerConfig';\n");
+    output.push_str(
+        "import type { WorkflowTriggerView } from './workflow-ipc/WorkflowTriggerView';\n",
+    );
+    output.push_str(&format!(
+        "export const WORKFLOW_CHANGED_EVENT = {:?};\n",
+        contract::WORKFLOW_CHANGED_EVENT
+    ));
     output.push_str(&format!(
         "export const SCHEMA_VERSION = {};\n",
         contract::SCHEMA_VERSION

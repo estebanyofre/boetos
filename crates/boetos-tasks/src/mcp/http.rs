@@ -102,6 +102,23 @@ impl McpHttp {
         result
     }
 
+    /// Como [`super::McpStdio::checked_read`], sobre HTTP.
+    pub(crate) async fn checked_read(
+        &self,
+        server: &McpServerDefinition,
+        uri: &str,
+        cancel: &CancellationToken,
+        authorize: impl AsyncFnOnce() -> bool,
+    ) -> Result<ToolOutcome, Error> {
+        self.run(server, cancel, async |session| {
+            if !authorize().await || cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            super::read_resource(session, uri).await
+        })
+        .await
+    }
+
     /// Comprueba el descriptor en la misma sesión que recibe los argumentos; el host
     /// revalida el permiso tras negociar y, si falla, no se envía `tools/call`.
     pub(crate) async fn checked_call(

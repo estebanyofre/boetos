@@ -176,11 +176,44 @@ Acepta `*`, listas (`1,15`), rangos (`1-5`), pasos (`*/10`) y nombres (`mon`, `j
 
 Cuando un schedule termina bien, Boetos te deja el resultado en un **chat nuevo** y una **notificación del sistema** (salvo que el propio agente ya haya avisado). Un tope por hora evita ráfagas. Lo que crea un agente puede quedar pendiente de tu aprobación.
 
+Las automatizaciones solo corren **con Boetos abierto**: si el equipo estuvo apagado o suspendido, los horarios perdidos de un schedule se descartan.
+
+### Workflows automáticos
+
+Además de los schedules y hooks de agentes, Boetos puede ejecutar **workflows** solos, sin gastar al agente en cada medición. Un workflow en estado **activo** se dispara así:
+
+- **Por horario** (`trigger.schedule`): una expresión cron en hora local, como arriba. Si el equipo estuvo apagado o suspendido, la política `catchup` decide: **descartar** lo perdido, **correr una vez** al volver, o **recuperar todos** los disparos (con un tope).
+- **Cada cierto tiempo** (`trigger.interval`): cada N, contado desde el último run.
+- **Si algo cambió** (`trigger.poll`): mide un valor cada cierto tiempo y solo sigue cuando el resultado cambió (un valor distinto, un id nuevo, o un número o fecha mayor). La primera medición al activar solo guarda el valor, sin avisar. Podés pedir que el cambio se sostenga un tiempo antes de disparar (`for`): si vuelve atrás antes, no pasa nada. Si el workflow falla, el cambio se vuelve a detectar en la medición siguiente.
+- **Cuando pasa algo** (`trigger.hook`): los mismos eventos de los hooks, más `workflow_finished` y `workflow_failed`, para encadenar workflows o reaccionar a un fallo.
+
+Hay topes propios para los disparos automáticos de workflows (por hora y simultáneos) y un interruptor para **pausar todos los workflows**. Se ven en la ventana **Workflows**: el botón de grafo de la barra del panel, «Workflows» en el menú de la bandeja o «Ver en el editor» en la tarjeta que propone el agente. Ahí ves la lista (estado, quién lo creó, último resultado y próxima ejecución), el lienzo con cada paso y sus conexiones, la lista de pasos (para teclado y lector de pantalla) y el JSON. Elegí una ejecución para ver el camino que recorrió y, al tocar un paso, qué entró, qué salió y si falló. Desde ahí también aprobás, activás, pausás, ejecutás (con ensayo en seco), borrás o **importás** un workflow pegando su JSON: queda como borrador hasta que lo apruebes. Armar o editar el grafo a mano en el lienzo llega en la siguiente entrega.
+
+El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás; con la autonomía activa solo se aprueban solos los que nunca escriben ni envían nada fuera (los demás siempre te piden aprobación).
+
+**Permisos al aprobar.** Si un workflow usa herramientas de un servidor MCP, al aprobarlo se te pide darles permiso «siempre» (corre solo y no puede preguntarte cada vez). Ese permiso vale también para el agente y se revoca en Ajustes > MCP.
+
+**Un workflow que te pregunta.** Un paso puede pedirte que apruebes, completes datos, elijas una opción o corrijas un texto. Te llega un aviso y el run queda como **Te espera** en Ejecuciones: respondé desde la tarjeta que aparece en el chat del panel o desde la ventana de workflows; mientras tanto el avatar levanta la mano. Si no respondés en 24 horas (o el plazo del paso) vence sin aprobar nada.
+
+**Elegir el modelo.** En un paso que consulta al modelo, la lista **Modelo** muestra lo que ofrece tu proveedor configurado; «El configurado» usa el de siempre.
+
+**Un workflow que despierta solo.** Además del sondeo, un workflow puede empezar con un **webhook local** (un programa de tu máquina hace un POST a `127.0.0.1:47821` con el token del workflow, que ves y rotás en la ventana) o con una **carpeta vigilada** (avisa cuando un archivo aparece, cambia o se borra dentro de las carpetas declaradas).
+
+**Correo, archivos y web en un workflow.** Con el servidor MCP de tu correo conectado (Ajustes › MCP) y la herramienta que cuenta los no leídos con «permitir siempre», la plantilla **Aviso de correo nuevo** mide cada 10 minutos y avisa una sola vez cuando el contador cambia. Los pasos de archivos solo trabajan dentro de las carpetas que el workflow declara; los de web, solo con los dominios que declara; y nada de eso se amplía sin que lo apruebes de nuevo.
+
+**Para no repetirte.** Un workflow puede avisar como mucho una vez cada tanto, quedarse solo con lo que no había visto, comparar dos resultados o esperar a que algo termine. Hay plantillas para resumir lo que llega a una carpeta y para avisar lo que entra por el webhook local.
+
+**Portapapeles y abrir cosas.** Un workflow puede leer o copiar al portapapeles y abrir una página o una aplicación, solo si lo declara en sus permisos (lo ves antes de aprobar). Lo copiado puede contener datos privados.
+
+**Ver y editar workflows.** Abrí la ventana de workflows desde el panel, elegí uno de la lista y tocá **Editar**. Agregá pasos con **Agregar** (o Ctrl+K) buscando por nombre, arrastrá de un puerto a otro para conectar (Boetos rechaza lo que cerraría un ciclo y te dice por qué) y completá los parámetros en el panel lateral. Ejemplo: un sondeo que mide los correos sin leer, una condición que mira si hay más que antes y un aviso de escritorio. **Ensayar** corre todo en seco, sin efectos; podés fijar la salida de un paso y usar «Ejecutar hasta aquí» o «Reejecutar desde aquí». Cada guardado crea una versión nueva en borrador que tenés que aprobar, y si la edición amplía lo que el workflow puede leer, escribir o enviar, te pide confirmar. Cuando el agente propone cambios, **Ver cambios** muestra qué cambió y podés aprobar o rechazar.
+
+**Cuando algo falla y topes.** En un run fallido, interrumpido o cancelado, **Reintentar desde el paso fallido** retoma sin repetir lo ya hecho (si no cambiaste el workflow). Debajo de la lista están los **topes globales** de disparos por hora y ejecuciones a la vez. Por seguridad, lo que escribe un modelo, una página o un archivo no puede elegir a qué ruta o dirección actúa un paso.
+
 ## 9. Proyectos y herramientas de terminal
 
 **Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas en las que querés que Boetos ayude.
 
-Boetos puede **mirar un proyecto** (estado de git, archivos tocados hace poco, herramientas corriendo) y **lanzar herramientas de terminal** dentro de la carpeta: `codex`, `claude` y `opencode`. Están restringidas a esa lista, sin intérprete de comandos. Las ves en la actividad; si una herramienta pasa **5 minutos sin dar señales** se marca como *trabada* y te llega un aviso del sistema. Se pueden cancelar.
+Boetos puede **mirar un proyecto** (estado de git, archivos tocados hace poco, herramientas corriendo) y **lanzar herramientas de terminal** dentro de la carpeta: `codex`, `claude` y `opencode`. Están restringidas a esa lista, sin intérprete de comandos. Las ves en la actividad; si una herramienta pasa **5 minutos sin dar señales** se marca como *trabada* y te llega un aviso del sistema. Se pueden cancelar. Claude y OpenCode corren solo con tu configuración de usuario: no usan los hooks, MCP ni plugins de la carpeta, ni leen su `CLAUDE.md` o `AGENTS.md`.
 
 ## 10. Memoria
 

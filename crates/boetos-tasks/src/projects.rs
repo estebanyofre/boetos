@@ -47,11 +47,40 @@ impl CliTool {
 
     /// Argumentos del modo no interactivo de cada herramienta; el pedido va
     /// como un solo elemento, nunca interpretado por un shell.
+    ///
+    /// Claude va sin los ajustes ni los MCP del repositorio: con `-p` ejecuta
+    /// los hooks de `.claude/settings.json` y arranca los servidores de
+    /// `.mcp.json` sin pedir nada, así que solo lee los ajustes de la persona
+    /// (tampoco su `CLAUDE.md` del proyecto). `--strict-mcp-config` deja además
+    /// fuera sus MCP propios. El `--` impide que un pedido que empiece con `-`
+    /// se lea como opción y vuelva a habilitarlos.
+    ///
+    /// OpenCode arranca los MCP y ejecuta los plugins del repositorio: se le
+    /// apaga la configuración de proyecto con [`Self::env`], que solo respeta
+    /// con un servidor propio (`--standalone`, OpenCode 2.x). Tampoco lee así su
+    /// `AGENTS.md`. Codex ya la ignora en carpetas no confiadas.
     pub fn args(self, prompt: &str) -> Vec<String> {
         match self {
-            Self::Codex => vec!["exec".into(), prompt.into()],
-            Self::Claude => vec!["-p".into(), prompt.into()],
-            Self::OpenCode => vec!["run".into(), prompt.into()],
+            Self::Codex => vec!["exec".into(), "--".into(), prompt.into()],
+            Self::Claude => [
+                "-p",
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                "--",
+                prompt,
+            ]
+            .map(Into::into)
+            .into(),
+            Self::OpenCode => ["run", "--standalone", "--", prompt].map(Into::into).into(),
+        }
+    }
+
+    /// Variables de entorno que se agregan a las heredadas al lanzar la herramienta.
+    pub fn env(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Codex | Self::Claude => &[],
+            Self::OpenCode => &[("OPENCODE_DISABLE_PROJECT_CONFIG", "1")],
         }
     }
 }
@@ -159,9 +188,31 @@ mod tests {
 
     #[test]
     fn tools_have_fixed_non_interactive_arguments() {
-        assert_eq!(CliTool::Claude.args("hacé x"), ["-p", "hacé x"]);
-        assert_eq!(CliTool::Codex.args("a; rm -rf /"), ["exec", "a; rm -rf /"]);
-        assert_eq!(CliTool::OpenCode.args("y"), ["run", "y"]);
+        // El pedido va último y tras `--`: ni siquiera uno que parezca una opción
+        // puede volver a cargar la configuración del repositorio.
+        assert_eq!(
+            CliTool::Claude.args("--settings=x.json"),
+            [
+                "-p",
+                "--setting-sources",
+                "user",
+                "--strict-mcp-config",
+                "--",
+                "--settings=x.json"
+            ]
+        );
+        assert_eq!(
+            CliTool::Codex.args("a; rm -rf /"),
+            ["exec", "--", "a; rm -rf /"]
+        );
+        assert_eq!(
+            CliTool::OpenCode.args("--auto"),
+            ["run", "--standalone", "--", "--auto"]
+        );
+        assert_eq!(
+            CliTool::OpenCode.env(),
+            [("OPENCODE_DISABLE_PROJECT_CONFIG", "1")]
+        );
         assert_eq!(CliTool::parse("bash"), None);
         assert_eq!(CliTool::parse("opencode"), Some(CliTool::OpenCode));
     }

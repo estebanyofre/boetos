@@ -35,7 +35,7 @@
   let eyes = $derived(
     pose === 'standby' ? 'sleep' :
     pose === 'success' || pose === 'success_soft' || pose === 'landing' ? 'happy' :
-    ['grabbed', 'held', 'dragged', 'falling', 'tap', 'warning', 'listening'].includes(pose) ? 'wide' :
+    ['grabbed', 'held', 'dragged', 'falling', 'tap', 'warning', 'listening', 'approval'].includes(pose) ? 'wide' :
     pose === 'error' ? 'sad' :
     ['thinking', 'analyzing', 'executing', 'tooling'].includes(pose) ? 'focus' : 'neutral',
   );
@@ -188,6 +188,7 @@
   svg:is([data-pose='success'], [data-pose='success_soft'], [data-pose='stopping']) .right-arm { transform: rotate(-100deg); }
   svg:is([data-pose='held'], [data-pose='grabbed'], [data-pose='falling']) .left-arm { transform: rotate(125deg); }
   svg:is([data-pose='held'], [data-pose='grabbed'], [data-pose='falling']) .right-arm { transform: rotate(-125deg); }
+  svg[data-pose='approval'] .right-arm { transform: rotate(-100deg); }
   svg[data-pose='dragged'] .body-rig { transform: rotate(-7deg); }
   svg[data-pose='held'] .body-rig { transform: translateY(-5px); }
   svg:is([data-pose='standby'], [data-pose='error']) .head { transform: translateY(4px); }

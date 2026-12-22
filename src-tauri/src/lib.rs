@@ -9,9 +9,11 @@ mod credential_ipc;
 mod credentials;
 mod data_dir;
 mod desktop_host;
+mod desktop_open;
 mod export_case_ipc;
 mod feedback_ipc;
 mod gesture;
+mod local_triggers;
 mod mcp_ipc;
 mod memory_ipc;
 mod native;
@@ -33,6 +35,9 @@ mod theme_ipc;
 mod themes;
 mod ui_settings;
 mod voice_ipc;
+mod workflow_grants;
+mod workflow_ipc;
+mod workflows_window;
 
 pub fn run() -> tauri::Result<()> {
     shell::run()

@@ -104,6 +104,11 @@ jobs:
         # lo generado y falla si falta, sobra o difiere algún archivo.
         run: cargo run --locked -p boetos-tasks --bin export-types -- --check src/shared/task-ipc
 
+      - name: Contrato de workflows generado sin drift
+        # boetos-workflows exporta sus tipos a src/shared/workflow-ipc. Mismo criterio
+        # que el contrato de tareas: falla si falta, sobra o difiere algún archivo.
+        run: cargo run --locked -p boetos-workflows --bin export-types -- --check src/shared/workflow-ipc
+
       - name: Runner de evaluación con respuestas grabadas
         id: recorded-evals
         # review-evals repite los casos de crates/boetos-review/evals/cases contra

@@ -204,6 +204,10 @@ fn serve(stream: TcpStream, bearer: &str) {
             "tools/list" => {
                 json!({"tools": [{"name": "echo", "description": "", "inputSchema": {"type": "object"}}]})
             }
+            "resources/read" => {
+                let uri = request["params"]["uri"].clone();
+                json!({"contents": [{"uri": uri, "text": "desde la red"}]})
+            }
             "tools/call" => {
                 json!({"content": [{"type": "text", "text": request["params"]["arguments"]["text"]}]})
             }
@@ -260,6 +264,11 @@ async fn a_remote_server_is_discovered_and_called_with_its_token_from_the_keycha
         .await
         .unwrap();
     assert_eq!(out.text(), "desde la red");
+    let resource = g
+        .read_resource("web".into(), "file:///remoto.md".into(), &token)
+        .await
+        .unwrap();
+    assert_eq!(resource.text(), "desde la red");
 }
 
 #[tokio::test]
@@ -320,5 +329,30 @@ fn definitions_reject_what_would_leak_or_be_ambiguous() {
             }
         )
         .contains("zzz")
+    );
+}
+
+#[tokio::test]
+async fn resources_are_read_only_from_assigned_servers_and_leave_a_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, g) = gateway(&dir).await;
+    let token = CancellationToken::new();
+    g.register(item("srv"), local_server("ok")).await.unwrap();
+    let read = || g.read_resource("srv".into(), "file:///notas.md".into(), &token);
+    assert!(matches!(read().await, Err(GatewayError::Denied)));
+    db.assign_item(AGENT_PROFILE_ID, "srv", 100).await.unwrap();
+    assert_eq!(read().await.unwrap().text(), "recurso file:///notas.md");
+    assert!(
+        g.read_resource("srv".into(), "con espacio".into(), &token)
+            .await
+            .is_err()
+    );
+    let audit = g.audit(10).await.unwrap();
+    assert_eq!(
+        audit
+            .iter()
+            .map(|entry| (entry.tool.as_str(), entry.approved))
+            .collect::<Vec<_>>(),
+        [("resources/read", true), ("resources/read", false)]
     );
 }

@@ -23,16 +23,17 @@ flowchart LR
 La raíz del repo es a la vez el proyecto npm y el workspace Cargo; no hay un paquete `apps/desktop` ni un crate único de dominio.
 
 ```text
-Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y tres crates) y perfil release (LTO, un solo codegen)
+Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y cinco crates) y perfil release (LTO, un solo codegen)
 rust-toolchain.toml, .node-version  # Toolchains fijados: Rust 1.100.0 con clippy y rustfmt; Node 24.21.0
-package.json, vite.config.ts        # Proyecto npm en la raíz: dos entradas, avatar.html y panel.html
+package.json, vite.config.ts        # Proyecto npm en la raíz: entradas avatar.html, panel.html y workflows.html (más splash.html)
 src/
   avatar/                           # Ventana del avatar: máscara de impacto, gesto y hover
   panel/                            # Ventana del panel: conversación, actividad y ajustes por pestañas (con la galería)
+  workflows/                        # Ventana de workflows (ADR-0009): lista, lienzo (@xyflow/svelte + elkjs), pasos, JSON y trazas
   shared/
     avatar/                         # Robot por capas en SVG, catálogo de animaciones y proyección de estados
     theme/                          # Temas de personaje: paleta, carácter del sonido y dibujo SVG de un tema
-    task-ipc/, ipc.generated.ts     # Tipos generados desde Rust (no editar a mano)
+    task-ipc/, workflow-ipc/, ipc.generated.ts  # Tipos generados desde Rust (no editar a mano)
     locales/                        # Textos en español (es) e inglés (en)
                                     # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
@@ -41,7 +42,7 @@ src-tauri/                          # Shell: composición, IPC por área, ventan
   src/agent_host.rs, desktop_host.rs, settings_registry.rs, ui_settings.rs  # Ajustes y MCP por pedido del agente: puerto, propuestas y registro de ajustes (ADR-0007)
   src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel
   themes/                           # Temas integrados (empaquetados en el binario)
-  capabilities/                     # Permisos de cada ventana (avatar, panel)
+  capabilities/                     # Permisos de cada ventana (avatar, panel, workflows)
 crates/
   boetos-tasks/                     # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
     migrations/                     # Migraciones SQLite versionadas
@@ -51,6 +52,9 @@ crates/
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
   boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones
+  boetos-voice/                     # Voz: reconocimiento (STT) y síntesis (TTS) detrás de traits y un registro de motores; sin Tauri ni SQLite
+  boetos-workflows/                 # Workflows: modelo, validación y catálogo puros; módulo engine/ asíncrono sobre Tokio (ADR-0008)
+    src/bin/export-types.rs         # Genera los tipos TypeScript de workflows
 tests/e2e/                          # Humo de frontend (Edge headless) y flujo nativo
 scripts/                            # Medición y pruebas locales por script
 Docs/                               # Especificación, ADR y registros de medición (la evidencia gráfica es local)
@@ -65,6 +69,8 @@ Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importa
 |---|---|---|
 | `TaskRepository` y `ActivityReader` (el servicio los consume juntos como `TaskStore`) | SQLite; memoria para pruebas | Cargar tarea e intentos, deduplicar creación, validar transiciones concurrentes y guardar estado, evento y resultado atómicamente; leer proyección y cursor consistentes. |
 | `ConversationRepository`, `PreferencesRepository`, `FeedbackRepository` | SQLite; memoria para pruebas | Orden estable de mensajes y borrado según [DER](DER.md); preferencias con valores predeterminados compatibles con datos antiguos; una valoración por intento. Cuando borrar abarca conversaciones y tareas, usar una operación transaccional compartida. |
+| `WorkflowStore` | SQLite (`boetos-tasks`, migración 0014); memoria para pruebas | Versiones inmutables con hash de contenido que excluye `ui`; guardar contenido distinto crea la versión siguiente y vuelve a `draft`; transiciones de estado solo por el ciclo `draft → approved → active ↔ paused`. Los errores de dominio se detectan antes de escribir. |
+| `RunStore`, `NodeHost` | SQLite (`boetos-tasks`, migración 0015) y adaptador Tauri (`src-tauri/src/workflow_ipc.rs`); memoria y host falso en pruebas | El motor registra runs y pasos, limita la concurrencia y recupera runs al reiniciar. Pide avisos, voz, chat o modelo por el puerto `NodeHost`. Las credenciales solo pasan del almacén del SO al proveedor en el shell. |
 | `ProfileRepository`, `CatalogRepository` | SQLite; memoria para pruebas | Perfiles permanentes y temporales; ítems del catálogo y sus asignaciones por perfil, con revocación inmediata. |
 | `TaskExecutor` | Simulador; flujo con modelo (revisión directa o dividida) | Declarar capacidades, informar etapas observables y distinguir resultado, error clasificado, pérdida de sesión y cancelación confirmada. |
 | `ModelProvider` | Revisión: cliente compatible con OpenAI (cubre OpenAI, compatibles y Ollama local) y reproductor de respuestas grabadas para pruebas. El chat del panel habla además con Gemini y Anthropic. | Declarar capacidades (salida estructurada, streaming, contexto máximo), destino local/remoto, uso de tokens y errores clasificados. La aplicación decide si puede enviar datos y qué proveedor asigna. |
@@ -156,7 +162,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
 - **Contrato tipado:** los comandos, eventos y DTO se definen en Rust, en `src-tauri/src/contract.rs`, y sus tipos TypeScript se generan con `ts-rs` a `src/shared/ipc.generated.ts` (cómo regenerarlo y verificar el drift: [AGENTS.md](../AGENTS.md)). Los cambios aditivos hasta hoy no incrementaron `schema_version`, que sigue en 1 tanto en el shell como en tareas; un cambio incompatible para un cliente viejo debe incrementarla en ambos.
 - **Streaming:** usar `tauri::ipc::Channel` por suscripción para el texto parcial, con fragmentos agrupados cada 16–50 ms. Los eventos de estado y etapa siguen el canal de actividad persistida.
-- **Ventanas:** cada ventana tiene su propio bundle (Vite multi-page). El avatar no carga chat, markdown ni ajustes; las secciones secundarias del panel se cargan de forma diferida. Medir panel precreado oculto frente a creación bajo demanda para la latencia del atajo.
+- **Ventanas:** cada ventana tiene su propio bundle (Vite multi-page). El avatar no carga chat, markdown ni ajustes; las secciones secundarias del panel se cargan de forma diferida. Medir panel precreado oculto frente a creación bajo demanda para la latencia del atajo. La ventana de **workflows** (`workflows_window.rs`) es una cuarta ventana creada bajo demanda, una sola instancia: se abre desde el panel (`open_workflows`), la bandeja y la tarjeta de propuesta; cerrarla la oculta y guarda su geometría en `<datos>\workflows-window.json`. Su capability solo da los comandos de workflows, el tema y el registro; los comandos de workflows aceptan `panel` y `workflows`. El host avisa `workflow_changed` a ambas.
 - **Foco y clics:** el avatar no se activa al mostrarse ni al pulsarlo (ventana no activable en Windows; `NSPanel` no activante en macOS, con una subclase propia en `src-tauri/src/native/macos.rs`). Las zonas transparentes dejan pasar los clics alternando `set_ignore_cursor_events` según una máscara de impacto: en Windows lo decide un sondeo del puntero a 30 Hz y en macOS se delega al compositor. La transparencia en macOS requiere `macOSPrivateApi`, lo que excluye la Mac App Store (ver [ADR-0001](adr/0001-shell-de-escritorio.md)).
 - **Controlador de gesto del avatar:** el avatar envía `begin_gesture(punto_de_agarre)` al pulsar sobre la silueta. Desde ese momento el host, en un adaptador nativo por SO:
   - desactiva el click-through;
@@ -169,7 +175,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
   Al soltar, ajusta la posición al área útil del monitor y la guarda por monitor. El seguimiento solo corre durante el gesto; en reposo no hay hooks globales. La única actividad periódica es el sondeo de puntero de Windows, a 30 Hz mientras la app está abierta. No se usa `startDragging()` porque cede el movimiento al SO y el WebView deja de recibir la suelta. Reglas del gesto en [Movimiento](MOTION.md#interacción-directa).
 - **Animación:** el host envía una señal explícita de visibilidad a cada ventana para pausar o reanudar; no depender solo de `visibilitychange`. Motor del avatar según [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
 - **Persistencia:** SQLite en modo WAL con un único hilo escritor que serializa transacciones y conexiones de lectura separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)).
-- **Arranque:** proveedores, credenciales y secciones secundarias se inicializan bajo demanda. Sin polling: bandeja, avatar y panel reaccionan a eventos, salvo el sondeo de puntero del avatar en Windows.
+- **Arranque:** proveedores, credenciales y secciones secundarias se inicializan bajo demanda. La actividad periódica es acotada y duerme el resto del tiempo: el sondeo de puntero del avatar en Windows (30 Hz, solo decide el click-through), el tick de 30 s de schedules y hooks de `agent_trigger`, y el tick de 30 s del planificador de workflows (solo lista workflows activos y no toca la base si nada vence). Todo lo demás reacciona a eventos.
 
 ## Evolución
 

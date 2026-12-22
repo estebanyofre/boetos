@@ -37,6 +37,11 @@
         <circle r="3"/>
       </g>
     </g>
+  {:else if pose === 'approval'}
+    <g transform="translate(174 46)">
+      <path d="M0-13 11-9v8c0 7-5 12-11 14-6-2-11-7-11-14v-8Z" fill="#183c59"/>
+      <path d="m-5 0 4 4 7-8"/>
+    </g>
   {:else if pose === 'listening'}
     <g class="waves">
       <path d="M170 62q10 14 0 28"/>

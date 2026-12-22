@@ -1,0 +1,305 @@
+/**
+ * Estado de la ventana de workflows (TK #57).
+ *
+ * Protocolo de eventos: el host avisa `workflow_changed` (sin datos) cuando
+ * cambia una definición o el historial. Es una invalidación, así que no hay
+ * secuencia que perder: se suscribe antes de la primera lectura y ante cada
+ * aviso (agrupados en una ráfaga) se vuelve a leer lo que se está mirando.
+ */
+import { isTauri } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { ComponentSpec } from '../shared/workflow-ipc/ComponentSpec';
+import type { Issue } from '../shared/workflow-ipc/Issue';
+import type { RunRecord } from '../shared/workflow-ipc/RunRecord';
+import type { SchedulerConfig } from '../shared/workflow-ipc/SchedulerConfig';
+import type { StepRecord } from '../shared/workflow-ipc/StepRecord';
+import type { WorkflowRecord } from '../shared/workflow-ipc/WorkflowRecord';
+import type { WorkflowSummary } from '../shared/workflow-ipc/WorkflowSummary';
+import type { WorkflowTriggerView } from '../shared/workflow-ipc/WorkflowTriggerView';
+import type { WorkflowVersionInfo } from '../shared/workflow-ipc/WorkflowVersionInfo';
+import type { WorkflowSummaryView } from '../shared/ipc.generated';
+import type { Workflow } from '../shared/workflow-ipc/Workflow';
+import * as api from './api';
+import { baseType } from './graph';
+
+export type ViewMode = 'canvas' | 'steps' | 'json';
+
+interface Detail {
+  record: WorkflowRecord;
+  issues: Issue[];
+  summary: WorkflowSummaryView;
+  versions: WorkflowVersionInfo[];
+}
+
+export const wf = $state({
+  ready: false,
+  list: [] as WorkflowSummary[],
+  catalog: new Map<string, ComponentSpec>(),
+  triggers: [] as WorkflowTriggerView[],
+  config: null as SchedulerConfig | null,
+  /** Último run de cada workflow, para la lista. */
+  lastRun: {} as Record<string, RunRecord | undefined>,
+  /** Pila de ids abiertos: el último es el que se ve; los anteriores, de donde se entró. */
+  stack: [] as string[],
+  detail: null as Detail | null,
+  runs: [] as RunRecord[],
+  runId: null as string | null,
+  runDetail: null as { run: RunRecord; steps: StepRecord[] } | null,
+  /** Ids elegidos en el lienzo o la lista de pasos (varios con Mayús o Ctrl). */
+  selection: [] as string[],
+  /** Comparación con otra versión (diff visual). */
+  cmp: null as { version: number; definition: Workflow } | null,
+  /** Versión por restaurar que amplía permisos y espera confirmación. */
+  widenRestore: null as number | null,
+  /** Disparadores de cada workflow, para mostrarlos en la lista. */
+  defTriggers: {} as Record<string, { type: string; params?: unknown }[]>,
+  view: 'canvas' as ViewMode,
+  error: null as string | null,
+  busy: false,
+  grants: null as { id: string; version: number; tools: string[] } | null,
+});
+
+/** El workflow que se está viendo. */
+export const currentId = () => wf.stack.at(-1) ?? null;
+
+function fail(error: unknown) {
+  wf.error = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
+}
+
+/** Lista, planificador y último run de cada workflow. */
+async function loadList() {
+  const [view, sched] = await Promise.all([api.manage({ action: 'list' }), api.scheduler()]);
+  if (view.kind === 'list') {
+    wf.list = view.workflows;
+    wf.defTriggers = view.triggers ?? {};
+  }
+  wf.triggers = sched.triggers;
+  wf.config = sched.config;
+  const latest = await Promise.all(
+    wf.list.slice(0, 60).map(async (item) => {
+      const view = await api.runs(item.id).catch(() => null);
+      return [item.id, view?.kind === 'list' ? view.runs[0] : undefined] as const;
+    }),
+  );
+  wf.lastRun = Object.fromEntries(latest);
+}
+
+async function loadCatalog() {
+  const view = await api.manage({ action: 'catalog' });
+  if (view.kind === 'catalog') {
+    wf.catalog = new Map(view.components.map((spec) => [baseType(spec.type), spec]));
+  }
+}
+
+/** Definición, historial y, si hay uno elegido, la traza del workflow abierto. */
+async function loadDetail() {
+  const id = currentId();
+  if (!id) {
+    wf.detail = null;
+    wf.runs = [];
+    wf.runDetail = null;
+    return;
+  }
+  try {
+    const view = await api.manage({ action: 'describe', id });
+    if (view.kind === 'detail') wf.detail = view;
+    const history = await api.runs(id);
+    wf.runs = history.kind === 'list' ? history.runs : [];
+    if (wf.runId && !wf.runs.some((run) => run.id === wf.runId)) wf.runId = null;
+    if (wf.runId) {
+      const detail = await api.runs(id, wf.runId);
+      wf.runDetail = detail.kind === 'detail' ? { run: detail.run, steps: detail.steps } : null;
+    } else {
+      wf.runDetail = null;
+    }
+  } catch (error) {
+    // Borrado desde otro lado: se vuelve a la lista.
+    wf.detail = null;
+    wf.stack = [];
+    fail(error);
+  }
+}
+
+/** Relee todo lo visible. Seguro de llamar en ráfaga. */
+export async function refresh() {
+  try {
+    await Promise.all([loadList(), loadDetail()]);
+    wf.error = null;
+  } catch (error) {
+    fail(error);
+  }
+}
+
+let pending: ReturnType<typeof setTimeout> | undefined;
+function scheduleRefresh() {
+  clearTimeout(pending);
+  pending = setTimeout(() => void refresh(), 150);
+}
+
+/** Arranca: se suscribe a los avisos antes de leer, y abre el workflow del fragmento de la URL. */
+export async function init(): Promise<() => void> {
+  const stops: Array<Promise<() => void>> = [];
+  if (isTauri()) {
+    stops.push(listen('workflow_changed', scheduleRefresh));
+    stops.push(listen<{ id: string }>('workflows_open', (event) => void open(event.payload.id)));
+  }
+  try {
+    await Promise.all([loadCatalog(), loadList()]);
+  } catch (error) {
+    fail(error);
+  }
+  wf.ready = true;
+  const target = decodeURIComponent(location.hash.replace(/^#/, ''));
+  if (target) await open(target);
+  return () => void Promise.all(stops).then((offs) => offs.forEach((off) => off()));
+}
+
+/** Abre un workflow desde la lista (reinicia la pila). */
+export async function open(id: string) {
+  wf.stack = [id];
+  wf.runId = null;
+  wf.selection = [];
+  wf.cmp = null;
+  await loadDetail();
+}
+
+/** Entra a un sub-workflow desde un nodo `flow.sub_workflow`. */
+export async function enter(id: string) {
+  if (!wf.list.some((item) => item.id === id)) return fail('not_found');
+  wf.stack = [...wf.stack, id];
+  wf.runId = null;
+  wf.selection = [];
+  wf.cmp = null;
+  await loadDetail();
+}
+
+/** Vuelve un nivel, o a la lista si no hay más. */
+export async function back() {
+  wf.stack = wf.stack.slice(0, -1);
+  wf.runId = null;
+  wf.selection = [];
+  wf.cmp = null;
+  await loadDetail();
+}
+
+export async function pickRun(runId: string | null) {
+  wf.runId = runId;
+  await loadDetail();
+}
+
+/** Ejecuta una acción de estado y relee; deja el error visible si falla. */
+async function act(action: () => Promise<unknown>) {
+  wf.busy = true;
+  try {
+    await action();
+    wf.error = null;
+  } catch (error) {
+    fail(error);
+  } finally {
+    wf.busy = false;
+  }
+  await refresh();
+}
+
+/**
+ * Aprueba una versión. Si le faltan permisos «siempre» de herramientas MCP, no
+ * aprueba: deja la lista en `wf.grants` para que la persona confirme y se llame
+ * otra vez con `grant`.
+ */
+export const approve = (id: string, version: number, grant = false) => act(async () => {
+  wf.grants = null;
+  try {
+    await api.manage({ action: 'approve', id, version, grant_mcp: grant });
+  } catch (error) {
+    const message = String(error);
+    if (!message.startsWith('needs_grants:')) throw error;
+    wf.grants = { id, version, tools: message.slice('needs_grants:'.length).split('\n') };
+  }
+});
+export const activate = (id: string) => act(() => api.manage({ action: 'activate', id }));
+export const pause = (id: string) => act(() => api.manage({ action: 'pause', id }));
+export const remove = (id: string) =>
+  act(async () => {
+    await api.manage({ action: 'delete', id });
+    wf.stack = wf.stack.filter((item) => item !== id);
+  });
+
+/** Ejecuta ahora con las entradas dadas; la traza del run nuevo se elige sola. */
+export async function runNow(id: string, inputs: unknown, dryRun = false) {
+  await act(async () => {
+    const started = await api.run({ workflow_id: id, inputs: inputs as never, dry_run: dryRun, pinned: {}, resume_from: null, until: null });
+    wf.runId = started.run_id;
+  });
+}
+
+/** Retoma un run fallido desde el paso que falló: lo ya completado no se repite. El host
+ * lo rechaza si el workflow cambió desde entonces. */
+export async function retryRun(run: { id: string; workflow_id: string; dry_run: boolean }) {
+  await act(async () => {
+    const started = await api.run({ workflow_id: run.workflow_id, inputs: null as never, dry_run: run.dry_run, pinned: {}, resume_from: run.id, until: null });
+    wf.runId = started.run_id;
+  });
+}
+
+export const cancelRun = (runId: string) => act(() => api.cancel(runId));
+
+/** Cambia un tope global de disparos automáticos; un valor que no es un entero positivo se ignora. */
+export function setLimit(key: 'runs_per_hour' | 'simultaneous', value: number) {
+  const config = wf.config;
+  if (!config || !Number.isInteger(value) || value < 1) return Promise.resolve();
+  return act(() => api.setScheduler({ config: { ...config, [key]: value } }));
+}
+
+/** «Pausar todos los workflows»: el interruptor global del planificador. */
+export function setAllPaused(paused: boolean) {
+  const config = wf.config;
+  if (!config) return Promise.resolve();
+  return act(() => api.setScheduler({ config: { ...config, paused } }));
+}
+
+/** Valida una definición pegada (importar) sin guardarla. */
+export async function validateDefinition(definition: unknown): Promise<Issue[]> {
+  const view = await api.manage({ action: 'validate', definition: definition as never });
+  return view.kind === 'issues' ? view.issues : [];
+}
+
+/** Guarda una definición importada como borrador y la abre. */
+export async function importDefinition(definition: { id: string }) {
+  await act(() => api.manage({ action: 'save', definition: definition as never, confirm_widening: false }));
+  if (!wf.error) await open(definition.id);
+}
+
+/** Marca la comparación de la versión actual con `version` (diff visual); la define el host. */
+export async function compare(version: number) {
+  const id = currentId();
+  if (!id) return;
+  try {
+    const view = await api.manage({ action: 'version', id, version });
+    if (view.kind === 'version_definition') wf.cmp = { version, definition: view.definition };
+  } catch (error) {
+    fail(error);
+  }
+}
+
+export function clearCompare() {
+  wf.cmp = null;
+}
+
+/** Restaura una versión vieja como versión nueva (vuelve a borrador y pide aprobación). */
+export async function restore(version: number, confirm = false) {
+  const id = currentId();
+  if (!id) return;
+  try {
+    const view = await api.manage({ action: 'version', id, version });
+    if (view.kind !== 'version_definition') return;
+    await api.manage({ action: 'save', definition: view.definition as never, confirm_widening: confirm });
+    wf.widenRestore = null;
+    wf.cmp = null;
+    wf.error = null;
+  } catch (error) {
+    // La versión vieja pide más que la aprobada: hace falta que la persona lo diga.
+    if (String(error) === 'widens_permissions') wf.widenRestore = version;
+    else fail(error);
+  }
+  await refresh();
+}

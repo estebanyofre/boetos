@@ -26,6 +26,7 @@ export function avatarProjection(update: (visual: Visual) => void) {
   let hasGreeting = false;
   let resumeAt = 0;
   let listening = false;
+  let approval = false;
   let chat: ChatPhase = 'idle';
 
   function draw(pose: AnimationId, greeting = false, badge = motion.badge) {
@@ -43,6 +44,11 @@ export function avatarProjection(update: (visual: Visual) => void) {
     clearTimeout(clock);
     if (!visible || interaction) return;
     const now = performance.now();
+    // Una respuesta pendiente gana a todo salvo al gesto y al micrófono (ANIMATION_CATALOG.md).
+    if (approval && !listening) {
+      draw('approval', false, false);
+      return;
+    }
     // Sin trabajo de tareas, la respuesta del chat dicta la pose: razonando, escribiendo o con una herramienta.
     let target = animationFor(activity);
     if (target === 'ready' && chat !== 'idle') {
@@ -151,6 +157,13 @@ export function avatarProjection(update: (visual: Visual) => void) {
       if (!visible || reduced || interaction) return;
       lastInteraction = performance.now();
       interact('tap', finishGesture);
+    },
+    /** Alguna pausa de workflow espera a la persona. */
+    approval(value: boolean) {
+      if (approval === value) return;
+      approval = value;
+      lastInteraction = performance.now();
+      if (!interaction) resolve();
     },
     /** Micrófono abierto: con el avatar libre, pasa a la pose «escuchando». */
     listening(value: boolean) {

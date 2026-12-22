@@ -88,6 +88,8 @@ use ts_rs::TS;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const AVATAR_LABEL: &str = "avatar";
 pub const PANEL_LABEL: &str = "panel";
+/// Ventana de workflows: lista, lienzo y trazas (TK #57).
+pub const WORKFLOWS_LABEL: &str = "workflows";
 pub const DEMO_ACTIVITY_EVENT: &str = "demo_activity";
 pub const WINDOW_VISIBILITY_EVENT: &str = "window_visibility";
 pub const TASK_ACTIVITY_EVENT: &str = "task_activity";
@@ -874,12 +876,182 @@ pub enum ProfileIpcError {
 
 /// Evento (sin carga) al panel cuando cambian ejecuciones, agentes o disparadores.
 pub const ORCHESTRA_EVENT: &str = "orchestra_changed";
+
+/// Invalida la vista de workflows e historial. El evento no transporta datos.
+pub const WORKFLOW_CHANGED_EVENT: &str = "workflow_changed";
+
+/// Operaciones del editor sobre las definiciones guardadas.
+#[derive(serde::Deserialize, ts_rs::TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum WorkflowAction {
+    List,
+    Get {
+        id: String,
+    },
+    /// Guarda una versión. Si el workflow ya estaba aprobado o activo y la edición
+    /// amplía sus permisos, exige confirm_widening (la persona lo confirmó).
+    Save {
+        definition: Box<boetos_workflows::Workflow>,
+        #[serde(default)]
+        confirm_widening: bool,
+    },
+    /// Definición de una versión concreta (diff e historial).
+    Version {
+        id: String,
+        version: u32,
+    },
+    Approve {
+        id: String,
+        version: u32,
+        /// La persona confirmó dar permiso «siempre» a las herramientas que faltan.
+        #[serde(default)]
+        #[ts(optional)]
+        grant_mcp: Option<bool>,
+    },
+    Activate {
+        id: String,
+    },
+    Pause {
+        id: String,
+    },
+    Delete {
+        id: String,
+    },
+    /// Definición, problemas de validación y resumen legible de un workflow.
+    Describe {
+        id: String,
+    },
+    /// Fichas de todos los componentes del catálogo (paleta, nombres, iconos).
+    Catalog,
+    /// Plantillas incluidas (definiciones completas) para crear un workflow.
+    Templates,
+    /// La misma búsqueda de componentes que usa el agente (paleta del editor).
+    Search {
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        category: Option<String>,
+    },
+    /// Valida una definición sin guardarla (editor, vista JSON, importar).
+    Validate {
+        definition: Box<boetos_workflows::Workflow>,
+    },
+}
+
+/// Resumen en lenguaje llano de un workflow, generado desde su definición.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowSummaryView {
+    pub triggers: Vec<String>,
+    pub reads: Vec<String>,
+    pub writes: Vec<String>,
+    pub sends: Vec<String>,
+    pub risk: boetos_workflows::Risk,
+    pub cost: String,
+    pub permissions: Vec<String>,
+}
+
+/// Resultado de una operación del editor; los cambios devuelven la lista vigente.
+#[derive(serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkflowView {
+    List {
+        workflows: Vec<boetos_workflows::WorkflowSummary>,
+        /// Disparadores de la versión vigente, por id de workflow, para la lista.
+        triggers: std::collections::BTreeMap<String, Vec<boetos_workflows::TriggerDef>>,
+    },
+    Definition {
+        record: Box<boetos_workflows::WorkflowRecord>,
+    },
+    Detail {
+        record: Box<boetos_workflows::WorkflowRecord>,
+        issues: Vec<boetos_workflows::Issue>,
+        summary: WorkflowSummaryView,
+        versions: Vec<boetos_workflows::WorkflowVersionInfo>,
+    },
+    Catalog {
+        components: Vec<boetos_workflows::ComponentSpec>,
+    },
+    Issues {
+        issues: Vec<boetos_workflows::Issue>,
+    },
+    Hits {
+        components: Vec<boetos_workflows::ComponentSummary>,
+    },
+    Templates {
+        templates: Vec<boetos_workflows::Workflow>,
+    },
+    VersionDefinition {
+        version: u32,
+        definition: Box<boetos_workflows::Workflow>,
+    },
+}
+
+/// Disparo manual; `pinned` solo se aplica a pruebas en seco.
+#[derive(serde::Deserialize, ts_rs::TS)]
+pub struct WorkflowRunInput {
+    pub workflow_id: String,
+    #[serde(default)]
+    pub inputs: serde_json::Value,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub pinned: std::collections::BTreeMap<String, serde_json::Value>,
+    pub resume_from: Option<String>,
+    /// «Ejecutar hasta aquí»: termina apenas corre este nodo.
+    #[serde(default)]
+    pub until: Option<String>,
+}
+
+/// Identificador y estado inicial de un disparo.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowStarted {
+    pub run_id: String,
+    pub state: boetos_workflows::engine::RunState,
+}
+
+/// Una pausa `human.*` abierta, para responderla desde el panel.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowPause {
+    pub workflow_id: String,
+    pub workflow_name: String,
+    /// El paso en espera: su `input` lleva la pregunta.
+    pub step: boetos_workflows::engine::StepRecord,
+}
+
+/// Historial reciente de un workflow o detalle de un solo run.
+#[derive(serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkflowRunsView {
+    List {
+        runs: Vec<boetos_workflows::engine::RunRecord>,
+    },
+    Detail {
+        run: Box<boetos_workflows::engine::RunRecord>,
+        steps: Vec<boetos_workflows::engine::StepRecord>,
+    },
+}
+
+/// Topes e interruptor del planificador, con el cursor de cada disparador con
+/// tiempo de los workflows activos.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowSchedulerView {
+    pub config: boetos_workflows::engine::scheduler::SchedulerConfig,
+    pub triggers: Vec<boetos_workflows::engine::scheduler::WorkflowTriggerView>,
+}
+
+/// Ajuste del planificador: topes por hora, simultáneos e interruptor global.
+#[derive(serde::Deserialize, ts_rs::TS)]
+pub struct WorkflowSchedulerInput {
+    pub config: boetos_workflows::engine::scheduler::SchedulerConfig,
+}
 /// Un agente abrió un chat nuevo y/o pide decir algo en voz alta: `{conversation_id, speak}`.
 /// El avatar debe desvanecerse porque la app se está cerrando.
 pub const AVATAR_VANISH_EVENT: &str = "avatar_vanish";
 /// Atajo global de push-to-talk apretado o soltado: `{pressed}`.
 pub const PUSH_TO_TALK_EVENT: &str = "push_to_talk";
 pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
+/// Al avatar: si hay alguna pausa de workflow esperando (`true`/`false`).
+pub const WORKFLOW_WAITING_EVENT: &str = "workflow_waiting";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]

@@ -5,6 +5,7 @@ members = [
     "crates/boetos-review",
     "crates/boetos-provider",
     "crates/boetos-voice",
+    "crates/boetos-workflows",
 ]
 resolver = "3"
 

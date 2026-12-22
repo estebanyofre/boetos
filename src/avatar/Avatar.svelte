@@ -5,6 +5,7 @@
   import { active, watchTheme } from '../shared/theme/theme.svelte';
   import { avatarProjection, ready } from '../shared/avatar/projection';
   import { listen } from '@tauri-apps/api/event';
+  import { invoke } from '@tauri-apps/api/core';
   import { playEffectSound, playPoseSound } from '../shared/avatar/sfx';
   import { spring } from '../shared/motion';
   import {
@@ -157,6 +158,12 @@
     const stopChat = watchChatPhase((value) => projection.chat(value));
     const stopListening = watchListening((value) => { mic = value; projection.listening(value); });
     const stopWake = watchWake(() => projection.wake());
+    // Pausas de workflow: el host solo dice si hay alguna. Se escucha antes de preguntar.
+    const stopWaiting = native
+      ? listen<boolean>('workflow_waiting', ({ payload }) => projection.approval(payload))
+      : undefined;
+    void stopWaiting?.then(async () => projection.approval((await invoke<boolean>('workflow_waiting')) === true))
+      .catch(console.error);
     const stopVanish = native ? listen('avatar_vanish', () => runFx('vanish', 900)) : undefined;
     let lastPose: string | undefined;
     stopSounds = $effect.root(() => {
@@ -183,6 +190,7 @@
       stopListening();
       stopWake();
       void stopVanish?.then((stop) => stop());
+      void stopWaiting?.then((stop) => stop());
       stopSounds?.();
       stopChat();
       stopFragments();

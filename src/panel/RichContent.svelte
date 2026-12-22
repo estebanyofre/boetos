@@ -4,6 +4,7 @@
   import { splitBlocks, type AnswerBlock, type BlockStatus, type QuestionBlock } from '../shared/questions';
   import type { ChangeBlock, ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import ProposalCard from './ProposalCard.svelte';
+  import WorkflowProposalCard from './WorkflowProposalCard.svelte';
   import ChangeCard from './ChangeCard.svelte';
   import { splitToolNotes, type Segment } from '../shared/tool-notes';
   import QuestionFlow from './QuestionFlow.svelte';
@@ -38,6 +39,9 @@
     </div>
   {:else if segment.kind === 'questions'}
     <QuestionFlow block={segment.block} status={statusOf?.(segment.block.id)} disabled={running || !onanswer} onsubmit={onanswer} />
+  {:else if segment.kind === 'proposal' && segment.block.kind === 'workflow'}
+    <WorkflowProposalCard block={segment.block} status={proposalOf?.(segment.block.id)} disabled={running}
+      onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />
   {:else if segment.kind === 'proposal'}
     <ProposalCard block={segment.block} status={proposalOf?.(segment.block.id)} disabled={running}
       onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />

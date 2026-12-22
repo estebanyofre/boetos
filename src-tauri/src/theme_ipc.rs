@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use crate::{
     contract::{
         AVATAR_LABEL, PANEL_LABEL, THEME_EVENT, ThemeAction, ThemeEffectView, ThemeEllipseView,
-        ThemeListView, ThemePaletteView, ThemeView, ThemeWarningView,
+        ThemeListView, ThemePaletteView, ThemeView, ThemeWarningView, WORKFLOWS_LABEL,
     },
     data_dir,
     themes::{self, Effect, Theme},
@@ -136,7 +136,7 @@ impl ThemeService {
 }
 
 fn notify(app: &AppHandle) {
-    for label in [AVATAR_LABEL, PANEL_LABEL] {
+    for label in [AVATAR_LABEL, PANEL_LABEL, WORKFLOWS_LABEL] {
         let _ = app.emit_to(label, THEME_EVENT, ());
     }
 }
@@ -150,7 +150,7 @@ pub async fn get_active_theme(
     window: WebviewWindow,
     service: tauri::State<'_, ThemeService>,
 ) -> Reply<ThemeView> {
-    if ![AVATAR_LABEL, PANEL_LABEL].contains(&window.label()) {
+    if ![AVATAR_LABEL, PANEL_LABEL, WORKFLOWS_LABEL].contains(&window.label()) {
         return Err("denied");
     }
     let list = service.list()?;
