@@ -28,8 +28,10 @@ use serde_json::{Value, json};
 struct Host {
     titles: Mutex<Vec<String>>,
     failures: Mutex<std::collections::HashMap<String, u32>>,
-    /// Lo que cuenta el servidor MCP de prueba (correos sin leer).
-    unread: Mutex<String>,
+    /// Lo que se dijo en voz alta.
+    spoken: Mutex<Vec<String>>,
+    /// Lo que contesta el servidor MCP de prueba.
+    inbox: Mutex<String>,
 }
 
 impl Host {
@@ -56,7 +58,8 @@ impl NodeHost for Host {
         Ok(())
     }
 
-    async fn speak(&self, _key: &str, _text: &str) -> Result<(), String> {
+    async fn speak(&self, _key: &str, text: &str) -> Result<(), String> {
+        self.spoken.lock().unwrap().push(text.to_owned());
         Ok(())
     }
 
@@ -76,9 +79,9 @@ impl NodeHost for Host {
         _arguments: Value,
         read_only: bool,
     ) -> Result<McpReply, String> {
-        assert!(read_only && server == "correo" && tool == "contar_no_leidos");
+        assert!(read_only && server == "Gmail" && tool == "search_gmail_messages");
         Ok(McpReply {
-            text: self.unread.lock().unwrap().clone(),
+            text: self.inbox.lock().unwrap().clone(),
             is_error: false,
         })
     }
@@ -863,12 +866,23 @@ async fn an_edited_version_discards_the_old_cursor_and_its_fires() {
     assert_eq!(h.cursor("v", "i").await.unwrap().version, 2);
 }
 
-/// La plantilla «correo nuevo → aviso» contra un servidor MCP de prueba: avisa
-/// una sola vez cuando el contador cambia y se queda callada si no cambió.
+/// Respuesta de `search_gmail_messages` con esos correos.
+fn inbox(ids: &[&str]) -> String {
+    if ids.is_empty() {
+        return "No messages found for query: 'in:inbox newer_than:2d'".into();
+    }
+    ids.iter()
+        .map(|id| {
+            format!("  1. Message ID: {id}\n     Web Link: https://mail/#all/{id}\n     Thread ID: h{id}\n\n")
+        })
+        .collect()
+}
+
+/// La plantilla «correo nuevo → aviso» contra un Gmail de prueba: avisa una vez por cada
+/// tanda de correos no vistos, por notificación y por voz.
 #[tokio::test(start_paused = true)]
-async fn the_new_mail_template_notifies_only_when_the_unread_count_changes() {
+async fn the_new_mail_template_announces_only_unseen_messages() {
     let h = Harness::new(SchedulerConfig::default());
-    *h.host.unread.lock().unwrap() = "3".into();
     let template = boetos_workflows::templates::templates()
         .into_iter()
         .find(|t| t.id == "correo_nuevo_aviso")
@@ -881,26 +895,27 @@ async fn the_new_mail_template_notifies_only_when_the_unread_count_changes() {
         })
         .await
         .expect("se guarda");
+    *h.host.inbox.lock().unwrap() = inbox(&[]);
     h.activate("correo_nuevo_aviso").await;
     let start = nine_am();
-
-    // Cebado: mide 3 y no avisa.
-    h.tick(start).await;
-    assert!(h.runs_of("correo_nuevo_aviso").await.is_empty());
-    assert!(h.host.titles().is_empty());
-
-    // Sin cambios, a los 10 minutos: nada.
-    h.tick(start + 10 * MINUTE).await;
-    assert!(h.host.titles().is_empty());
-
-    // Llega un correo: un solo aviso.
-    *h.host.unread.lock().unwrap() = "4".into();
-    h.tick(start + 20 * MINUTE).await;
-    assert_eq!(h.host.titles(), ["Correo nuevo"]);
-
-    // El 4 ya es lo normal: no vuelve a avisar.
-    h.tick(start + 30 * MINUTE).await;
-    assert_eq!(h.host.titles().len(), 1);
+    let mut said: Vec<&str> = Vec::new();
+    for (round, (mail, expected)) in [
+        (vec![], None), // ceba, aunque la bandeja esté vacía
+        (vec!["a1"], Some("Correos nuevos: 1.")),
+        (vec!["a1"], None),
+        (vec!["c3", "b2", "a1"], Some("Correos nuevos: 2.")),
+        (vec!["c3"], None),       // borró dos
+        (vec!["c3", "b2"], None), // recuperó uno que ya había visto
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        *h.host.inbox.lock().unwrap() = inbox(&mail);
+        h.tick(start + round as u64 * 30 * MINUTE).await;
+        said.extend(expected);
+        assert_eq!(*h.host.spoken.lock().unwrap(), said, "ronda {round}");
+        assert_eq!(h.host.titles().len(), said.len(), "ronda {round}");
+    }
 }
 
 async fn save_definition(h: &Harness, definition: Value) {

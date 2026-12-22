@@ -104,6 +104,10 @@ impl Detection {
         }
         let candidate = self.candidate(&state, &value)?;
         let Some(candidate) = candidate else {
+            // Una primera lista vacía también ceba: lo que aparezca después es nuevo.
+            if state.previous.is_none() {
+                self.commit(&mut state, value);
+            }
             state.pending = None;
             return Ok(Observation { state, fire: None });
         };
@@ -310,6 +314,15 @@ mod tests {
             observe(&rule, state, json!(2), 300).fire.unwrap().value,
             json!(2)
         );
+    }
+
+    #[test]
+    fn an_empty_first_list_primes_so_the_next_id_fires() {
+        let rule = detection(json!({"strategy": "unique"}));
+        let empty = observe(&rule, PollState::default(), json!([]), 0);
+        assert!(empty.fire.is_none());
+        let fire = observe(&rule, empty.state, json!(["a"]), 60).fire.unwrap();
+        assert_eq!(fire.value, json!(["a"]));
     }
 
     #[test]

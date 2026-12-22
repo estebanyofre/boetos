@@ -487,7 +487,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
                     "type": "object",
                     "properties": {
                         "strategy": {"enum": ["changed", "unique", "greatest"],
-                            "description": "changed: el valor es distinto al anterior; unique: aparece un id no visto; greatest: un número o fecha supera al mayor visto."},
+                            "description": "changed: el valor es distinto al anterior; unique: aparece un id no visto (lo indicado para correos o elementos nuevos); greatest: un número o fecha supera al mayor visto."},
                         "key": expr("Expresión sobre la salida de la sonda, por ejemplo `nodes.contar.output.unread`."),
                         "prime_on_enable": {"type": "boolean", "default": true,
                             "description": "La primera medición al activar solo guarda el valor y no dispara."},
