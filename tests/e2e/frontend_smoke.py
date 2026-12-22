@@ -1567,6 +1567,55 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "chat-reply.png")
     page.close()
 
+    # Markdown completo y diagramas Mermaid (#77), con la misma CSP que la app.
+    csp = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text("utf-8"))["app"]["security"]["csp"]
+    rich = "\n".join([
+        "| Paso | Estado |", "|:--|--:|", "| **uno** | ok |", "",
+        "- a", "  - b &amp; c", "- [x] hecho", "", "> cita", "",
+        "[enlace](javascript:alert(1)) ![img](https://example.test/x.png)", "",
+        "```mermaid", '%%{init: {"htmlLabels": true}}%%', "flowchart LR", "  A[Inicio] --> B{Fin}", "```", "",
+        "```mermaid", "sequenceDiagram", "  Ana->>Beto: Hola", "```", "",
+        "```mermaid", "esto no es un diagrama", "```", "",
+        "```mermaid", "flowchart LR",
+    ])
+    convs = [{"id": "c1", "title": "Formato", "created_at": "2026-12-17T10:00:00Z"}]
+    page = native_panel(browser, snapshot_of(1), conversations=convs, view=None, messages={"c1": [
+        {"id": "m1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": rich}]})
+    violations = []
+    page.on("console", lambda m: violations.append(m.text) if "Content Security Policy" in m.text else None)
+
+    def with_csp(route):
+        response = route.fetch()
+        route.fulfill(response=response, headers={**response.headers, "content-security-policy": csp})
+
+    page.route("**/panel.html", with_csp)
+    page.reload(wait_until="networkidle")
+    body = page.get_by_test_id("panel:message-list").locator(".markdown")
+    expect(body.locator("table th")).to_have_count(2)
+    expect(body.locator("td strong")).to_have_text("uno")
+    expect(body.locator("ul ul li")).to_have_text("b & c")
+    expect(body.locator("li.task input")).to_be_checked()
+    expect(body.locator("blockquote")).to_have_text("cita")
+    expect(body.locator("a, script")).to_have_count(0)
+    expect(body).to_contain_text("enlace (javascript:alert(1))")
+    diagrams = body.get_by_test_id("diagram")
+    expect(diagrams).to_have_count(3)  # el bloque sin cerrar queda como código
+    drawn = body.get_by_role("img", name="Diagrama")
+    expect(drawn).to_have_count(2, timeout=15_000)
+    for index in range(2):
+        # Se decodificó como imagen y sin HTML incrustado, que dentro de <img> no se vería.
+        assert drawn.nth(index).evaluate("i => i.complete && i.naturalWidth > 50")
+        assert "foreignObject" not in drawn.nth(index).evaluate("i => decodeURIComponent(i.src)")
+    expect(diagrams.nth(2)).to_contain_text("No se pudo dibujar")
+    expect(page.locator("body > [id^='dmermaid']")).to_have_count(0)
+    page.screenshot(path=shots / "chat-markdown.png")
+    diagrams.first.get_by_role("button", name="Ver código").click()
+    expect(diagrams.first.locator("pre")).to_contain_text("flowchart LR")
+    diagrams.first.get_by_role("button", name="Ver diagrama").click()
+    expect(diagrams.first.get_by_role("img")).to_be_visible()
+    assert not violations, violations
+    page.close()
+
     # Bloque de preguntas (ask_user): paso a paso, ida y vuelta, resumen y un solo envío.
     page = native_panel(browser, snapshot_of(1), view=None)
     page.evaluate("""window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
