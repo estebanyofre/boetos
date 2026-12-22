@@ -505,6 +505,7 @@ name = "boetos-tasks"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "boetos-workflows",
  "chrono",
  "reqwest",
@@ -518,6 +519,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "ts-rs",
+ "url",
  "uuid",
  "windows-sys 0.101.0",
 ]

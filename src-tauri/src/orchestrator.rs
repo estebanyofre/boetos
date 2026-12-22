@@ -1692,6 +1692,7 @@ impl Orchestrator {
             | Action::ListMcpServers
             | Action::AddMcpServer { .. }
             | Action::RemoveMcpServer { .. }
+            | Action::SignInMcpServer { .. }
             | Action::SetMcpTool { .. }
             | Action::ListMcpTools { .. }
             | Action::CallMcpTool { .. }
@@ -1759,6 +1760,7 @@ impl Orchestrator {
                     | Action::OpenSettings { .. }
                     | Action::AddMcpServer { .. }
                     | Action::RemoveMcpServer { .. }
+                    | Action::SignInMcpServer { .. }
                     | Action::SetMcpTool { .. }
                     | Action::FindComponents { .. }
                     | Action::DescribeComponent { .. }
@@ -1792,6 +1794,7 @@ impl Orchestrator {
                 env,
                 secrets,
                 url,
+                oauth_scopes,
                 why,
             } => {
                 host.add_mcp_server(AddServer {
@@ -1801,11 +1804,13 @@ impl Orchestrator {
                     env: env.into_iter().collect(),
                     secrets,
                     url,
+                    oauth_scopes,
                     why,
                 })
                 .await
             }
             Action::RemoveMcpServer { id } => host.remove_mcp_server(&id).await,
+            Action::SignInMcpServer { id } => host.sign_in_mcp_server(&id).await,
             Action::SetMcpTool {
                 server,
                 tool,
@@ -1971,6 +1976,7 @@ fn is_host_action(action: &Action) -> bool {
             | Action::ListMcpServers
             | Action::AddMcpServer { .. }
             | Action::RemoveMcpServer { .. }
+            | Action::SignInMcpServer { .. }
             | Action::SetMcpTool { .. }
             | Action::ListMcpTools { .. }
             | Action::CallMcpTool { .. }
@@ -2023,6 +2029,7 @@ fn action_label(action: &Action) -> String {
             format!("Proponer el servidor MCP {}", clip(name, 60))
         }
         Action::RemoveMcpServer { .. } => "Proponer quitar un servidor MCP".into(),
+        Action::SignInMcpServer { .. } => "Proponer iniciar sesión en un servidor MCP".into(),
         Action::SetMcpTool { tool, .. } => {
             format!("Proponer cambiar la herramienta {}", clip(tool, 60))
         }
@@ -2741,6 +2748,9 @@ mod tests {
         }
         async fn add_mcp_server(&self, _request: AddServer) -> Result<Outcome, String> {
             Ok(Outcome::Done("alta-del-fake".into()))
+        }
+        async fn sign_in_mcp_server(&self, _server: &str) -> Result<Outcome, String> {
+            Err("no disponible".into())
         }
         async fn remove_mcp_server(&self, _server: &str) -> Result<Outcome, String> {
             Ok(Outcome::Done("baja-del-fake".into()))

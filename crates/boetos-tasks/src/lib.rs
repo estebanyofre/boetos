@@ -33,7 +33,7 @@ pub use delegation::*;
 pub use domain::*;
 pub use executor::*;
 pub use feedback::*;
-pub use mcp::{McpHttp, McpStdio};
+pub use mcp::{McpHttp, McpStdio, SIGN_IN_TIMEOUT, SignInError, sign_in};
 pub use memories::*;
 pub use memory::MemoryRepository;
 pub use orchestration::*;

@@ -5,7 +5,8 @@
 //! Solo se admiten URL que cumplan [`crate::is_remote_url`] (HTTPS, o `http` hacia
 //! loopback), sin seguir redirecciones. El token, si existe, viaja únicamente en
 //! `Authorization: Bearer` y se lee de `McpServerDefinition::secrets`, nunca de lo
-//! persistido. Los errores no copian cuerpos ni encabezados remotos.
+//! persistido. Con `oauth_scopes`, el token se renueva antes de cada operación ([`super::oauth`]).
+//! Los errores no copian cuerpos ni encabezados remotos.
 
 use super::{Rpc, call_tool, initialize_session, list_tools, protocol_error};
 use crate::{
@@ -79,11 +80,23 @@ impl McpHttp {
             .as_deref()
             .filter(|url| is_remote_url(url))
             .ok_or_else(|| Error::Spawn("URL remota no admisible".into()))?;
-        let token = server
-            .secrets
-            .iter()
-            .find(|(name, _)| name == BEARER_SECRET)
-            .map(|(_, value)| value.as_str());
+        let fresh = if server.oauth_scopes.is_empty() {
+            None
+        } else {
+            let token = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(Error::Cancelled),
+                token = super::oauth::access_token(server) => token,
+            };
+            Some(token.map_err(|reason| Error::Protocol(reason.into()))?)
+        };
+        let token = fresh.as_deref().or_else(|| {
+            server
+                .secrets
+                .iter()
+                .find(|(name, _)| name == BEARER_SECRET)
+                .map(|(_, value)| value.as_str())
+        });
         let mut session = Session {
             client: &self.client,
             url,

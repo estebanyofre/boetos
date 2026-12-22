@@ -79,6 +79,9 @@ enum Pending {
     McpRemove {
         id: String,
     },
+    McpSignIn {
+        id: String,
+    },
     McpTool {
         server: String,
         tool: String,
@@ -647,7 +650,7 @@ impl DesktopHost {
             GatewayError::Declined => "La persona no aprobó la llamada.".into(),
             GatewayError::Cancelled => "La llamada se canceló.".into(),
             GatewayError::Transport => {
-                "Falló la comunicación con el servidor MCP (¿está instalado, accesible y con sus claves cargadas?).".into()
+                "Falló la comunicación con el servidor MCP (¿está instalado, accesible y con sus claves cargadas? Si pide iniciar sesión, puede haber vencido: sign_in_mcp_server).".into()
             }
             GatewayError::Store(_) => "Error de almacenamiento.".into(),
         }
@@ -738,6 +741,14 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             Pending::McpAdd { name, definition } => {
                 self.execute_add(name, definition, secrets, assign).await
             }
+            Pending::McpSignIn { id } => {
+                let (item, definition) = self.find(&id).await?;
+                self.sign_in_to(&item.id, &definition)
+                    .await
+                    .map_err(|error| format!("No inicié sesión: {error}."))?;
+                let text = format!("Sesión iniciada en «{}».", item.name);
+                Ok(self.discover(item.id, assign, text).await)
+            }
             Pending::McpRemove { id } => {
                 let (item, definition) = self.find(&id).await?;
                 self.gateway
@@ -818,7 +829,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
         assign: bool,
     ) -> Result<String, String> {
         let mut values = Vec::new();
-        for secret in &definition.secret_env {
+        for secret in typed_secrets(&definition) {
             let value = secrets.get(secret).map(|v| v.trim()).unwrap_or_default();
             if value.is_empty() || value.chars().count() > 4096 {
                 return Err(format!("Falta el valor de «{secret}»."));
@@ -854,6 +865,58 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             return Err("No pude guardar las claves en el almacén del sistema.".into());
         }
         let mut text = format!("Servidor «{name}» registrado (id {id}).");
+        if !definition.oauth_scopes.is_empty() {
+            if let Err(error) = self.sign_in_to(&id, &definition).await {
+                text.push_str(&format!(
+                    " No se inició sesión: {error}. Se puede reintentar con sign_in_mcp_server."
+                ));
+                return Ok(text);
+            }
+            text.push_str(" Sesión iniciada.");
+        }
+        Ok(self.discover(id, assign, text).await)
+    }
+
+    /// Abre el navegador, espera a la persona y guarda la sesión del servidor.
+    async fn sign_in_to(&self, id: &str, definition: &McpServerDefinition) -> Result<(), String> {
+        let url = definition
+            .url
+            .clone()
+            .filter(|_| !definition.oauth_scopes.is_empty())
+            .ok_or("el servidor no usa inicio de sesión")?;
+        let item = id.to_owned();
+        let keys = self
+            .secret_job(move |store| {
+                [0, 1].map(|index| store.get(&secret_ref(&item, index)).ok().flatten())
+            })
+            .await
+            .map_err(|_| "no pude leer las claves")?;
+        let [Some(client_id), Some(client_secret)] = keys else {
+            return Err("faltan las claves del cliente OAuth".into());
+        };
+        let session = boetos_tasks::sign_in(
+            &url,
+            &definition.oauth_scopes,
+            client_id.expose(),
+            client_secret.expose(),
+            |address| crate::desktop_open::url(address).is_ok(),
+            &CancellationToken::new(),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        let item = id.to_owned();
+        let stored = self
+            .secret_job(move |store| store.set(&secret_ref(&item, 2), &session))
+            .await;
+        match stored {
+            Ok(Ok(())) => Ok(()),
+            _ => Err("no pude guardar la sesión en el almacén del sistema".into()),
+        }
+    }
+
+    /// Descubre las herramientas del servidor, las asigna si la persona lo pidió y agrega el
+    /// resumen a `text`.
+    async fn discover(&self, id: String, assign: bool, mut text: String) -> String {
         match self
             .gateway
             .refresh(id.clone(), &CancellationToken::new())
@@ -898,8 +961,18 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                 Self::tool_failure(&error)
             )),
         }
-        Ok(text)
+        text
     }
+}
+
+/// Secretos que la persona escribe en la tarjeta; la sesión OAuth la escribe el anfitrión.
+fn typed_secrets(definition: &McpServerDefinition) -> &[String] {
+    let typed = if definition.oauth_scopes.is_empty() {
+        definition.secret_env.len()
+    } else {
+        2
+    };
+    &definition.secret_env[..typed]
 }
 
 fn now() -> u64 {
@@ -1149,6 +1222,12 @@ impl AgentHost for DesktopHost {
             return Err(format!("Ya existe un servidor llamado «{name}»."));
         }
         let remote = request.url.is_some();
+        let oauth = !request.oauth_scopes.is_empty();
+        if oauth && (!remote || !request.secrets.is_empty()) {
+            return Err(
+                "oauth_scopes es solo para un remoto (url), y sin secrets: la tarjeta pide las claves del cliente.".into(),
+            );
+        }
         if remote && !request.command.trim().is_empty() {
             return Err("Un servidor es local (command) o remoto (url), no ambos.".into());
         }
@@ -1175,8 +1254,13 @@ impl AgentHost for DesktopHost {
             command,
             args,
             env: request.env.clone(),
-            secret_env: request.secrets.clone(),
+            secret_env: if oauth {
+                boetos_tasks::OAUTH_SECRETS.map(str::to_owned).to_vec()
+            } else {
+                request.secrets.clone()
+            },
             url: request.url.clone(),
+            oauth_scopes: request.oauth_scopes.clone(),
             secrets: Vec::new(),
         };
         definition
@@ -1188,10 +1272,19 @@ impl AgentHost for DesktopHost {
             rows.push(row("Tipo", "Remoto (HTTP)"));
             rows.push(row("Dirección", url.clone()));
             rows.push(row("Dominio", authority(url)));
-            warning = format!(
-                "Los argumentos de cada llamada y el token se enviarán a {}.",
-                authority(url)
-            );
+            warning = if oauth {
+                rows.push(row("Inicio de sesión", "En tu navegador, apenas apruebes"));
+                rows.push(row("Permisos", definition.oauth_scopes.join(" ")));
+                format!(
+                    "Los argumentos de cada llamada y la sesión se enviarán a {}. Antes de iniciar sesión, fijate que la página que se abre sea del servicio que esperás.",
+                    authority(url)
+                )
+            } else {
+                format!(
+                    "Los argumentos de cada llamada y el token se enviarán a {}.",
+                    authority(url)
+                )
+            };
         } else {
             rows.push(row("Tipo", "Local (proceso en tu equipo)"));
             rows.push(row(
@@ -1210,7 +1303,7 @@ impl AgentHost for DesktopHost {
         if !request.why.trim().is_empty() {
             rows.push(row("Para qué", clip(request.why.trim(), 300)));
         }
-        let secrets = definition.secret_env.clone();
+        let secrets = typed_secrets(&definition).to_vec();
         Ok(self.proposal(
             Pending::McpAdd {
                 name: name.clone(),
@@ -1242,6 +1335,32 @@ impl AgentHost for DesktopHost {
             "Se quitan también sus herramientas, sus asignaciones y sus permisos «siempre».",
             Vec::new(),
             None,
+            &["apply", "reject"],
+        ))
+    }
+
+    async fn sign_in_mcp_server(&self, server: &str) -> Result<Outcome, String> {
+        let (item, definition) = self.find(server).await?;
+        if definition.oauth_scopes.is_empty() {
+            return Err(format!("«{}» no usa inicio de sesión.", item.name));
+        }
+        let domain = definition
+            .url
+            .as_deref()
+            .map_or_else(String::new, authority);
+        Ok(self.proposal(
+            Pending::McpSignIn {
+                id: item.id.clone(),
+            },
+            "mcp_add",
+            format!("Iniciar sesión en «{}»", item.name),
+            vec![
+                row("Servidor", domain),
+                row("Permisos", definition.oauth_scopes.join(" ")),
+            ],
+            "Se abre tu navegador. Fijate que la página sea del servicio que esperás.",
+            Vec::new(),
+            Some(false),
             &["apply", "reject"],
         ))
     }
@@ -1871,8 +1990,7 @@ pub async fn proposal_resolve(
     }
     // Si faltan valores, la tarjeta puede reintentar: se vuelve a guardar la propuesta.
     if let Pending::McpAdd { definition, .. } = &pending
-        && definition
-            .secret_env
+        && typed_secrets(definition)
             .iter()
             .any(|name| secrets.get(name).is_none_or(|v| v.trim().is_empty()))
     {

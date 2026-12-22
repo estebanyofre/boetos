@@ -36,6 +36,7 @@ pub struct AddServer {
     pub env: Vec<(String, String)>,
     pub secrets: Vec<String>,
     pub url: Option<String>,
+    pub oauth_scopes: Vec<String>,
     pub why: String,
 }
 
@@ -57,6 +58,8 @@ pub trait AgentHost: Send + Sync {
     async fn add_mcp_server(&self, request: AddServer) -> Result<Outcome, String>;
     /// Propone quitar un servidor.
     async fn remove_mcp_server(&self, server: &str) -> Result<Outcome, String>;
+    /// Propone iniciar sesión en un servidor remoto que la pide.
+    async fn sign_in_mcp_server(&self, server: &str) -> Result<Outcome, String>;
     /// Propone habilitar o deshabilitar una herramienta.
     async fn set_mcp_tool(
         &self,
