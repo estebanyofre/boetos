@@ -214,6 +214,11 @@ function nativeConstructor(): (new () => NativeRecognition) | undefined {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
+/** Esperas (ms) antes de reabrir tras cortes de red seguidos; agotadas, se informa el fallo. */
+const CUT_RETRY_MS = [250, 500, 900];
+/** Una sesión que duró al menos esto (ms) funcionaba: su corte no cuenta como seguido del anterior. */
+const HEALTHY_MS = 5000;
+
 /**
  * Web Speech API del navegador. Da texto parcial al instante. El navegador corta la
  * sesión cada tanto: se la reabre sola y lo ya reconocido se conserva. Depende de que la
@@ -225,6 +230,9 @@ export class BrowserRecognizer implements SpeechRecognizer {
   /** Lo reconocido en sesiones del navegador ya cerradas dentro de esta sesión nuestra. */
   #carry = '';
   #current = '';
+  /** Cortes de red seguidos y cuándo empezó la sesión en curso del navegador. */
+  #cuts = 0;
+  #openedAt = 0;
 
   async start(events: RecognizerEvents): Promise<boolean> {
     this.#events = events;
@@ -287,13 +295,22 @@ export class BrowserRecognizer implements SpeechRecognizer {
     this.#current = '';
     rec.onresult = (event) => {
       if (this.#rec !== rec || events.busy()) return;
-      this.#current = Array.from(event.results, (result) => result[0]?.transcript ?? '').join(' ').replace(/\s+/g, ' ').trim();
+      const heard = Array.from(event.results, (result) => result[0]?.transcript ?? '').join(' ').replace(/\s+/g, ' ').trim();
+      this.#cuts = 0;
+      // El servicio manda resultados vacíos o repetidos: no son voz.
+      if (heard === this.#current) return;
+      this.#current = heard;
       events.voice();
       events.text(this.#session());
     };
     rec.onerror = (event) => {
       // Silencio, corte o fallas pasajeras: el navegador cierra la sesión y `onend` la reabre.
       if (['no-speech', 'aborted', 'audio-capture'].includes(event.error)) return;
+      if (event.error === 'network') {
+        this.#cuts = Date.now() - this.#openedAt >= HEALTHY_MS ? 1 : this.#cuts + 1;
+        if (this.#cuts <= CUT_RETRY_MS.length) return;
+        this.#cuts = 0;
+      }
       console.warn(`web speech: ${event.error}`);
       events.error(event.error === 'not-allowed' ? 'mic_denied' : 'speech_unavailable');
     };
@@ -305,16 +322,22 @@ export class BrowserRecognizer implements SpeechRecognizer {
       const reopen = (attempt: number) => {
         if (this.#rec !== rec) return;
         try {
+          this.#openedAt = Date.now();
           rec.start();
+          // Durante el corte no se oía: el silencio que envía el mensaje se cuenta desde acá.
+          if (this.#cuts && this.#carry) events.voice();
         } catch {
           if (attempt >= 4) events.error('speech_unavailable');
           else setTimeout(() => reopen(attempt + 1), 250);
         }
       };
-      reopen(0);
+      if (!this.#cuts) return reopen(0);
+      if (this.#carry) events.voice();
+      setTimeout(() => reopen(0), CUT_RETRY_MS[this.#cuts - 1]);
     };
     this.#rec = rec;
     try {
+      this.#openedAt = Date.now();
       rec.start();
     } catch {
       this.#rec = undefined;

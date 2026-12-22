@@ -117,9 +117,10 @@ export interface ListenHooks {
   send(value: string): void;
   /**
    * Código de error estable (`mic_denied`, `speech_unavailable`…). `stopped`: la escucha se detuvo;
-   * si no, reintenta sola. `lost`: se perdió el mensaje que se estaba dictando.
+   * si no, reintenta sola. `lost`: se cortó el mensaje que se estaba dictando; `partial` es lo que se
+   * había entendido (puede ser vacío) y no se envía, porque puede estar a medias.
    */
-  error(code: string, outcome: { stopped: boolean; lost: boolean }): void;
+  error(code: string, outcome: { stopped: boolean; lost: boolean; partial: string }): void;
   /** Volvió a reconocer después de un fallo pasajero. */
   recovered?(): void;
   /** `true` mientras la app habla o responde: no se escucha para no oírse a sí misma. */
@@ -411,6 +412,8 @@ export class Listener {
   #fail(code: string) {
     const hooks = this.#hooks;
     const lost = this.mode === 'dictate';
+    const partial = lost ? join(this.#base, this.#spoken()) : '';
+    if (partial) hooks?.text(partial);
     const retry = this.handsFree && this.mode !== 'off' && !FATAL.has(code);
     if (retry) {
       this.#generation++;
@@ -422,7 +425,7 @@ export class Listener {
       this.mode = 'wake';
       this.status = 'retrying';
     } else this.stop();
-    hooks?.error(code, { stopped: !retry, lost });
+    hooks?.error(code, { stopped: !retry, lost, partial });
   }
 }
 
