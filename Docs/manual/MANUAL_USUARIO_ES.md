@@ -239,6 +239,8 @@ Podés agregar, relacionar y borrar. Boetos también puede guardar, buscar y olv
 
 **Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes pueden proponer skills nuevas, que **quedan pendientes hasta que las apruebes** (si la autonomía está apagada).
 
+Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos intentos más. Cuando lo resuelve, guarda lo aprendido en una skill «Cómo usar …», y si vuelve a fallar mejora esa misma. El chat te avisa cuando lo hace; podés borrarla cuando quieras.
+
 ## 12. Servidores MCP
 
 **Ajustes › Servidores MCP.** Conectá servidores del protocolo MCP para darle herramientas adicionales a los agentes. Cada servidor se ejecuta aislado y solo con lo que le asignes; podés revocar el acceso cuando quieras.

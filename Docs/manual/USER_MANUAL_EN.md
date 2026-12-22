@@ -239,6 +239,8 @@ You can add, relate and delete. Boetos can also save, search and forget memories
 
 **Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can propose new ones, which **stay pending until you approve them** (if autonomy is off).
 
+If the model builds an action incorrectly, Boetos explains the failure and gives it up to two more attempts. Once it gets it right, what it learned is saved in a skill named “Cómo usar …”, and if it fails again that same skill is improved. The chat tells you when this happens; you can delete it at any time.
+
 ## 12. MCP servers
 
 **Settings › MCP servers.** Connect MCP-protocol servers to give agents additional tools. Each server runs isolated and only with what you grant it; you can revoke access at any time.

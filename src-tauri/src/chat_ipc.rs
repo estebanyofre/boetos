@@ -159,18 +159,13 @@ pub(crate) fn failure(error: ProviderError) -> &'static str {
 /// `failure` sirve al listado de modelos y a las claves; en el chat un
 /// `InvalidOutput` o un `ProviderUnavailable` no pueden mostrar los textos de la
 /// revisión ni del almacén de credenciales. Códigos propios (`chat_*`) distinguen
-/// respuesta vacía, intento de llamar a una herramienta, bloqueo del proveedor,
+/// respuesta vacía, acción mal armada, bloqueo del proveedor,
 /// stream ilegible, proveedor caído y contexto excedido; el resto sigue igual.
 /// El motivo exacto (finishReason, etc.) va al registro, no por IPC.
 pub(crate) fn chat_failure(error: ProviderError, diag: &ChatDiagnostic) -> &'static str {
     match error {
-        ProviderError::InvalidOutput if diag.cause == Some("empty_reply") => {
-            if diag.non_text_parts {
-                "chat_tool_call"
-            } else {
-                "chat_empty_reply"
-            }
-        }
+        ProviderError::InvalidOutput if diag.cause == Some("malformed_call") => "chat_tool_call",
+        ProviderError::InvalidOutput if diag.cause == Some("empty_reply") => "chat_empty_reply",
         ProviderError::InvalidOutput if diag.cause == Some("incomplete") => "chat_incomplete",
         ProviderError::InvalidOutput => "chat_unreadable",
         ProviderError::ContentRejected => "chat_blocked",
@@ -606,8 +601,8 @@ mod tests {
             ..ChatDiagnostic::default()
         };
         let tool = ChatDiagnostic {
-            non_text_parts: true,
-            ..empty.clone()
+            cause: Some("malformed_call"),
+            ..ChatDiagnostic::default()
         };
         let code = |error, diag: &ChatDiagnostic| chat_failure(error, diag);
         assert_eq!(

@@ -35,7 +35,25 @@ El prompt de sistema se compone de las instrucciones de la aplicación y las ins
 
 ## Protocolo de acciones
 
-El modelo no tiene herramientas nativas. Cuando quiere actuar escribe un bloque `boetos-action` con un JSON de una línea; el anfitrión lo interpreta, lo ejecuta y le devuelve el resultado como mensaje. La lista es cerrada: `delegate`, `list_agents`, `list_runs`, `run_status`, `wait_run`, `cancel_run`, `create_agent`, `schedule`, `hook`, `save_skill`, `ask_user` ([preguntas a la persona](#preguntas-a-la-persona-ask_user)) y las de [proyectos y trabajos de terminal](#proyectos-y-trabajos-de-terminal). Un bloque ilegible o desconocido se descarta y se le avisa al modelo; se atienden hasta 4 acciones por respuesta, y las de delegación solo están para quien puede delegar.
+Cuando el modelo quiere actuar pide una **acción**; el anfitrión la interpreta, decide si la permite y le devuelve el resultado. Hay dos formas de pedirla, con las mismas acciones y las mismas reglas:
+
+- **Funciones nativas** (Gemini): se declaran con su esquema en modo `VALIDATED`. Las partes del modelo, con sus firmas de razonamiento, se reenvían intactas, y cada llamada recibe su resultado. Si el modelo contesta HTTP 400, la conversación sigue con bloques de texto.
+- **Bloques de texto** (los demás proveedores): un bloque `boetos-action` con un JSON de una línea.
+
+El catálogo (`crates/boetos-tasks/src/action_catalog.rs`) es la fuente única de qué hace cada acción, cuándo usarla, qué significa cada parámetro y un ejemplo; de ahí salen la ayuda en texto, los esquemas y las correcciones. Agregar una acción sin documentarla hace fallar una prueba.
+
+El modelo recibe siempre el grupo básico y pide el resto con `load_actions` (`mcp`, `workflows`, `automation`, `settings`, `projects`, `agents`, `memory`); los que se deducen de los últimos mensajes de la persona ya vienen cargados. Cargar un grupo no gasta una vuelta. No se ofrecen las de delegación a quien no puede delegar ni las que necesitan a la persona fuera de un chat.
+
+La lista es cerrada: `load_actions`, `delegate`, `list_agents`, `list_runs`, `run_status`, `wait_run`, `cancel_run`, `create_agent`, `schedule`, `hook`, `save_skill`, `ask_user` ([preguntas a la persona](#preguntas-a-la-persona-ask_user)) y las de [proyectos y trabajos de terminal](#proyectos-y-trabajos-de-terminal). Se atienden hasta 4 acciones por respuesta.
+
+### Correcciones y skills aprendidas
+
+- **Qué se corrige:** una acción ilegible, desconocida o con parámetros incorrectos, una llamada que el proveedor descartó (`MALFORMED_FUNCTION_CALL`) y una respuesta vacía. Hay hasta 2 rondas más seguidas, con la explicación de la falla en las instrucciones; no gastan vueltas y las acciones ya ejecutadas conservan su resultado. Red, cuota, credenciales, bloqueos de contenido y cancelación no se reintentan por esta vía.
+- **Qué se aprende:** la primera falla de una acción arma una lección en borrador que acompaña el reintento; la segunda refuerza la misma. Se guarda como skill («Cómo usar …») recién cuando el modelo logra armar esa acción; si no lo logra, se descarta. Si la skill ya existía de otro chat, se modifica. Con la autonomía apagada queda pendiente, también al modificarse.
+- **Contenido:** el texto sale solo del catálogo. Nunca incluye lo que escribió el modelo ni contenido externo, porque una skill queda en todas las conversaciones. Una respuesta vacía no genera skill.
+- `save_skill` con el nombre de una skill de un agente la reemplaza; las de la persona no se pueden cambiar así.
+
+### Topes
 
 Topes: 4 ejecuciones a la vez, 12 vivas (en cola o corriendo) y 1 a 20 vueltas de modelo por ejecución. No hay tope de tiempo ni de consumo por ejecución más allá del tiempo de inactividad del proveedor. Cancelar una ejecución detiene solo esa ejecución: las que delegó siguen hasta terminar o hasta que alguien las detenga, y no hay entrega automática de resultados (el agente principal los obtiene con `wait_run` o `run_status` dentro de su misma ejecución).
 
@@ -56,17 +74,17 @@ Cuando el agente no puede seguir sin un dato, pide `ask_user` con un bloque de p
 
 ## Ajustes y MCP por pedido (TK #48 a #51, [ADR-0007](adr/0007-agente-ajustes-y-mcp.md))
 
-El agente del chat puede leer y cambiar ajustes y usar servidores MCP. Las acciones, todas en bloques `boetos-action` y solo dentro de un chat con la persona (subagentes y automatizaciones únicamente leen o usan lo que ya tiene «siempre»):
+El agente del chat puede leer y cambiar ajustes y usar servidores MCP. Las acciones, solo dentro de un chat con la persona (subagentes y automatizaciones únicamente leen o usan lo que ya tiene «siempre»):
 
 | Acción | Efecto |
 |---|---|
 | `get_settings` (`ids` opcional) | Lista ajustes con su valor, qué admiten y si piden confirmación. |
 | `change_setting` (`id`, `value`) | Inofensivo: se aplica y el mensaje lleva un ```boetos-change``` con «Deshacer». Sensible (`chat.kind`, `chat.model`, `chat.base_url`, `autostart`): propuesta con «Aprobar / Rechazar». |
 | `open_settings` (`tab`) | Abre una pestaña de Ajustes (p. ej. para que la persona cargue una clave). |
-| `list_mcp_servers`, `list_mcp_tools` | Solo lectura. |
+| `list_mcp_servers`, `list_mcp_tools` (`server`, `tool` opcionales) | Solo lectura. Con `tool`, la ficha completa de una herramienta: para qué sirve, efectos declarados, cada parámetro y el esquema. |
 | `add_mcp_server` (`name`, `command`+`args` o `url`, `env`, `secrets`, `why`) | Propuesta. La tarjeta muestra el comando pedido y el que se ejecutará, o el dominio remoto, con su advertencia, y pide el valor de cada secreto y una casilla «dejar que el agente use este servidor». |
 | `remove_mcp_server`, `set_mcp_tool` | Propuesta. |
-| `call_mcp_tool` (`server`, `tool`, `arguments`) | Con permiso «siempre» vigente se ejecuta; si no, propuesta con «Permitir esta vez / siempre / Rechazar». |
+| `call_mcp_tool` (`server`, `tool`, `arguments`) | Si faltan argumentos o no son del tipo esperado, se rechaza con la ficha antes de pedir permiso. Con permiso «siempre» vigente se ejecuta; si no, propuesta con «Permitir esta vez / siempre / Rechazar». |
 
 **Propuestas.** El host guarda lo pendiente en memoria (vence a la hora y no sobrevive a un reinicio) y agrega al mensaje un bloque ```boetos-proposal``` (JSON de una línea: `id`, `kind`, `title`, `rows`, `warning`, `secrets`, `assign`, `buttons`). La vuelta termina: se atiende una propuesta por respuesta. La persona decide en la tarjeta; el panel llama a `proposal_resolve` (solo panel) y manda su decisión como mensaje propio con ```boetos-resolution``` (`proposal`, `decision`, `ok`, `text`), que el agente lee en la vuelta siguiente. Un bloque de propuesta, cambio o resolución escrito por el modelo se neutraliza. Los valores secretos viajan solo de la tarjeta al host y van al almacén del SO; no aparecen en el mensaje de resolución.
 

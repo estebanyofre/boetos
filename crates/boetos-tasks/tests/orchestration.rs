@@ -332,6 +332,46 @@ async fn agent_skills_need_approval_before_they_reach_any_context() {
 }
 
 #[tokio::test]
+async fn an_agent_corrects_its_skill_by_name_but_never_the_persons() {
+    use boetos_tasks::SavedSkill;
+    let (repo, _d) = repo().await;
+    let save = |name: &str, text: &str| repo.save_agent_skill(name.into(), text.into(), 2);
+    let first = save("Correo", "v1").await.unwrap();
+    assert!(matches!(first, SavedSkill::Created(_)));
+    repo.approve_skill(first.id().into()).await.unwrap();
+    assert_eq!(
+        save("correo ", "v1").await.unwrap(),
+        SavedSkill::Unchanged(first.id().into())
+    );
+    assert_eq!(repo.approved_skills().await.unwrap().len(), 1);
+    assert_eq!(
+        save("CORREO", "v2").await.unwrap(),
+        SavedSkill::Updated(first.id().into())
+    );
+    let skills = repo.skills().await.unwrap();
+    assert_eq!(
+        (skills.len(), skills[0].instructions.as_str()),
+        (1, "v2"),
+        "se modifica, no se duplica"
+    );
+    assert!(
+        !skills[0].approved,
+        "un texto nuevo no hereda la aprobación"
+    );
+    assert!(matches!(
+        save("Correo", " ").await,
+        Err(RepositoryError::InvalidInput)
+    ));
+    repo.propose_skill("Mía".into(), "original".into(), Origin::User, 1)
+        .await
+        .unwrap();
+    assert!(matches!(
+        save("mía", "otra").await,
+        Err(RepositoryError::RequestConflict)
+    ));
+}
+
+#[tokio::test]
 async fn projects_are_unique_and_take_their_jobs_with_them() {
     use boetos_tasks::{CliState, CliTool};
     let (repo, _d) = repo().await;

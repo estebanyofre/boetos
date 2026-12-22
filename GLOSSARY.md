@@ -25,7 +25,8 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Paso | Línea del registro observable de una ejecución: texto del modelo, acción pedida, resultado devuelto por el anfitrión o nota del sistema. |
 | Servicio de tareas | Conjunto de casos de uso Rust que inicia, cancela, recupera y proyecta tareas. Es código determinista, no un agente. |
 | Perfil | Par proveedor y modelo con un nivel de razonamiento, que recibe asignaciones del catálogo. Clases: predefinido (derivado al arrancar, no se guarda), permanente y temporal (con prompt propio y vencimiento). |
-| Skill | Texto de solo instrucciones que se suma al contexto de un perfil. No contiene código ni concede permisos. La que crea un agente queda pendiente de aprobación. |
+| Skill | Texto de solo instrucciones que se suma al contexto de un perfil. No contiene código ni concede permisos. La que crea un agente queda pendiente de aprobación si la autonomía está apagada. |
+| Skill aprendida | La que guarda la app cuando el modelo corrige una acción que había armado mal. Su texto sale del catálogo de acciones. |
 | Catálogo | Conjunto de servidores MCP y skills instalados (ítems del catálogo) y sus asignaciones por perfil. Las herramientas cuelgan de cada servidor y no son ítems. No confundir con catálogo evaluado: los modelos que Boetos probó y puede ofrecer como predeterminados. |
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
@@ -61,7 +62,8 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Schedule | Disparador periódico: repite un prompt cada cierto intervalo (mínimo 60 segundos). |
 | Hook | Disparador que reacciona a un evento interno. |
 | Evento de hook | Suceso interno que un hook puede escuchar: `app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_finished`, `cli_failed`, `cli_stalled`. |
-| Acción | Pedido que el modelo escribe en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
+| Grupo de acciones | Acciones de un mismo tema que se le ofrecen juntas al modelo; pide los que le faltan con `load_actions`. |
+| Acción | Pedido del modelo, como función nativa o en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
 | Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Las herramientas de terminal se lanzan dentro de ella. |
 | Herramienta de terminal | Herramienta externa de una lista cerrada (Codex, Claude Code, OpenCode) que Boetos lanza en su modo no interactivo y sin intérprete de comandos. |
 | Trabajo de terminal | Una corrida de una herramienta de terminal en la carpeta de un proyecto. El de la persona arranca en cola; el que propone un agente queda pendiente de aprobación. Conserva solo la cola de su salida. |
