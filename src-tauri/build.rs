@@ -55,6 +55,7 @@ fn main() {
         "voice_delete_credential",
         "voice_transcribe",
         "voice_speak",
+        "voice_speaking",
         "voice_stop",
         "orchestra_manage",
         "orchestra_run_steps",

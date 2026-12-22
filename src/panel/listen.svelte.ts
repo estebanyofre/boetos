@@ -1,3 +1,4 @@
+import { every } from '../shared/ticker';
 import { pushUi } from '../shared/ui-sync';
 import { createRecognizer, type RecognizerEvents, type SpeechRecognizer } from './recognizers';
 
@@ -114,8 +115,13 @@ export interface ListenHooks {
   text(value: string): void;
   /** Mensaje completo listo para enviar. */
   send(value: string): void;
-  /** Código de error estable (`mic_denied`, `speech_unavailable`…). La escucha se detiene. */
-  error(code: string): void;
+  /**
+   * Código de error estable (`mic_denied`, `speech_unavailable`…). `stopped`: la escucha se detuvo;
+   * si no, reintenta sola. `lost`: se perdió el mensaje que se estaba dictando.
+   */
+  error(code: string, outcome: { stopped: boolean; lost: boolean }): void;
+  /** Volvió a reconocer después de un fallo pasajero. */
+  recovered?(): void;
   /** `true` mientras la app habla o responde: no se escucha para no oírse a sí misma. */
   busy(): boolean;
   /** Id del motor de voz a texto elegido en Ajustes › Voz (del host o del navegador). */
@@ -128,6 +134,10 @@ const TICK_MS = 100;
 const WAKE_QUIET_MS = 2500;
 const IDLE_RESET_MS = 6000;
 const DICTATE_IDLE_MS = 12000;
+const RETRY_MIN_MS = 2000;
+const RETRY_MAX_MS = 60000;
+/** Fallos que reintentar no arregla: hace falta que la persona cambie algo. */
+const FATAL = new Set(['mic_denied', 'auth_required', 'invalid_configuration', 'unsupported', 'denied']);
 
 /**
  * Dictado con texto en vivo, escucha activa por frase y envío por silencio.
@@ -136,22 +146,35 @@ const DICTATE_IDLE_MS = 12000;
  * navegador lo cumplen por igual), así que cambiar de motor en Ajustes › Voz no cambia
  * nada acá. Con un motor de nube, la escucha activa envía a ese servicio todo lo que se
  * hable mientras esté encendida: conviene un motor local.
+ *
+ * La escucha activa no depende de que el panel se vea: sigue hasta que se llame a `stop()` o
+ * aparezca un fallo que impida seguir. Los pasajeros (red, límite de uso, micrófono
+ * desconectado) se reintentan con espera creciente.
  */
 export class Listener {
   mode = $state<ListenMode>('off');
   /** Lo que se ve en pantalla: esperando la frase, oyendo, dictando o transcribiendo. */
-  status = $state<'off' | 'wake' | 'dictating' | 'hearing' | 'transcribing'>('off');
+  status = $state<'off' | 'wake' | 'dictating' | 'hearing' | 'transcribing' | 'retrying'>('off');
+  /** `true` con la escucha activa encendida, también mientras se dicta un mensaje dentro de ella. */
+  handsFree = $state(false);
+  /** Frase vigente. Si se la borra con la escucha encendida, sigue la última hasta apagarla. */
+  phrase = $derived.by(() => listenPrefs.wakePhrase.trim() || this.#lastPhrase);
 
   #hooks?: ListenHooks;
   #recognizer?: SpeechRecognizer;
-  #timer?: ReturnType<typeof setInterval>;
+  #stopTimer?: () => void;
+  #lastPhrase = $state('');
+  /** `true` mientras se abre el micrófono: evita abrir dos reconocedores a la vez. */
+  #opening = false;
+  /** Fallos pasajeros seguidos y momento del próximo intento (0 = no hay que reintentar). */
+  #failures = 0;
+  #retryAt = 0;
   /** Texto de la sesión del reconocedor desde el último `reset()`. */
   #session = '';
   /** Lo dictado antes de la sesión actual dentro del mismo mensaje. */
   #base = '';
   /** Si el mensaje empezó con la frase, se la quita del texto de la sesión. */
   #strip = false;
-  #fromWake = false;
   #heard = false;
   #lastVoice = 0;
   #segmentStart = 0;
@@ -169,6 +192,7 @@ export class Listener {
   async dictate(hooks: ListenHooks) {
     if (this.mode === 'dictate') return;
     if (this.mode === 'wake') {
+      if (!this.#recognizer && !(await this.#reopen())) return;
       this.#recognizer?.reset();
       this.#session = '';
       this.#beginDictation(false);
@@ -180,7 +204,10 @@ export class Listener {
 
   /** Enciende la escucha activa: espera la frase configurada para abrir un mensaje. */
   async listen(hooks: ListenHooks) {
-    if (this.mode !== 'off' || !listenPrefs.wakePhrase.trim()) return;
+    if (this.mode !== 'off' || this.#opening || !listenPrefs.wakePhrase.trim()) return;
+    // Desde ya: si se oculta el panel mientras abre el micrófono, la escucha sigue.
+    this.handsFree = true;
+    this.#lastPhrase = listenPrefs.wakePhrase.trim();
     if (!(await this.#open(hooks))) return;
     this.#enterWake();
   }
@@ -198,35 +225,57 @@ export class Listener {
   /** Apaga todo: micrófono, reconocedor y temporizadores. */
   stop() {
     this.#generation++;
-    if (this.#timer) clearInterval(this.#timer);
-    this.#timer = undefined;
+    this.#stopTimer?.();
+    this.#stopTimer = undefined;
     this.#recognizer?.stop();
     this.#recognizer = undefined;
     this.#session = this.#base = '';
     this.#finishing = false;
     this.#wasBusy = false;
+    this.#failures = this.#retryAt = 0;
+    this.handsFree = false;
     this.mode = 'off';
     this.status = 'off';
   }
 
+  /** Abre micrófono y reconocedor. `false` si falló (ya informado) o si se apagó mientras abría. */
   async #open(hooks: ListenHooks): Promise<boolean> {
+    if (this.#opening) return false;
+    this.#opening = true;
+    const generation = this.#generation;
     this.#hooks = hooks;
     const recognizer = createRecognizer(hooks.engine());
     this.#recognizer = recognizer;
     const events: RecognizerEvents = {
       text: (session) => this.#onText(session),
       voice: () => { this.#lastVoice = Date.now(); this.#heard = true; },
-      error: (code) => this.#fail(code),
+      error: (code) => { if (this.#recognizer === recognizer) this.#fail(code); },
       busy: () => hooks.busy(),
       language: () => hooks.language(),
       live: () => listenPrefs.live,
     };
-    if (!(await recognizer.start(events))) {
-      // El reconocedor ya informó el error; solo se limpia lo que quedó armado.
+    let started = false;
+    try {
+      started = await recognizer.start(events);
+    } finally {
+      this.#opening = false;
+    }
+    if (!started || generation !== this.#generation) {
+      // Falló (el reconocedor ya lo informó) o se apagó mientras abría: no queda el micrófono tomado.
+      recognizer.stop();
       if (this.#recognizer === recognizer) this.#recognizer = undefined;
       return false;
     }
-    this.#timer = setInterval(() => void this.#tick(), TICK_MS);
+    this.#stopTimer ??= every(TICK_MS, () => void this.#tick());
+    return true;
+  }
+
+  /** Vuelve a abrir el reconocedor tras un fallo pasajero. `false` si volvió a fallar. */
+  async #reopen(): Promise<boolean> {
+    if (!this.#hooks || this.#opening) return false;
+    this.#retryAt = 0;
+    if (!(await this.#open(this.#hooks))) return false;
+    this.#enterWake();
     return true;
   }
 
@@ -241,7 +290,6 @@ export class Listener {
 
   /** Empieza un mensaje. `fromWake`: la sesión en curso ya trae la frase y se la recorta. */
   #beginDictation(fromWake: boolean) {
-    this.#fromWake = this.mode === 'wake' || fromWake;
     this.#strip = fromWake;
     this.#hooks?.begin();
     this.mode = 'dictate';
@@ -258,7 +306,7 @@ export class Listener {
 
   /** Texto del mensaje según la sesión actual (sin la frase de activación). */
   #spoken(session = this.#session): string {
-    const text = this.#strip ? (afterWakePhrase(session, listenPrefs.wakePhrase) ?? '') : session.trim();
+    const text = this.#strip ? (afterWakePhrase(session, this.phrase) ?? '') : session.trim();
     return this.#withoutEcho(text);
   }
 
@@ -276,8 +324,12 @@ export class Listener {
   #onText(session: string) {
     if (this.mode === 'off' || this.#finishing) return;
     this.#session = session;
+    if (this.#failures) {
+      this.#failures = 0;
+      this.#hooks?.recovered?.();
+    }
     if (this.mode === 'wake') {
-      if (afterWakePhrase(session, listenPrefs.wakePhrase) !== null) {
+      if (afterWakePhrase(session, this.phrase) !== null) {
         this.#hooks?.wake?.();
         this.#beginDictation(true);
       }
@@ -289,6 +341,10 @@ export class Listener {
   async #tick() {
     if (this.mode === 'off' || this.#finishing || !this.#hooks) return;
     const now = Date.now();
+    if (!this.#recognizer) {
+      if (this.#retryAt && now >= this.#retryAt) await this.#reopen();
+      return;
+    }
     const quiet = now - this.#lastVoice;
     if (this.#hooks.busy()) {
       // La app habla o responde: lo que suene es ella (incluido «te estoy escuchando»). Se descarta
@@ -326,7 +382,7 @@ export class Listener {
     const hasText = this.#heard || this.#base !== '' || this.#spoken() !== '';
     if (silence > 0 && hasText && quiet > silence) {
       await this.#finish(true);
-    } else if (this.#fromWake && !hasText && now - this.#segmentStart > DICTATE_IDLE_MS) {
+    } else if (this.handsFree && !hasText && now - this.#segmentStart > DICTATE_IDLE_MS) {
       this.#enterWake();
     }
   }
@@ -344,17 +400,29 @@ export class Listener {
       this.#hooks?.text(full);
       if (send && full.trim()) this.#hooks?.send(full);
       this.#finishing = false;
-      if (this.#fromWake) this.#enterWake();
+      if (this.handsFree) this.#enterWake();
       else this.stop();
     } catch (code) {
       if (generation === this.#generation) this.#fail(typeof code === 'string' ? code : 'unavailable');
     }
   }
 
+  /** Un fallo pasajero con la escucha activa encendida se reintenta; cualquier otro la detiene. */
   #fail(code: string) {
     const hooks = this.#hooks;
-    this.stop();
-    hooks?.error(code);
+    const lost = this.mode === 'dictate';
+    const retry = this.handsFree && this.mode !== 'off' && !FATAL.has(code);
+    if (retry) {
+      this.#generation++;
+      this.#recognizer?.stop();
+      this.#recognizer = undefined;
+      this.#session = this.#base = '';
+      this.#finishing = false;
+      this.#retryAt = Date.now() + Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(this.#failures++, 10));
+      this.mode = 'wake';
+      this.status = 'retrying';
+    } else this.stop();
+    hooks?.error(code, { stopped: !retry, lost });
   }
 }
 

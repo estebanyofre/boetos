@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { every } from '../shared/ticker';
 import { toBase64 } from './voice.svelte';
 import { toWav16k } from './wav';
 
@@ -65,7 +66,7 @@ export class HostRecognizer implements SpeechRecognizer {
   #stream?: MediaStream;
   #context?: AudioContext;
   #analyser?: AnalyserNode;
-  #timer?: ReturnType<typeof setInterval>;
+  #stopTimer?: () => void;
   #recorder?: MediaRecorder;
   #chunks: Blob[] = [];
   #lastVoice = 0;
@@ -79,16 +80,18 @@ export class HostRecognizer implements SpeechRecognizer {
     this.#events = events;
     try {
       this.#stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // `ended` llega si se desconecta el micrófono, no al cerrarlo nosotros.
+      this.#stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (this.#stream) events.error('mic_lost'); });
       this.#context = new AudioContext();
       this.#analyser = this.#context.createAnalyser();
       this.#analyser.fftSize = 1024;
       this.#context.createMediaStreamSource(this.#stream).connect(this.#analyser);
-      this.#timer = setInterval(() => this.#tick(), POLL_MS);
+      this.#stopTimer = every(POLL_MS, () => this.#tick());
       this.reset();
       return true;
-    } catch {
+    } catch (failure) {
       this.stop();
-      events.error('mic_denied');
+      events.error(failure instanceof DOMException && failure.name !== 'NotAllowedError' ? 'mic_lost' : 'mic_denied');
       return false;
     }
   }
@@ -126,8 +129,8 @@ export class HostRecognizer implements SpeechRecognizer {
 
   stop() {
     this.#generation++;
-    if (this.#timer) clearInterval(this.#timer);
-    this.#timer = undefined;
+    this.#stopTimer?.();
+    this.#stopTimer = undefined;
     const recorder = this.#recorder;
     this.#recorder = undefined;
     if (recorder && recorder.state !== 'inactive') {

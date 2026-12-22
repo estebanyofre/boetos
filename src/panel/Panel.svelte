@@ -8,7 +8,7 @@
   import ResolutionCard from './ResolutionCard.svelte';
   import { resolutionMessage, type ProposalBlock, type ProposalButton } from '../shared/proposals';
   import { invoke } from '@tauri-apps/api/core';
-  import { answersMessage, answersOf, blockStatuses, proposalStatuses, resolutionOf, type AnswerBlock } from '../shared/questions';
+  import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, type AnswerBlock } from '../shared/questions';
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
@@ -16,7 +16,7 @@
   import { duration, ease } from '../shared/motion';
   import { playChime } from './chime';
   import { listen } from '@tauri-apps/api/event';
-  import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, signalWake, watchReducedMotion, watchShell } from '../shared/visual-host';
+  import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, signalWake, watchReducedMotion, watchShell, watchStopListening } from '../shared/visual-host';
   import { nativeConversationApi, type ConversationApi } from './conversation-api';
   import { ConversationSync } from './conversations.svelte';
   import Activity from './Activity.svelte';
@@ -59,13 +59,23 @@
   const voice = new VoiceController();
   let wasReplying = false;
 
-  /** Dice en voz alta la respuesta recién terminada si la persona lo activó. */
+  /**
+   * Dice en voz alta la respuesta recién terminada si la persona lo activó o si conversa con la
+   * escucha activa y el panel oculto: ahí la voz es la única forma de enterarse, también de un fallo.
+   */
   $effect(() => {
     const replying = conversations?.replying ?? false;
-    if (wasReplying && !replying && voice.view?.config.speak_replies) {
+    const unseen = !visible && listener.handsFree;
+    if (wasReplying && !replying && (unseen || voice.view?.config.speak_replies)) {
       void tick().then(() => {
+        if (unseen && conversations?.error) {
+          void voice.speak(t('voice.replyFailed', { reason: syncError(conversations.error) }));
+          return;
+        }
         const last = conversations?.messages.at(-1);
-        if (last?.role === 'assistant') void voice.speak(last.content, last.id);
+        if (last?.role !== 'assistant') return;
+        const pending = unseen && proposalsOf(last.content).length > 0;
+        void voice.speak(pending ? `${last.content}\n\n${t('voice.needsPanel')}` : last.content, last.id);
       });
     }
     wasReplying = replying;
@@ -79,6 +89,8 @@
   const listener = new Listener();
   /** Lo que había escrito en el campo cuando empezó el mensaje dictado; lo dictado se agrega detrás. */
   let dictationBase = '';
+  /** El mensaje se dicta con el panel oculto: va aparte, sin tocar el borrador del campo. */
+  let detached = false;
 
   /** Conecta la escucha con el campo de texto y el envío del chat. */
   const hooks: ListenHooks = {
@@ -92,14 +104,25 @@
         void voice.speak(ackPhrase(voice.view.config.language), ACK_ID);
       }
     },
-    begin() { dictationBase = chat.trim(); },
-    text(value) { chat = [dictationBase, value].filter(Boolean).join(' '); },
+    begin() {
+      detached = !visible;
+      dictationBase = detached ? '' : chat.trim();
+    },
+    text(value) { if (!detached) chat = [dictationBase, value].filter(Boolean).join(' '); },
     send(value) {
+      if (detached) return void sendSpoken(value);
       chat = [dictationBase, value].filter(Boolean).join(' ');
       dictationBase = '';
       void sendMessage();
     },
-    error(code) { voice.error = code; },
+    error(code, { stopped, lost }) {
+      const unseen = !visible;
+      const reason = lookup(`voice.err.${code}`, undefined, t('voice.err.unknown'));
+      if (unseen && stopped) void voice.speak(t('voice.stopped', { reason }));
+      else if (unseen && lost) void voice.speak(t('voice.lost'));
+      voice.error = code;
+    },
+    recovered() { voice.error = ''; },
     // Mientras la app habla (también la confirmación «te estoy escuchando») y un instante después, el
     // micrófono podría captarla: no se escucha, para que no se dicte lo que dice la propia app.
     busy: () => {
@@ -109,6 +132,31 @@
     engine: () => voice.view?.config.stt.engine ?? 'openai',
     language: () => (voice.view?.config.language === 'en' ? 'en-US' : 'es-AR'),
   };
+
+  /** Envía lo dictado con el panel oculto; si no se puede, lo deja en el campo y lo avisa por voz. */
+  async function sendSpoken(value: string) {
+    if (conversations && !conversations.replying && await conversations.send(value)) return;
+    chat = [chat.trim(), value].filter(Boolean).join(' ');
+    void voice.speak(t('voice.sendFailed'));
+  }
+
+  /**
+   * Ocultar el panel no apaga la escucha activa: solo la apaga la persona. Un dictado suelto sí se
+   * corta. Un mensaje a medio dictar sigue aparte y el campo recupera el borrador que tenía.
+   */
+  function panelHidden() {
+    if (!listener.handsFree) return listener.stop();
+    if (listener.mode !== 'dictate' || detached) return;
+    chat = dictationBase;
+    detached = true;
+  }
+
+  /** Al volver a mostrarse, el mensaje que se esté dictando pasa a verse en el campo. */
+  function panelShown() {
+    if (listener.mode !== 'dictate' || !detached || listener.status === 'transcribing') return;
+    detached = false;
+    dictationBase = chat.trim();
+  }
 
   /** Micrófono: empieza a dictar; con el dictado en curso, lo termina y deja el texto listo en el campo. */
   async function toggleMic() {
@@ -176,8 +224,9 @@
     const stopShell = watchShell('panel', {
       activity() { /* el panel proyecta tareas persistidas; el avatar recibe su estado del host */ },
       visibility(value) {
-        if (!value) listener.stop();
         const reopened = value && !visible;
+        if (!value) panelHidden();
+        else if (reopened) panelShown();
         visible = value;
         if (reopened) {
           currentView = 'chat';
@@ -189,6 +238,7 @@
       error() { hostError = t('host.connect'); },
     });
     const stopMotion = watchReducedMotion((value) => reduced = value);
+    const stopMicRequest = watchStopListening(() => listener.stop());
     // Push-to-talk (atajo global): mantener apretado dicta; al soltar, se envía lo dicho.
     const stopTalk = native
       ? listen<{ pressed: boolean }>('push_to_talk', ({ payload }) => {
@@ -216,6 +266,7 @@
       currentChats?.stop();
       stopShell();
       stopMotion();
+      stopMicRequest();
     };
   });
 
@@ -522,7 +573,8 @@
         {/if}
         {#if listener.active}
           <p class="listen-status" role="status" data-testid="panel:listen-status" data-status={listener.status}>
-            {listener.status === 'wake' ? t('voice.status.wake', { phrase: listenPrefs.wakePhrase })
+            {listener.status === 'wake' ? t('voice.status.wake', { phrase: listener.phrase })
+              : listener.status === 'retrying' ? t('voice.status.retrying')
               : listener.status === 'transcribing' ? t('voice.status.transcribing')
               : listener.status === 'hearing' ? t('voice.status.hearing') : t('voice.status.dictating')}
           </p>
@@ -533,11 +585,11 @@
           <textarea id="chat-input" bind:this={chatField} bind:value={chat} rows="1"
             placeholder={t('conv.placeholder')} onkeydown={composerKey}></textarea>
           {#if native}
-            {#if listenPrefs.wakePhrase.trim()}
-              <button type="button" class="icon-btn" class:listening={listener.mode === 'wake'} data-testid="panel:chat-listen"
-                title={listener.mode === 'wake' ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
-                aria-label={listener.mode === 'wake' ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
-                aria-pressed={listener.mode === 'wake'} onclick={toggleListening}><Icon name="listen" /></button>
+            {#if listenPrefs.wakePhrase.trim() || listener.handsFree}
+              <button type="button" class="icon-btn" class:listening={listener.handsFree} data-testid="panel:chat-listen"
+                title={listener.handsFree ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
+                aria-label={listener.handsFree ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
+                aria-pressed={listener.handsFree} onclick={toggleListening}><Icon name="listen" /></button>
             {/if}
             <button type="button" class="icon-btn" class:recording={listener.mode === 'dictate'} data-testid="panel:chat-mic"
               title={listener.mode === 'dictate' ? t('voice.stopRecording') : t('voice.record')}

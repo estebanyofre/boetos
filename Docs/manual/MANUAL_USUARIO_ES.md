@@ -61,7 +61,7 @@ El avatar cambia de animación según lo que pasa:
 | Éxito / aviso / error | Terminó bien, hay algo que mirar o falló |
 | Dormido | Llevás un rato sin interactuar |
 
-- **Insignia roja de micrófono** (abajo a la derecha): se ve a simple vista cuando el micrófono está activo.
+- **Insignia roja de micrófono** (abajo a la derecha): se ve a simple vista cuando el micrófono está activo. Un clic en ella lo apaga.
 - **Frase de activación oída**: el avatar hace una reacción corta, suena un aviso y dice «Te estoy escuchando».
 - **Sonidos y efectos**: hay sonidos al cambiar de animación y al aparecer o desaparecer. Se apagan o regulan en [Ajustes › Sistema](#15-ajustes-del-sistema-inicio-tamaño-y-sonidos).
 
@@ -138,7 +138,7 @@ Después de elegir, **Guardar**. También podés elegir el idioma de la voz (esp
 ### Tres formas de hablarle
 
 1. **Botón del micrófono** (en el campo de texto): empieza a dictar; tocalo de nuevo para terminar. Lo dictado queda en el campo y podés corregirlo antes de enviar. Con *escribir lo que voy diciendo* ves el texto aparecer en vivo.
-2. **Escucha activa** (botón de los auriculares): Boetos escucha de forma continua y solo abre un mensaje cuando oye tu **frase de activación** (por defecto «hola boetos»). Al oírla suena un aviso, el avatar reacciona y dice «Te estoy escuchando». Lo que digas a continuación es el mensaje. Se apaga sola al ocultar el panel. *Con un motor de nube, todo lo que hables mientras está encendida se envía a ese motor: conviene un motor local.*
+2. **Escucha activa** (botón de los auriculares): Boetos escucha de forma continua y solo abre un mensaje cuando oye tu **frase de activación** (por defecto «hola boetos»). Al oírla suena un aviso, el avatar reacciona y dice «Te estoy escuchando». Lo que digas a continuación es el mensaje. Sigue encendida aunque cierres el panel: podés ir hablando y Boetos te responde en voz alta. Se apaga solo si tocás de nuevo el botón o la insignia roja del avatar; si un problema le impide seguir (permiso del micrófono, clave), te avisa. Mientras piensa o habla no te escucha, y lo que necesite tu aprobación se decide en el panel. *Con un motor de nube, todo lo que hables mientras está encendida se envía a ese motor: conviene un motor local.*
 3. **Push-to-talk global**: mantené `Ctrl+Mayús+M` desde cualquier aplicación, hablá y soltá: el mensaje se envía.
 
 ### Envío por silencio y respuestas habladas
