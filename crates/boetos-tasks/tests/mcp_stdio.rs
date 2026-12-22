@@ -403,6 +403,54 @@ async fn negotiated_tools_and_call() {
     );
 }
 
+/// El servidor falso abre un puerto local, como el que recibe la vuelta del navegador.
+#[tokio::test]
+async fn a_server_waiting_for_a_sign_in_stays_open_until_the_next_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = McpStdio::new(dir.path());
+    let token = CancellationToken::new();
+    let mut definition = server("ok");
+    let script = dir.path().join("login.cjs");
+    std::fs::write(
+        &script,
+        r#"
+        const net=require('net').createServer(s=>s.end()).listen(0,'127.0.0.1');
+        require('readline').createInterface({input:process.stdin}).on('line',line=>{
+            const {method,id,params}=JSON.parse(line);
+            const reply=result=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+            if(method==='initialize')return reply({protocolVersion:params.protocolVersion,capabilities:{tools:{}}});
+            if(method!=='tools/call')return;
+            const port=net.address().port;
+            const login='https://ejemplo.com/auth?redirect_uri=http%3A%2F%2Flocalhost%3A'+port;
+            reply({isError:true,content:[{type:'text',text:params.name==='login'?port+' '+login:''+port}]});
+        }).on('close',()=>process.exit());"#,
+    )
+    .unwrap();
+    definition.args = vec![script.to_str().unwrap().into()];
+    let port = async |tool: &str| -> u16 {
+        let outcome = client
+            .call_tool(&definition, tool, &json!({}), &token)
+            .await
+            .unwrap();
+        outcome.text().split(' ').next().unwrap().parse().unwrap()
+    };
+    let open = async |port: u16| {
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+    };
+    let waiting = port("login").await;
+    // Un servidor stdio termina cuando se cierra su entrada: tiene que seguir abierta.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(open(waiting).await, "la persona todavía no terminó");
+    let done = port("otra").await;
+    assert!(!open(waiting).await, "la llamada siguiente lo reemplaza");
+    assert!(
+        !open(done).await,
+        "sin inicio de sesión se cierra enseguida"
+    );
+}
+
 #[tokio::test]
 async fn rejects_invalid_servers_and_bounds_wait() {
     let dir = tempfile::tempdir().unwrap();

@@ -117,46 +117,70 @@ fn daily_summary() -> Workflow {
     serde_json::from_value(definition).expect("la plantilla «resumen diario» es válida")
 }
 
-/// Aviso de correo nuevo: cada 10 minutos cuenta los correos sin leer con una
-/// herramienta MCP de solo lectura y avisa solo cuando el contador cambia. El
-/// servidor y la herramienta (`correo:contar_no_leidos`) se reemplazan por los
-/// del servidor MCP real, y se declaran también en `permissions.mcp`.
+/// Aviso de correo nuevo: cada 30 minutos lista la bandeja de entrada de Gmail con una
+/// herramienta MCP de solo lectura y avisa por notificación y voz si hay correos que no
+/// había visto. Compara identificadores y no cantidades, así que leer o borrar correos no
+/// dispara nada. Está escrita para el servidor `workspace-mcp` registrado como «Gmail» con
+/// `USER_GOOGLE_EMAIL`; con otro cambian `server`, `tool`, `arguments`, `pattern` y
+/// `permissions.mcp`. Los dos días de la búsqueda cubren el tiempo con la app cerrada.
 fn new_mail() -> Workflow {
     let definition = serde_json::json!({
         "schema": "boetos.workflow/v1",
         "id": "correo_nuevo_aviso",
         "name": "Aviso de correo nuevo",
-        "description": "Cada 10 minutos cuenta los correos sin leer y avisa solo cuando el contador cambió.",
+        "description": "Cada 30 minutos revisa la bandeja de entrada de Gmail y avisa por notificación y por voz si llegaron correos nuevos.",
         "triggers": [{
             "id": "sondeo",
             "type": "trigger.poll",
             "params": {
-                "every": "10m",
-                "probe": "contar",
+                "every": "30m",
+                "probe": "ids",
                 "detect": {
-                    "strategy": "changed",
-                    "key": "nodes.contar.output.text",
+                    "strategy": "unique",
+                    "key": "nodes.ids.output",
                     "prime_on_enable": true
                 }
             }
         }],
-        "permissions": {"mcp": ["correo:contar_no_leidos"]},
+        "permissions": {"mcp": ["Gmail:search_gmail_messages"]},
         "nodes": [
             {
-                "id": "contar",
+                "id": "buscar",
                 "type": "mcp.query",
-                "params": {"server": "correo", "tool": "contar_no_leidos", "arguments": {}}
+                "params": {
+                    "server": "Gmail",
+                    "tool": "search_gmail_messages",
+                    "arguments": {"query": "in:inbox newer_than:2d", "page_size": 100}
+                }
+            },
+            {
+                "id": "ids",
+                "type": "text.regex",
+                "params": {
+                    "input": "{{ nodes.buscar.output.text }}",
+                    "pattern": "Message ID: [0-9A-Za-z]+",
+                    "mode": "extract"
+                }
             },
             {
                 "id": "avisar",
                 "type": "notify.toast",
                 "params": {
                     "title": "Correo nuevo",
-                    "body": "Sin leer: {{ trigger.value }} (antes: {{ trigger.previous }})."
+                    "body": "Correos nuevos: {{ trigger.value | length }}."
                 }
+            },
+            {
+                "id": "decir",
+                "type": "tts.speak",
+                "params": {"text": "Correos nuevos: {{ trigger.value | length }}."}
             }
         ],
-        "edges": [{"from": "contar", "to": "avisar"}]
+        "edges": [
+            {"from": "buscar", "to": "ids"},
+            {"from": "ids", "to": "avisar"},
+            {"from": "ids", "to": "decir"}
+        ]
     });
     serde_json::from_value(definition).expect("la plantilla «correo nuevo» es válida")
 }

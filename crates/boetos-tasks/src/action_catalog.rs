@@ -672,7 +672,7 @@ static ACTIONS: &[Spec] = &[
         name: "add_mcp_server",
         group: ActionGroup::Mcp,
         needs: Needs::Chat,
-        help: "Propone registrar un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto y siempre tiene que aprobarlo: terminá tu respuesta y esperá. Proponé solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Los remotos admiten solo un token fijo, no un inicio de sesión de Google u otro servicio.",
+        help: "Propone registrar un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto y siempre tiene que aprobarlo: terminá tu respuesta y esperá. Proponé solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Los remotos admiten solo un token fijo, no un inicio de sesión de Google u otro servicio. Para Gmail en solo lectura: command uvx, args [\"workspace-mcp@2.10.2\",\"--tools\",\"gmail\",\"--read-only\"], env USER_GOOGLE_EMAIL con la dirección de la persona y secrets GOOGLE_OAUTH_CLIENT_ID y GOOGLE_OAUTH_CLIENT_SECRET; ella los obtiene en Google Cloud Console habilitando Gmail API y creando un cliente OAuth de tipo Desktop app. La primera llamada abre el navegador para iniciar sesión.",
         params: &[
             req(
                 "name",

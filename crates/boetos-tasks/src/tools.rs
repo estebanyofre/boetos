@@ -477,6 +477,18 @@ impl ToolOutcome {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// `true` si el servidor pide iniciar sesión en el navegador y espera la vuelta en esta
+    /// máquina: trae una dirección OAuth cuyo `redirect_uri` es local. Mientras la persona no
+    /// termine, el proceso del servidor tiene que seguir vivo.
+    pub fn awaits_sign_in(&self) -> bool {
+        let text = self.text().to_lowercase();
+        ["localhost", "127.0.0.1"].iter().any(|host| {
+            ["http%3a%2f%2f", "http://"]
+                .iter()
+                .any(|scheme| text.contains(&format!("redirect_uri={scheme}{host}")))
+        })
+    }
 }
 
 /// Por qué no se pudo hablar con un servidor MCP.
@@ -624,6 +636,23 @@ mod tests {
                     "orden": {"type": "string", "enum": ["fecha", "autor"]}}}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_a_sign_in_that_returns_to_this_machine_keeps_the_server() {
+        let outcome = |text: &str| ToolOutcome {
+            is_error: true,
+            content: vec![ToolContent::Text { text: text.into() }],
+        };
+        let google = "https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=";
+        for uri in [
+            "http%3A%2F%2Flocalhost%3A8000%2Foauth2callback",
+            "http://127.0.0.1:9000/cb",
+        ] {
+            assert!(outcome(&format!("Abrí {google}{uri}")).awaits_sign_in());
+        }
+        assert!(!outcome(&format!("{google}https%3A%2F%2Fejemplo.com%2Fcb")).awaits_sign_in());
+        assert!(!outcome("Mirá http://localhost:3000").awaits_sign_in());
     }
 
     #[test]

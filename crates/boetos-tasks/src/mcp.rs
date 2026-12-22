@@ -9,19 +9,26 @@ use crate::{
 pub use http::McpHttp;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Mutex,
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    process::Command,
+    process::{Child, Command},
+    task::JoinHandle,
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
 
 const LIMIT: usize = 1024 * 1024;
+/// Plazo de arranque. `uvx` y `npx` descargan el servidor la primera vez, y eso solo puede
+/// llevar medio minuto.
+const INIT: Duration = Duration::from_secs(90);
+/// Cuánto se espera a que la persona termine de iniciar sesión en el navegador.
+const SIGN_IN: Duration = Duration::from_secs(5 * 60);
 
 /// Variables del entorno de Boetos que un servidor local de confianza hereda. Ningún
 /// secreto de Boetos viaja en ellas; las del servidor se suman aparte (`env`, `secrets`).
@@ -46,12 +53,17 @@ const INHERITED_ENV: &[&str] = &[
     "LANG",
 ];
 
-/// Transporte sin permisos propios. Cada operación abre una sesión independiente.
+/// Transporte sin permisos propios. Cada operación abre una sesión independiente y la cierra
+/// al terminar, salvo que el servidor quede esperando un inicio de sesión en el navegador
+/// ([`ToolOutcome::awaits_sign_in`]): ese proceso sigue vivo unos minutos o hasta la próxima
+/// llamada al mismo servidor.
 pub struct McpStdio {
     isolated: bool,
     dir: PathBuf,
     init: Duration,
     request: Duration,
+    /// Servidores que esperan un inicio de sesión, por comando y argumentos.
+    waiting: Mutex<HashMap<String, JoinHandle<()>>>,
 }
 
 struct Channel {
@@ -266,9 +278,9 @@ impl McpStdio {
         }
     }
 
-    /// Usa un directorio existente y plazos de 10 s para negociar y 60 s para operar.
+    /// Usa un directorio existente y plazos de 90 s para arrancar y 60 s para operar.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self::with_timeouts(dir, Duration::from_secs(10), Duration::from_secs(60))
+        Self::with_timeouts(dir, INIT, Duration::from_secs(60))
     }
 
     /// Fija plazos independientes; el de petición cubre todas las páginas juntas.
@@ -278,6 +290,48 @@ impl McpStdio {
             dir: dir.into(),
             init,
             request,
+            waiting: Mutex::default(),
+        }
+    }
+
+    fn waiting_key(server: &McpServerDefinition) -> String {
+        format!("{}\0{}", server.command, server.args.join("\0"))
+    }
+
+    /// Cierra el proceso que esperaba un inicio de sesión: quien llama de nuevo ya terminó o
+    /// empieza otro, y los dos usarían el mismo puerto local.
+    async fn release(&self, server: &McpServerDefinition) {
+        let held = self
+            .waiting
+            .lock()
+            .ok()
+            .and_then(|mut waiting| waiting.remove(&Self::waiting_key(server)));
+        if let Some(held) = held {
+            held.abort();
+            let _ = held.await;
+        }
+    }
+
+    /// Mantiene vivo un servidor hasta [`SIGN_IN`] o hasta que termine solo. Lo que escriba
+    /// mientras tanto se descarta.
+    fn hold(&self, server: &McpServerDefinition, child: Child, channel: Channel) {
+        let held = tokio::spawn(async move {
+            let _child = child;
+            // La entrada se retiene a propósito: al cerrarse, el servidor termina.
+            let Channel {
+                input: _input,
+                mut output,
+            } = channel;
+            let _ = timeout(
+                SIGN_IN,
+                tokio::io::copy(&mut output, &mut tokio::io::sink()),
+            )
+            .await;
+        });
+        if let Ok(mut waiting) = self.waiting.lock()
+            && let Some(old) = waiting.insert(Self::waiting_key(server), held)
+        {
+            old.abort();
         }
     }
 
@@ -291,13 +345,19 @@ impl McpStdio {
         cancel: &CancellationToken,
         authorize: impl AsyncFnOnce(bool) -> bool,
     ) -> Result<ToolOutcome, Error> {
-        self.run(server, cancel, async |channel| {
-            let matches = channel.list().await?.iter().any(|item| item == expected);
-            if !authorize(matches).await || !matches || cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            channel.call(&expected.name, args).await
-        })
+        self.release(server).await;
+        self.run(
+            server,
+            cancel,
+            ToolOutcome::awaits_sign_in,
+            async |channel| {
+                let matches = channel.list().await?.iter().any(|item| item == expected);
+                if !authorize(matches).await || !matches || cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                channel.call(&expected.name, args).await
+            },
+        )
         .await
     }
 
@@ -309,12 +369,17 @@ impl McpStdio {
         cancel: &CancellationToken,
         authorize: impl AsyncFnOnce() -> bool,
     ) -> Result<ToolOutcome, Error> {
-        self.run(server, cancel, async |channel| {
-            if !authorize().await || cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            read_resource(channel, uri).await
-        })
+        self.run(
+            server,
+            cancel,
+            |_| false,
+            async |channel| {
+                if !authorize().await || cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                read_resource(channel, uri).await
+            },
+        )
         .await
     }
 
@@ -322,7 +387,7 @@ impl McpStdio {
     /// soltar el futuro descarta el canal y la guarda de proceso del llamador.
     async fn exchange<R>(
         &self,
-        mut channel: Channel,
+        channel: &mut Channel,
         cancel: &CancellationToken,
         op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -331,17 +396,20 @@ impl McpStdio {
             _=cancel.cancelled()=>Err(Error::Cancelled),
             result=async{
                 timeout(self.init,channel.initialize()).await.map_err(|_|Error::Timeout)??;
-                timeout(self.request,op(&mut channel)).await.map_err(|_|Error::Timeout)?
+                timeout(self.request,op(channel)).await.map_err(|_|Error::Timeout)?
             }=>result,
         }
     }
 
     /// Abre un ejecutable absoluto sin heredar el entorno. La rama de confianza
-    /// solo controla al hijo directo y nunca se usa como recuperación de errores.
+    /// solo controla al hijo directo y nunca se usa como recuperación de errores. Si `keep`
+    /// acepta el resultado, el proceso de confianza queda vivo ([`hold`](Self::hold)); uno
+    /// aislado se cierra siempre.
     async fn run<R>(
         &self,
         server: &McpServerDefinition,
         cancel: &CancellationToken,
+        keep: impl FnOnce(&R) -> bool,
         op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
     ) -> Result<R, Error> {
         if cancel.is_cancelled() {
@@ -362,14 +430,14 @@ impl McpStdio {
                 let _stop = token.clone().drop_guard();
                 let launch =
                     tokio::task::spawn_blocking(move || sandbox::launch(&dir, &definition, &token));
-                let (channel, _job) = tokio::select! {
+                let (mut channel, _job) = tokio::select! {
                     biased;
                     _=cancel.cancelled()=>return Err(Error::Cancelled),
                     result=timeout(self.init,launch)=>result.map_err(|_|Error::Timeout)?
                         .map_err(|_|Error::Spawn("falló el lanzador".into()))?
                         .map_err(|e|Error::Spawn(e.to_string()))?,
                 };
-                return self.exchange(channel, cancel, op).await;
+                return self.exchange(&mut channel, cancel, op).await;
             }
         }
         let mut cmd = Command::new(path);
@@ -410,12 +478,17 @@ impl McpStdio {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| Error::Spawn(e.to_string()))?;
-        let channel = Channel {
+        let mut channel = Channel {
             input: Box::new(child.stdin.take().ok_or_else(invalid)?),
             output: BufReader::new(Box::new(child.stdout.take().ok_or_else(invalid)?)),
         };
-        let result = self.exchange(channel, cancel, op).await;
-        let _ = child.kill().await;
+        let result = self.exchange(&mut channel, cancel, op).await;
+        if result.as_ref().is_ok_and(keep) {
+            self.hold(server, child, channel);
+        } else {
+            drop(channel);
+            let _ = child.kill().await;
+        }
         result
     }
 }
@@ -427,7 +500,7 @@ impl ToolTransport for McpStdio {
         server: &McpServerDefinition,
         cancel: &CancellationToken,
     ) -> Result<Vec<ToolDescriptor>, Error> {
-        self.run(server, cancel, Channel::list).await
+        self.run(server, cancel, |_| false, Channel::list).await
     }
     async fn call_tool(
         &self,
@@ -439,9 +512,13 @@ impl ToolTransport for McpStdio {
         if !is_tool_name(tool) || !arguments.is_object() {
             return Err(invalid());
         }
-        self.run(server, cancel, async |channel| {
-            channel.call(tool, arguments).await
-        })
+        self.release(server).await;
+        self.run(
+            server,
+            cancel,
+            ToolOutcome::awaits_sign_in,
+            async |channel| channel.call(tool, arguments).await,
+        )
         .await
     }
 }
