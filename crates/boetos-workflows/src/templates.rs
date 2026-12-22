@@ -119,10 +119,11 @@ fn daily_summary() -> Workflow {
 
 /// Aviso de correo nuevo: cada 30 minutos lista la bandeja de entrada de Gmail con una
 /// herramienta MCP de solo lectura y avisa por notificación y voz si hay correos que no
-/// había visto. Compara identificadores y no cantidades, así que leer o borrar correos no
-/// dispara nada. Está escrita para el servidor `workspace-mcp` registrado como «Gmail» con
-/// `USER_GOOGLE_EMAIL`; con otro cambian `server`, `tool`, `arguments`, `pattern` y
-/// `permissions.mcp`. Los dos días de la búsqueda cubren el tiempo con la app cerrada.
+/// había visto. Está escrita para el servidor oficial de Google registrado como «Gmail»; con
+/// otro cambian `server`, `tool`, `arguments`, `pattern` y `permissions.mcp`. Detecta por la
+/// fecha del último mensaje de cada hilo (en la respuesta solo los mensajes llevan `date`),
+/// así que una respuesta en un hilo conocido también cuenta y leer o borrar no dispara nada.
+/// Los dos días de la búsqueda cubren el tiempo con la app cerrada.
 fn new_mail() -> Workflow {
     let definition = serde_json::json!({
         "schema": "boetos.workflow/v1",
@@ -142,15 +143,19 @@ fn new_mail() -> Workflow {
                 }
             }
         }],
-        "permissions": {"mcp": ["Gmail:search_gmail_messages"]},
+        "permissions": {"mcp": ["Gmail:search_threads"]},
         "nodes": [
             {
                 "id": "buscar",
                 "type": "mcp.query",
                 "params": {
                     "server": "Gmail",
-                    "tool": "search_gmail_messages",
-                    "arguments": {"query": "in:inbox newer_than:2d", "page_size": 100}
+                    "tool": "search_threads",
+                    "arguments": {
+                        "query": "in:inbox -from:me newer_than:2d",
+                        "pageSize": 50,
+                        "view": "THREAD_VIEW_SUMMARY"
+                    }
                 }
             },
             {
@@ -158,7 +163,7 @@ fn new_mail() -> Workflow {
                 "type": "text.regex",
                 "params": {
                     "input": "{{ nodes.buscar.output.text }}",
-                    "pattern": "Message ID: [0-9A-Za-z]+",
+                    "pattern": "\"date\":\\s*\"[^\"]+\"",
                     "mode": "extract"
                 }
             },

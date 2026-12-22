@@ -470,12 +470,17 @@ pub enum Action {
         secrets: Vec<String>,
         #[serde(default)]
         url: Option<String>,
+        /// Permisos OAuth de un remoto que pide iniciar sesión.
+        #[serde(default)]
+        oauth_scopes: Vec<String>,
         /// Para qué lo quiere el agente (se muestra a la persona).
         #[serde(default)]
         why: String,
     },
     /// Propone quitar un servidor MCP; pide confirmación.
     RemoveMcpServer { id: String },
+    /// Propone iniciar sesión otra vez en un servidor remoto; pide confirmación.
+    SignInMcpServer { id: String },
     /// Propone habilitar o deshabilitar una herramienta de un servidor; pide confirmación.
     SetMcpTool {
         server: String,

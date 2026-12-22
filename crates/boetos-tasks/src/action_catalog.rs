@@ -672,7 +672,7 @@ static ACTIONS: &[Spec] = &[
         name: "add_mcp_server",
         group: ActionGroup::Mcp,
         needs: Needs::Chat,
-        help: "Propone registrar un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto y siempre tiene que aprobarlo: terminá tu respuesta y esperá. Proponé solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Los remotos admiten solo un token fijo, no un inicio de sesión de Google u otro servicio. Para Gmail en solo lectura: command uvx, args [\"workspace-mcp@2.10.2\",\"--tools\",\"gmail\",\"--read-only\"], env USER_GOOGLE_EMAIL con la dirección de la persona y secrets GOOGLE_OAUTH_CLIENT_ID y GOOGLE_OAUTH_CLIENT_SECRET; ella los obtiene en Google Cloud Console habilitando Gmail API y creando un cliente OAuth de tipo Desktop app. La primera llamada abre el navegador para iniciar sesión.",
+        help: "Propone registrar un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto y siempre tiene que aprobarlo: terminá tu respuesta y esperá. Proponé solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Un remoto admite un token fijo, o inicio de sesión OAuth si indicás oauth_scopes. Para Gmail en solo lectura usá el servidor oficial de Google: url https://gmailmcp.googleapis.com/mcp/v1self y oauth_scopes [\"https://www.googleapis.com/auth/gmail.readonly\"], sin command ni secrets. La tarjeta pide CLIENT_ID y CLIENT_SECRET de un cliente OAuth de tipo Desktop app, marcado para un agente de IA, que la persona crea en https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true.",
         params: &[
             req(
                 "name",
@@ -705,6 +705,11 @@ static ACTIONS: &[Spec] = &[
                 "Servidor remoto: dirección https, sin parámetros.",
             ),
             opt(
+                "oauth_scopes",
+                Kind::TextList,
+                "Servidor remoto que pide iniciar sesión: los permisos OAuth mínimos, uno por elemento. La persona inicia sesión en el navegador al aprobar.",
+            ),
+            opt(
                 "why",
                 Kind::Text,
                 "Para qué lo necesitás, en una frase para la persona.",
@@ -719,6 +724,14 @@ static ACTIONS: &[Spec] = &[
         help: "Propone quitar un servidor MCP. La persona tiene que aprobarlo.",
         params: &[req("id", Kind::Text, "Id o nombre del servidor.")],
         example: r#"{"id":"Git"}"#,
+    },
+    Spec {
+        name: "sign_in_mcp_server",
+        group: ActionGroup::Mcp,
+        needs: Needs::Chat,
+        help: "Propone iniciar sesión en un servidor MCP remoto que la pide, cuando la sesión venció, se revocó o no se completó. La persona tiene que aprobarlo.",
+        params: &[req("id", Kind::Text, "Id o nombre del servidor.")],
+        example: r#"{"id":"Gmail"}"#,
     },
     Spec {
         name: "set_mcp_tool",

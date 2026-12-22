@@ -1,5 +1,6 @@
 //! Cliente stdio con lanzamiento aislado explícito o ejecución manual de confianza.
 mod http;
+pub(crate) mod oauth;
 #[cfg(windows)]
 mod sandbox;
 use crate::{
@@ -7,6 +8,7 @@ use crate::{
     TransportError as Error, is_tool_name,
 };
 pub use http::McpHttp;
+pub use oauth::{SIGN_IN_TIMEOUT, SignInError, sign_in};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -228,7 +230,16 @@ pub(crate) async fn call_tool<R: Rpc>(
         Some(v) => v.as_bool().ok_or_else(invalid)?,
     };
     let mut content = Vec::new();
-    for block in result["content"].as_array().ok_or_else(invalid)? {
+    let blocks = result["content"].as_array().ok_or_else(invalid)?;
+    // Algunos servidores mandan el resultado solo como estructura.
+    if blocks.is_empty()
+        && let Some(data) = result.get("structuredContent")
+    {
+        content.push(ToolContent::Text {
+            text: data.to_string(),
+        });
+    }
+    for block in blocks {
         let kind = block["type"].as_str().ok_or_else(invalid)?;
         content.push(if kind == "text" {
             ToolContent::Text {

@@ -27,6 +27,11 @@ pub const MAX_SERVER_ENV: usize = 32;
 pub const MAX_URL_CHARS: usize = 2048;
 /// Nombre de la variable secreta que se envía como `Authorization: Bearer` a un servidor remoto.
 pub const BEARER_SECRET: &str = "TOKEN";
+/// Secretos de un remoto con inicio de sesión, en este orden. Los dos primeros los carga la
+/// persona; la sesión la escribe el anfitrión después de [`crate::sign_in`].
+pub const OAUTH_SECRETS: [&str; 3] = ["CLIENT_ID", "CLIENT_SECRET", "SESSION"];
+/// Tope de permisos OAuth de un servidor.
+pub const MAX_OAUTH_SCOPES: usize = 10;
 
 /// Un servidor MCP que Boetos usa: un proceso local al que habla por stdin y
 /// stdout, o un servicio remoto por HTTP (`url`).
@@ -54,6 +59,9 @@ pub struct McpServerDefinition {
     /// URL del servicio si es remoto (HTTPS, o `http` solo en loopback).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Permisos que se piden al iniciar sesión. Vacío: sin inicio de sesión. Solo en remotos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oauth_scopes: Vec<String>,
     /// Valores de `secret_env` ya resueltos por el anfitrión; efímeros, nunca persistidos.
     #[serde(skip)]
     pub secrets: Vec<(String, String)>,
@@ -68,6 +76,7 @@ impl std::fmt::Debug for McpServerDefinition {
             .field("env", &self.env)
             .field("secret_env", &self.secret_env)
             .field("url", &self.url)
+            .field("oauth_scopes", &self.oauth_scopes)
             .field("secrets", &format_args!("<{} ocultos>", self.secrets.len()))
             .finish()
     }
@@ -177,12 +186,25 @@ impl McpServerDefinition {
         {
             return Err(DefinitionError::InvalidEnv);
         }
+        let oauth = !self.oauth_scopes.is_empty();
+        if oauth
+            && (self.url.is_none()
+                || self.secret_env != OAUTH_SECRETS
+                || self.oauth_scopes.len() > MAX_OAUTH_SCOPES
+                || !self
+                    .oauth_scopes
+                    .iter()
+                    .all(|s| !s.is_empty() && bounded(s, 200) && !s.contains(char::is_whitespace)))
+        {
+            return Err(DefinitionError::InvalidUrl);
+        }
         if let Some(url) = &self.url {
-            // Un remoto no lanza procesos: sin comando ni argumentos, y su único secreto es el token.
+            // Un remoto no lanza procesos: sin comando ni argumentos. Sus secretos son el token
+            // o, con inicio de sesión, los de [`OAUTH_SECRETS`].
             if !self.command.is_empty()
                 || !self.args.is_empty()
                 || !self.env.is_empty()
-                || self.secret_env.iter().any(|n| n != BEARER_SECRET)
+                || (!oauth && self.secret_env.iter().any(|n| n != BEARER_SECRET))
             {
                 return Err(DefinitionError::InvalidUrl);
             }

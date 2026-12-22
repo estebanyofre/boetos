@@ -79,7 +79,7 @@ impl NodeHost for Host {
         _arguments: Value,
         read_only: bool,
     ) -> Result<McpReply, String> {
-        assert!(read_only && server == "Gmail" && tool == "search_gmail_messages");
+        assert!(read_only && server == "Gmail" && tool == "search_threads");
         Ok(McpReply {
             text: self.inbox.lock().unwrap().clone(),
             is_error: false,
@@ -866,16 +866,17 @@ async fn an_edited_version_discards_the_old_cursor_and_its_fires() {
     assert_eq!(h.cursor("v", "i").await.unwrap().version, 2);
 }
 
-/// Respuesta de `search_gmail_messages` con esos correos.
+/// Respuesta de `search_threads` con un hilo por correo; `id` distingue su fecha.
 fn inbox(ids: &[&str]) -> String {
-    if ids.is_empty() {
-        return "No messages found for query: 'in:inbox newer_than:2d'".into();
-    }
-    ids.iter()
+    let threads: Vec<_> = ids
+        .iter()
         .map(|id| {
-            format!("  1. Message ID: {id}\n     Web Link: https://mail/#all/{id}\n     Thread ID: h{id}\n\n")
+            json!({"id": format!("h{id}"), "messages": [
+                {"id": id, "date": format!("2026-03-01T09:00:00.{id}Z")}
+            ]})
         })
-        .collect()
+        .collect();
+    json!({"threads": threads}).to_string()
 }
 
 /// La plantilla «correo nuevo → aviso» contra un Gmail de prueba: avisa una vez por cada
