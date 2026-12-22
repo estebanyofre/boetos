@@ -868,6 +868,20 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "history-pinned.png")
     rows.first.get_by_test_id("panel:conversation-pin").click()
     expect(rows.first).to_contain_text("Plan de la semana")
+    # Un título largo se corta: no empuja los botones de fijar y borrar fuera del historial (TK #81).
+    long_titles = [{"id": f"c{n}", "title": title, "created_at": "2026-12-17T10:00:00Z"}
+                   for n, title in enumerate(("Corto", "W" * 48, "x" * 200))]
+    titles_page = native_panel(browser, snapshot_of(1), conversations=long_titles, view=None)
+    for width in (848, 428):
+        titles_page.set_viewport_size({"width": width, "height": 698})
+        if not titles_page.get_by_test_id("panel:conversation-list").count():
+            titles_page.get_by_test_id("panel:history-toggle").click()
+        edge = titles_page.locator(".history-panel").bounding_box()
+        for button in titles_page.get_by_test_id("panel:conversation-delete").all():
+            box = button.bounding_box()
+            assert box["x"] + box["width"] <= edge["x"] + edge["width"], (width, box, edge)
+        titles_page.screenshot(path=shots / f"history-long-titles-{width}.png")
+    titles_page.close()
     # El audio de una respuesta se puede reproducir las veces que se quiera.
     plays = page.get_by_test_id("panel:message-play")
     expect(plays).to_have_count(1)
