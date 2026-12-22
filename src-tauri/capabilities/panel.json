@@ -61,6 +61,7 @@
     "allow-voice-delete-credential",
     "allow-voice-transcribe",
     "allow-voice-speak",
+    "allow-voice-speaking",
     "allow-voice-stop",
     "allow-orchestra-manage",
     "allow-orchestra-run-steps",

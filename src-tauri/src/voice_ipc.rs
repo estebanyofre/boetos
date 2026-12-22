@@ -508,6 +508,17 @@ impl VoiceService {
         }
     }
 
+    /// Si la voz del sistema sigue hablando; `None` si el motor no lo sabe o no hay ninguno.
+    fn is_speaking(&self) -> Option<bool> {
+        let engine = self
+            .speaking
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|(_, engine)| Arc::clone(engine))?;
+        engine.speaking()
+    }
+
     /// Corta lo que se esté diciendo o sintetizando.
     fn stop(&self) {
         if let Ok(mut slot) = self.speaking.lock()
@@ -580,6 +591,17 @@ pub async fn voice_speak(
     service.speak(text).await
 }
 
+/// Dice si la voz del sistema sigue hablando, para que la escucha activa no la dicte.
+/// `None`: el motor en uso no lo sabe y el panel lo estima.
+#[tauri::command]
+pub async fn voice_speaking(
+    window: WebviewWindow,
+    service: State<'_, VoiceService>,
+) -> Reply<Option<bool>> {
+    panel(&window)?;
+    Ok(service.is_speaking())
+}
+
 /// Corta la voz en curso (voz interrumpible).
 #[tauri::command]
 pub async fn voice_stop(window: WebviewWindow, service: State<'_, VoiceService>) -> Reply<()> {
@@ -631,6 +653,10 @@ mod system {
             if let Ok(mut tts) = self.0.lock() {
                 let _ = tts.stop();
             }
+        }
+
+        fn speaking(&self) -> Option<bool> {
+            self.0.lock().ok()?.is_speaking().ok()
         }
     }
 }

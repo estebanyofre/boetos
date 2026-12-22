@@ -164,6 +164,7 @@ pub fn run() -> tauri::Result<()> {
             voice_ipc::voice_delete_credential,
             voice_ipc::voice_transcribe,
             voice_ipc::voice_speak,
+            voice_ipc::voice_speaking,
             voice_ipc::voice_stop,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
@@ -428,6 +429,9 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .on_navigation(allow_desktop_navigation)
     .on_page_load(trace_page_load)
     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    // La escucha activa sigue con el panel oculto. Solo lo aplica macOS 14+; en Windows la
+    // ventana oculta no se frena (medido en el TK #80).
+    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
     .title("Boetos")
     // The web header is the panel's title bar, including its hide control.
     .decorations(false)

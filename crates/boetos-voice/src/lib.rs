@@ -177,6 +177,12 @@ pub trait TextToSpeech: Send + Sync {
 
     /// Corta lo que esté sonando (voz interrumpible). Por defecto no hace nada.
     fn stop(&self) {}
+
+    /// Si un motor nativo sigue hablando; `None` si no lo sabe o si devuelve audio
+    /// (ahí lo sabe quien lo reproduce). Permite no escuchar a la propia app.
+    fn speaking(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Tope de audio aceptado para transcribir (25 MiB, el límite común de la nube).

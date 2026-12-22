@@ -460,9 +460,12 @@ window.__TAURI_INTERNALS__ = {
       }
       case 'voice_transcribe':
         window.lastTranscribe = args;
+        if (window.backend.failTranscribe) throw window.backend.failTranscribe;
         return 'hola desde el micrófono';
       case 'voice_speak':
         return {kind: 'native'};
+      case 'voice_speaking':
+        return window.backend.speaking ?? null;
       case 'voice_stop':
         return null;
       case 'get_active_theme': {
@@ -868,6 +871,20 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "history-pinned.png")
     rows.first.get_by_test_id("panel:conversation-pin").click()
     expect(rows.first).to_contain_text("Plan de la semana")
+    # Un título largo se corta: no empuja los botones de fijar y borrar fuera del historial (TK #81).
+    long_titles = [{"id": f"c{n}", "title": title, "created_at": "2026-12-17T10:00:00Z"}
+                   for n, title in enumerate(("Corto", "W" * 48, "x" * 200))]
+    titles_page = native_panel(browser, snapshot_of(1), conversations=long_titles, view=None)
+    for width in (848, 428):
+        titles_page.set_viewport_size({"width": width, "height": 698})
+        if not titles_page.get_by_test_id("panel:conversation-list").count():
+            titles_page.get_by_test_id("panel:history-toggle").click()
+        edge = titles_page.locator(".history-panel").bounding_box()
+        for button in titles_page.get_by_test_id("panel:conversation-delete").all():
+            box = button.bounding_box()
+            assert box["x"] + box["width"] <= edge["x"] + edge["width"], (width, box, edge)
+        titles_page.screenshot(path=shots / f"history-long-titles-{width}.png")
+    titles_page.close()
     # El audio de una respuesta se puede reproducir las veces que se quiera.
     plays = page.get_by_test_id("panel:message-play")
     expect(plays).to_have_count(1)
@@ -1173,6 +1190,18 @@ with sync_playwright() as playwright:
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
     expect(avatar_native.get_by_test_id("avatar-mic")).to_be_visible()
     avatar_native.screenshot(path=shots / "avatar-mic.png")
+    # La insignia recibe clics (tiene su zona en la máscara nativa) y pide apagar el micrófono (TK #80).
+    for size in (64, 256):
+        avatar_native.evaluate("hitMasks.length = 0")
+        avatar_native.set_viewport_size({"width": size, "height": size})
+        avatar_native.wait_for_function("hitMasks.length > 0")
+        mask = avatar_native.evaluate("hitMasks[hitMasks.length - 1]")
+        badge = avatar_native.get_by_test_id("avatar-mic").bounding_box()
+        assert len(mask) == 6 and badge["width"] >= 16, (mask, badge)
+        assert mask[5]["x"] < badge["x"] and mask[5]["x"] + mask[5]["width"] > badge["x"] + badge["width"], (mask[5], badge)
+        avatar_native.evaluate("localStorage.removeItem('boetos:stop-listening')")
+        avatar_native.get_by_test_id("avatar-mic").click()
+        assert avatar_native.evaluate("localStorage.getItem('boetos:stop-listening')"), "el clic debe pedir apagar el micrófono"
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
     expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
@@ -1186,6 +1215,8 @@ with sync_playwright() as playwright:
     avatar_native.wait_for_timeout(300)
     assert avatar_native.evaluate("window.__osc") == 0, "con los sonidos apagados no debe sonar nada"
     avatar_native.evaluate("localStorage.removeItem('boetos.sfx')")
+    avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
+    expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     # Al cerrar la app el avatar se desvanece.
     avatar_native.evaluate("mockEvent('avatar_vanish', null)")
     expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "vanish")
@@ -1915,6 +1946,68 @@ with sync_playwright() as playwright:
     saved = [i for i in page.evaluate("invocations") if i["command"] == "voice_set_config"]
     local = saved[-1]["args"]["config"]["stt"]
     assert local["engine"] == "whisper-local" and local["executable"].endswith("whisper-server.exe") and local["model"].endswith("ggml-base.bin"), local
+    page.close()
+    # Escucha activa con el panel oculto (TK #80): sigue, responde por voz y solo la apaga la persona.
+    page = native_panel(browser, snapshot_of(1))
+    page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}")
+    settings_tab(page, "voice")
+    for field, value in (("voice-wake", "hola"), ("voice-silence", "1")):
+        page.get_by_test_id(field).fill(value)
+        page.get_by_test_id(field).dispatch_event("change")
+    chat_view(page)
+    page.locator("#chat-input").fill("borrador a medias")
+    listen_button = page.get_by_test_id("panel:chat-listen")
+    spoke = "(text) => invocations.some((i) => i.command === 'voice_speak' && i.args.text.includes(text))"
+    listen_button.click()
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+    page.wait_for_function("invocations.some((i) => i.command === 'append_message')", timeout=40000)
+    expect(listen_button).to_have_attribute("aria-pressed", "true")
+    sent = args_of(page, "append_message")["content"]
+    assert "desde el micrófono" in sent and "borrador" not in sent, sent
+    expect(page.locator("#chat-input")).to_have_value("borrador a medias")
+    # La respuesta se dice aunque «Decir en voz alta las respuestas» esté apagado.
+    assert page.evaluate("window.backend.voice.config.speak_replies") is False
+    page.wait_for_function(spoke, arg="soy Boetos", timeout=10000)
+    # Una propuesta pide abrir el panel; nada se aprueba por voz.
+    page.evaluate("""window.backend.chat.proposal = {id: 'pp-voz', kind: 'mcp_add', title: 'Agregar Git', rows: [],
+      warning: '', secrets: [], assign: null, buttons: ['apply', 'reject']}""")
+    page.wait_for_function(spoke, arg="abrí el panel", timeout=60000)
+    assert count(page, "proposal_resolve") == 0
+    # Un fallo pasajero no la apaga: reintenta y se recupera.
+    status = page.get_by_test_id("panel:listen-status")
+    page.evaluate("window.backend.failTranscribe = 'provider_unavailable'")
+    expect(status).to_have_attribute("data-status", "retrying", timeout=30000)
+    expect(listen_button).to_have_attribute("aria-pressed", "true")
+    page.evaluate("window.backend.failTranscribe = null")
+    expect(status).not_to_have_attribute("data-status", "retrying", timeout=15000)
+    expect(page.get_by_test_id("panel:voice-error")).to_have_count(0, timeout=30000)
+    # El avatar la apaga.
+    page.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:stop-listening', newValue: '1'}))")
+    expect(listen_button).to_have_attribute("aria-pressed", "false")
+    expect(status).to_have_count(0)
+    assert page.evaluate("localStorage.getItem('boetos:listening')") == "false"
+    # Un fallo que impide seguir sí la detiene, y se avisa por voz.
+    page.evaluate("mockEvent('window_visibility', {visible: true})")
+    listen_button.click()
+    expect(listen_button).to_have_attribute("aria-pressed", "true")
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+    # Recién con el panel oculto: con él visible, el fallo se muestra y no se dice.
+    page.evaluate("window.backend.failTranscribe = 'auth_required'")
+    page.wait_for_function(spoke, arg="se apagó", timeout=30000)
+    expect(listen_button).to_have_attribute("aria-pressed", "false")
+    page.evaluate("window.backend.failTranscribe = null")
+    # La voz del sistema cuenta como activa hasta que el host dice que terminó, no por tiempo estimado.
+    page.evaluate("window.backend.speaking = true; mockEvent('agent_inbox', {conversation_id: null, speak: 'Hola'})")
+    page.wait_for_timeout(2500)
+    expect(page.get_by_test_id("panel:voice-stop")).to_have_count(1)
+    page.evaluate("window.backend.speaking = false")
+    expect(page.get_by_test_id("panel:voice-stop")).to_have_count(0)
+    # Un dictado suelto (sin escucha activa) sí se corta al ocultar.
+    page.evaluate("mockEvent('window_visibility', {visible: true})")
+    page.get_by_test_id("panel:chat-mic").click()
+    expect(page.get_by_test_id("panel:chat-mic")).to_have_attribute("aria-pressed", "true")
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+    expect(page.get_by_test_id("panel:chat-mic")).to_have_attribute("aria-pressed", "false")
     page.close()
     # Memoria: categorías, vida mínima de 30 días, relaciones (grafo) y chat de origen.
     page = native_panel(browser, snapshot_of(1))

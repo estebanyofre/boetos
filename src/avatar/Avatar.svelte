@@ -9,7 +9,7 @@
   import { playEffectSound, playPoseSound } from '../shared/avatar/sfx';
   import { spring } from '../shared/motion';
   import {
-    beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchWake, watchShell, type Point,
+    beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchWake, watchShell, requestStopListening, type Point,
   } from '../shared/visual-host';
 
   // Silueta para la región nativa de la ventana: en Windows `SetWindowRgn` recorta TODO
@@ -30,6 +30,9 @@
   let visual = $state(ready);
   let visible = $state(false);
   let mic = $state(false);
+  let micBadge: HTMLButtonElement | undefined = $state();
+  /** Margen clicable alrededor de la insignia (px lógicos): con el avatar chico es muy pequeña. */
+  const MIC_MARGIN = 4;
   /** Efecto de presencia en curso: aparece, se desvanece o ninguno. */
   let fx = $state<'appear' | 'vanish' | ''>('');
   let fxTimer: number | undefined;
@@ -119,10 +122,19 @@
         maskFrame = 0;
         const { scale, x, y } = coordinates();
         if (scale <= 0) return;
-        void setHitMask(silhouette.map((item) => ({
+        const regions = silhouette.map((item) => ({
           x: x + item.x * scale, y: y + item.y * scale,
           width: item.width * scale, height: item.height * scale,
-        }))).catch(console.error);
+        }));
+        // Con el micrófono abierto, la insignia también recibe clics aunque el tema no la cubra.
+        if (micBadge) {
+          const box = micBadge.getBoundingClientRect();
+          regions.push({
+            x: box.x - MIC_MARGIN, y: box.y - MIC_MARGIN,
+            width: box.width + MIC_MARGIN * 2, height: box.height + MIC_MARGIN * 2,
+          });
+        }
+        void setHitMask(regions).catch(console.error);
       });
     }
     const dispose = watchShell('avatar', {
@@ -148,7 +160,7 @@
     const stopTheme = watchTheme();
     const stopSilhouette = $effect.root(() => {
       // Con otro personaje cambia la zona clicable: la máscara nativa se recalcula.
-      $effect(() => { void silhouette; syncMask(); });
+      $effect(() => { void silhouette; void micBadge; syncMask(); });
     });
     const stopMotion = watchReducedMotion((value) => {
       reduced = value;
@@ -219,11 +231,13 @@
   <div class="pointer-surface" onpointerdown={pointerDown} onpointermove={pointerMove}
     onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
   {#if mic}
-    <span class="mic-badge" data-testid="avatar-mic" role="img" aria-label="Micrófono activo">
+    <!-- Va encima de la superficie del puntero: su clic no abre el panel ni agarra al avatar. -->
+    <button type="button" class="mic-badge" data-testid="avatar-mic" aria-label="Micrófono activo: apagar"
+      title="Apagar el micrófono" style:--mic-margin="{MIC_MARGIN}px" bind:this={micBadge} onclick={requestStopListening}>
       <svg viewBox="0 0 24 24" width="62%" height="62%" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="9" y="3" width="6" height="11" rx="3" fill="#fff"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
       </svg>
-    </span>
+    </button>
   {/if}
   {#if !native}
     <a class="browser-keyboard" href="./panel.html" target="boetos-panel">Abrir conversación con Boetos</a>
@@ -233,7 +247,8 @@
 <style>
   :global(html), :global(body), :global(#app) { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
   .surface { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; }
-  .mic-badge { position: absolute; bottom: 12%; right: 24%; display: grid; place-items: center; width: 14%; aspect-ratio: 1; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; pointer-events: none; }
+  .mic-badge { position: absolute; bottom: 12%; right: 24%; display: grid; place-items: center; box-sizing: border-box; width: max(14%, 16px); aspect-ratio: 1; padding: 0; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; cursor: pointer; }
+  .mic-badge::before { content: ''; position: absolute; inset: calc(-2px - var(--mic-margin)); border-radius: 50%; }
   @keyframes mic-pulse { to { box-shadow: 0 0 0 10px rgba(229, 35, 58, 0); } }
   @media (prefers-reduced-motion: reduce) { .mic-badge { animation: none; } }
   .surface { container-type: size; }

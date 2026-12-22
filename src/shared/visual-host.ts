@@ -25,6 +25,7 @@ export const native = isTauri();
 const browserEvent = 'boetos:demo-activity';
 const motionEvent = 'boetos:reduced-motion';
 const listeningEvent = 'boetos:listening';
+const stopListeningEvent = 'boetos:stop-listening';
 const wakeEvent = 'boetos:wake';
 const chatPhaseEvent = 'boetos:chat-phase';
 const fragmentEvent = 'boetos:demo-fragment';
@@ -184,6 +185,20 @@ export function watchListening(update: (value: boolean) => void) {
   localStorage.setItem(listeningEvent, 'false');
   const onStorage = (event: StorageEvent) => {
     if (event.key === listeningEvent) update(event.newValue === 'true');
+  };
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}
+
+/** El avatar pide apagar el micrófono (clic en su insignia); el panel, dueño de la escucha, lo hace. */
+export function requestStopListening() {
+  localStorage.setItem(stopListeningEvent, String(Date.now()));
+}
+
+/** Sigue el pedido de apagar el micrófono (no dispara al arrancar). Devuelve cómo dejar de seguirlo. */
+export function watchStopListening(stop: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === stopListeningEvent && event.newValue) stop();
   };
   window.addEventListener('storage', onStorage);
   return () => window.removeEventListener('storage', onStorage);

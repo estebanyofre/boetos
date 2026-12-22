@@ -61,7 +61,7 @@ The avatar changes animation depending on what is happening:
 | Success / warning / error | It finished well, something needs a look, or it failed |
 | Asleep | You have not interacted for a while |
 
-- **Red microphone badge** (bottom right): clearly visible whenever the microphone is active.
+- **Red microphone badge** (bottom right): clearly visible whenever the microphone is active. Click it to turn the microphone off.
 - **Wake phrase heard**: the avatar makes a short reaction, a chime plays and it says "I'm listening to you".
 - **Sounds and effects**: there are sounds when the animation changes and when it appears or disappears. Turn them off or adjust them in [Settings › System](#15-system-settings-startup-size-and-sounds).
 
@@ -138,7 +138,7 @@ After choosing, **Save**. You can also pick the voice language (Spanish or Engli
 ### Three ways to talk to it
 
 1. **Microphone button** (in the text field): starts dictating; tap it again to finish. What you dictate stays in the field so you can fix it before sending. With *write what I say as I speak* you see the text appear live.
-2. **Active listening** (headphones button): Boetos listens continuously and only opens a message when it hears your **wake phrase** (default "hola boetos"). When it does, a chime plays, the avatar reacts and it says "I'm listening to you". What you say next is the message. It turns itself off when the panel is hidden. *With a cloud engine, everything you say while it is on is sent to that engine: a local engine is recommended.*
+2. **Active listening** (headphones button): Boetos listens continuously and only opens a message when it hears your **wake phrase** (default "hola boetos"). When it does, a chime plays, the avatar reacts and it says "I'm listening to you". What you say next is the message. It stays on even if you close the panel: you can keep talking and Boetos answers aloud. It only turns off when you tap the button again or click the red badge on the avatar; if a problem prevents it from going on (microphone permission, key), it tells you. It does not listen while it is thinking or speaking, and anything that needs your approval is decided in the panel. *With a cloud engine, everything you say while it is on is sent to that engine: a local engine is recommended.*
 3. **Global push-to-talk**: hold `Ctrl+Shift+M` from any application, speak and release: the message is sent.
 
 ### Sending on silence and spoken replies
