@@ -34,7 +34,7 @@ use tokio::sync::Semaphore;
 
 use crate::{
     agent_host::{AddServer, AgentHost, Outcome},
-    chat_ipc::{ChatService, Provider, chat_failure},
+    chat_ipc::{ChatService, Provider, account_code, chat_failure},
     contract::{AGENT_INBOX_EVENT, ORCHESTRA_EVENT, PANEL_LABEL},
     shell,
 };
@@ -950,7 +950,8 @@ impl Orchestrator {
                     log_warn!("orquestación: el modelo falló ({}): {detail}", agent.name);
                     self.record(run_id, StepKind::Note, &format!("modelo falló: {detail}"))
                         .await;
-                    return Err(chat_failure(error, &diag));
+                    provider.rejected(error).await;
+                    return Err(account_code(provider.kind, chat_failure(error, &diag)));
                 }
             };
             if let Some(rest) = filter.finish() {
@@ -1825,6 +1826,7 @@ mod tests {
                 let base = base.clone();
                 Box::pin(async move {
                     Ok(Provider {
+                        account: None,
                         kind: ProviderKind::Compatible,
                         base: Some(base),
                         model: "modelo".into(),

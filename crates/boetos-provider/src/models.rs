@@ -40,13 +40,16 @@ pub enum ProviderKind {
     Anthropic,
     /// Cualquier servicio con la API de OpenAI (LM Studio, vLLM, OpenRouter…).
     Compatible,
+    /// API de OpenAI con el plan de la cuenta de ChatGPT (Sign in with ChatGPT): la credencial
+    /// es el token de acceso y las respuestas van por la Responses API.
+    ChatGpt,
 }
 
 impl ProviderKind {
     /// URL base por defecto; `Compatible` no tiene y exige una explícita.
     pub const fn default_base_url(self) -> Option<&'static str> {
         match self {
-            Self::OpenAi => Some("https://api.openai.com/v1"),
+            Self::OpenAi | Self::ChatGpt => Some("https://api.openai.com/v1"),
             Self::Gemini => Some("https://generativelanguage.googleapis.com/v1beta"),
             Self::Ollama => Some("http://127.0.0.1:11434"),
             Self::Anthropic => Some("https://api.anthropic.com/v1"),
@@ -133,6 +136,7 @@ async fn fetch(
     client: &Client,
     url: Url,
     headers: Vec<(&'static str, HeaderValue)>,
+    plan: bool,
     cancel: &CancellationToken,
 ) -> Result<Value, ProviderError> {
     let mut request = client.get(url).header(ACCEPT, "application/json");
@@ -148,6 +152,11 @@ async fn fetch(
     };
     let status = response.status();
     if !status.is_success() {
+        if plan {
+            let body = read_body(response).await.unwrap_or_default();
+            let json: Value = serde_json::from_slice(&body).unwrap_or_default();
+            return Err(classify_plan(status, json["error"]["code"].as_str()));
+        }
         return Err(classify(status, response.headers().get(RETRY_AFTER)));
     }
     let body = tokio::select! {
@@ -167,24 +176,57 @@ pub(crate) fn join(base: &Url, path: &str) -> Result<Url, ProviderError> {
 /// Versión de la API de Anthropic que se declara en cada petición.
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 
-/// Prefijo de una credencial obtenida por OAuth: es un token de acceso y viaja siempre como
-/// `Authorization: Bearer`, sea cual sea la familia del proveedor.
-pub const OAUTH_PREFIX: &str = "oauth:";
-
 /// Encabezado de autenticación de `secret` para `kind`: la clave propia de cada familia
-/// (`x-goog-api-key`, `x-api-key` o Bearer) o, si viene de OAuth, siempre Bearer.
+/// (`x-goog-api-key`, `x-api-key` o Bearer).
 pub(crate) fn auth_header(
     kind: ProviderKind,
     secret: &str,
 ) -> Result<(&'static str, HeaderValue), ProviderError> {
-    if let Some(token) = secret.strip_prefix(OAUTH_PREFIX) {
-        return Ok(("authorization", sensitive(&format!("Bearer {token}"))?));
-    }
     Ok(match kind {
         ProviderKind::Gemini => ("x-goog-api-key", sensitive(secret)?),
         ProviderKind::Anthropic => ("x-api-key", sensitive(secret)?),
         _ => ("authorization", sensitive(&format!("Bearer {secret}"))?),
     })
+}
+
+/// El token de ChatGPT solo viaja a OpenAI: fuera del loopback (pruebas), el host es fijo.
+pub(crate) fn openai_only(
+    kind: ProviderKind,
+    url: &Url,
+    loopback: bool,
+) -> Result<(), ProviderError> {
+    if kind == ProviderKind::ChatGpt && !loopback && url.host_str() != Some("api.openai.com") {
+        return Err(ProviderError::InvalidConfiguration);
+    }
+    Ok(())
+}
+
+/// Traduce el rechazo de un pedido hecho con el plan de ChatGPT, según el código estable si lo
+/// trae y si no según el estado HTTP.
+pub(crate) fn classify_plan(status: StatusCode, code: Option<&str>) -> ProviderError {
+    match code.unwrap_or_default() {
+        "subscription_sharing_usage_limit_exceeded" => ProviderError::UsageLimited {
+            retry_after_secs: None,
+        },
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
+            ProviderError::ProviderUnavailable
+        }
+        "subscription_sharing_user_not_eligible"
+        | "subscription_sharing_route_not_supported"
+        | "chatpass_v2_scope_not_authorized"
+        | "chatpass_v2_invalid_authorization_context" => ProviderError::AccountNotEligible,
+        "subscription_sharing_invalid_user" => ProviderError::AuthRequired,
+        "subscription_sharing_unsupported_capability" => ProviderError::InvalidConfiguration,
+        "context_length_exceeded" => ProviderError::ContextExceeded,
+        _ => match status.as_u16() {
+            401 => ProviderError::AuthRequired,
+            403 => ProviderError::AccountNotEligible,
+            429 => ProviderError::UsageLimited {
+                retry_after_secs: None,
+            },
+            _ => ProviderError::ProviderUnavailable,
+        },
+    }
 }
 
 pub(crate) fn sensitive(value: &str) -> Result<HeaderValue, ProviderError> {
@@ -196,7 +238,7 @@ pub(crate) fn sensitive(value: &str) -> Result<HeaderValue, ProviderError> {
 /// Lista los modelos que el proveedor ofrece con esta conexión.
 ///
 /// `base_url` es la raíz de la API (`None` usa la de la familia; `Compatible`
-/// la exige). `credential` es la clave o el token OAuth ya resuelto por el
+/// la exige). `credential` es la clave o el token de ChatGPT ya resuelto por el
 /// host: el proveedor remoto la exige, el local (loopback) puede prescindir
 /// de ella. Devuelve los modelos ordenados por id y sin duplicados; en Gemini
 /// solo los que permiten generar contenido.
@@ -216,9 +258,10 @@ pub async fn list_models(
         .or(kind.default_base_url())
         .ok_or(ProviderError::InvalidConfiguration)?;
     let (base, loopback) = validate(base)?;
+    openai_only(kind, &base, loopback)?;
     let credential = match credential {
         Some(c) if !c.is_empty() && !c.chars().any(char::is_whitespace) => Some(c),
-        None if loopback => None,
+        None if loopback && kind != ProviderKind::ChatGpt => None,
         _ => return Err(ProviderError::AuthRequired),
     };
     let client = client(TIMEOUT)?;
@@ -230,7 +273,7 @@ pub async fn list_models(
                 .transpose()?;
             let header = header.map(|(_, v)| ("authorization", v));
             let url = join(&base, "/models")?;
-            let json = fetch(&client, url, header.into_iter().collect(), cancel).await?;
+            let json = fetch(&client, url, header.into_iter().collect(), false, cancel).await?;
             for item in json["data"]
                 .as_array()
                 .ok_or(ProviderError::InvalidOutput)?
@@ -243,12 +286,29 @@ pub async fn list_models(
                 }
             }
         }
+        ProviderKind::ChatGpt => {
+            let key = credential.ok_or(ProviderError::AuthRequired)?;
+            let headers = vec![auth_header(kind, key)?];
+            let url = join(&base, "/models")?;
+            let json = fetch(&client, url, headers, true, cancel).await?;
+            for item in json["models"]
+                .as_array()
+                .ok_or(ProviderError::InvalidOutput)?
+            {
+                if let (true, Some(slug)) = (item["visibility"] == "list", item["slug"].as_str()) {
+                    entries.push(ModelEntry {
+                        id: slug.into(),
+                        display_name: item["display_name"].as_str().map(str::to_owned),
+                    });
+                }
+            }
+        }
         ProviderKind::Ollama => {
             let header = credential
                 .map(|c| sensitive(&format!("Bearer {c}")).map(|v| ("authorization", v)))
                 .transpose()?;
             let url = join(&base, "/api/tags")?;
-            let json = fetch(&client, url, header.into_iter().collect(), cancel).await?;
+            let json = fetch(&client, url, header.into_iter().collect(), false, cancel).await?;
             for item in json["models"]
                 .as_array()
                 .ok_or(ProviderError::InvalidOutput)?
@@ -277,7 +337,7 @@ pub async fn list_models(
                         HeaderValue::from_static(ANTHROPIC_VERSION),
                     ),
                 ];
-                let json = fetch(&client, url, headers, cancel).await?;
+                let json = fetch(&client, url, headers, false, cancel).await?;
                 for item in json["data"]
                     .as_array()
                     .ok_or(ProviderError::InvalidOutput)?
@@ -311,6 +371,7 @@ pub async fn list_models(
                     &client,
                     url,
                     vec![auth_header(ProviderKind::Gemini, key)?],
+                    false,
                     cancel,
                 )
                 .await?;
@@ -338,7 +399,10 @@ pub async fn list_models(
             }
         }
     }
-    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    // La cuenta de ChatGPT ya devuelve sus modelos en el orden en que conviene mostrarlos.
+    if kind != ProviderKind::ChatGpt {
+        entries.sort_by(|a, b| a.id.cmp(&b.id));
+    }
     entries.dedup_by(|a, b| a.id == b.id);
     entries.truncate(MAX_MODELS);
     Ok(entries)
@@ -586,23 +650,82 @@ mod tests {
     }
 
     #[test]
-    fn oauth_credentials_always_travel_as_bearer() {
-        let (name, value) = auth_header(ProviderKind::Gemini, "oauth:tok").unwrap();
+    fn each_family_sends_its_own_authentication_header() {
+        for (kind, header) in [
+            (ProviderKind::Gemini, "x-goog-api-key"),
+            (ProviderKind::Anthropic, "x-api-key"),
+            (ProviderKind::OpenAi, "authorization"),
+            (ProviderKind::ChatGpt, "authorization"),
+        ] {
+            assert_eq!(auth_header(kind, "clave").unwrap().0, header, "{kind:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_chatgpt_account_lists_visible_models_in_server_order() {
+        let body = r#"{"models":[{"slug":"gpt-z","display_name":"Z","visibility":"list"},
+            {"slug":"interno","display_name":"I","visibility":"hide"},
+            {"slug":"gpt-a","display_name":"A","visibility":"list"}]}"#;
+        let (base, seen) = serve(vec![(200, body.into())]).await;
+        let models = list_models(ProviderKind::ChatGpt, Some(&base), Some("tok"), &token())
+            .await
+            .unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["gpt-z", "gpt-a"]);
+        assert_eq!(models[0].display_name.as_deref(), Some("Z"));
+        let request = seen.lock().unwrap()[0].to_lowercase();
+        assert!(request.starts_with("get /models "), "{request}");
+        assert!(request.contains("authorization: bearer tok"));
+    }
+
+    #[tokio::test]
+    async fn the_chatgpt_token_never_leaves_openai() {
+        for base in [
+            "https://proxy.example.test/v1",
+            "https://api.openai.com.evil.test/v1",
+        ] {
+            let result =
+                list_models(ProviderKind::ChatGpt, Some(base), Some("tok"), &token()).await;
+            assert_eq!(
+                result.unwrap_err(),
+                ProviderError::InvalidConfiguration,
+                "{base}"
+            );
+        }
+        let missing = list_models(
+            ProviderKind::ChatGpt,
+            Some("http://127.0.0.1:1"),
+            None,
+            &token(),
+        )
+        .await;
+        assert_eq!(missing.unwrap_err(), ProviderError::AuthRequired);
+    }
+
+    #[test]
+    fn plan_errors_are_told_apart_by_code_and_status() {
+        let of = |status: u16, code| classify_plan(StatusCode::from_u16(status).unwrap(), code);
+        let limited = ProviderError::UsageLimited {
+            retry_after_secs: None,
+        };
         assert_eq!(
-            (name, value.to_str().unwrap()),
-            ("authorization", "Bearer tok")
+            of(429, Some("subscription_sharing_usage_limit_exceeded")),
+            limited
+        );
+        assert_eq!(of(429, None), limited);
+        assert_eq!(
+            of(403, Some("subscription_sharing_user_not_eligible")),
+            ProviderError::AccountNotEligible
+        );
+        assert_eq!(of(403, None), ProviderError::AccountNotEligible);
+        assert_eq!(of(401, None), ProviderError::AuthRequired);
+        assert_eq!(
+            of(503, Some("subscription_sharing_usage_unavailable")),
+            ProviderError::ProviderUnavailable
         );
         assert_eq!(
-            auth_header(ProviderKind::Gemini, "clave").unwrap().0,
-            "x-goog-api-key"
-        );
-        assert_eq!(
-            auth_header(ProviderKind::Anthropic, "clave").unwrap().0,
-            "x-api-key"
-        );
-        assert_eq!(
-            auth_header(ProviderKind::OpenAi, "clave").unwrap().0,
-            "authorization"
+            of(400, Some("subscription_sharing_unsupported_capability")),
+            ProviderError::InvalidConfiguration
         );
     }
 }

@@ -56,7 +56,7 @@
 ## Conversación con proveedor (TK #1)
 
 - Existe: `boetos-provider` lista modelos desde la conexión real (OpenAI, Anthropic, compatibles, Ollama, Gemini) y conversa con streaming; `chat_ipc` (solo panel) guarda familia/URL/modelo en la sección `chat` de las preferencias y la clave en el almacén del SO. Responde con el agente principal (ver «Orquestación») e inyecta en su prompt todas las skills aprobadas (migraciones 0007 y 0008, solo instrucciones, hasta 30 000 caracteres). Ajustes muestra el formulario con la URL por defecto precargada, que se puede editar o restaurar, y el listado de modelos. La solapa Skills permite crear, aprobar propuestas de agentes y eliminar. Verificado con servidor HTTP falso y e2e headless con IPC simulado.
-- Falta: probar contra proveedores reales, OAuth (requiere client IDs), edición de skills, ejecución autónoma de herramientas MCP, verificar la orquestación en la app nativa y voz.
+- Falta: probar contra proveedores reales, edición de skills, ejecución autónoma de herramientas MCP, verificar la orquestación en la app nativa y voz.
 
 ## Orquestación (TK #1)
 
@@ -199,7 +199,7 @@ ew_chat y speak; un schedule terminado deja su resultado en un chat nuevo y un a
 
 - Push-to-talk global (Ctrl+Mayús+M) y instalador MSI con scripts/build-installer.ps1 (#24). Efectos visuales y sonoros del avatar al aparecer/desaparecer (#23) y sonidos con interruptor (#22).
 
-- OAuth 2.0 con PKCE por navegador (loopback), configurable por plataforma en Ajustes; tokens en el almacén del SO y usados como Bearer por el chat (#25). Falta la prueba con una plataforma real (registrar la app y su client ID).
+- Cuenta de ChatGPT como familia de proveedor (Sign in with ChatGPT, #25): registro dinámico, ID token verificado, modelos de la cuenta, Responses API, renovación y revocación; una clave de API por familia. Probado solo con servidores simulados: falta la prueba con una cuenta real en Windows y macOS, y el repositorio público con licencia antes de distribuirlo.
 
 - Reconocimiento de voz nativo de Windows (motor `system`, SAPI por PowerShell, sin red): implementado y registrado detrás de la interfaz de voz a texto (#32). Requiere el idioma de voz instalado en Windows; sin él avisa en el panel. No verificado con un reconocedor real (este equipo no tiene ninguno); macOS pendiente.
 

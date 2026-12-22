@@ -10,7 +10,7 @@ Boetos es tu asistente de escritorio: un avatar siempre a mano y un panel de con
 2. [El avatar](#2-el-avatar)
 3. [El panel y los atajos](#3-el-panel-y-los-atajos)
 4. [Conversar con Boetos](#4-conversar-con-boetos)
-5. [Elegir el modelo: clave o cuenta (OAuth)](#5-elegir-el-modelo-clave-o-cuenta-oauth)
+5. [Elegir el modelo: clave o cuenta de ChatGPT](#5-elegir-el-modelo-clave-o-cuenta-de-chatgpt)
 6. [Voz: dictar, escucha activa y respuestas habladas](#6-voz-dictar-escucha-activa-y-respuestas-habladas)
 7. [Agentes y actividad](#7-agentes-y-actividad)
 8. [Automatizaciones (cron y hooks)](#8-automatizaciones-cron-y-hooks)
@@ -33,7 +33,7 @@ Boetos es tu asistente de escritorio: un avatar siempre a mano y un panel de con
 
 **Primer arranque.** Aparece una pequeña pantalla de bienvenida y se cierra sola cuando el avatar y el panel están listos. Después ves al avatar sobre tu escritorio y un ícono de Boetos en la bandeja del sistema.
 
-**Antes de conversar** tenés que elegir con qué modelo habla Boetos: abrí el panel, entrá en **Ajustes** (el ícono de controles) y completá la pestaña **Proveedor** ([sección 5](#5-elegir-el-modelo-clave-o-cuenta-oauth)).
+**Antes de conversar** tenés que elegir con qué modelo habla Boetos: abrí el panel, entrá en **Ajustes** (el ícono de controles) y completá la pestaña **Proveedor** ([sección 5](#5-elegir-el-modelo-clave-o-cuenta-de-chatgpt)).
 
 La app es de **instancia única**: si ya está abierta, abrirla otra vez no crea una segunda.
 
@@ -95,24 +95,33 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 
 Boetos actúa **sin pedir aprobación** por defecto: delega, programa y guarda cosas por su cuenta, siempre dentro de límites (por ejemplo, un máximo de ejecuciones simultáneas y de disparos automáticos por hora). Si preferís aprobar lo que crean los agentes, apagá la autonomía en Ajustes › Agentes.
 
-## 5. Elegir el modelo: clave o cuenta (OAuth)
+## 5. Elegir el modelo: clave o cuenta de ChatGPT
 
-En **Ajustes › Proveedor** elegís con qué modelo conversa Boetos.
+En **Ajustes > Proveedor** elegís con qué modelo conversa Boetos. Hay dos formas de acceso.
 
-1. **Familia**: OpenAI, Anthropic, Gemini, Ollama (local) o compatible con OpenAI.
+### Con tu cuenta de ChatGPT (sin clave)
+
+Usa los modelos incluidos en tu plan de ChatGPT.
+
+1. En **Familia** elegí **ChatGPT (tu cuenta)**.
+2. Tocá **Continuar con ChatGPT**. Se abre el navegador: iniciás sesión en el sitio de OpenAI (tu contraseña nunca pasa por Boetos), aceptás que Boetos use tu plan y volvés.
+3. Elegí un **Modelo** de los que ofrece tu cuenta y tocá **Guardar proveedor**.
+
+Junto a la conversación aparece **Usando tu plan de ChatGPT**, con **Administrar uso** para ver y limitar el consumo en ChatGPT. Si llegás al límite, Boetos te avisa; nunca pasa a una clave de API por su cuenta.
+
+**Cerrar sesión** revoca el acceso y borra los datos de la sesión; para entrar con otra cuenta usá **Usar otra cuenta**. También podés desconectar Boetos desde la configuración de ChatGPT.
+
+Esta opción está en vista previa de OpenAI: no todas las cuentas o espacios de trabajo la permiten, y en los workflows no se puede limitar el largo de la respuesta.
+
+### Con una clave de API
+
+1. **Familia**: OpenAI (API), Anthropic (API), Google Gemini, Ollama (local) o compatible con OpenAI.
 2. **Dirección (URL)**: viene la oficial de cada familia; podés cambiarla (por ejemplo, un servidor propio). Con *restablecer* volvés a la oficial.
-3. **Clave**: pegala y guardá. Se guarda **cifrada en el almacén de credenciales de tu sistema** y nunca vuelve a mostrarse.
+3. **Clave**: pegala y guardá. Se guarda **cifrada en el almacén de credenciales de tu sistema** y nunca vuelve a mostrarse. Cada familia tiene su propia clave.
 4. **Modelo**: tocá *Cargar modelos* para traer la lista del proveedor y elegí uno. Si no responde, podés escribir el nombre a mano.
 5. **Guardar**.
 
-### Usar tu cuenta en lugar de una clave (OAuth)
-
-Debajo del formulario está **Cuenta de la plataforma (OAuth)**. Sirve para iniciar sesión en el sitio de la plataforma y que Boetos use esa cuenta:
-
-1. En la plataforma, registrá una *app de escritorio* y copiá su **Client ID** (y el secreto, si lo exige).
-2. Pegá el Client ID (y el secreto), las direcciones de inicio de sesión y de tokens, y los permisos. Hay un botón que completa los datos de Google; revisá los permisos antes de guardar.
-3. **Guardar** y **Iniciar sesión**. Se abre el navegador: iniciás sesión allí (tu contraseña nunca pasa por Boetos) y volvés.
-4. Mientras la sesión esté iniciada, el chat usa ese token (se renueva solo). **Cerrar sesión** lo borra.
+Claude solo se puede usar con clave de API: Anthropic no permite que otras aplicaciones usen el inicio de sesión de Claude.ai.
 
 ## 6. Voz: dictar, escucha activa y respuestas habladas
 
@@ -262,7 +271,7 @@ Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Per
 
 ## 16. Privacidad y seguridad
 
-- **Claves y tokens** (proveedor, voz, OAuth): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla.
+- **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla.
 - **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
 - **Autonomía acotada**: los agentes actúan solos pero dentro de límites fijos, y todo queda en el registro de actividad.
 - **Herramientas de terminal**: lista cerrada, dentro de la carpeta del proyecto, sin intérprete de comandos.

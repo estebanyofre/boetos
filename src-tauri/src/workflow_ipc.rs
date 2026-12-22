@@ -147,8 +147,14 @@ impl NodeHost for DesktopWorkflowHost {
             &CancellationToken::new(),
             request.max_tokens.ok_or("falta el presupuesto de salida")?,
         )
-        .await
-        .map_err(|error| error.code())?;
+        .await;
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) => {
+                provider.rejected(error).await;
+                return Err(crate::chat_ipc::account_code(provider.kind, error.code()).into());
+            }
+        };
         // Los compatibles pueden omitir el consumo. En ese caso usamos un
         // estimado conservador por bytes y no registramos el contenido en logs.
         let (input_tokens, output_tokens) = reply.usage.map_or_else(

@@ -129,7 +129,14 @@ pub const SPECS: &[Spec] = &[
     },
     Spec {
         id: "chat.kind",
-        kind: Kind::Choice(&["open_ai", "gemini", "ollama", "anthropic", "compatible"]),
+        kind: Kind::Choice(&[
+            "open_ai",
+            "gemini",
+            "ollama",
+            "anthropic",
+            "compatible",
+            "chat_gpt",
+        ]),
         sensitivity: Sensitivity::Confirm,
         description: "Familia de API del proveedor del chat",
     },
@@ -179,7 +186,16 @@ pub fn spec(id: &str) -> Option<&'static Spec> {
 pub fn refusal(id: &str) -> Option<&'static str> {
     let lower = id.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|word| lower.contains(word));
-    if has(&["key", "clave", "secret", "token", "credential", "password"]) {
+    if has(&[
+        "key",
+        "clave",
+        "secret",
+        "token",
+        "credential",
+        "password",
+        "session",
+        "sesion",
+    ]) {
         Some(
             "Las claves y credenciales las carga la persona; no podés leerlas ni cambiarlas. Usá open_settings para llevarla a la pestaña correspondiente.",
         )
@@ -325,7 +341,7 @@ mod tests {
         for id in [
             "chat.api_key",
             "provider.secret",
-            "oauth.token",
+            "chatgpt.session",
             "autonomy",
             "orchestra.autonomy",
             "retention.days",
