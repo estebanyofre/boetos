@@ -232,6 +232,7 @@ fn request(
     base: &url::Url,
     model: &str,
     messages: &[ChatMessage],
+    max_output_tokens: Option<u32>,
 ) -> Result<(url::Url, Value), ProviderError> {
     match kind {
         ProviderKind::OpenAi | ProviderKind::Compatible | ProviderKind::Ollama => {
@@ -244,11 +245,17 @@ fn request(
                 .iter()
                 .map(|m| json!({"role": m.role, "content": m.content}))
                 .collect();
-            Ok((
-                join(base, path)?,
-                json!({"model": model, "messages": wire, "stream": true,
-                       "stream_options": {"include_usage": true}}),
-            ))
+            let mut body = json!({"model": model, "messages": wire, "stream": true,
+                                  "stream_options": {"include_usage": true}});
+            if let Some(limit) = max_output_tokens {
+                let field = if kind == ProviderKind::OpenAi {
+                    "max_completion_tokens"
+                } else {
+                    "max_tokens"
+                };
+                body[field] = json!(limit);
+            }
+            Ok((join(base, path)?, body))
         }
         ProviderKind::Anthropic => {
             let system: Vec<&str> = messages
@@ -263,6 +270,9 @@ fn request(
                 .collect();
             let mut body = json!({"model": model, "max_tokens": ANTHROPIC_MAX_TOKENS,
                                   "messages": turns, "stream": true});
+            if let Some(limit) = max_output_tokens {
+                body["max_tokens"] = json!(limit);
+            }
             if !system.is_empty() {
                 body["system"] = json!(system.join("\n\n"));
             }
@@ -291,6 +301,9 @@ fn request(
                 })
                 .collect();
             let mut body = json!({"contents": contents});
+            if let Some(limit) = max_output_tokens {
+                body["generationConfig"] = json!({"maxOutputTokens": limit});
+            }
             if !system.is_empty() {
                 body["systemInstruction"] = part(&system.join("\n\n"));
             }
@@ -431,12 +444,43 @@ pub async fn chat_diagnosed(
         cancel,
         on_fragment,
         diag,
+        None,
     )
     .await;
     if matches!(result, Err(ProviderError::InvalidOutput)) && diag.cause.is_none() {
         diag.cause = Some("malformed_event");
     }
     result
+}
+
+/// Consulta sin entregar fragmentos, con un máximo de salida en tokens
+/// mayor que cero. Devuelve el texto y el consumo real si el proveedor lo
+/// informa; propaga los mismos errores de transporte y cancelación que [`chat`].
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_bounded(
+    kind: ProviderKind,
+    base_url: Option<&str>,
+    credential: Option<&str>,
+    model: &str,
+    messages: &[ChatMessage],
+    cancel: &CancellationToken,
+    max_output_tokens: u32,
+) -> Result<ChatReply, ProviderError> {
+    if max_output_tokens == 0 {
+        return Err(ProviderError::InvalidConfiguration);
+    }
+    run_chat(
+        kind,
+        base_url,
+        credential,
+        model,
+        messages,
+        cancel,
+        &mut |_| {},
+        &mut ChatDiagnostic::default(),
+        Some(max_output_tokens),
+    )
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -449,6 +493,7 @@ async fn run_chat(
     cancel: &CancellationToken,
     on_fragment: &mut (dyn for<'a> FnMut(&'a str) + Send),
     diag: &mut ChatDiagnostic,
+    max_output_tokens: Option<u32>,
 ) -> Result<ChatReply, ProviderError> {
     if model.trim().is_empty()
         || model.chars().any(char::is_control)
@@ -471,7 +516,7 @@ async fn run_chat(
         None if loopback && !matches!(kind, ProviderKind::Gemini | ProviderKind::Anthropic) => None,
         _ => return Err(ProviderError::AuthRequired),
     };
-    let (url, body) = request(kind, &base, model, messages)?;
+    let (url, body) = request(kind, &base, model, messages, max_output_tokens)?;
     let mut builder = client(IDLE_TIMEOUT)?
         .post(url)
         .header("accept", "text/event-stream")

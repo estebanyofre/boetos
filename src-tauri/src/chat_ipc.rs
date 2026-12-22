@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 use crate::{
     contract::{
         CONVERSATION_MESSAGE_EVENT, ChatConfig, ChatConfigView, ChatFragment, ChatModelView,
-        ChatProviderKind, PANEL_LABEL,
+        ChatProviderKind, PANEL_LABEL, WORKFLOWS_LABEL,
     },
     credential_ipc::DesktopCredentials,
     credentials::CredentialStore,
@@ -295,6 +295,26 @@ pub async fn chat_list_models(
     config: ChatConfig,
 ) -> Reply<Vec<ChatModelView>> {
     panel(window.label())?;
+    service.list_models(config).await
+}
+
+/// Modelos del proveedor **guardado**, para elegir el `model` de `llm.call` en
+/// la ventana de workflows. No recibe parámetros a propósito: `chat_list_models`
+/// envía la clave guardada a la URL que le pasen, y esta ventana no debe elegir
+/// destino.
+///
+/// # Errores
+/// `"denied"` fuera de la ventana de workflows; `"not_configured"` sin
+/// proveedor guardado; los códigos del proveedor si el listado falla.
+#[tauri::command]
+pub async fn workflow_list_models(
+    window: WebviewWindow,
+    service: State<'_, ChatService>,
+) -> Reply<Vec<ChatModelView>> {
+    if window.label() != WORKFLOWS_LABEL {
+        return Err("denied");
+    }
+    let config = service.config().await?.ok_or("not_configured")?;
     service.list_models(config).await
 }
 

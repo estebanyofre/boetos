@@ -7,7 +7,7 @@
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::contract::PANEL_LABEL;
+use crate::contract::{PANEL_LABEL, WORKFLOWS_LABEL};
 
 type Reply<T> = Result<T, &'static str>;
 
@@ -29,7 +29,7 @@ pub async fn pick_path(
     title: String,
     extensions: Vec<String>,
 ) -> Reply<Option<String>> {
-    if window.label() != PANEL_LABEL {
+    if ![PANEL_LABEL, WORKFLOWS_LABEL].contains(&window.label()) {
         return Err("denied");
     }
     let valid_extension =

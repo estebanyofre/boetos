@@ -367,6 +367,7 @@ impl Orchestrator {
             }
             Some(program) => {
                 let args = job.tool.args(&job.prompt);
+                let env = job.tool.env();
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
                 let cwd = std::path::PathBuf::from(&job.project_path);
                 let cancel = token.clone();
@@ -374,7 +375,7 @@ impl Orchestrator {
                     let mut send = |text: &str| {
                         let _ = tx.send(text.to_owned());
                     };
-                    run_process(&program, &args, &cwd, &cancel, &mut send).await
+                    run_process(&program, &args, env, &cwd, &cancel, &mut send).await
                 };
                 let drain = async {
                     while let Some(mut chunk) = rx.recv().await {
@@ -575,8 +576,11 @@ impl Orchestrator {
         }
     }
 
-    /// Dispara los hooks aprobados que escuchan `event`.
+    /// Dispara los hooks aprobados que escuchan `event`, y reenvía el evento
+    /// a los hooks de workflows (`trigger.hook`): comparten los mismos
+    /// nombres de evento, pero no los topes ni la persistencia.
     async fn fire_event(&self, event: &str, detail: &str) {
+        crate::workflow_ipc::forward_hook(event, detail);
         let hooks = match self.0.db.claim_hooks(event.to_owned(), now()).await {
             Ok(hooks) => hooks,
             Err(error) => {
@@ -760,7 +764,12 @@ impl Orchestrator {
     }
 
     /// Crea un chat con un mensaje del agente y avisa al panel. `None` si no se pudo guardar.
-    async fn open_chat(&self, title: &str, message: &str, speak: bool) -> Option<String> {
+    pub(crate) async fn open_chat(
+        &self,
+        title: &str,
+        message: &str,
+        speak: bool,
+    ) -> Option<String> {
         let chat = self.0.db.create_conversation(title).await.ok()?;
         self.0
             .db
@@ -1338,7 +1347,16 @@ impl Orchestrator {
             | Action::RemoveMcpServer { .. }
             | Action::SetMcpTool { .. }
             | Action::ListMcpTools { .. }
-            | Action::CallMcpTool { .. } => {
+            | Action::CallMcpTool { .. }
+            | Action::FindComponents { .. }
+            | Action::DescribeComponent { .. }
+            | Action::ValidateWorkflow { .. }
+            | Action::DryRunWorkflow { .. }
+            | Action::ProposeWorkflow { .. }
+            | Action::ListWorkflows
+            | Action::RunWorkflow { .. }
+            | Action::WorkflowRuns { .. }
+            | Action::PauseWorkflow { .. } => {
                 // Las atiende `perform_host` desde la vuelta del chat; acá solo llegan por otra vía.
                 self.perform_host(action, conversation.is_some(), cancel)
                     .await
@@ -1390,6 +1408,15 @@ impl Orchestrator {
                     | Action::AddMcpServer { .. }
                     | Action::RemoveMcpServer { .. }
                     | Action::SetMcpTool { .. }
+                    | Action::FindComponents { .. }
+                    | Action::DescribeComponent { .. }
+                    | Action::ValidateWorkflow { .. }
+                    | Action::DryRunWorkflow { .. }
+                    | Action::ProposeWorkflow { .. }
+                    | Action::ListWorkflows
+                    | Action::RunWorkflow { .. }
+                    | Action::WorkflowRuns { .. }
+                    | Action::PauseWorkflow { .. }
             )
         {
             return (
@@ -1436,6 +1463,41 @@ impl Orchestrator {
                 tool,
                 arguments,
             } => host.call_mcp_tool(&server, &tool, arguments, cancel).await,
+            Action::FindComponents {
+                query,
+                category,
+                limit,
+            } => Ok(Outcome::Done(
+                host.find_components(&query, category.as_deref(), limit.unwrap_or(0))
+                    .await,
+            )),
+            Action::DescribeComponent { type_id } => {
+                Ok(Outcome::Done(host.describe_component(&type_id).await))
+            }
+            Action::ValidateWorkflow { definition } => {
+                Ok(Outcome::Done(host.validate_workflow(definition).await))
+            }
+            Action::DryRunWorkflow {
+                id,
+                definition,
+                inputs,
+                mocks,
+            } => Ok(Outcome::Done(
+                host.dry_run_workflow(id, definition, inputs, mocks.unwrap_or_default())
+                    .await,
+            )),
+            Action::ProposeWorkflow {
+                definition,
+                summary,
+            } => host.propose_workflow(definition, &summary).await,
+            Action::ListWorkflows => Ok(Outcome::Done(host.list_workflows().await)),
+            Action::RunWorkflow { id, inputs } => {
+                Ok(Outcome::Done(host.run_workflow(&id, inputs).await))
+            }
+            Action::WorkflowRuns { id, limit } => Ok(Outcome::Done(
+                host.workflow_runs(&id, limit.unwrap_or(0)).await,
+            )),
+            Action::PauseWorkflow { id } => Ok(Outcome::Done(host.pause_workflow(&id).await)),
             _ => Err("Acción no disponible aquí.".into()),
         };
         match result {
@@ -1559,6 +1621,15 @@ fn is_host_action(action: &Action) -> bool {
             | Action::SetMcpTool { .. }
             | Action::ListMcpTools { .. }
             | Action::CallMcpTool { .. }
+            | Action::FindComponents { .. }
+            | Action::DescribeComponent { .. }
+            | Action::ValidateWorkflow { .. }
+            | Action::DryRunWorkflow { .. }
+            | Action::ProposeWorkflow { .. }
+            | Action::ListWorkflows
+            | Action::RunWorkflow { .. }
+            | Action::WorkflowRuns { .. }
+            | Action::PauseWorkflow { .. }
     )
 }
 
@@ -1605,6 +1676,37 @@ fn action_label(action: &Action) -> String {
         Action::CallMcpTool { server, tool, .. } => {
             format!("MCP: {}/{}", clip(server, 40), clip(tool, 60))
         }
+        Action::FindComponents { query, .. } => {
+            if query.trim().is_empty() {
+                "Buscar componentes de workflow".into()
+            } else {
+                format!("Buscar componente: {}", clip(query, 60))
+            }
+        }
+        Action::DescribeComponent { type_id } => {
+            format!("Ver el componente {}", clip(type_id, 60))
+        }
+        Action::ValidateWorkflow { .. } => "Validar un workflow".into(),
+        Action::DryRunWorkflow { id, .. } => match id {
+            Some(id) => format!("Ensayar el workflow {}", clip(id, 60)),
+            None => "Ensayar un workflow (en seco)".into(),
+        },
+        Action::ProposeWorkflow { definition, .. } => format!(
+            "Proponer el workflow {}",
+            clip(
+                definition
+                    .get("name")
+                    .and_then(|name| name.as_str())
+                    .unwrap_or("sin nombre"),
+                60,
+            )
+        ),
+        Action::ListWorkflows => "Listar workflows".into(),
+        Action::RunWorkflow { id, .. } => format!("Ejecutar el workflow {}", clip(id, 60)),
+        Action::WorkflowRuns { id, .. } => {
+            format!("Historial del workflow {}", clip(id, 60))
+        }
+        Action::PauseWorkflow { id } => format!("Pausar el workflow {}", clip(id, 60)),
         Action::LinkMemories { .. } => "Relacionar recuerdos".into(),
         Action::MemorySource { .. } => "Ver el origen de un recuerdo".into(),
         Action::AskUser { questions } => match questions.len() {
@@ -2124,11 +2226,16 @@ mod tests {
             .start(main.id, None, RunSource::Schedule, "saludame".into())
             .await
             .unwrap();
+        // El chat existe antes de que se le agregue el mensaje: se espera a ambos,
+        // o bajo carga el test lee el chat vacío.
         for _ in 0..100 {
-            if db.run(run.id.clone()).await.unwrap().state == RunState::Completed
-                && !db.list_conversations().await.unwrap().is_empty()
-            {
-                break;
+            if db.run(run.id.clone()).await.unwrap().state == RunState::Completed {
+                let chats = db.list_conversations().await.unwrap();
+                if let Some(chat) = chats.first()
+                    && !db.messages(&chat.id).await.unwrap().is_empty()
+                {
+                    break;
+                }
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -2221,5 +2328,222 @@ mod tests {
         assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
         let source = engine.memory_source(&memory.id).await;
         assert!(source.contains("Hablame con voseo"), "{source}");
+    }
+
+    /// Host falso del puerto de ajustes/MCP/workflows: anota qué se le pidió y
+    /// responde textos identificables, sin tocar nada real.
+    use serde_json::Value;
+
+    #[derive(Default)]
+    struct FakeHost {
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl FakeHost {
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AgentHost for FakeHost {
+        async fn get_settings(&self, _ids: &[String]) -> String {
+            "ajustes-del-fake".into()
+        }
+        async fn change_setting(&self, _id: &str, _value: Value) -> Result<Outcome, String> {
+            Ok(Outcome::Done("cambio-del-fake".into()))
+        }
+        fn open_settings(&self, _tab: &str) -> String {
+            "pestaña-del-fake".into()
+        }
+        async fn list_mcp_servers(&self) -> String {
+            "servidores-del-fake".into()
+        }
+        async fn list_mcp_tools(&self, _server: Option<&str>) -> String {
+            "herramientas-del-fake".into()
+        }
+        async fn add_mcp_server(&self, _request: AddServer) -> Result<Outcome, String> {
+            Ok(Outcome::Done("alta-del-fake".into()))
+        }
+        async fn remove_mcp_server(&self, _server: &str) -> Result<Outcome, String> {
+            Ok(Outcome::Done("baja-del-fake".into()))
+        }
+        async fn set_mcp_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _enabled: bool,
+        ) -> Result<Outcome, String> {
+            Ok(Outcome::Done("herramienta-del-fake".into()))
+        }
+        async fn call_mcp_tool(
+            &self,
+            _server: &str,
+            _tool: &str,
+            _arguments: Value,
+            _cancel: &CancellationToken,
+        ) -> Result<Outcome, String> {
+            Ok(Outcome::Done("llamada-del-fake".into()))
+        }
+        async fn find_components(
+            &self,
+            query: &str,
+            _category: Option<&str>,
+            _limit: u32,
+        ) -> String {
+            self.calls.lock().unwrap().push("find_components".into());
+            format!("componentes-del-fake para {query}")
+        }
+        async fn describe_component(&self, _type_id: &str) -> String {
+            "ficha-del-fake".into()
+        }
+        async fn validate_workflow(&self, _definition: Value) -> String {
+            "validación-del-fake".into()
+        }
+        async fn dry_run_workflow(
+            &self,
+            _id: Option<String>,
+            _definition: Option<Value>,
+            _inputs: Option<Value>,
+            _mocks: std::collections::BTreeMap<String, Value>,
+        ) -> String {
+            self.calls.lock().unwrap().push("dry_run_workflow".into());
+            "ensayo-del-fake".into()
+        }
+        async fn propose_workflow(
+            &self,
+            _definition: Value,
+            _summary: &str,
+        ) -> Result<Outcome, String> {
+            self.calls.lock().unwrap().push("propose_workflow".into());
+            Ok(Outcome::Block {
+                text: "propuesta mostrada".into(),
+                fence: "```boetos-proposal\n{\"id\":\"pp-fake\"}\n```".into(),
+                cuts: true,
+            })
+        }
+        async fn list_workflows(&self) -> String {
+            "workflows-del-fake".into()
+        }
+        async fn run_workflow(&self, _id: &str, _inputs: Option<Value>) -> String {
+            self.calls.lock().unwrap().push("run_workflow".into());
+            "corrida-del-fake".into()
+        }
+        async fn workflow_runs(&self, _id: &str, _limit: u32) -> String {
+            "historial-del-fake".into()
+        }
+        async fn pause_workflow(&self, _id: &str) -> String {
+            self.calls.lock().unwrap().push("pause_workflow".into());
+            "pausa-del-fake".into()
+        }
+    }
+
+    #[tokio::test]
+    async fn workflow_actions_are_refused_outside_a_chat_and_never_reach_the_host() {
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&bodies);
+        let base = fake_model(move |body| {
+            capture.lock().unwrap().push(body.to_owned());
+            if body.contains("Resultado de tus acciones") {
+                "Entendido.".into()
+            } else {
+                "Busco componentes.\n```boetos-action\n{\"action\":\"find_components\",\"query\":\"avisar\"}\n```".into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let host = Arc::new(FakeHost::default());
+        engine.set_host(host.clone());
+        let agent = db.agents().await.unwrap().remove(0);
+        let mut shown = String::new();
+        engine
+            .converse_in(
+                &agent,
+                user("¿quédatebajos hay?"),
+                None,
+                None,
+                &CancellationToken::new(),
+                &mut |text: &str| shown.push_str(text),
+            )
+            .await
+            .unwrap();
+        assert!(
+            host.calls().is_empty(),
+            "fuera de un chat el host no recibe nada: {:?}",
+            host.calls()
+        );
+        let seen = bodies.lock().unwrap().join("\n");
+        assert!(
+            seen.contains("solo se puede dentro de un chat"),
+            "el modelo tiene que ver el rechazo: {seen}",
+        );
+    }
+
+    #[tokio::test]
+    async fn workflow_actions_delegate_to_the_host_inside_a_chat() {
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&bodies);
+        let base = fake_model(move |body| {
+            capture.lock().unwrap().push(body.to_owned());
+            if body.contains("Resultado de tus acciones") {
+                "Listos los componentes.".into()
+            } else {
+                "Busco.\n```boetos-action\n{\"action\":\"find_components\",\"query\":\"avisar\"}\n```".into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let host = Arc::new(FakeHost::default());
+        engine.set_host(host.clone());
+        let agent = db.agents().await.unwrap().remove(0);
+        engine
+            .converse_in(
+                &agent,
+                user("buscá cómo avisar"),
+                None,
+                Some("chat-1"),
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(host.calls(), ["find_components"]);
+        let seen = bodies.lock().unwrap().join("\n");
+        assert!(seen.contains("componentes-del-fake"), "{seen}");
+    }
+
+    #[tokio::test]
+    async fn a_workflow_proposal_cuts_the_turn_like_other_proposals() {
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let capture = Arc::clone(&bodies);
+        let base = fake_model(move |body| {
+            capture.lock().unwrap().push(body.to_owned());
+            "Propongo.\n```boetos-action\n{\"action\":\"propose_workflow\",\"definition\":{\"id\":\"x\"},\"summary\":\"Avisa\"}\n```".into()
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let host = Arc::new(FakeHost::default());
+        engine.set_host(host.clone());
+        let agent = db.agents().await.unwrap().remove(0);
+        let mut shown = String::new();
+        let reply = engine
+            .converse_in(
+                &agent,
+                user("avisame si cambia"),
+                None,
+                Some("chat-1"),
+                &CancellationToken::new(),
+                &mut |text: &str| shown.push_str(text),
+            )
+            .await
+            .unwrap();
+        assert_eq!(host.calls(), ["propose_workflow"]);
+        assert!(shown.contains("boetos-proposal"), "{shown}");
+        assert!(reply.contains("boetos-proposal"), "{reply}");
+        assert_eq!(
+            bodies.lock().unwrap().len(),
+            1,
+            "una propuesta corta la vuelta: el modelo no sigue hasta que la persona decida"
+        );
     }
 }

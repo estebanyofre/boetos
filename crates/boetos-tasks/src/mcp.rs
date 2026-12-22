@@ -233,6 +233,29 @@ pub(crate) async fn call_tool<R: Rpc>(
     }
     Ok(ToolOutcome { is_error, content })
 }
+/// Lee un recurso con `resources/read`. El texto queda como texto; los binarios,
+/// como bloques `blob` sin interpretar.
+pub(crate) async fn read_resource<R: Rpc>(rpc: &mut R, uri: &str) -> Result<ToolOutcome, Error> {
+    let result = rpc.rpc(19, "resources/read", json!({ "uri": uri })).await?;
+    let mut content = Vec::new();
+    for block in result["contents"].as_array().ok_or_else(invalid)? {
+        content.push(match block.get("text") {
+            Some(text) => ToolContent::Text {
+                text: text.as_str().ok_or_else(invalid)?.into(),
+            },
+            None if block["blob"].is_string() => ToolContent::Other {
+                kind: "blob".into(),
+                data: block.clone(),
+            },
+            None => return Err(invalid()),
+        });
+    }
+    Ok(ToolOutcome {
+        is_error: false,
+        content,
+    })
+}
+
 impl McpStdio {
     /// Exige aislamiento para toda la sesión, incluido el descubrimiento. Usa `dir`
     /// como raíz privada del host. Sin soporte del SO, falla sin ejecutar el servidor.
@@ -274,6 +297,23 @@ impl McpStdio {
                 return Err(Error::Cancelled);
             }
             channel.call(&expected.name, args).await
+        })
+        .await
+    }
+
+    /// Lee `uri`. El host revalida el permiso tras negociar; si falla, no pide nada.
+    pub(crate) async fn checked_read(
+        &self,
+        server: &McpServerDefinition,
+        uri: &str,
+        cancel: &CancellationToken,
+        authorize: impl AsyncFnOnce() -> bool,
+    ) -> Result<ToolOutcome, Error> {
+        self.run(server, cancel, async |channel| {
+            if !authorize().await || cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            read_resource(channel, uri).await
         })
         .await
     }

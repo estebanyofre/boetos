@@ -5,6 +5,8 @@
 //! los servicios de la app y las pruebas del orquestador usan una falsa. Ninguna operación
 //! devuelve secretos ni rutas internas: lo que sale va al modelo como texto.
 
+use std::collections::BTreeMap;
+
 use async_trait::async_trait;
 use boetos_provider::CancellationToken;
 use serde_json::Value;
@@ -69,4 +71,34 @@ pub trait AgentHost: Send + Sync {
         arguments: Value,
         cancel: &CancellationToken,
     ) -> Result<Outcome, String>;
+    /// Busca componentes del catálogo de workflows. Sin consulta devuelve el
+    /// núcleo visible; con `category = Some("template")` devuelve plantillas
+    /// completas. Devuelve texto para el modelo, acotado por `limit`.
+    async fn find_components(&self, query: &str, category: Option<&str>, limit: u32) -> String;
+    /// Ficha completa de un componente (`tipo` o `tipo@versión`).
+    async fn describe_component(&self, type_id: &str) -> String;
+    /// Valida una definición sin guardarla; devuelve los problemas con su ruta JSON.
+    async fn validate_workflow(&self, definition: Value) -> String;
+    /// Ensaya un workflow sin efectos: por `id` guardado o por la definición
+    /// del pedido (en ese caso queda guardada en borrador). `mocks` fija
+    /// salidas de nodos puntuales.
+    async fn dry_run_workflow(
+        &self,
+        id: Option<String>,
+        definition: Option<Value>,
+        inputs: Option<Value>,
+        mocks: BTreeMap<String, Value>,
+    ) -> String;
+    /// Propone un workflow: queda en borrador (origen agente). Con autonomía
+    /// activa y riesgo bajo puede aprobarse y activarse solo; si no, devuelve
+    /// la tarjeta de aprobación para la persona.
+    async fn propose_workflow(&self, definition: Value, summary: &str) -> Result<Outcome, String>;
+    /// Workflows guardados con su estado, uno por línea.
+    async fn list_workflows(&self) -> String;
+    /// Ejecuta un workflow activo ahora y espera a que termine.
+    async fn run_workflow(&self, id: &str, inputs: Option<Value>) -> String;
+    /// Historial reciente de un workflow.
+    async fn workflow_runs(&self, id: &str, limit: u32) -> String;
+    /// Pausa un workflow activo o aprobado.
+    async fn pause_workflow(&self, id: &str) -> String;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WorkflowPauses from './WorkflowPauses.svelte';
   import { onMount, tick } from 'svelte';
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
@@ -423,6 +424,10 @@
           <Icon name="activity" />{#if liveRuns}<span class="live-dot" data-testid="panel:live-count">{liveRuns}</span>{/if}
         </button>
       {/if}
+      {#if native}
+        <button class="icon-btn" title={t('nav.workflows')} aria-label={t('nav.workflows')} data-testid="panel:workflows"
+          onclick={() => void invoke('open_workflows', { workflowId: null })}><Icon name="workflow" /></button>
+      {/if}
       <button class="icon-btn" title={t('nav.settings')} aria-label={t('nav.settings')} data-testid="panel:tab-settings"
         aria-pressed={currentView === 'settings'} onclick={() => toggleSettings()}><Icon name="settings" /></button>
       {#if native}
@@ -462,6 +467,7 @@
   <main bind:this={viewport}>
     {#if currentView === 'chat'}
       <section class="chat" aria-label={t('panel.chat')}>
+        <WorkflowPauses />
         <div class="messages-scroll" bind:this={scroller}>
           {#if conversations?.messages.length || conversations?.replying}
             <ul class="messages" data-testid="panel:message-list">

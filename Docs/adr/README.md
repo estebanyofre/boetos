@@ -11,5 +11,7 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0005](0005-whisper-local.md) | Reconocimiento de voz local con whisper.cpp como proceso aparte | Aceptada | TK #1 |
 | [0006](0006-temas-de-personaje.md) | Temas de personaje como carpetas de datos | Aceptada | TK #31 |
 | [0007](0007-agente-ajustes-y-mcp.md) | El agente cambia ajustes y usa MCP con aprobación de la persona | Aceptada | TK #48 a #51 |
+| [0008](0008-workflows.md) | Workflows como grafos acíclicos de componentes versionados | Propuesta | TK #53 a #58 |
+| [0009](0009-editor-visual-de-workflows.md) | Editor visual de workflows: `@xyflow/svelte` y `elkjs` | Propuesta | TK #57 y #58 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

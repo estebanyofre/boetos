@@ -32,7 +32,7 @@
 
 <section class="pcard" class:done={!!resolved} class:dismissed data-testid="proposal:card" data-kind={block.kind}>
   <header>
-    <Icon name={block.kind.startsWith('mcp') ? 'terminal' : 'settings'} size={14} />
+    <Icon name={block.kind.startsWith('mcp') ? 'terminal' : block.kind === 'workflow' ? 'workflow' : 'settings'} size={14} />
     <strong>{block.title}</strong>
   </header>
   <dl>

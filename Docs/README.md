@@ -23,6 +23,7 @@ La [investigación y visión original](proyecto_brujula_investigacion_y_base_de_
 | [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md) | Protocolo PERF-01, plantillas de registro y activación de los controles PERF-02 en CI |
 | [Manual de usuario (español)](manual/MANUAL_USUARIO_ES.md) / [User manual (English)](manual/USER_MANUAL_EN.md) | Cómo usar todas las funciones de la app, para quien la usa |
 | [Estado de la implementación](IMPLEMENTATION_STATUS.md) | Qué existe, qué se verificó y qué falta por fase, con las decisiones pendientes |
-| [Decisiones (ADR)](adr/README.md) | Shell de escritorio, motor de animación, acceso a SQLite, voz y temas de personaje |
+| [Interfaces de los agentes por CLI](AGENT_CLI_INTERFACES.md) | Qué permiten las interfaces programáticas de Claude Code, Codex y OpenCode en Windows, comparación con ACP, condiciones de cuenta y recomendación para el ADR (investigación, TK #65) |
+| [Decisiones (ADR)](adr/README.md) | Shell de escritorio, motor de animación, acceso a SQLite, voz, temas de personaje, agente con ajustes y MCP, y workflows |
 
 Estado: implementación inicial en curso. Los diagramas y el DER describen el diseño objetivo. Los valores de rendimiento, tiempos y umbrales de calidad son hipótesis iniciales que deben medirse y acordarse.

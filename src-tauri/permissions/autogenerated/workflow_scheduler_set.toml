@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workflow-scheduler-set"
+description = "Enables the workflow_scheduler_set command without any pre-configured scope."
+commands.allow = ["workflow_scheduler_set"]
+
+[[permission]]
+identifier = "deny-workflow-scheduler-set"
+description = "Denies the workflow_scheduler_set command without any pre-configured scope."
+commands.deny = ["workflow_scheduler_set"]

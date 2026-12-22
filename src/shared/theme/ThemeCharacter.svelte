@@ -37,7 +37,7 @@
   let eyes = $derived(
     pose === 'standby' ? 'sleep' :
     pose === 'success' || pose === 'success_soft' || pose === 'landing' ? 'happy' :
-    ['grabbed', 'held', 'dragged', 'falling', 'tap', 'warning', 'listening'].includes(pose) ? 'wide' :
+    ['grabbed', 'held', 'dragged', 'falling', 'tap', 'warning', 'listening', 'approval'].includes(pose) ? 'wide' :
     pose === 'error' ? 'sad' :
     ['thinking', 'analyzing', 'executing', 'tooling'].includes(pose) ? 'focus' : 'neutral',
   );
@@ -127,6 +127,7 @@
   .theme-character:is([data-pose='held'], [data-pose='grabbed'], [data-pose='falling']) :global(.right-arm) { transform: rotate(-125deg); }
   .theme-character[data-pose='dragged'] :global(.body-rig) { transform: rotate(-7deg); }
   .theme-character[data-pose='held'] :global(.body-rig) { transform: translateY(-5px); }
+  .theme-character[data-pose='approval'] :global(.right-arm) { transform: rotate(-100deg); }
   .theme-character:is([data-pose='standby'], [data-pose='error']) :global(.head) { transform: translateY(4px); }
   .theme-character[data-pose='warning'] :global(.head) { transform: rotate(-8deg); }
 </style>

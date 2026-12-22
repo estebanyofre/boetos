@@ -176,11 +176,44 @@ It accepts `*`, lists (`1,15`), ranges (`1-5`), steps (`*/10`) and names (`mon`,
 
 When a schedule finishes successfully, Boetos leaves the result in a **new chat** and shows a **system notification** (unless the agent already notified you itself). An hourly cap prevents bursts. What an agent creates may wait for your approval.
 
+Automations only run **while Boetos is open**: if the computer was off or suspended, a schedule's missed times are dropped.
+
+### Automatic workflows
+
+Besides agent schedules and hooks, Boetos can run **workflows** on their own, without spending the agent on every measurement. An **active** workflow fires like this:
+
+- **On a schedule** (`trigger.schedule`): a cron expression in local time, as above. If the computer was off or suspended, the `catchup` policy decides: **drop** what was missed, **run once** on return, or **recover every** missed firing (with a cap).
+- **Every so often** (`trigger.interval`): every N, counted from the last run.
+- **When something changed** (`trigger.poll`): it measures a value every so often and only continues when the result changed (a different value, a new id, or a larger number or date). The first measurement on activation only stores the value, without notifying. You can require the change to hold for a while before firing (`for`): if it reverts sooner, nothing happens. If the workflow fails, the change is detected again at the next measurement.
+- **When something happens** (`trigger.hook`): the same events as hooks, plus `workflow_finished` and `workflow_failed`, to chain workflows or react to a failure.
+
+Automatic workflow firings have their own caps (per hour and simultaneous) and a switch to **pause all workflows**. They live in the **Workflows** window: the graph button in the panel bar, "Workflows" in the tray menu, or "View in the editor" on the card the agent proposes. It shows the list (status, who created it, last result and next run), the canvas with every step and its connections, the step list (for keyboard and screen reader use) and the JSON. Pick a run to see the path it took and, by selecting a step, what went in, what came out and whether it failed. You can also approve, activate, pause, run (with a dry run), delete or **import** a workflow by pasting its JSON: it stays a draft until you approve it. Building or editing the graph by hand on the canvas comes in the next delivery.
+
+The agent can also **build workflows for you** in the chat: it searches components, validates and dry-runs the graph, and proposes it in a card showing what triggers it, what it reads, what it writes, where it sends data, and which permissions it asks for. Nothing runs until you approve it; with autonomy on, only workflows that never write or send anything out are approved on their own (everything else always asks you).
+
+**Permissions on approval.** If a workflow uses tools from an MCP server, approving it asks you to give them the “always” permission (it runs on its own and can't ask each time). That permission applies to the agent too and can be revoked under Settings > MCP.
+
+**A workflow that asks you.** A step can ask you to approve, fill in data, pick an option or fix a text. You get a notification and the run shows as **Waiting for you** under Runs: answer from the card in the panel's chat or from the workflows window; meanwhile the avatar raises its hand. If you don't answer within 24 hours (or the step's time limit) it expires without approving anything.
+
+**Choosing the model.** In a step that asks the model, the **Model** list shows what your configured provider offers; "The configured one" keeps your usual model.
+
+**A workflow that wakes up on its own.** Besides polling, a workflow can start with a **local webhook** (a program on your machine POSTs to `127.0.0.1:47821` with the workflow's token, which you can view and rotate in the window) or a **watched folder** (it notices when a file appears, changes or is deleted inside the declared folders).
+
+**Mail, files and the web in a workflow.** With your mail MCP server connected (Settings › MCP) and the tool that counts unread messages set to "always allow", the **New mail notice** template checks every 10 minutes and notifies once when the counter changes. File steps only work inside the folders the workflow declares, web steps only with the domains it declares, and none of that widens without your approving it again.
+
+**No repeats.** A workflow can notify at most once per period, keep only what it has not seen before, compare two results or wait for something to finish. There are templates to summarize what lands in a folder and to announce what arrives through the local webhook.
+
+**Clipboard and opening things.** A workflow can read or write the clipboard and open a page or an application, only if its permissions say so (you see it before approving). Copied text may hold private data.
+
+**Viewing and editing workflows.** Open the workflows window from the panel, pick one from the list and press **Edit**. Add steps with **Add** (or Ctrl+K) by searching for a name, drag from one port to another to connect (Boetos refuses anything that would close a loop and tells you why) and fill in the parameters in the side panel. Example: a poll that counts unread mail, a condition that checks whether there is more than before, and a desktop notice. **Rehearse** runs everything as a dry run, with no effects; you can pin a step's output and use "Run up to here" or "Re-run from here". Every save creates a new draft version that you must approve, and if the edit widens what the workflow may read, write or send, it asks you to confirm. When the agent proposes changes, **See changes** shows what differs and you can approve or reject.
+
+**When something fails, and limits.** On a failed, interrupted or cancelled run, **Retry from the failed step** resumes without repeating what was done (as long as the workflow didn't change). Below the list are the **global limits** for runs per hour and runs at once. For safety, text written by a model, a page or a file can't choose which path or address a step acts on.
+
 ## 9. Projects and terminal tools
 
 **Settings › Projects.** A project is a working folder. Register the folders you want Boetos to help with.
 
-Boetos can **inspect a project** (git status, recently touched files, running tools) and **launch terminal tools** inside the folder: `codex`, `claude` and `opencode`. They are restricted to that list, with no command shell. You see them in the activity view; if a tool goes **5 minutes without any sign of life** it is marked as *stalled* and you get a system notification. They can be cancelled.
+Boetos can **inspect a project** (git status, recently touched files, running tools) and **launch terminal tools** inside the folder: `codex`, `claude` and `opencode`. They are restricted to that list, with no command shell. You see them in the activity view; if a tool goes **5 minutes without any sign of life** it is marked as *stalled* and you get a system notification. They can be cancelled. Claude and OpenCode run with your user settings only: they ignore the folder's hooks, MCP servers and plugins, and do not read its `CLAUDE.md` or `AGENTS.md`.
 
 ## 10. Memory
 

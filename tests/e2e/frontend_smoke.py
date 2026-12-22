@@ -58,6 +58,8 @@ window.__TAURI_INTERNALS__ = {
         return window.mockTheme ?? null;
       case 'get_shell_snapshot':
         return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
+      case 'workflow_waiting':
+        return true;
       case 'set_avatar_hit_mask':
         window.hitMasks.push(args.regions);
         return null;
@@ -240,6 +242,7 @@ window.result = (summary) => ({
   output_schema_version: 1, summary, result: {}, references: [], validation: {}, omissions: [],
 });
 window.task = (id, objective, attempts) => ({id, objective, created_at: '2026-12-17T10:00:00Z', attempts});
+window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 window.__TAURI_INTERNALS__ = {
   metadata: {currentWindow: {label: 'panel'}, currentWebview: {windowLabel: 'panel', label: 'panel'}},
   transformCallback(callback) { return callbacks.push(callback) - 1; },
@@ -486,6 +489,8 @@ window.__TAURI_INTERNALS__ = {
       case 'set_autostart':
         window.backend.autostart = args.enabled;
         return args.enabled;
+      case 'workflow_pauses': return window.backend.pauses ?? [];
+      case 'workflow_answer': window.backend.pauses = []; window.mockEvent('workflow_changed', null); return null;
       case 'chat_get_config':
         return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
       case 'pick_path':
@@ -655,6 +660,8 @@ window.__TAURI_INTERNALS__ = {
       case 'proposal_resolve':
         if (args.decision === 'reject') return {ok: true, text: 'Rechazada.'};
         return {ok: true, text: 'Servidor registrado.'};
+      case 'open_workflows':
+        return null;
       case 'setting_undo':
         return {ok: true, text: 'Deshecho.'};
       case 'mcp_grants':
@@ -876,6 +883,42 @@ with sync_playwright() as playwright:
     if os.environ.get("SHOTS_ONLY"):
         print("capturas en", shots)
         sys.exit(0)
+
+    # --- Pausas de workflows: tarjeta en el panel y pose del avatar ---------------------------------
+    page = native_panel(browser, snapshot_of(1), conversations=convs, messages=thread, view=None)
+    expect(page.get_by_test_id("panel:pauses")).to_have_count(0)
+    page.evaluate("""() => {
+      backend.pauses = [{workflow_id: 'w', workflow_name: 'Envío semanal', step: {run_id: 'r9', seq: 1, path: 'p', node_id: 'p',
+        node_type: 'human.approve', attempt: 1, state: 'waiting', input: {title: '¿Envío el resumen?'}, output: null, error: null,
+        ports: [], started_at: 1, duration_ms: 0, tokens: 0, untrusted: false, note: null, idempotency_key: 'k'}}];
+      mockEvent('workflow_changed', null);
+    }""")
+    card = page.get_by_test_id("panel:pauses")
+    expect(card).to_contain_text("Envío semanal")
+    expect(card).to_contain_text("¿Envío el resumen?")
+    page.screenshot(path=shots / "pauses.png")
+    card.get_by_test_id("wf:human-accept").click()
+    expect(card).to_have_count(0)
+    assert args_of(page, "workflow_answer") == {"runId": "r9", "path": "p", "accept": True, "value": None}
+    page.close()
+
+    context = browser.new_context(viewport={"width": 256, "height": 256})
+    context.add_init_script(AVATAR_MOCK)
+    waiting = context.new_page()
+    waiting.on("pageerror", lambda error: page_errors.append(str(error)))
+    waiting.goto(f"{origin}/avatar.html", wait_until="networkidle")
+    expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(1)
+    waiting.wait_for_timeout(500)
+    waiting.screenshot(path=shots / "avatar-approval.png")
+    # Prioridad: el micrófono abierto gana a la pausa y, al cerrarse, la pausa vuelve.
+    listening = "(v) => dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: v}))"
+    waiting.evaluate(listening, "true")
+    expect(waiting.locator('svg[data-pose="listening"]')).to_have_count(1)
+    waiting.evaluate(listening, "false")
+    expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(1)
+    waiting.evaluate("mockEvent('workflow_waiting', false)")
+    expect(waiting.locator('svg[data-pose="approval"]')).to_have_count(0)
+    context.close()
 
     # --- Demo en navegador: panel y avatar compartidos por localStorage ---------------------------
     context = browser.new_context(viewport={"width": 848, "height": 698})
@@ -1650,6 +1693,36 @@ with sync_playwright() as playwright:
     page.get_by_test_id("proposal:undo").first.click()
     expect(page.get_by_text("Deshecho").first).to_be_visible()
     assert args_of(page, "setting_undo")["changeId"] == "ch-1"
+    page.close()
+    # El panel tiene la entrada «Workflows» que abre su ventana (TK #57).
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.get_by_test_id("panel:workflows").click()
+    assert args_of(page, "open_workflows") == {"workflowId": None}, args_of(page, "open_workflows")
+    page.close()
+    # Propuesta de workflow del agente (TK #56): resumen y permisos en la tarjeta,
+    # y el enlace que abre la ventana de workflows en ese workflow (TK #57).
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("""window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
+      window.backend.chat.proposal = {id: 'pp-wf', kind: 'workflow', title: 'Workflow «Aviso de correo nuevo»',
+        rows: [{label: 'Id', value: 'correo_nuevo'}, {label: 'Resumen', value: 'Avisa cuando cambia el contador de correos sin leer.'},
+               {label: 'Se dispara', value: 'Mide cada 10m y sigue solo si cambia.'},
+               {label: 'Riesgo', value: 'máximo: solo avisa'}],
+        warning: '', secrets: [], assign: null, buttons: ['apply', 'reject']};""")
+    page.get_by_role("button", name="Nueva conversación").click()
+    page.locator("#chat-input").fill("avisame cuando tenga correo nuevo")
+    page.get_by_role("button", name="Enviar").click()
+    card = page.get_by_test_id("proposal:card")
+    assert card.get_attribute("data-kind") == "workflow", card.get_attribute("data-kind")
+    expect(card).to_contain_text("Avisa cuando cambia el contador")
+    expect(card).to_contain_text("solo avisa")
+    expect(page.get_by_test_id("workflow:open-editor")).to_be_enabled()
+    page.get_by_test_id("workflow:open-editor").click()
+    assert args_of(page, "open_workflows") == {"workflowId": "correo_nuevo"}, args_of(page, "open_workflows")
+    page.get_by_test_id("proposal:apply").click()
+    resolve = args_of(page, "proposal_resolve")
+    assert resolve["id"] == "pp-wf" and resolve["decision"] == "apply", resolve
+    page.wait_for_timeout(450)
+    page.screenshot(path=shots / "workflow-proposal-card.png")
     page.close()
     # Voz: motores intercambiables por lado, clave por motor y micrófono que deja el texto en el chat.
     page = native_panel(browser, snapshot_of(1))
