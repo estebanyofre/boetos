@@ -13,6 +13,7 @@
     "core:window:allow-is-maximized",
     "allow-get-active-theme",
     "allow-workflow-list-models",
+    "allow-workflow-output-cap",
     "allow-workflow-answer",
     "allow-workflow-webhook-token",
     "allow-workflow-manage",

@@ -323,7 +323,9 @@ fn prepare_plan(
     let provider = factory
         .build(settings, secret.as_ref().map(CredentialSecret::expose))
         .map_err(|error| match error {
-            ProviderError::AuthRequired => ReviewIpcError::AuthRequired,
+            ProviderError::AuthRequired | ProviderError::AccountNotEligible => {
+                ReviewIpcError::AuthRequired
+            }
             _ => ReviewIpcError::InvalidSettings,
         })?;
     drop(secret);

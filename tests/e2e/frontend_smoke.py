@@ -136,7 +136,8 @@ window.backend = {
   plans: [],
   skills: [],
   themes: {default: 'boetos-robot', warnings: [], list: __THEMES__},
-  oauth: {configured: false, connected: false, client_id: '', has_client_secret: false, auth_url: '', token_url: '', scopes: [], expires_at: null},
+  chatgpt: {connected: false, plan_enabled: false, registered: false, email: null, show_welcome: false, revocation_unconfirmed: false},
+  savedKeys: [], usageOpened: 0, holdLogin: false,
   chat: {config: null, saved: false, hold: false, release: null, models: [{id: 'gemini-2.5-flash', display_name: 'Gemini 2.5 Flash'}, {id: 'gemini-2.5-pro', display_name: null}]},
   conversations: [],
   messages: {},
@@ -492,34 +493,41 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_pauses': return window.backend.pauses ?? [];
       case 'workflow_answer': window.backend.pauses = []; window.mockEvent('workflow_changed', null); return null;
       case 'chat_get_config':
-        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved, saved_keys: window.backend.savedKeys});
       case 'pick_path':
         // El explorador del sistema: devuelve una carpeta o un archivo según el modo pedido.
         return args.mode === 'folder' ? 'D:\\\\trabajo\\\\elegida' : (args.extensions.includes('exe') ? 'C:\\\\whisper\\\\elegido.exe' : 'C:\\\\whisper\\\\elegido.bin');
-      case 'oauth_get':
-        return clone(window.backend.oauth);
-      case 'oauth_save': {
-        const o = window.backend.oauth;
-        Object.assign(o, {configured: true, client_id: args.input.client_id, auth_url: args.input.auth_url,
-          token_url: args.input.token_url, scopes: args.input.scopes, has_client_secret: o.has_client_secret || !!args.input.client_secret});
-        return clone(o);
-      }
-      case 'oauth_login':
-        if (!window.backend.oauth.configured) throw 'app_missing';
-        window.backend.oauth.connected = true;
-        window.backend.oauth.expires_at = 1766090000;
-        return clone(window.backend.oauth);
-      case 'oauth_logout':
-        window.backend.oauth.connected = false;
-        window.backend.oauth.expires_at = null;
-        return clone(window.backend.oauth);
-      case 'oauth_cancel':
+      case 'chatgpt_get':
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_login':
+        // Con holdLogin el navegador «no vuelve» hasta que se cancela.
+        if (window.backend.holdLogin) return new Promise((_, reject) => { window.backend.cancelLogin = () => reject('cancelled'); });
+        Object.assign(window.backend.chatgpt, {connected: true, plan_enabled: true, registered: true, email: 'persona@example.com', show_welcome: true, revocation_unconfirmed: false});
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_cancel':
+        window.backend.cancelLogin?.();
+        return null;
+      case 'chatgpt_ack':
+        window.backend.chatgpt.show_welcome = false;
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_logout':
+        Object.assign(window.backend.chatgpt, {connected: false, plan_enabled: false, show_welcome: false});
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_open_usage':
+        window.backend.usageOpened += 1;
         return null;
       case 'chat_set_config':
         window.backend.chat.config = args.config;
-        if (args.secret) window.backend.chat.saved = true;
-        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+        if (args.secret) {
+          window.backend.chat.saved = true;
+          if (!window.backend.savedKeys.includes(args.config.kind)) window.backend.savedKeys.push(args.config.kind);
+        }
+        return clone({config: window.backend.chat.config, credential_saved: window.backend.savedKeys.includes(args.config.kind), saved_keys: window.backend.savedKeys});
       case 'chat_list_models':
+        if (args.config.kind === 'chat_gpt') {
+          if (!window.backend.chatgpt.connected) throw 'chatgpt_signed_out';
+          return [{id: 'gpt-plan', display_name: 'GPT del plan'}, {id: 'gpt-mini', display_name: 'GPT mini'}];
+        }
         if (!window.backend.chat.saved && args.config.kind !== 'ollama') throw 'auth_required';
         return clone(window.backend.chat.models);
       case 'chat_cancel':
@@ -1498,7 +1506,7 @@ with sync_playwright() as playwright:
     settings_tab(page, "provider")
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
     page.get_by_test_id("chat-kind").select_option("anthropic")
-    expect(page.get_by_test_id("chat-kind")).to_contain_text("Anthropic (Claude)")
+    expect(page.get_by_test_id("chat-kind")).to_contain_text("Anthropic (API)")
     expect(page.get_by_test_id("chat-url")).to_have_value("https://api.anthropic.com/v1")
     # Una URL personalizada sobrevive al cambio de familia y se puede restaurar.
     page.get_by_test_id("chat-url").fill("https://proxy.example.test/v1")
@@ -1518,25 +1526,42 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "chat-provider.png", full_page=True)
     page.get_by_test_id("chat-save").click()
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada")
-    # Cuenta de la plataforma (OAuth): se carga la app, se inicia sesión y se cierra, sin ver secretos.
-    page.get_by_test_id("oauth").locator("summary").click()
-    expect(page.get_by_test_id("oauth-login")).to_be_disabled()
-    page.get_by_test_id("oauth-preset-google").click()
-    expect(page.get_by_test_id("oauth-token-url")).to_have_value("https://oauth2.googleapis.com/token")
-    page.get_by_test_id("oauth-client-id").fill("mi-cliente.apps.example.com")
-    page.get_by_test_id("oauth-client-secret").fill("secreto-de-prueba")
-    page.get_by_test_id("oauth-save").click()
-    expect(page.get_by_test_id("oauth-status")).to_contain_text("App registrada guardada")
-    assert "secreto-de-prueba" not in page.content()
-    expect(page.get_by_test_id("oauth-client-secret")).to_have_value("")
-    saved_oauth = args_of(page, "oauth_save", 0)
-    assert saved_oauth["input"]["client_id"] == "mi-cliente.apps.example.com" and saved_oauth["input"]["scopes"], saved_oauth
-    page.get_by_test_id("oauth-login").click()
-    expect(page.get_by_test_id("oauth-status")).to_contain_text("Sesión iniciada")
-    expect(page.get_by_test_id("oauth").locator("summary")).to_contain_text("sesión iniciada")
-    page.screenshot(path=shots / "oauth.png", full_page=True)
-    page.get_by_test_id("oauth-logout").click()
-    expect(page.get_by_test_id("oauth-login")).to_be_visible()
+    # Cuenta de ChatGPT: sin URL ni clave; se cancela, se inicia sesión, se eligen modelos y se cierra.
+    page.get_by_test_id("chat-kind").select_option("chat_gpt")
+    expect(page.get_by_test_id("chat-kind")).to_contain_text("ChatGPT (tu cuenta)")
+    expect(page.get_by_test_id("chat-url")).to_have_count(0)
+    expect(page.get_by_test_id("chat-key")).to_have_count(0)
+    page.evaluate("window.backend.holdLogin = true")
+    page.get_by_test_id("chatgpt-login").click()
+    expect(page.get_by_test_id("chatgpt-waiting")).to_be_visible()
+    page.get_by_test_id("chatgpt-cancel").click()
+    expect(page.get_by_test_id("chatgpt-login")).to_be_visible()
+    page.evaluate("window.backend.holdLogin = false")
+    page.get_by_test_id("chatgpt-login").click()
+    expect(page.get_by_test_id("chatgpt-welcome")).to_contain_text("tu plan de ChatGPT")
+    page.get_by_test_id("chatgpt-welcome-ok").click()
+    expect(page.get_by_test_id("chatgpt-welcome")).to_be_hidden()
+    expect(page.get_by_test_id("chatgpt-account")).to_contain_text("persona@example.com")
+    expect(page.get_by_test_id("chat-model")).to_have_value("gpt-plan")
+    expect(page.get_by_test_id("chat-model")).to_contain_text("GPT mini")
+    page.get_by_test_id("chatgpt-usage").click()
+    assert page.evaluate("window.backend.usageOpened") == 1
+    page.screenshot(path=shots / "chatgpt.png", full_page=True)
+    page.get_by_test_id("chat-save").click()
+    chat_view(page)
+    expect(page.get_by_test_id("panel:chatgpt-strip")).to_contain_text("Usando tu plan de ChatGPT")
+    settings_tab(page, "provider")
+    page.get_by_test_id("chatgpt-logout").click()
+    expect(page.get_by_test_id("chatgpt-status")).to_contain_text("Sesión cerrada")
+    expect(page.get_by_test_id("chatgpt-another")).to_be_visible()
+    chat_view(page)
+    expect(page.get_by_test_id("panel:chatgpt-strip")).to_have_count(0)
+    settings_tab(page, "provider")
+    # De vuelta a la API key: la clave de antes sigue guardada.
+    page.get_by_test_id("chat-kind").select_option("gemini")
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada")
+    page.get_by_test_id("chat-model").fill("gemini-2.5-flash")
+    page.get_by_test_id("chat-save").click()
     assert "clave-de-prueba" not in page.content()
     saved_args = args_of(page, "chat_set_config", 1)
     assert saved_args["config"] == {"kind": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"}, saved_args

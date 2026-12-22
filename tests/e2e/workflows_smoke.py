@@ -110,6 +110,7 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_run': b.lastRun = args.request; return {run_id: 'r-new', state: 'running'};
       case 'workflow_cancel': return true;
       case 'workflow_answer': if (args.accept && args.value === 'mal') throw 'respuesta inválida'; b.answers = [...(b.answers ?? []), args]; return null;
+      case 'workflow_output_cap': return !b.chatgpt;
       case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
         const r = args.request;
@@ -432,6 +433,7 @@ with sync_playwright() as playwright:
     expect(select).to_have_value("")
     select.select_option("modelo-b")
     assert saved_llm(page)["params"]["model"] == "modelo-b"
+    expect(page.get_by_test_id("wf:model-cap")).to_have_count(0)
     assert not errors, errors
     page.close()
     # Sin proveedor queda el campo de texto.
@@ -440,6 +442,13 @@ with sync_playwright() as playwright:
     add_llm(page)
     expect(page.get_by_test_id("wf:input:model")).to_be_visible()
     expect(page.get_by_test_id("wf:model-select")).to_have_count(0)
+    assert not errors, errors
+    page.close()
+    # Con la cuenta de ChatGPT se avisa que no hay tope de tokens de salida.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.evaluate("backend.chatgpt = true")
+    add_llm(page)
+    expect(page.get_by_test_id("wf:model-cap")).to_contain_text("tope de tokens")
     assert not errors, errors
     page.close()
     # Pausa para la persona: la traza muestra la pregunta y manda la respuesta.

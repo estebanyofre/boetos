@@ -222,6 +222,8 @@ pub enum ChatProviderKind {
     Ollama,
     Anthropic,
     Compatible,
+    /// La cuenta de ChatGPT: sin URL ni clave (ver `ChatGptView`).
+    ChatGpt,
 }
 
 /// Proveedor de conversación elegido. La clave vive en el almacén del SO.
@@ -233,11 +235,14 @@ pub struct ChatConfig {
     pub model: String,
 }
 
-/// Configuración vigente y si hay una clave guardada para ella.
+/// Configuración vigente y qué familias tienen clave guardada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ChatConfigView {
     pub config: Option<ChatConfig>,
+    /// La familia de la configuración vigente tiene clave.
     pub credential_saved: bool,
+    /// Familias con clave guardada; cada clave se usa solo con la suya.
+    pub saved_keys: Vec<ChatProviderKind>,
 }
 
 /// Motor de voz que se puede elegir.
@@ -1141,32 +1146,21 @@ pub struct CronPreview {
     pub next: Vec<u64>,
 }
 
-/// Resumen del inicio de sesión OAuth: nunca incluye tokens ni el secreto del cliente.
+/// Sesión de ChatGPT, sin tokens.
 #[derive(Debug, Serialize, TS)]
-pub struct OAuthView {
-    /// Hay una app registrada (cliente y URLs) guardada.
-    pub configured: bool,
-    /// Hay una sesión iniciada (tokens guardados).
+pub struct ChatGptView {
+    /// Hay una sesión iniciada.
     pub connected: bool,
-    pub client_id: String,
-    /// Se guardó un secreto de cliente (no se devuelve).
-    pub has_client_secret: bool,
-    pub auth_url: String,
-    pub token_url: String,
-    pub scopes: Vec<String>,
-    /// Cuándo vence el token de acceso (segundos Unix); se renueva solo si hay token de renovación.
-    #[ts(type = "number | null")]
-    pub expires_at: Option<u64>,
-}
-
-/// App registrada en la plataforma; `client_secret` vacío o ausente conserva el guardado.
-#[derive(Debug, Deserialize, TS)]
-pub struct OAuthInput {
-    pub client_id: String,
-    pub client_secret: Option<String>,
-    pub auth_url: String,
-    pub token_url: String,
-    pub scopes: Vec<String>,
+    /// Se permitió usar el plan; sin esto no se envía ningún pedido.
+    pub plan_enabled: bool,
+    /// Hay una cuenta registrada en este equipo, con o sin sesión.
+    pub registered: bool,
+    /// Correo de esa cuenta.
+    pub email: Option<String>,
+    /// Falta avisar, por primera vez, que se usa el plan.
+    pub show_welcome: bool,
+    /// El último cierre de sesión no se pudo confirmar en OpenAI.
+    pub revocation_unconfirmed: bool,
 }
 
 /// Disparador a crear; `kind` ∈ schedule|hook. Sin `agent_id` despierta al principal.

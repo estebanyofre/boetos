@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChatGptStrip from './ChatGptStrip.svelte';
   import WorkflowPauses from './WorkflowPauses.svelte';
   import { onMount, tick } from 'svelte';
   import Icon from '../shared/Icon.svelte';
@@ -526,6 +527,7 @@
               : listener.status === 'hearing' ? t('voice.status.hearing') : t('voice.status.dictating')}
           </p>
         {/if}
+        {#if native}<ChatGptStrip failure={conversations?.error} />{/if}
         <form class="composer" onsubmit={sendMessage}>
           <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
           <textarea id="chat-input" bind:this={chatField} bind:value={chat} rows="1"

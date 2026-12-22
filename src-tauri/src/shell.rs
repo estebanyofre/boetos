@@ -18,7 +18,7 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
-    autostart_ipc, chat_ipc,
+    autostart_ipc, chat_ipc, chatgpt_ipc,
     contract::{
         AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
         DemoState, GestureVelocity, HitRegion, PANEL_LABEL, PUSH_TO_TALK_EVENT, SCHEMA_VERSION,
@@ -28,7 +28,7 @@ use crate::{
     credential_ipc::{self, DesktopCredentials},
     data_dir, desktop_host, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    log, mcp_ipc, memory_ipc, native, oauth_ipc, orchestra_ipc, orchestrator, picker_ipc,
+    log, mcp_ipc, memory_ipc, native, orchestra_ipc, orchestrator, picker_ipc,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
@@ -143,14 +143,16 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::chat_set_config,
             chat_ipc::chat_list_models,
             chat_ipc::workflow_list_models,
+            chat_ipc::workflow_output_cap,
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
             picker_ipc::pick_path,
-            oauth_ipc::oauth_get,
-            oauth_ipc::oauth_save,
-            oauth_ipc::oauth_login,
-            oauth_ipc::oauth_cancel,
-            oauth_ipc::oauth_logout,
+            chatgpt_ipc::chatgpt_get,
+            chatgpt_ipc::chatgpt_login,
+            chatgpt_ipc::chatgpt_cancel,
+            chatgpt_ipc::chatgpt_logout,
+            chatgpt_ipc::chatgpt_ack,
+            chatgpt_ipc::chatgpt_open_usage,
             skill_ipc::skill_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
@@ -268,7 +270,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         mcp_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     log::stage("chat", || {
-        oauth_ipc::setup(app.handle())?;
+        chatgpt_ipc::setup(app.handle())?;
         chat_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     voice_ipc::setup(app.handle())?;

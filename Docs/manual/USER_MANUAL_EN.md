@@ -10,7 +10,7 @@ Boetos is your desktop assistant: an always-at-hand avatar and a chat panel. You
 2. [The avatar](#2-the-avatar)
 3. [The panel and shortcuts](#3-the-panel-and-shortcuts)
 4. [Talking to Boetos](#4-talking-to-boetos)
-5. [Choosing the model: key or account (OAuth)](#5-choosing-the-model-key-or-account-oauth)
+5. [Choosing the model: key or ChatGPT account](#5-choosing-the-model-key-or-chatgpt-account)
 6. [Voice: dictation, active listening and spoken replies](#6-voice-dictation-active-listening-and-spoken-replies)
 7. [Agents and activity](#7-agents-and-activity)
 8. [Automations (cron and hooks)](#8-automations-cron-and-hooks)
@@ -33,7 +33,7 @@ Boetos is your desktop assistant: an always-at-hand avatar and a chat panel. You
 
 **First launch.** A small welcome screen appears and closes by itself once the avatar and the panel are ready. Then you see the avatar on your desktop and a Boetos icon in the system tray.
 
-**Before chatting** you must choose which model Boetos talks to: open the panel, go to **Settings** (the sliders icon) and fill in the **Provider** tab ([section 5](#5-choosing-the-model-key-or-account-oauth)).
+**Before chatting** you must choose which model Boetos talks to: open the panel, go to **Settings** (the sliders icon) and fill in the **Provider** tab ([section 5](#5-choosing-the-model-key-or-chatgpt-account)).
 
 The app is **single-instance**: if it is already running, opening it again does not start a second copy.
 
@@ -95,24 +95,33 @@ Type in the bottom field and send with Enter or the send button. Boetos streams 
 
 By default Boetos acts **without asking for approval**: it delegates, schedules and saves things on its own, always within limits (for example, a maximum number of simultaneous runs and of automatic firings per hour). If you prefer to approve what agents create, turn autonomy off in Settings › Agents.
 
-## 5. Choosing the model: key or account (OAuth)
+## 5. Choosing the model: key or ChatGPT account
 
-In **Settings › Provider** you choose which model Boetos talks to.
+In **Settings > Provider** you choose which model Boetos talks to. There are two ways to access it.
 
-1. **Family**: OpenAI, Anthropic, Gemini, Ollama (local) or OpenAI-compatible.
+### With your ChatGPT account (no key)
+
+It uses the models included in your ChatGPT plan.
+
+1. Under **Family** choose **ChatGPT (your account)**.
+2. Press **Continue with ChatGPT**. The browser opens: you sign in on OpenAI's site (your password never goes through Boetos), allow Boetos to use your plan and come back.
+3. Pick one of the **Models** your account offers and press **Save provider**.
+
+The conversation shows **Using ChatGPT plan**, with **Manage usage** to review and limit consumption in ChatGPT. When you reach the limit, Boetos tells you; it never switches to an API key on its own.
+
+**Sign out** revokes access and deletes the session data; to use another account press **Use another account**. You can also disconnect Boetos in ChatGPT settings.
+
+This option is an OpenAI preview: not every account or workspace allows it, and workflows cannot limit the length of the answer.
+
+### With an API key
+
+1. **Family**: OpenAI (API), Anthropic (API), Google Gemini, Ollama (local) or OpenAI-compatible.
 2. **Address (URL)**: each family comes with its official one; you can change it (for example, your own server). *Reset* brings the official one back.
-3. **Key**: paste it and save. It is stored **encrypted in your system's credential store** and is never shown again.
+3. **Key**: paste it and save. It is stored **encrypted in your system's credential store** and is never shown again. Each family has its own key.
 4. **Model**: tap *Load models* to fetch the provider's list and pick one. If the provider does not answer, you can type the name by hand.
 5. **Save**.
 
-### Use your account instead of a key (OAuth)
-
-Below the form there is **Platform account (OAuth)**. It lets you sign in on the platform's website and have Boetos use that account:
-
-1. On the platform, register a *desktop app* and copy its **Client ID** (and the secret, if required).
-2. Paste the Client ID (and secret), the sign-in and token addresses, and the scopes. A button fills in Google's details; check the scopes before saving.
-3. **Save**, then **Sign in**. The browser opens: you sign in there (your password never goes through Boetos) and come back.
-4. While signed in, the chat uses that token (it renews itself). **Sign out** deletes it.
+Claude can only be used with an API key: Anthropic does not allow other applications to use the Claude.ai sign-in.
 
 ## 6. Voice: dictation, active listening and spoken replies
 
@@ -262,7 +271,7 @@ You can tell it in the chat "lower the volume", "switch to Spanish" or "add the 
 
 ## 16. Privacy and security
 
-- **Keys and tokens** (provider, voice, OAuth): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen.
+- **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen.
 - **Your data** (conversations, memory, settings) lives on your computer. With a cloud engine, what you dictate or say is sent to that provider; with local engines it never leaves your computer.
 - **Bounded autonomy**: agents act on their own but within fixed limits, and everything is recorded in the activity log.
 - **Terminal tools**: closed list, inside the project folder, no command shell.

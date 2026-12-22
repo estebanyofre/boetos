@@ -11,7 +11,10 @@ use serde_json::{Value, json};
 
 use crate::{
     CancellationToken, ProviderError, ProviderKind, TokenUsage,
-    models::{ANTHROPIC_VERSION, auth_header, classify, client, join, validate},
+    models::{
+        ANTHROPIC_VERSION, auth_header, classify, classify_plan, client, join, openai_only,
+        validate,
+    },
     sse::SseDecoder,
 };
 
@@ -257,6 +260,24 @@ fn request(
             }
             Ok((join(base, path)?, body))
         }
+        ProviderKind::ChatGpt => {
+            // Esta vía no admite mensajes `system` ni tope de tokens de salida.
+            let instructions: Vec<&str> = messages
+                .iter()
+                .filter(|m| m.role == ChatRole::System)
+                .map(|m| m.content.as_str())
+                .collect();
+            let input: Vec<Value> = messages
+                .iter()
+                .filter(|m| m.role != ChatRole::System)
+                .map(|m| json!({"role": m.role, "content": m.content}))
+                .collect();
+            let mut body = json!({"model": model, "input": input, "store": false, "stream": true});
+            if !instructions.is_empty() {
+                body["instructions"] = json!(instructions.join("\n\n"));
+            }
+            Ok((join(base, "/responses")?, body))
+        }
         ProviderKind::Anthropic => {
             let system: Vec<&str> = messages
                 .iter()
@@ -379,6 +400,79 @@ fn parse_event(
     }
 }
 
+/// Qué aporta un evento de la Responses API.
+#[derive(Default)]
+struct ResponseEvent {
+    fragment: Option<String>,
+    usage: Option<TokenUsage>,
+    completed: bool,
+}
+
+/// Lee un evento de la Responses API. Solo `response.completed` cierra bien una respuesta.
+fn parse_response_event(
+    data: &[u8],
+    diag: &mut ChatDiagnostic,
+) -> Result<ResponseEvent, ProviderError> {
+    let json: Value = serde_json::from_slice(data).map_err(|_| ProviderError::InvalidOutput)?;
+    let mut event = ResponseEvent::default();
+    match json["type"].as_str() {
+        Some("response.output_text.delta") => {
+            event.fragment = json["delta"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+        }
+        Some("response.output_item.added") => {
+            // El razonamiento es normal; lo que no se puede atender es una herramienta.
+            if matches!(
+                json["item"]["type"].as_str(),
+                Some("function_call" | "custom_tool_call")
+            ) {
+                diag.non_text_parts = true;
+            }
+        }
+        Some("response.completed") => {
+            let usage = &json["response"]["usage"];
+            event.completed = true;
+            event.usage = usage.as_object().map(|_| TokenUsage {
+                input_tokens: usage["input_tokens"].as_u64().unwrap_or(0),
+                output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
+            });
+            diag.finish_reason = Some("completed".into());
+        }
+        Some("response.incomplete") => {
+            let reason = code_of(&json["response"]["incomplete_details"]["reason"]);
+            let blocked = reason.as_deref() == Some("content_filter");
+            diag.finish_reason = reason.or_else(|| Some("incomplete".into()));
+            if blocked {
+                return Err(ProviderError::ContentRejected);
+            }
+            diag.cause = Some("incomplete");
+            return Err(ProviderError::InvalidOutput);
+        }
+        Some("response.failed" | "error") => {
+            let error = if json["response"]["error"].is_null() {
+                &json
+            } else {
+                &json["response"]["error"]
+            };
+            let error = if error["error"].is_null() {
+                error
+            } else {
+                &error["error"]
+            };
+            diag.stream_error = code_of(&error["code"]).or_else(|| Some("unknown".into()));
+            // Dentro del stream no hay estado HTTP: decide el código.
+            return Err(classify_plan(
+                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                error["code"].as_str(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(event)
+}
+
 /// Envía la conversación y emite el texto a medida que llega.
 ///
 /// `messages` debe ser no vacío (hasta 200 turnos y 1 000 000 de caracteres);
@@ -388,7 +482,7 @@ fn parse_event(
 ///
 /// # Errores
 /// `InvalidConfiguration` (entrada fuera de rango o URL insegura),
-/// `AuthRequired`, `UsageLimited`, `ProviderTimeout`, `ProviderUnavailable`,
+/// `AuthRequired`, `AccountNotEligible`, `UsageLimited`, `ProviderTimeout`, `ProviderUnavailable`,
 /// `InvalidOutput` (evento no reconocible, respuesta vacía o mayor a 1 MiB) y
 /// `Cancelled`. Tras un error el texto ya emitido es parcial y debe descartarse.
 pub async fn chat(
@@ -511,9 +605,17 @@ async fn run_chat(
         .or(kind.default_base_url())
         .ok_or(ProviderError::InvalidConfiguration)?;
     let (base, loopback) = validate(base)?;
+    openai_only(kind, &base, loopback)?;
     let credential = match credential {
         Some(c) if !c.is_empty() && !c.chars().any(char::is_whitespace) => Some(c),
-        None if loopback && !matches!(kind, ProviderKind::Gemini | ProviderKind::Anthropic) => None,
+        None if loopback
+            && !matches!(
+                kind,
+                ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::ChatGpt
+            ) =>
+        {
+            None
+        }
         _ => return Err(ProviderError::AuthRequired),
     };
     let (url, body) = request(kind, &base, model, messages, max_output_tokens)?;
@@ -538,18 +640,25 @@ async fn run_chat(
     let status = response.status();
     diag.http_status = Some(status.as_u16());
     if !status.is_success() {
-        // Se drena un tramo acotado para liberar la conexión; el cuerpo no se conserva.
-        let mut drained = 0;
-        while drained < MAX_ERROR_BODY_BYTES {
+        // Se lee un tramo acotado para liberar la conexión; del cuerpo solo se usa el código.
+        let retry = response.headers().get("retry-after").cloned();
+        let mut drained = Vec::new();
+        while drained.len() < MAX_ERROR_BODY_BYTES {
             match response.chunk().await {
-                Ok(Some(c)) => drained += c.len(),
+                Ok(Some(c)) => drained.extend_from_slice(&c),
                 _ => break,
             }
         }
-        return Err(classify(status, response.headers().get("retry-after")));
+        if kind == ProviderKind::ChatGpt {
+            let json: Value = serde_json::from_slice(&drained).unwrap_or_default();
+            diag.stream_error = code_of(&json["error"]["code"]);
+            return Err(classify_plan(status, json["error"]["code"].as_str()));
+        }
+        return Err(classify(status, retry.as_ref()));
     }
     let mut decoder = SseDecoder::new();
     let (mut text, mut usage, mut done) = (String::new(), None::<TokenUsage>, false);
+    let mut completed = false;
     while !done {
         let chunk = tokio::select! {
             biased;
@@ -571,12 +680,19 @@ async fn run_chat(
                 break;
             }
             diag.events += 1;
-            inspect(kind, &event, diag);
-            let (fragment, counted) = parse_event(kind, &event).inspect_err(|error| {
-                if *error == ProviderError::InvalidOutput {
-                    diag.cause = Some("malformed_event");
-                }
-            })?;
+            let (fragment, counted) = if kind == ProviderKind::ChatGpt {
+                let parsed = parse_response_event(&event, diag)?;
+                done = parsed.completed;
+                completed |= parsed.completed;
+                (parsed.fragment, parsed.usage)
+            } else {
+                inspect(kind, &event, diag);
+                parse_event(kind, &event).inspect_err(|error| {
+                    if *error == ProviderError::InvalidOutput {
+                        diag.cause = Some("malformed_event");
+                    }
+                })?
+            };
             usage = match (usage, counted) {
                 (Some(a), Some(b)) => Some(TokenUsage {
                     input_tokens: a.input_tokens.max(b.input_tokens),
@@ -592,10 +708,16 @@ async fn run_chat(
                 on_fragment(&fragment);
                 text.push_str(&fragment);
             }
+            if done {
+                break;
+            }
         }
     }
     // Un error informado dentro del stream invalida la respuesta aunque haya texto
     // parcial; sin texto, el motivo de cierre dice si fue un bloqueo o un vacío.
+    if kind == ProviderKind::ChatGpt && !completed {
+        return Err(ProviderError::ProviderUnavailable);
+    }
     if text.is_empty() || diag.stream_error.is_some() {
         return Err(classify_stream(diag));
     }
@@ -673,6 +795,129 @@ mod tests {
                 content: "Un saludo".into(),
             },
         ]
+    }
+
+    async fn plan_call(
+        status: u16,
+        body: &str,
+    ) -> (
+        Result<ChatReply, ProviderError>,
+        String,
+        ChatDiagnostic,
+        String,
+    ) {
+        let (base, seen) = serve(status, body.into()).await;
+        let mut shown = String::new();
+        let mut diag = ChatDiagnostic::default();
+        let result = chat_diagnosed(
+            ProviderKind::ChatGpt,
+            Some(&base),
+            Some("tok"),
+            "gpt-x",
+            &conversation(),
+            &CancellationToken::new(),
+            &mut |text: &str| shown.push_str(text),
+            &mut diag,
+        )
+        .await;
+        let request = seen.lock().unwrap().clone();
+        (result, request, diag, shown)
+    }
+
+    const DELTA: &str = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hola\"}\n\n";
+
+    #[tokio::test]
+    async fn the_chatgpt_plan_uses_the_responses_api_without_unsupported_fields() {
+        let body = format!(
+            "{DELTA}data: {{\"type\":\"response.completed\",\"response\":{{\"usage\":{{\"input_tokens\":7,\"output_tokens\":2}}}}}}\n\n"
+        );
+        let (result, request, _, shown) = plan_call(200, &body).await;
+        let reply = result.unwrap();
+        assert_eq!((reply.text.as_str(), shown.as_str()), ("Hola", "Hola"));
+        assert_eq!(
+            reply.usage,
+            Some(TokenUsage {
+                input_tokens: 7,
+                output_tokens: 2
+            })
+        );
+        assert!(request.starts_with("POST /responses "), "{request}");
+        assert!(request.to_lowercase().contains("authorization: bearer tok"));
+        let sent: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(sent["instructions"], "Sé breve.");
+        assert_eq!(sent["store"], false);
+        assert_eq!(sent["stream"], true);
+        assert_eq!(sent["input"].as_array().unwrap().len(), 3);
+        assert_eq!(sent["input"][1]["role"], "assistant");
+        let mut keys: Vec<&String> = sent.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["input", "instructions", "model", "store", "stream"]);
+    }
+
+    #[tokio::test]
+    async fn a_token_limit_is_not_sent_to_the_chatgpt_plan() {
+        let body =
+            format!("{DELTA}data: {{\"type\":\"response.completed\",\"response\":{{}}}}\n\n");
+        let (base, seen) = serve(200, body).await;
+        chat_bounded(
+            ProviderKind::ChatGpt,
+            Some(&base),
+            Some("tok"),
+            "gpt-x",
+            &conversation(),
+            &CancellationToken::new(),
+            50,
+        )
+        .await
+        .unwrap();
+        assert!(!seen.lock().unwrap().contains("max_"));
+    }
+
+    #[tokio::test]
+    async fn only_a_completed_response_counts_as_success() {
+        let limited = ProviderError::UsageLimited {
+            retry_after_secs: None,
+        };
+        for (event, expected) in [
+            ("", ProviderError::ProviderUnavailable),
+            ("data: [DONE]\n\n", ProviderError::ProviderUnavailable),
+            (
+                "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}}\n\n",
+                limited,
+            ),
+            (
+                "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n",
+                ProviderError::InvalidOutput,
+            ),
+            (
+                "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"content_filter\"}}}\n\n",
+                ProviderError::ContentRejected,
+            ),
+            (
+                "data: {\"type\":\"error\",\"code\":\"server_error\"}\n\n",
+                ProviderError::ProviderUnavailable,
+            ),
+        ] {
+            let (result, ..) = plan_call(200, &format!("{DELTA}{event}")).await;
+            assert_eq!(result.unwrap_err(), expected, "{event}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejection_before_the_stream_keeps_only_its_code() {
+        let (result, _, diag, _) = plan_call(
+            403,
+            r#"{"error":{"code":"subscription_sharing_user_not_eligible","message":"dato privado"}}"#,
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), ProviderError::AccountNotEligible);
+        assert_eq!(
+            diag.stream_error.as_deref(),
+            Some("subscription_sharing_user_not_eligible")
+        );
+        assert!(!diag.to_string().contains("privado"));
+        let (result, ..) = plan_call(503, r#"{"detail":"sin ruta"}"#).await;
+        assert_eq!(result.unwrap_err(), ProviderError::ProviderUnavailable);
     }
 
     #[tokio::test]

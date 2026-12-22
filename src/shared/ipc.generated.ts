@@ -19,13 +19,21 @@ export const TASK_SCHEMA_VERSION = 1;
 export const TASK_ACTIVITY_EVENT = "task_activity";
 export const TASK_ACTIVITY_RESYNC = "task_activity_resync";
 export const CONVERSATION_MESSAGE_EVENT = "conversation_message";
-export type ChatProviderKind = "open_ai" | "gemini" | "ollama" | "anthropic" | "compatible";
+export type ChatProviderKind = "open_ai" | "gemini" | "ollama" | "anthropic" | "compatible" | "chat_gpt";
 export type ChatConfig = { kind: ChatProviderKind,
 /**
  * Vacío usa la URL por defecto de la familia.
  */
 base_url: string, model: string, };
-export type ChatConfigView = { config: ChatConfig | null, credential_saved: boolean, };
+export type ChatConfigView = { config: ChatConfig | null,
+/**
+ * La familia de la configuración vigente tiene clave.
+ */
+credential_saved: boolean,
+/**
+ * Familias con clave guardada; cada clave se usa solo con la suya.
+ */
+saved_keys: Array<ChatProviderKind>, };
 export type VoiceEngineView = { id: string, label: string, needs_credential: boolean, default_model: string, default_voice: string, };
 export type VoiceSideConfig = { engine: string,
 /**
@@ -153,24 +161,31 @@ too_frequent: boolean,
  * Los próximos disparos (segundos Unix, hora local de la máquina); hasta 3.
  */
 next: Array<number>, };
-export type OAuthView = {
+export type ChatGptView = {
 /**
- * Hay una app registrada (cliente y URLs) guardada.
+ * Hay una sesión iniciada.
  */
-configured: boolean,
+connected: boolean,
 /**
- * Hay una sesión iniciada (tokens guardados).
+ * Se permitió usar el plan; sin esto no se envía ningún pedido.
  */
-connected: boolean, client_id: string,
+plan_enabled: boolean,
 /**
- * Se guardó un secreto de cliente (no se devuelve).
+ * Hay una cuenta registrada en este equipo, con o sin sesión.
  */
-has_client_secret: boolean, auth_url: string, token_url: string, scopes: Array<string>,
+registered: boolean,
 /**
- * Cuándo vence el token de acceso (segundos Unix); se renueva solo si hay token de renovación.
+ * Correo de esa cuenta.
  */
-expires_at: number | null, };
-export type OAuthInput = { client_id: string, client_secret: string | null, auth_url: string, token_url: string, scopes: Array<string>, };
+email: string | null,
+/**
+ * Falta avisar, por primera vez, que se usa el plan.
+ */
+show_welcome: boolean,
+/**
+ * El último cierre de sesión no se pudo confirmar en OpenAI.
+ */
+revocation_unconfirmed: boolean, };
 export type ProjectView = { id: string, name: string, path: string, };
 export type CliJobView = { id: string, project_id: string, project_name: string, tool: string, prompt: string, state: string,
 /**
