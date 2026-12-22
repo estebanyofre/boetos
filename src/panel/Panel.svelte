@@ -115,11 +115,14 @@
       dictationBase = '';
       void sendMessage();
     },
-    error(code, { stopped, lost }) {
+    error(code, { stopped, lost, partial }) {
+      // Con el panel visible, `text` ya lo dejó en el campo.
+      if (detached && partial) chat = [chat.trim(), partial].filter(Boolean).join(' ');
       const unseen = !visible;
       const reason = lookup(`voice.err.${code}`, undefined, t('voice.err.unknown'));
-      if (unseen && stopped) void voice.speak(t('voice.stopped', { reason }));
-      else if (unseen && lost) void voice.speak(t('voice.lost'));
+      const notice = [stopped && t('voice.stopped', { reason }), lost && t(partial ? 'voice.partial' : 'voice.lost')]
+        .filter(Boolean).join(' ');
+      if (unseen && notice) void voice.speak(notice);
       voice.error = code;
     },
     recovered() { voice.error = ''; },

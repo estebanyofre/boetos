@@ -2009,6 +2009,59 @@ with sync_playwright() as playwright:
     page.evaluate("mockEvent('window_visibility', {visible: false})")
     expect(page.get_by_test_id("panel:chat-mic")).to_have_attribute("aria-pressed", "false")
     page.close()
+    # Motor del navegador con cortes de red (TK #83): un corte breve no pierde el mensaje.
+    page = native_panel(browser, snapshot_of(1))
+    page.evaluate("""() => {
+      window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
+      window.backend.speaking = false;
+      window.starts = 0;
+      window.SpeechRecognition = window.webkitSpeechRecognition = class {
+        start() { window.starts++; window.rec = this; if (window.offline) setTimeout(() => this.cut(), 20); }
+        say(text) { this.onresult?.({results: [[{transcript: text}]]}); }
+        cut() { this.onerror?.({error: 'network'}); this.onend?.(); }
+        stop() { this.onend?.(); }
+        abort() {}
+      };
+    }""")
+    settings_tab(page, "voice")
+    page.get_by_test_id("voice-stt-engine").select_option("web-speech")
+    page.get_by_test_id("voice-save").click()
+    expect(page.get_by_role("status").filter(has_text="guard")).to_be_visible()
+    chat_view(page)
+    page.get_by_test_id("panel:chat-listen").click()
+    status = page.get_by_test_id("panel:listen-status")
+    expect(status).to_have_attribute("data-status", "wake")
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+
+    def wake_up():
+        page.evaluate("rec.say('hola boetos')")
+        expect(status).to_have_attribute("data-status", "dictating")
+        page.wait_for_timeout(2500)  # termina «te estoy escuchando» y su margen de eco
+
+    wake_up()
+    # Un resultado vacío no cuenta como voz: el mensaje sigue abierto pasado el silencio de envío.
+    page.evaluate("rec.say('')")
+    page.wait_for_timeout(3500)
+    expect(status).to_have_attribute("data-status", "dictating")
+    starts = page.evaluate("rec.say('contame un'); window.starts")
+    page.evaluate("rec.cut()")
+    page.wait_for_function("(n) => window.starts > n", arg=starts)
+    page.evaluate("rec.say('chiste corto')")
+    wait_command(page, "append_message")
+    assert args_of(page, "append_message")["content"] == "contame un chiste corto", args_of(page, "append_message")
+    page.wait_for_function(spoke, arg="soy Boetos", timeout=10000)
+    page.wait_for_timeout(2500)
+    # Sin red: lo entendido queda escrito, no se envía a medias, y se avisa. Al volver la red, sigue.
+    wake_up()
+    page.evaluate("rec.say('esto queda escrito'); window.offline = true; rec.cut()")
+    page.wait_for_function(spoke, arg="quedó escrito", timeout=10000)
+    expect(status).to_have_attribute("data-status", "retrying")
+    expect(page.locator("#chat-input")).to_have_value("esto queda escrito")
+    assert count(page, "append_message") == 1
+    page.evaluate("window.offline = false")
+    expect(status).to_have_attribute("data-status", "wake", timeout=15000)
+    expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "true")
+    page.close()
     # Memoria: categorías, vida mínima de 30 días, relaciones (grafo) y chat de origen.
     page = native_panel(browser, snapshot_of(1))
     settings_tab(page, "memory")
