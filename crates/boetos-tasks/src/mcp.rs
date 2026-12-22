@@ -3,6 +3,7 @@ mod http;
 pub(crate) mod oauth;
 #[cfg(windows)]
 mod sandbox;
+pub mod skills;
 use crate::{
     McpServerDefinition, ToolContent, ToolDescriptor, ToolOutcome, ToolTransport,
     TransportError as Error, is_tool_name,
@@ -26,6 +27,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 const LIMIT: usize = 1024 * 1024;
+/// Tope de las indicaciones de un servidor que se conservan.
+const MAX_INSTRUCTIONS: usize = 4_000;
 /// Plazo de arranque. `uvx` y `npx` descargan el servidor la primera vez, y eso solo puede
 /// llevar medio minuto.
 const INIT: Duration = Duration::from_secs(90);
@@ -68,7 +71,47 @@ pub struct McpStdio {
     waiting: Mutex<HashMap<String, JoinHandle<()>>>,
 }
 
+/// Revisión sin negociación previa: cada petición lleva versión y capacidades en `_meta`.
+pub(crate) const MODERN: &str = "2026-07-28";
+/// Id de la sonda `server/discover`; una respuesta tardía suya se ignora.
+pub(crate) const DISCOVER_ID: u64 = 100;
+/// Errores propios de la revisión moderna: quien los envía no entiende `initialize`.
+pub(crate) const MODERN_ERRORS: [i64; 3] = [-32020, -32021, -32022];
+
+/// Lo que se supo del servidor al conectar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// Habla la revisión `2026-07-28`.
+    pub modern: bool,
+    /// Declara la extensión de skills.
+    pub skills: bool,
+    /// Indicaciones de uso escritas por el servidor. Texto externo, no confiable.
+    pub instructions: Option<String>,
+}
+
+/// `_meta` obligatorio de una petición moderna.
+pub(crate) fn with_meta(mut params: Value) -> Value {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientInfo": {"name": "boetos", "version": env!("CARGO_PKG_VERSION")},
+        "io.modelcontextprotocol/clientCapabilities": {"extensions": {skills::EXTENSION: {}}},
+    });
+    params
+}
+
+/// Un resultado moderno que no esté completo (por ejemplo, pide datos a la persona) no se admite.
+pub(crate) fn complete(result: Value) -> Result<Value, Error> {
+    match result.get("resultType").and_then(Value::as_str) {
+        None | Some("complete") => Ok(result),
+        _ => Err(invalid()),
+    }
+}
+
 struct Channel {
+    modern: bool,
+    /// Cuánto se espera la sonda antes de tratar al servidor como anterior.
+    probe: Duration,
+    info: ServerInfo,
     input: Box<dyn AsyncWrite + Unpin + Send>,
     output: BufReader<Box<dyn AsyncRead + Unpin + Send>>,
 }
@@ -93,6 +136,11 @@ impl Channel {
     /// Espera el ID exacto sin aceptar solicitudes de capacidades del servidor.
     /// Devuelve el resultado JSON o un error de protocolo/remoto.
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
+        let params = if self.modern {
+            with_meta(params)
+        } else {
+            params
+        };
         self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
         loop {
@@ -123,10 +171,13 @@ impl Channel {
                 continue;
             }
             if msg["id"] != id {
+                if msg["id"] == DISCOVER_ID {
+                    continue;
+                }
                 return Err(invalid());
             }
             return match (msg.get("result"), msg.get("error")) {
-                (Some(result), None) if result.is_object() => Ok(result.clone()),
+                (Some(result), None) if result.is_object() => complete(result.clone()),
                 (None, Some(err)) => Err(Error::Remote {
                     code: err["code"].as_i64().ok_or_else(invalid)?,
                     message: err["message"].as_str().ok_or_else(invalid)?.into(),
@@ -138,7 +189,8 @@ impl Channel {
 
     /// Negocia versiones compatibles con herramientas; falla antes de enviar datos de usuario.
     async fn initialize(&mut self) -> Result<(), Error> {
-        initialize_session(self).await
+        self.info = initialize_session(self).await?;
+        Ok(())
     }
 
     /// Reúne hasta 16 páginas; una lista ambigua o truncada invalida el descubrimiento.
@@ -160,6 +212,27 @@ impl Rpc for Channel {
     async fn notify(&mut self, method: &str) -> Result<(), Error> {
         self.send(json!({"jsonrpc":"2.0","method":method})).await
     }
+
+    async fn discover(&mut self) -> Result<Option<Value>, Error> {
+        let probe = self.probe;
+        let reply = timeout(
+            probe,
+            Channel::rpc(self, DISCOVER_ID, "server/discover", with_meta(json!({}))),
+        )
+        .await;
+        match reply {
+            Ok(Ok(result)) => {
+                self.modern = true;
+                Ok(Some(result))
+            }
+            Ok(Err(Error::Remote { code, message })) if MODERN_ERRORS.contains(&code) => {
+                Err(Error::Remote { code, message })
+            }
+            // Cualquier otro error, o silencio: es un servidor anterior.
+            Ok(Err(Error::Remote { .. })) | Err(_) => Ok(None),
+            Ok(Err(error)) => Err(error),
+        }
+    }
 }
 
 /// Lo mínimo que el protocolo MCP necesita de un transporte: una petición con
@@ -169,6 +242,9 @@ pub(crate) trait Rpc {
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error>;
     /// Envía una notificación (sin id, sin respuesta).
     async fn notify(&mut self, method: &str) -> Result<(), Error>;
+    /// Sondea `server/discover`. `Some` si el servidor es moderno (y desde entonces cada
+    /// petición lleva `_meta`); `None` si hay que negociar con `initialize`.
+    async fn discover(&mut self) -> Result<Option<Value>, Error>;
 }
 
 /// Mensaje de protocolo inválido o canal cerrado, sin detalles que puedan filtrar datos.
@@ -177,7 +253,27 @@ pub(crate) fn protocol_error() -> Error {
 }
 
 /// Negocia la versión y las capacidades; exige la capacidad `tools`.
-pub(crate) async fn initialize_session<R: Rpc>(rpc: &mut R) -> Result<(), Error> {
+pub(crate) async fn initialize_session<R: Rpc>(rpc: &mut R) -> Result<ServerInfo, Error> {
+    let instructions = |result: &Value| {
+        result["instructions"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| text.chars().take(MAX_INSTRUCTIONS).collect())
+    };
+    if let Some(found) = rpc.discover().await? {
+        let supported = found["supportedVersions"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|v| v == MODERN));
+        if !supported || !found["capabilities"]["tools"].is_object() {
+            return Err(invalid());
+        }
+        return Ok(ServerInfo {
+            modern: true,
+            skills: found["capabilities"]["extensions"][skills::EXTENSION].is_object(),
+            instructions: instructions(&found),
+        });
+    }
     let result=rpc.rpc(1,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"boetos","version":env!("CARGO_PKG_VERSION")}})).await?;
     if !matches!(
         result["protocolVersion"].as_str(),
@@ -186,7 +282,11 @@ pub(crate) async fn initialize_session<R: Rpc>(rpc: &mut R) -> Result<(), Error>
     {
         return Err(invalid());
     }
-    rpc.notify("notifications/initialized").await
+    rpc.notify("notifications/initialized").await?;
+    Ok(ServerInfo {
+        instructions: instructions(&result),
+        ..Default::default()
+    })
 }
 
 /// Reúne hasta 16 páginas de `tools/list`; una lista ambigua o truncada es un error.
@@ -332,6 +432,7 @@ impl McpStdio {
             let Channel {
                 input: _input,
                 mut output,
+                ..
             } = channel;
             let _ = timeout(
                 SIGN_IN,
@@ -416,6 +517,43 @@ impl McpStdio {
     /// solo controla al hijo directo y nunca se usa como recuperación de errores. Si `keep`
     /// acepta el resultado, el proceso de confianza queda vivo ([`hold`](Self::hold)); uno
     /// aislado se cierra siempre.
+    /// Conecta y devuelve lo que el servidor dijo de sí mismo.
+    pub(crate) async fn info(
+        &self,
+        server: &McpServerDefinition,
+        cancel: &CancellationToken,
+    ) -> Result<ServerInfo, Error> {
+        self.run(
+            server,
+            cancel,
+            |_| false,
+            async |channel| Ok(channel.info.clone()),
+        )
+        .await
+    }
+
+    /// Una petición de skills (`skills/*`, `resources/read`) si el servidor declara la extensión.
+    pub(crate) async fn skill_request(
+        &self,
+        server: &McpServerDefinition,
+        method: &str,
+        params: Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value, Error> {
+        self.run(
+            server,
+            cancel,
+            |_| false,
+            async |channel| {
+                if !channel.info.skills {
+                    return Err(Error::Protocol("el servidor no publica skills".into()));
+                }
+                channel.rpc(20, method, params).await
+            },
+        )
+        .await
+    }
+
     async fn run<R>(
         &self,
         server: &McpServerDefinition,
@@ -448,6 +586,7 @@ impl McpStdio {
                         .map_err(|_|Error::Spawn("falló el lanzador".into()))?
                         .map_err(|e|Error::Spawn(e.to_string()))?,
                 };
+                channel.probe = self.init * 2 / 3;
                 return self.exchange(&mut channel, cancel, op).await;
             }
         }
@@ -490,6 +629,9 @@ impl McpStdio {
             .spawn()
             .map_err(|e| Error::Spawn(e.to_string()))?;
         let mut channel = Channel {
+            modern: false,
+            probe: self.init * 2 / 3,
+            info: ServerInfo::default(),
             input: Box::new(child.stdin.take().ok_or_else(invalid)?),
             output: BufReader::new(Box::new(child.stdout.take().ok_or_else(invalid)?)),
         };

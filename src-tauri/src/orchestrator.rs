@@ -1693,6 +1693,8 @@ impl Orchestrator {
             | Action::AddMcpServer { .. }
             | Action::RemoveMcpServer { .. }
             | Action::SignInMcpServer { .. }
+            | Action::ListMcpSkills { .. }
+            | Action::LoadMcpSkill { .. }
             | Action::SetMcpTool { .. }
             | Action::ListMcpTools { .. }
             | Action::CallMcpTool { .. }
@@ -1761,6 +1763,8 @@ impl Orchestrator {
                     | Action::AddMcpServer { .. }
                     | Action::RemoveMcpServer { .. }
                     | Action::SignInMcpServer { .. }
+                    | Action::ListMcpSkills { .. }
+                    | Action::LoadMcpSkill { .. }
                     | Action::SetMcpTool { .. }
                     | Action::FindComponents { .. }
                     | Action::DescribeComponent { .. }
@@ -1811,6 +1815,13 @@ impl Orchestrator {
             }
             Action::RemoveMcpServer { id } => host.remove_mcp_server(&id).await,
             Action::SignInMcpServer { id } => host.sign_in_mcp_server(&id).await,
+            Action::ListMcpSkills { server } => {
+                Ok(Outcome::Done(host.list_mcp_skills(server.as_deref()).await))
+            }
+            Action::LoadMcpSkill { server, uri, file } => {
+                host.load_mcp_skill(&server, &uri, file.as_deref(), cancel)
+                    .await
+            }
             Action::SetMcpTool {
                 server,
                 tool,
@@ -1977,6 +1988,8 @@ fn is_host_action(action: &Action) -> bool {
             | Action::AddMcpServer { .. }
             | Action::RemoveMcpServer { .. }
             | Action::SignInMcpServer { .. }
+            | Action::ListMcpSkills { .. }
+            | Action::LoadMcpSkill { .. }
             | Action::SetMcpTool { .. }
             | Action::ListMcpTools { .. }
             | Action::CallMcpTool { .. }
@@ -2030,6 +2043,8 @@ fn action_label(action: &Action) -> String {
         }
         Action::RemoveMcpServer { .. } => "Proponer quitar un servidor MCP".into(),
         Action::SignInMcpServer { .. } => "Proponer iniciar sesión en un servidor MCP".into(),
+        Action::ListMcpSkills { .. } => "Listar skills de servidores MCP".into(),
+        Action::LoadMcpSkill { uri, .. } => format!("Cargar la skill {}", clip(uri, 80)),
         Action::SetMcpTool { tool, .. } => {
             format!("Proponer cambiar la herramienta {}", clip(tool, 60))
         }
@@ -2748,6 +2763,18 @@ mod tests {
         }
         async fn add_mcp_server(&self, _request: AddServer) -> Result<Outcome, String> {
             Ok(Outcome::Done("alta-del-fake".into()))
+        }
+        async fn list_mcp_skills(&self, _server: Option<&str>) -> String {
+            String::new()
+        }
+        async fn load_mcp_skill(
+            &self,
+            _server: &str,
+            _uri: &str,
+            _file: Option<&str>,
+            _cancel: &CancellationToken,
+        ) -> Result<Outcome, String> {
+            Err("no disponible".into())
         }
         async fn sign_in_mcp_server(&self, _server: &str) -> Result<Outcome, String> {
             Err("no disponible".into())

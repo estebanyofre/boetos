@@ -83,6 +83,7 @@ El agente del chat puede leer y cambiar ajustes y usar servidores MCP. Las accio
 | `open_settings` (`tab`) | Abre una pestaña de Ajustes (p. ej. para que la persona cargue una clave). |
 | `list_mcp_servers`, `list_mcp_tools` (`server`, `tool` opcionales) | Solo lectura. Con `tool`, la ficha completa de una herramienta: para qué sirve, efectos declarados, cada parámetro y el esquema. |
 | `add_mcp_server` (`name`, `command`+`args` o `url`, `env`, `secrets`, `oauth_scopes`, `why`) | Propuesta. La tarjeta muestra el comando pedido y el que se ejecutará, o el dominio remoto, con su advertencia, y pide el valor de cada secreto y una casilla «dejar que el agente use este servidor». |
+| `list_mcp_skills` (`server` opcional) / `load_mcp_skill` (`server`, `uri`, `file` opcional) | Listan y cargan las skills que publican los servidores asignados. La primera carga, y cada cambio del manifiesto, muestra una tarjeta. |
 | `remove_mcp_server`, `set_mcp_tool` | Propuesta. |
 | `call_mcp_tool` (`server`, `tool`, `arguments`) | Si un servidor local pide iniciar sesión en el navegador con vuelta a `localhost`, su proceso queda abierto hasta 5 min o hasta la próxima llamada. Si faltan argumentos o no son del tipo esperado, se rechaza con la ficha antes de pedir permiso. Con permiso «siempre» vigente se ejecuta; si no, propuesta con «Permitir esta vez / siempre / Rechazar». |
 
@@ -93,6 +94,8 @@ El agente del chat puede leer y cambiar ajustes y usar servidores MCP. Las accio
 **Permisos «siempre».** Tabla `mcp_grant` (migración 0013), atada a nombre y descriptor de la herramienta: si el servidor la cambia, deja de regir. Se listan y revocan en Ajustes → MCP → Permisos del agente (`mcp_grants`). `ToolGateway::agent_call` exige en el momento y cada 100 ms mientras corre que el servidor siga asignado al agente principal, la herramienta habilitada con el mismo descriptor y, si corresponde, el permiso vigente; deja registro en la auditoría con el perfil del agente.
 
 **Servidores remotos.** `McpServerDefinition.url` (https, o http hacia loopback; sin usuario, consulta ni fragmento) usa el cliente `McpHttp` (Streamable HTTP, respuestas JSON o SSE, sin redirecciones, tope de 1 MiB). El token Bearer y los secretos de un servidor local se guardan en el almacén del SO por referencia (`mcp-<id>-<n>`) y se leen justo antes de cada llamada.
+
+**Revisiones del protocolo (TK #86).** Los dos transportes sondean `server/discover` (`2026-07-28`, con `_meta` en cada petición y, por HTTP, `Mcp-Method`, `Mcp-Name` y `Mcp-Param-*`); si la respuesta no es de esa revisión, negocian con `initialize` (`2025-06-18` y anteriores). Un resultado que pide datos a la persona (`input_required`) es un error. Las skills y su aprobación están en [ADR-0012](adr/0012-skills-de-servidores-mcp.md).
 
 **Inicio de sesión (TK #88, [ADR-0011](adr/0011-inicio-de-sesion-mcp.md)).** Con `oauth_scopes`, los secretos del remoto son `CLIENT_ID`, `CLIENT_SECRET` y `SESSION`: la persona carga los dos primeros y la app guarda el tercero después de iniciar sesión en el navegador (al aprobar `add_mcp_server` o `sign_in_mcp_server`, con 5 minutos de plazo). Antes de cada operación se canjea la sesión por un token de acceso que no se guarda.
 

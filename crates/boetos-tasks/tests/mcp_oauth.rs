@@ -96,6 +96,25 @@ fn respond(fake: &Fake, base: &str, head: &str, body: &str) -> (&'static str, Va
                 ("200 OK", json!({"access_token": "vigente"}))
             }
         }
+        "/moderno" => {
+            fake.bearers.lock().unwrap().push(head.to_lowercase());
+            let request: Value = serde_json::from_str(body).unwrap_or_default();
+            assert_eq!(
+                request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"],
+                "2026-07-28"
+            );
+            let result = match request["method"].as_str() {
+                Some("server/discover") => json!({"resultType": "complete",
+                    "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}}),
+                Some("tools/call") => json!({"resultType": "complete",
+                    "content": [{"type": "text", "text": "moderno"}]}),
+                _ => panic!("un servidor moderno no recibe initialize"),
+            };
+            (
+                "200 OK",
+                json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
+            )
+        }
         "/mcp" => {
             let bearer = head
                 .lines()
@@ -246,4 +265,24 @@ async fn a_server_without_metadata_cannot_sign_in() {
     )
     .await;
     assert_eq!(result, Err(SignInError::Discovery));
+}
+
+#[tokio::test]
+async fn a_modern_server_gets_no_handshake_and_routing_headers() {
+    let fake = Arc::new(Fake::default());
+    let base = serve(fake.clone()).await;
+    let definition = McpServerDefinition {
+        url: Some(format!("{base}/moderno")),
+        ..Default::default()
+    };
+    let outcome = McpHttp::new()
+        .call_tool(&definition, "buscar", &json!({}), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(outcome.text(), "moderno");
+    let heads = fake.bearers.lock().unwrap();
+    assert_eq!(heads.len(), 2);
+    assert!(heads[1].contains("mcp-method: tools/call"));
+    assert!(heads[1].contains("mcp-name: buscar"));
+    assert!(heads[1].contains("mcp-protocol-version: 2026-07-28"));
 }

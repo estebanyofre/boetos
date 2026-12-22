@@ -447,6 +447,9 @@ pub(super) fn launch(
     }
     Ok((
         Channel {
+            modern: false,
+            probe: std::time::Duration::from_secs(10),
+            info: Default::default(),
             input: Box::new(tokio::fs::File::from_std(input)),
             output: BufReader::new(Box::new(tokio::fs::File::from_std(output))),
         },

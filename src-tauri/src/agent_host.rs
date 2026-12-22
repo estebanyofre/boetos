@@ -60,6 +60,17 @@ pub trait AgentHost: Send + Sync {
     async fn remove_mcp_server(&self, server: &str) -> Result<Outcome, String>;
     /// Propone iniciar sesión en un servidor remoto que la pide.
     async fn sign_in_mcp_server(&self, server: &str) -> Result<Outcome, String>;
+    /// Skills que publican los servidores asignados (o el indicado), con su origen.
+    async fn list_mcp_skills(&self, server: Option<&str>) -> String;
+    /// Entrega una skill aprobada, o uno de sus archivos, verificados; si no está aprobada tal
+    /// como está, propone aprobarla.
+    async fn load_mcp_skill(
+        &self,
+        server: &str,
+        uri: &str,
+        file: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<Outcome, String>;
     /// Propone habilitar o deshabilitar una herramienta.
     async fn set_mcp_tool(
         &self,
