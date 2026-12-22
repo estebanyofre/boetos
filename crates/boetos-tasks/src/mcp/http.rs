@@ -8,11 +8,15 @@
 //! persistido. Con `oauth_scopes`, el token se renueva antes de cada operación ([`super::oauth`]).
 //! Los errores no copian cuerpos ni encabezados remotos.
 
-use super::{Rpc, call_tool, initialize_session, list_tools, protocol_error};
+use super::{
+    DISCOVER_ID, MODERN, MODERN_ERRORS, Rpc, ServerInfo, call_tool, complete, initialize_session,
+    list_tools, protocol_error, with_meta,
+};
 use crate::{
     BEARER_SECRET, McpServerDefinition, ToolDescriptor, ToolOutcome, ToolTransport,
     TransportError as Error, is_remote_url, is_tool_name,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Client, Response, header};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -43,6 +47,10 @@ struct Session<'a> {
     url: &'a str,
     token: Option<&'a str>,
     session: Option<String>,
+    modern: bool,
+    info: ServerInfo,
+    /// Cabeceras `Mcp-Param-*` de la llamada en curso (solo revisión moderna).
+    params: Vec<(String, String)>,
 }
 
 impl McpHttp {
@@ -102,17 +110,47 @@ impl McpHttp {
             url,
             token,
             session: None,
+            modern: false,
+            info: ServerInfo::default(),
+            params: Vec::new(),
         };
         let result = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::Cancelled),
             result = async {
-                timeout(self.init, initialize_session(&mut session)).await.map_err(|_| Error::Timeout)??;
+                session.info = timeout(self.init, initialize_session(&mut session)).await.map_err(|_| Error::Timeout)??;
                 timeout(self.request, op(&mut session)).await.map_err(|_| Error::Timeout)?
             } => result,
         };
         session.close().await;
         result
+    }
+
+    /// Como [`super::McpStdio::info`], sobre HTTP.
+    pub(crate) async fn info(
+        &self,
+        server: &McpServerDefinition,
+        cancel: &CancellationToken,
+    ) -> Result<ServerInfo, Error> {
+        self.run(server, cancel, async |session| Ok(session.info.clone()))
+            .await
+    }
+
+    /// Como [`super::McpStdio::skill_request`], sobre HTTP.
+    pub(crate) async fn skill_request(
+        &self,
+        server: &McpServerDefinition,
+        method: &str,
+        params: Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value, Error> {
+        self.run(server, cancel, async |session| {
+            if !session.info.skills {
+                return Err(Error::Protocol("el servidor no publica skills".into()));
+            }
+            session.rpc(20, method, params).await
+        })
+        .await
     }
 
     /// Como [`super::McpStdio::checked_read`], sobre HTTP.
@@ -150,6 +188,9 @@ impl McpHttp {
             if !authorize(matches).await || !matches || cancel.is_cancelled() {
                 return Err(Error::Cancelled);
             }
+            if session.modern {
+                session.params = param_headers(&expected.input_schema, args);
+            }
             call_tool(session, &expected.name, args).await
         })
         .await
@@ -159,13 +200,44 @@ impl McpHttp {
 impl Session<'_> {
     /// Envía un mensaje JSON y devuelve la respuesta HTTP si el estado es de éxito.
     async fn post(&mut self, body: &Value) -> Result<Response, Error> {
+        let response = self.send(body).await?;
+        if !response.status().is_success() {
+            return Err(Error::Protocol(format!(
+                "el servidor remoto respondió {}",
+                response.status().as_u16()
+            )));
+        }
+        Ok(response)
+    }
+
+    /// Como [`Session::post`], sin juzgar el estado HTTP.
+    async fn send(&mut self, body: &Value) -> Result<Response, Error> {
+        let version = if self.modern || body["id"] == DISCOVER_ID {
+            MODERN
+        } else {
+            PROTOCOL_VERSION
+        };
         let mut request = self
             .client
             .post(self.url)
             .header(header::ACCEPT, "application/json, text/event-stream")
             .header(header::CONTENT_TYPE, "application/json")
-            .header("mcp-protocol-version", PROTOCOL_VERSION)
+            .header("mcp-protocol-version", version)
             .json(body);
+        if version == MODERN
+            && let Some(method) = body["method"].as_str()
+        {
+            request = request.header("mcp-method", method);
+            let name = body["params"]["name"]
+                .as_str()
+                .or_else(|| body["params"]["uri"].as_str());
+            if let Some(name) = name {
+                request = request.header("mcp-name", header_value(name));
+            }
+            for (name, value) in &self.params {
+                request = request.header(format!("mcp-param-{name}"), value);
+            }
+        }
         if let Some(session) = &self.session {
             request = request.header(SESSION_HEADER, session);
         }
@@ -176,12 +248,6 @@ impl Session<'_> {
             .send()
             .await
             .map_err(|_| Error::Protocol("no se pudo conectar con el servidor remoto".into()))?;
-        if !response.status().is_success() {
-            return Err(Error::Protocol(format!(
-                "el servidor remoto respondió {}",
-                response.status().as_u16()
-            )));
-        }
         if self.session.is_none()
             && let Some(id) = response
                 .headers()
@@ -214,46 +280,16 @@ impl Session<'_> {
 
 impl Rpc for Session<'_> {
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
+        let params = if self.modern {
+            with_meta(params)
+        } else {
+            params
+        };
         let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-        let mut response = self.post(&body).await?;
-        let event_stream = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.to_ascii_lowercase().starts_with("text/event-stream"));
-        let mut buffer: Vec<u8> = Vec::new();
-        loop {
-            // Con SSE se intenta leer cada evento completo apenas llega; con JSON, al final.
-            if event_stream && let Some(found) = take_matching_event(&mut buffer, id)? {
-                return found;
-            }
-            match response
-                .chunk()
-                .await
-                .map_err(|_| Error::Protocol("se cortó la respuesta del servidor remoto".into()))?
-            {
-                Some(chunk) => {
-                    buffer.extend_from_slice(&chunk);
-                    if buffer.len() > LIMIT {
-                        return Err(protocol_error());
-                    }
-                }
-                None => break,
-            }
-        }
-        if event_stream {
-            // Último evento sin línea en blanco final.
-            buffer.extend_from_slice(b"\n\n");
-            return take_matching_event(&mut buffer, id)?.unwrap_or_else(|| Err(protocol_error()));
-        }
-        let value: Value = serde_json::from_slice(&buffer).map_err(|_| protocol_error())?;
-        match value {
-            Value::Array(batch) => batch
-                .iter()
-                .find_map(|message| matching_message(message, id))
-                .unwrap_or_else(|| Err(protocol_error())),
-            message => matching_message(&message, id).unwrap_or_else(|| Err(protocol_error())),
-        }
+        let response = self.post(&body).await?;
+        let modern = self.modern;
+        let result = read_reply(response, id).await?;
+        if modern { complete(result) } else { Ok(result) }
     }
 
     async fn notify(&mut self, method: &str) -> Result<(), Error> {
@@ -261,6 +297,117 @@ impl Rpc for Session<'_> {
             .await
             .map(|_| ())
     }
+
+    async fn discover(&mut self) -> Result<Option<Value>, Error> {
+        let body = json!({"jsonrpc":"2.0","id":DISCOVER_ID,"method":"server/discover",
+                          "params": with_meta(json!({}))});
+        let response = self.send(&body).await?;
+        let status = response.status().as_u16();
+        if status == 401 || status == 403 || status >= 500 {
+            return Err(Error::Protocol(format!(
+                "el servidor remoto respondió {status}"
+            )));
+        }
+        match read_reply(response, DISCOVER_ID).await {
+            Ok(result) if status == 200 => {
+                self.modern = true;
+                Ok(Some(result))
+            }
+            Err(Error::Remote { code, message }) if MODERN_ERRORS.contains(&code) => {
+                Err(Error::Remote { code, message })
+            }
+            // Cualquier otra respuesta: es un servidor anterior, sin la sesión de la sonda.
+            _ => {
+                self.session = None;
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Lee la respuesta (JSON o flujo SSE) hasta el mensaje con ese id, con tope de tamaño.
+async fn read_reply(mut response: Response, id: u64) -> Result<Value, Error> {
+    let event_stream = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().starts_with("text/event-stream"));
+    let mut buffer: Vec<u8> = Vec::new();
+    loop {
+        // Con SSE se intenta leer cada evento completo apenas llega; con JSON, al final.
+        if event_stream && let Some(found) = take_matching_event(&mut buffer, id)? {
+            return found;
+        }
+        match response
+            .chunk()
+            .await
+            .map_err(|_| Error::Protocol("se cortó la respuesta del servidor remoto".into()))?
+        {
+            Some(chunk) => {
+                buffer.extend_from_slice(&chunk);
+                if buffer.len() > LIMIT {
+                    return Err(protocol_error());
+                }
+            }
+            None => break,
+        }
+    }
+    if event_stream {
+        // Último evento sin línea en blanco final.
+        buffer.extend_from_slice(b"\n\n");
+        return take_matching_event(&mut buffer, id)?.unwrap_or_else(|| Err(protocol_error()));
+    }
+    let value: Value = serde_json::from_slice(&buffer).map_err(|_| protocol_error())?;
+    match value {
+        Value::Array(batch) => batch
+            .iter()
+            .find_map(|message| matching_message(message, id))
+            .unwrap_or_else(|| Err(protocol_error())),
+        message => matching_message(&message, id).unwrap_or_else(|| Err(protocol_error())),
+    }
+}
+
+/// Valor de cabecera: tal cual si es ASCII visible; si no, en el formato Base64 del protocolo.
+fn header_value(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value.trim() == value
+        && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+        && !(value.starts_with("=?base64?") && value.ends_with("?="));
+    if plain {
+        value.to_owned()
+    } else {
+        format!("=?base64?{}?=", STANDARD.encode(value))
+    }
+}
+
+/// Argumentos que el esquema pide repetir como cabeceras (`x-mcp-header`). Las anotaciones con
+/// un nombre que no sirve para una cabecera se ignoran.
+fn param_headers(schema: &Value, args: &Value) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (key, property) in schema["properties"].as_object().into_iter().flatten() {
+        let Some(value) = args.get(key) else {
+            continue;
+        };
+        let text = match value {
+            Value::String(s) => s.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) if n.is_i64() => n.to_string(),
+            Value::Object(_) => {
+                found.extend(param_headers(property, value));
+                continue;
+            }
+            _ => continue,
+        };
+        if let Some(name) = property["x-mcp-header"].as_str().filter(|name| {
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+        }) {
+            found.push((name.to_owned(), header_value(&text)));
+        }
+    }
+    found
 }
 
 /// Resultado o error de un mensaje JSON-RPC con ese id; `None` si es otro mensaje
@@ -341,5 +488,30 @@ impl ToolTransport for McpHttp {
             call_tool(session, tool, arguments).await
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn annotated_arguments_travel_as_headers() {
+        let schema = json!({"properties": {
+            "region": {"type": "string", "x-mcp-header": "Region"},
+            "filter": {"properties": {"max": {"type": "integer", "x-mcp-header": "Max"}}},
+            "mala": {"type": "string", "x-mcp-header": "con espacio"},
+            "libre": {"type": "string"},
+        }});
+        let args = json!({"region": "año", "filter": {"max": 5}, "mala": "x", "libre": "y"});
+        let mut headers = param_headers(&schema, &args);
+        headers.sort();
+        assert_eq!(
+            headers,
+            [
+                ("Max".to_owned(), "5".to_owned()),
+                ("Region".to_owned(), "=?base64?YcOxbw==?=".to_owned()),
+            ]
+        );
     }
 }

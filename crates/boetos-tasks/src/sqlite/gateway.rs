@@ -1,10 +1,12 @@
 //! Pasarela de servidores locales de confianza. No ofrece aislamiento por ruta.
 use super::*;
+use crate::skills::SkillEntry;
 use crate::{
     CatalogKind, McpHttp, McpServerDefinition, McpStdio, PREDEFINED_FAST_ID, ToolDescriptor,
     ToolOutcome, ToolTransport, TransportError, is_item_id, is_profile_id, is_tool_name,
     predefined_profiles,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -244,6 +246,14 @@ impl ToolGateway {
             .list_tools_for(&self.resolved(&id, &definition), cancel)
             .await
             .map_err(transport)?;
+        // Las indicaciones son un extra: si no llegan, las herramientas valen igual.
+        let resolved = self.resolved(&id, &definition);
+        let info = if definition.is_remote() {
+            self.http.info(&resolved, cancel).await
+        } else {
+            self.client.info(&resolved, cancel).await
+        };
+        let instructions = info.ok().and_then(|info| info.instructions);
         self.db
             .write(move |db| {
                 if server(db, &id)?.0 != registration {
@@ -272,6 +282,15 @@ impl ToolGateway {
                     ON CONFLICT(item_id,name) DO UPDATE SET descriptor=excluded.descriptor,enabled=0
                     WHERE descriptor<>excluded.descriptor",
                         params![id, tool.name, serde_json::to_string(tool).map_err(storage)?],
+                    )
+                    .map_err(storage)?;
+                }
+                db.execute("DELETE FROM mcp_server_info WHERE item_id=?", [&id])
+                    .map_err(storage)?;
+                if let Some(text) = &instructions {
+                    db.execute(
+                        "INSERT INTO mcp_server_info(item_id,instructions) VALUES(?,?)",
+                        params![id, text],
                     )
                     .map_err(storage)?;
                 }
@@ -689,6 +708,172 @@ impl ToolGateway {
             })
             .await?;
         result
+    }
+
+    /// Indicaciones que el servidor escribió sobre sí mismo al descubrirlo. Texto externo.
+    pub async fn instructions(&self, item: String) -> Result<Option<String>, RepositoryError> {
+        self.db
+            .read(move |db| {
+                db.query_row(
+                    "SELECT instructions FROM mcp_server_info WHERE item_id=?",
+                    [item],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(storage)
+            })
+            .await
+    }
+
+    async fn skill_request(
+        &self,
+        item: &str,
+        method: &str,
+        params: Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value, GatewayError> {
+        if !self.assigned_servers().await?.iter().any(|id| id == item) {
+            return Err(GatewayError::Denied);
+        }
+        let key = item.to_owned();
+        let (_, _, definition) = self.db.read(move |db| server(db, &key)).await?;
+        let definition = self.resolved(item, &definition);
+        if definition.is_remote() {
+            self.http
+                .skill_request(&definition, method, params, cancel)
+                .await
+        } else {
+            self.client
+                .skill_request(&definition, method, params, cancel)
+                .await
+        }
+        .map_err(transport)
+    }
+
+    /// Skills que el servidor anuncia, sin descargar ningún archivo. Las entradas que no
+    /// cumplen la especificación se omiten.
+    ///
+    /// # Errores
+    /// `Denied` si el servidor no está asignado al agente; `Transport` si no publica skills.
+    pub async fn skills(
+        &self,
+        item: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<SkillEntry>, GatewayError> {
+        let mut found = Vec::new();
+        let mut params = serde_json::json!({});
+        for _ in 0..16 {
+            let page = self
+                .skill_request(item, "skills/list", params, cancel)
+                .await?;
+            found.extend(
+                page["skills"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| SkillEntry::parse(entry).ok()),
+            );
+            match page["nextCursor"].as_str() {
+                Some(cursor) if !cursor.is_empty() => {
+                    params = serde_json::json!({"cursor": cursor});
+                }
+                _ => break,
+            }
+        }
+        Ok(found)
+    }
+
+    /// La entrada vigente de una skill, aunque no figure en la lista.
+    pub async fn skill(
+        &self,
+        item: &str,
+        uri: &str,
+        cancel: &CancellationToken,
+    ) -> Result<SkillEntry, GatewayError> {
+        let reply = self
+            .skill_request(item, "skills/get", serde_json::json!({"uri": uri}), cancel)
+            .await?;
+        SkillEntry::parse(&reply["skill"])
+            .ok()
+            .filter(|entry| entry.uri == uri)
+            .ok_or(GatewayError::Transport)
+    }
+
+    /// Guarda la aprobación de la persona para este manifiesto exacto.
+    pub async fn approve_skill(
+        &self,
+        item: String,
+        uri: String,
+        manifest: String,
+    ) -> Result<(), RepositoryError> {
+        let now = (self.clock)();
+        self.db
+            .write(move |db| {
+                server(db, &item)?;
+                db.execute(
+                    "INSERT INTO mcp_skill_grant(item_id,uri,manifest,granted_at) VALUES(?,?,?,?)
+                     ON CONFLICT(item_id,uri) DO UPDATE SET manifest=excluded.manifest,granted_at=excluded.granted_at",
+                    params![item, uri, manifest, now],
+                )
+                .map_err(storage)?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// `true` si la persona aprobó exactamente el manifiesto de `entry` en ese servidor.
+    pub async fn skill_approved(
+        &self,
+        item: &str,
+        entry: &SkillEntry,
+    ) -> Result<bool, RepositoryError> {
+        let (item, uri, manifest) = (item.to_owned(), entry.uri.clone(), entry.manifest());
+        self.db
+            .read(move |db| {
+                db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM mcp_skill_grant WHERE item_id=? AND uri=? AND manifest=?)",
+                    params![item, uri, manifest],
+                    |r| r.get(0),
+                )
+                .map_err(storage)
+            })
+            .await
+    }
+
+    /// Lee un archivo de una skill aprobada y lo entrega solo si coincide con el manifiesto.
+    /// `reference` es una ruta relativa a la skill; `None` es el `SKILL.md`.
+    ///
+    /// # Errores
+    /// `Denied` si no está aprobada tal como está, si el archivo no es parte de ella, o el
+    /// servidor no está asignado; `Transport` si el contenido no coincide.
+    pub async fn read_skill(
+        &self,
+        item: &str,
+        entry: &SkillEntry,
+        reference: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<String, GatewayError> {
+        if !self.skill_approved(item, entry).await? {
+            return Err(GatewayError::Denied);
+        }
+        let file = entry.file(reference).map_err(|_| GatewayError::Denied)?;
+        let reply = self
+            .skill_request(
+                item,
+                "resources/read",
+                serde_json::json!({"uri": file.uri}),
+                cancel,
+            )
+            .await?;
+        let content = &reply["contents"][0];
+        let bytes = match (content["text"].as_str(), content["blob"].as_str()) {
+            (Some(text), _) => text.as_bytes().to_vec(),
+            (None, Some(blob)) => STANDARD.decode(blob).map_err(|_| GatewayError::Transport)?,
+            _ => return Err(GatewayError::Transport),
+        };
+        entry
+            .verify(file, &bytes)
+            .map_err(|_| GatewayError::Transport)
     }
 
     /// Devuelve las últimas decisiones, como máximo 500, incluso tras eliminar el servidor.

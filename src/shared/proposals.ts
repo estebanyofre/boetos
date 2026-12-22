@@ -17,7 +17,7 @@ export type ProposalButton = 'apply' | 'once' | 'always' | 'reject';
 /** Propuesta que espera a la persona (ajuste sensible, servidor MCP, permiso de una herramienta). */
 export type ProposalBlock = {
   id: string;
-  /** `setting`, `mcp_add`, `mcp_remove`, `mcp_tool` o `mcp_call`. */
+  /** `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call` o `mcp_skill`. */
   kind: string;
   title: string;
   rows: ProposalRow[];

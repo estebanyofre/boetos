@@ -3,6 +3,10 @@ let ready = false;
 require('node:readline').createInterface({input: process.stdin}).on('line', line => {
   const {method, params, id} = JSON.parse(line);
   const reply = result => console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+  // Un servidor anterior responde un error a la sonda de la revisión nueva.
+  if (method === 'server/discover') {
+    return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}}));
+  }
   if (method === 'initialize') {
     return reply({protocolVersion: mode === 'version' ? 'bad' : params.protocolVersion, capabilities:{tools:{}}});
   }

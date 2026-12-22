@@ -15,5 +15,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0009](0009-editor-visual-de-workflows.md) | Editor visual de workflows: `@xyflow/svelte` y `elkjs` | Propuesta | TK #57 y #58 |
 | [0010](0010-cuenta-de-chatgpt.md) | Usar los modelos de OpenAI con la cuenta de ChatGPT | Propuesta | TK #25 |
 | [0011](0011-inicio-de-sesion-mcp.md) | Inicio de sesión OAuth en servidores MCP remotos | Propuesta | TK #88 |
+| [0012](0012-skills-de-servidores-mcp.md) | Skills publicadas por servidores MCP | Propuesta | TK #86 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

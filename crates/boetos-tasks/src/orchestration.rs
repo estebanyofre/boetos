@@ -481,6 +481,19 @@ pub enum Action {
     RemoveMcpServer { id: String },
     /// Propone iniciar sesión otra vez en un servidor remoto; pide confirmación.
     SignInMcpServer { id: String },
+    /// Lista las skills que publican los servidores asignados (o uno).
+    ListMcpSkills {
+        #[serde(default)]
+        server: Option<String>,
+    },
+    /// Carga una skill de un servidor, o uno de sus archivos. La primera vez, y cada vez que
+    /// cambia, pide la aprobación de la persona.
+    LoadMcpSkill {
+        server: String,
+        uri: String,
+        #[serde(default)]
+        file: Option<String>,
+    },
     /// Propone habilitar o deshabilitar una herramienta de un servidor; pide confirmación.
     SetMcpTool {
         server: String,
@@ -619,7 +632,7 @@ pub struct ProposalRow {
 pub struct ProposalBlock {
     /// Identificador de la propuesta; la decisión lo cita.
     pub id: String,
-    /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool` o `mcp_call`.
+    /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call` o `mcp_skill`.
     pub kind: String,
     pub title: String,
     pub rows: Vec<ProposalRow>,
