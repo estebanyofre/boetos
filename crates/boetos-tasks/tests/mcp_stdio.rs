@@ -503,17 +503,24 @@ async fn isolated_session_end_kills_descendants() {
             if(method==='server/discover')return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32601,message:'no'}}));
             if(method==='initialize')return reply({protocolVersion:params.protocolVersion,capabilities:{tools:{}}});
             if(method==='notifications/initialized')return;
-            const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore',detached:true});
-            reply({content:[{type:'text',text:String(child.pid)}]});
+            try{
+                const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit',detached:true});
+                child.on('error',()=>{});
+                reply({content:[{type:'text',text:String(child.pid)}]});
+            }catch(e){reply({isError:true,content:[{type:'text',text:'spawn: '+e.message}]})}
         });
     "#;
+    // `inherit` y no `ignore`: este último abre NUL, que no todo Windows permite en un AppContainer.
     definition.args = vec!["-e".into(), script.replace('\n', " ")];
     let token = CancellationToken::new();
     let outcome = McpStdio::isolated(dir.path())
         .call_tool(&definition, "spawn", &json!({}), &token)
         .await
         .unwrap();
-    let pid: u32 = outcome.text().parse().unwrap();
+    let text = outcome.text();
+    let pid: u32 = text
+        .parse()
+        .unwrap_or_else(|_| panic!("el servidor no pudo abrir el hijo: {text}"));
     for _ in 0..30 {
         if !alive(pid) {
             return;
