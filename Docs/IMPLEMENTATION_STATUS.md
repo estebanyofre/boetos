@@ -1,6 +1,6 @@
 # Estado de la implementación
 
-Actualizado el 2026-12-23, versión 1.0.1. Qué existe, qué se verificó y qué falta, por área. Cómo funciona cada cosa está en su documento ([índice](README.md)); acá no se repite.
+Actualizado el 2026-12-23, versión 1.0.2. Qué existe, qué se verificó y qué falta, por área. Cómo funciona cada cosa está en su documento ([índice](README.md)); acá no se repite.
 
 **Cómo leerlo.** *Verificado* nombra la prueba que lo cubre: **Rust** (`cargo test --workspace --locked`), **unitarios** (`npm run test:unit`), **e2e** (`npm run test:e2e`, navegador con IPC simulado), **nativa** (`npm run test:native`, `test:native:workflows` y `test:native:chat`, la app real en Windows con un proveedor simulado) o **a mano**. Lo que no figura como verificado, no lo está.
 
