@@ -1093,6 +1093,82 @@ async fn a_run_waiting_for_the_person_does_not_use_a_simultaneous_slot() {
         .unwrap();
     h.settle().await;
     assert!(h.host.titles().contains(&"corrí igual".to_owned()));
+
+    // Cancelar el que espera devuelve el cupo justo: ni queda tomado ni sobra uno.
+    let waiting = h.runs_of("pregunta").await;
+    for run in waiting {
+        assert!(h.engine.cancel(&run.id).await || run.state != RunState::WaitingForHuman);
+    }
+    h.settle().await;
+    h.scheduler
+        .configure(SchedulerConfig {
+            simultaneous: 1,
+            ..SchedulerConfig::default()
+        })
+        .await
+        .unwrap();
+    h.add(
+        "lento",
+        json!([{"id": "h", "type": "trigger.hook", "params": {"event": "run_failed"}}]),
+        json!([{"id": "d", "type": "flow.wait_for_event", "params": {"event": "run_completed", "timeout": "1m"}}]),
+        json!([]),
+    )
+    .await;
+    h.activate("lento").await;
+    h.scheduler.hook("run_failed", None, "", &[]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(h.runs_of("lento").await[0].state, RunState::Running);
+    assert!(!h.scheduler.idle(), "el que corre cuenta");
+    let before = h.host.titles().len();
+    h.scheduler
+        .hook("app_started", None, "", &[])
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(h.host.titles().len(), before, "no hay un segundo lugar");
+}
+
+#[tokio::test]
+async fn closing_interrupts_what_runs_and_keeps_what_waits_for_the_person() {
+    let h = Harness::new(SchedulerConfig::default());
+    let manual = json!([{"id": "m", "type": "trigger.manual", "params": {}}]);
+    for (id, node) in [
+        (
+            "lento",
+            json!({"id": "d", "type": "flow.wait_for_event", "params": {"event": "run_completed", "timeout": "1m"}}),
+        ),
+        (
+            "pregunta",
+            json!({"id": "p", "type": "human.approve", "params": {"title": "¿Sigo?"}}),
+        ),
+    ] {
+        h.add(id, manual.clone(), json!([node]), json!([])).await;
+        h.approve(id).await;
+        h.engine
+            .start(StartRequest {
+                workflow_id: id.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = std::time::Instant::now();
+    h.engine.shutdown(Duration::from_secs(5)).await;
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(h.runs_of("lento").await[0].state, RunState::Interrupted);
+    assert_eq!(
+        h.runs_of("pregunta").await[0].state,
+        RunState::WaitingForHuman
+    );
+    let late = h
+        .engine
+        .start(StartRequest {
+            workflow_id: "lento".into(),
+            ..Default::default()
+        })
+        .await;
+    assert!(late.is_err(), "cerrando no entra nada nuevo");
 }
 
 #[tokio::test]

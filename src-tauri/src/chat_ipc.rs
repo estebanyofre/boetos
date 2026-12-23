@@ -478,7 +478,7 @@ pub async fn chat_reply(
     fragments: Channel<ChatFragment>,
 ) -> Reply<boetos_tasks::Message> {
     panel(window.label())?;
-    let cancel = CancellationToken::new();
+    let cancel = orchestrator.token();
     {
         let mut active = service.active.lock().map_err(|_| "unavailable")?;
         if active.is_some() {

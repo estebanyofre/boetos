@@ -12,8 +12,12 @@
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     future::Future,
+    panic::AssertUnwindSafe,
     pin::Pin,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -32,9 +36,10 @@ use boetos_tasks::{
     recent_files,
 };
 use boetos_workflows::WorkflowStore;
+use futures_util::FutureExt;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     agent_host::{AddServer, AgentHost, CARD_TTL, Outcome},
@@ -49,6 +54,8 @@ const CONCURRENT_RUNS: usize = 4;
 const MAX_LIVE_RUNS: usize = 12;
 /// Disparos automáticos (schedules y hooks) por hora.
 const AUTOMATIC_PER_HOUR: usize = 30;
+/// Cuánto se espera a que una respuesta cancelada termine sola antes de abandonarla.
+const CANCEL_GRACE: Duration = Duration::from_secs(3);
 /// Segundos entre revisiones de schedules.
 const TICK_SECS: u64 = 30;
 /// Tope de caracteres de un resultado de acción devuelto al modelo.
@@ -92,9 +99,32 @@ struct Inner {
     inbox: InboxFn,
     /// Entrega el proveedor vigente (configuración y clave) en cada llamada.
     provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
-    live: Mutex<HashMap<String, CancellationToken>>,
+    /// Ejecuciones en cola o corriendo, desde que se crean hasta que se guarda su final.
+    live: Mutex<HashMap<String, Live>>,
     automatic: Mutex<VecDeque<u64>>,
-    permits: Semaphore,
+    permits: Arc<Semaphore>,
+    /// Avisa que terminó una ejecución, para quien la espera.
+    finished: Notify,
+    /// De acá cuelga todo el trabajo: cancelarlo apaga el motor.
+    root: CancellationToken,
+    /// Respuestas del modelo en curso, de chats y de ejecuciones.
+    working: AtomicUsize,
+}
+
+/// Una ejecución que todavía no terminó.
+struct Live {
+    token: CancellationToken,
+    /// Su lugar entre las [`CONCURRENT_RUNS`]; `None` en cola o mientras espera a otra.
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+/// Descuenta una respuesta en curso aunque se abandone o entre en pánico.
+struct Working<'a>(&'a AtomicUsize);
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Una acción que espera a la persona, con todo lo necesario para correrla tal cual se mostró.
@@ -297,8 +327,18 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
             .fire_event("app_started", "La aplicación arrancó.")
             .await;
         loop {
-            tokio::time::sleep(Duration::from_secs(TICK_SECS)).await;
-            ticker.tick().await;
+            tokio::select! {
+                () = ticker.0.root.cancelled() => return,
+                () = tokio::time::sleep(Duration::from_secs(TICK_SECS)) => {}
+            }
+            // Un pánico en una vuelta no puede dejar sin schedules al resto del día.
+            if AssertUnwindSafe(ticker.tick())
+                .catch_unwind()
+                .await
+                .is_err()
+            {
+                log_warn!("orquestación: la revisión de schedules entró en pánico");
+            }
         }
     });
     Ok(())
@@ -322,7 +362,10 @@ impl Orchestrator {
             provider,
             live: Mutex::default(),
             automatic: Mutex::default(),
-            permits: Semaphore::new(CONCURRENT_RUNS),
+            permits: Arc::new(Semaphore::new(CONCURRENT_RUNS)),
+            finished: Notify::new(),
+            root: CancellationToken::new(),
+            working: AtomicUsize::new(0),
             held: Mutex::default(),
             left: Mutex::default(),
         }))
@@ -330,6 +373,26 @@ impl Orchestrator {
     /// Conecta el puerto de ajustes y MCP del anfitrión. Solo se puede una vez.
     pub fn set_host(&self, host: Arc<dyn AgentHost>) {
         let _ = self.0.host.set(host);
+    }
+
+    /// Token para un trabajo que pide la persona: se cancela solo o al cerrar la app.
+    pub fn token(&self) -> CancellationToken {
+        self.0.root.child_token()
+    }
+
+    /// Cancela todo lo que esté corriendo y no admite nada nuevo. Vuelve cuando terminó o al
+    /// cumplirse `limit`; lo que no llegue a cerrarse se marca fallido al volver a abrir.
+    pub async fn shutdown(&self, limit: Duration) {
+        self.0.root.cancel();
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            let idle = self.0.live.lock().map_or(true, |live| live.is_empty());
+            if idle && self.0.working.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        log_warn!("orquestación: quedó trabajo sin terminar al cerrar");
     }
 
     /// Avisa al panel que algo cambió para que vuelva a pedir la foto.
@@ -433,6 +496,7 @@ impl Orchestrator {
                 RunSource::Schedule,
                 trigger.prompt,
                 authority,
+                &self.0.root,
             )
             .await
             .ok();
@@ -468,9 +532,16 @@ impl Orchestrator {
                 conversation_id: None,
                 approval: hook.approval,
             };
-            self.start(hook.agent_id, None, RunSource::Hook, goal, authority)
-                .await
-                .ok();
+            self.start(
+                hook.agent_id,
+                None,
+                RunSource::Hook,
+                goal,
+                authority,
+                &self.0.root,
+            )
+            .await
+            .ok();
         }
     }
 
@@ -480,10 +551,11 @@ impl Orchestrator {
             .await;
     }
 
-    /// Crea una ejecución y la deja corriendo en segundo plano.
+    /// Crea una ejecución y la deja corriendo en segundo plano. Cancelar `owner` (el token de
+    /// quien la pide) la cancela a ella y a las que delegue.
     ///
     /// # Errores
-    /// `busy` por exceso de ejecuciones vivas; `invalid_input` por objetivo
+    /// `unavailable` si la app se está cerrando; `busy` por exceso de ejecuciones vivas; `invalid_input` por objetivo
     /// vacío o demasiado largo; `not_found` si el agente no existe.
     pub async fn start(
         &self,
@@ -492,7 +564,11 @@ impl Orchestrator {
         source: RunSource,
         goal: String,
         authority: RunAuthority,
+        owner: &CancellationToken,
     ) -> Result<Run, &'static str> {
+        if self.0.root.is_cancelled() {
+            return Err("unavailable");
+        }
         let live = self.0.db.runs(200).await.map_err(|_| "storage")?;
         if live.iter().filter(|r| !r.state.is_terminal()).count() >= MAX_LIVE_RUNS {
             return Err("busy");
@@ -507,65 +583,114 @@ impl Orchestrator {
                 RepositoryError::NotFound => "not_found",
                 _ => "storage",
             })?;
-        self.spawn_run(run.id.clone());
+        // Se registra antes de lanzarla: desde que se ve, se puede cancelar. Si la cancelaron en
+        // el instante anterior, ya quedó cerrada y no llega a arrancar.
+        let token = owner.child_token();
+        if let Ok(mut live) = self.0.live.lock() {
+            live.insert(
+                run.id.clone(),
+                Live {
+                    token: token.clone(),
+                    permit: None,
+                },
+            );
+        }
+        self.spawn_run(run.id.clone(), token);
         self.changed();
         Ok(run)
     }
 
     /// Lanza `execute_run` fuera del futuro actual (con tipo borrado: la
     /// ejecución puede delegar y volver a lanzar otra).
-    fn spawn_run(&self, id: String) {
+    fn spawn_run(&self, id: String, token: CancellationToken) {
         let me = self.clone();
-        let fut: Boxed = Box::pin(async move { me.execute_run(id).await });
+        let fut: Boxed = Box::pin(async move { me.execute_run(id, token).await });
         tauri::async_runtime::spawn(fut);
     }
 
-    /// Cancela una ejecución viva. Si todavía no arrancó, la cierra de inmediato.
+    /// Cancela una ejecución viva, en cola o corriendo, con todo lo que delegó.
+    ///
+    /// # Errores
+    /// `not_found` si no existe o ya terminó.
     pub async fn cancel_run(&self, id: &str) -> Result<(), &'static str> {
-        let token = self
-            .0
-            .live
-            .lock()
-            .map_err(|_| "unavailable")?
-            .get(id)
-            .cloned();
-        if let Some(token) = token {
+        if let Some(token) = self.live_token(id) {
             token.cancel();
             return Ok(());
         }
+        self.close(id, RunState::Cancelled, None, None)
+            .await
+            .map_err(|_| "not_found")?
+            .map(|_| ())
+            .ok_or("not_found")
+    }
+
+    fn live_token(&self, id: &str) -> Option<CancellationToken> {
+        let live = self.0.live.lock().ok()?;
+        live.get(id).map(|run| run.token.clone())
+    }
+
+    /// Cambia el lugar que ocupa una ejecución viva; el anterior queda libre. Devuelve si tenía.
+    fn set_permit(&self, id: &str, permit: Option<OwnedSemaphorePermit>) -> bool {
+        self.0.live.lock().is_ok_and(|mut live| {
+            live.get_mut(id)
+                .is_some_and(|run| std::mem::replace(&mut run.permit, permit).is_some())
+        })
+    }
+
+    /// Un lugar entre las ejecuciones simultáneas; `None` si se cancela antes de conseguirlo.
+    async fn permit(&self, token: &CancellationToken) -> Option<OwnedSemaphorePermit> {
+        tokio::select! {
+            biased;
+            () = token.cancelled() => None,
+            permit = Arc::clone(&self.0.permits).acquire_owned() => permit.ok(),
+        }
+    }
+
+    /// Guarda el final de una ejecución, libera su lugar y avisa a quien la espera. `None` si ya
+    /// estaba cerrada.
+    async fn close(
+        &self,
+        id: &str,
+        state: RunState,
+        result: Option<String>,
+        error: Option<String>,
+    ) -> Result<Option<Run>, RepositoryError> {
         let closed = self
             .0
             .db
-            .finish_run(id.to_owned(), RunState::Cancelled, None, None, now())
-            .await
-            .map_err(|_| "not_found")?;
+            .finish_run(id.to_owned(), state, result, error, now())
+            .await;
+        if let Ok(mut live) = self.0.live.lock() {
+            live.remove(id);
+        }
+        self.0.finished.notify_waiters();
         self.changed();
-        closed.map(|_| ()).ok_or("not_found")
+        closed
     }
 
     /// Corre una ejecución hasta su estado final y avisa a los hooks.
-    async fn execute_run(&self, id: String) {
-        let Ok(_permit) = self.0.permits.acquire().await else {
-            return;
+    async fn execute_run(&self, id: String, token: CancellationToken) {
+        let started = match self.permit(&token).await {
+            Some(permit) => {
+                self.set_permit(&id, Some(permit));
+                self.0
+                    .db
+                    .start_run(id.clone(), now())
+                    .await
+                    .unwrap_or(false)
+            }
+            None => false,
         };
-        let started = self
-            .0
-            .db
-            .start_run(id.clone(), now())
-            .await
-            .unwrap_or(false);
         if !started {
-            return; // cancelada mientras esperaba su turno
+            // Cancelada mientras esperaba su turno.
+            let _ = self.close(&id, RunState::Cancelled, None, None).await;
+            return;
         }
         self.changed();
-        let token = CancellationToken::new();
-        if let Ok(mut live) = self.0.live.lock() {
-            live.insert(id.clone(), token.clone());
-        }
-        let outcome = self.drive(&id, &token).await;
-        if let Ok(mut live) = self.0.live.lock() {
-            live.remove(&id);
-        }
+        let outcome = AssertUnwindSafe(self.drive(&id, &token))
+            .catch_unwind()
+            .await
+            .unwrap_or(Err("internal"));
         let (state, result, error) = match outcome {
             Ok(text) => (RunState::Completed, Some(text), None),
             Err("cancelled") => (RunState::Cancelled, None, None),
@@ -575,8 +700,7 @@ impl Orchestrator {
             "orquestación: ejecución {id} terminó como {}",
             state.as_str()
         );
-        let closed = self.0.db.finish_run(id, state, result, error, now()).await;
-        self.changed();
+        let closed = self.close(&id, state, result, error).await;
         if let Ok(Some(run)) = &closed
             && run.source == RunSource::Schedule
             && state == RunState::Completed
@@ -606,6 +730,30 @@ impl Orchestrator {
                 clip(outcome, 600)
             );
             self.fire_event(event, &detail).await;
+        }
+    }
+
+    /// Espera a que termine la ejecución `id`, hasta `limit`, y la describe para el modelo.
+    async fn wait_run(&self, id: &str, limit: Duration, cancel: &CancellationToken) -> String {
+        let deadline = tokio::time::Instant::now() + limit;
+        loop {
+            // Anotarse antes de mirar: un final entre medio no se pierde.
+            let finished = self.0.finished.notified();
+            tokio::pin!(finished);
+            finished.as_mut().enable();
+            match self.0.db.run(id.to_owned()).await {
+                Ok(run) if run.state.is_terminal() => return Self::describe(&run),
+                Ok(_) => {}
+                Err(_) => return "No existe esa ejecución.".into(),
+            }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return "Espera interrumpida.".into(),
+                () = finished => {}
+                () = tokio::time::sleep_until(deadline) => {
+                    return "Sigue en curso; probá de nuevo con wait_run o run_status.".into();
+                }
+            }
         }
     }
 
@@ -784,7 +932,37 @@ impl Orchestrator {
     /// Igual que [`converse`](Self::converse) pero dentro de una conversación del
     /// chat: las memorias que el agente guarde quedan ligadas a ella, para poder
     /// volver a ver de dónde salieron.
+    ///
+    /// Al cancelar, corta la llamada al modelo o la acción en curso; si algo no hace caso, lo
+    /// abandona a los [`CANCEL_GRACE`] para no dejar trabada a la persona.
     pub async fn converse_in(
+        &self,
+        agent: &Agent,
+        messages: Vec<ChatMessage>,
+        run_id: Option<&str>,
+        conversation: Option<&str>,
+        cancel: &CancellationToken,
+        sink: &mut (dyn FnMut(&str) + Send),
+    ) -> Result<String, &'static str> {
+        if cancel.is_cancelled() {
+            return Err("cancelled");
+        }
+        self.0.working.fetch_add(1, Ordering::AcqRel);
+        let _working = Working(&self.0.working);
+        let work = self.respond(agent, messages, run_id, conversation, cancel, sink);
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            reply = &mut work => return reply,
+            () = cancel.cancelled() => {}
+        }
+        match tokio::time::timeout(CANCEL_GRACE, work).await {
+            Ok(Ok(text)) => Ok(text),
+            _ => Err("cancelled"),
+        }
+    }
+
+    async fn respond(
         &self,
         agent: &Agent,
         messages: Vec<ChatMessage>,
@@ -1518,13 +1696,19 @@ impl Orchestrator {
             }
             self.changed();
         }
+        // Lo aprobado depende de la ejecución que lo pidió, si sigue viva.
+        let cancel = held
+            .run_id
+            .as_deref()
+            .and_then(|run| self.live_token(run))
+            .unwrap_or_else(|| self.token());
         let (text, _) = self
             .execute(
                 held.action,
                 &held.caller,
                 held.run_id.as_deref(),
                 held.conversation.as_deref(),
-                &CancellationToken::new(),
+                &cancel,
             )
             .await;
         Some(Ok(clip(&text, MAX_HOST_RESULT_CHARS)))
@@ -1572,16 +1756,15 @@ impl Orchestrator {
                 Err(_) => "No existe esa ejecución.".into(),
             },
             Action::WaitRun { id, timeout_secs } => {
-                let limit = timeout_secs.unwrap_or(60).clamp(1, 120);
-                for _ in 0..limit {
-                    match db.run(id.clone()).await {
-                        Ok(run) if run.state.is_terminal() => return Self::describe(&run),
-                        Ok(_) if cancel.is_cancelled() => return "Espera interrumpida.".into(),
-                        Ok(_) => tokio::time::sleep(Duration::from_secs(1)).await,
-                        Err(_) => return "No existe esa ejecución.".into(),
-                    }
+                let limit = Duration::from_secs(timeout_secs.unwrap_or(60).clamp(1, 120));
+                // Quien espera no ocupa un lugar: puede ser el que le falta a la que espera.
+                let yielded = run_id.filter(|run| self.set_permit(run, None));
+                let text = self.wait_run(&id, limit, cancel).await;
+                if let Some(run) = yielded {
+                    let permit = self.permit(cancel).await;
+                    self.set_permit(run, permit);
                 }
-                "Sigue en curso; probá de nuevo con wait_run o run_status.".into()
+                text
             }
             Action::Delegate { agent, goal } => {
                 if !caller.can_delegate {
@@ -1610,6 +1793,7 @@ impl Orchestrator {
                         RunSource::Delegate,
                         goal,
                         authority,
+                        cancel,
                     )
                     .await
                 {
@@ -1923,7 +2107,7 @@ impl Orchestrator {
                 inputs,
                 mocks,
             } => Ok(Outcome::Done(
-                host.dry_run_workflow(id, definition, inputs, mocks.unwrap_or_default())
+                host.dry_run_workflow(id, definition, inputs, mocks.unwrap_or_default(), cancel)
                     .await,
             )),
             Action::ProposeWorkflow {
@@ -1932,7 +2116,7 @@ impl Orchestrator {
             } => host.propose_workflow(definition, &summary, level).await,
             Action::ListWorkflows => Ok(Outcome::Done(host.list_workflows().await)),
             Action::RunWorkflow { id, inputs } => {
-                Ok(Outcome::Done(host.run_workflow(&id, inputs).await))
+                Ok(Outcome::Done(host.run_workflow(&id, inputs, cancel).await))
             }
             Action::WorkflowRuns { id, limit } => Ok(Outcome::Done(
                 host.workflow_runs(&id, limit.unwrap_or(0)).await,
@@ -2744,6 +2928,7 @@ mod tests {
                 RunSource::Schedule,
                 "saludame".into(),
                 RunAuthority::default(),
+                &engine.token(),
             )
             .await
             .unwrap();
@@ -2930,12 +3115,22 @@ mod tests {
         async fn call_mcp_tool(
             &self,
             _server: &str,
-            _tool: &str,
+            tool: &str,
             arguments: Value,
             level: ApprovalLevel,
-            _cancel: &CancellationToken,
+            cancel: &CancellationToken,
         ) -> Result<Outcome, String> {
             self.calls.lock().unwrap().push(format!("call {arguments}"));
+            match tool {
+                "lenta" => {
+                    cancel.cancelled().await;
+                    self.calls.lock().unwrap().push("cortada".into());
+                    return Err("cancelada".into());
+                }
+                "sorda" => std::future::pending::<()>().await,
+                "explota" => panic!("herramienta de prueba"),
+                _ => {}
+            }
             if level != ApprovalLevel::Automatic {
                 return Ok(Outcome::Block {
                     text: "tarjeta mostrada".into(),
@@ -2966,6 +3161,7 @@ mod tests {
             _definition: Option<Value>,
             _inputs: Option<Value>,
             _mocks: std::collections::BTreeMap<String, Value>,
+            _cancel: &CancellationToken,
         ) -> String {
             self.calls.lock().unwrap().push("dry_run_workflow".into());
             "ensayo-del-fake".into()
@@ -2986,7 +3182,12 @@ mod tests {
         async fn list_workflows(&self) -> String {
             "workflows-del-fake".into()
         }
-        async fn run_workflow(&self, _id: &str, _inputs: Option<Value>) -> String {
+        async fn run_workflow(
+            &self,
+            _id: &str,
+            _inputs: Option<Value>,
+            _cancel: &CancellationToken,
+        ) -> String {
             self.calls.lock().unwrap().push("run_workflow".into());
             "corrida-del-fake".into()
         }
@@ -3291,6 +3492,7 @@ mod tests {
                     // Manda el nivel vigente del chat, no el que se copió al empezar.
                     approval: ApprovalLevel::Automatic,
                 },
+                &engine.token(),
             )
             .await
             .unwrap();
@@ -3321,6 +3523,7 @@ mod tests {
                     conversation_id: None,
                     approval: ApprovalLevel::SemiAutomatic,
                 },
+                &engine.token(),
             )
             .await
             .unwrap();
@@ -3656,5 +3859,207 @@ mod tests {
         let text = ask(&engine, "hola").await.unwrap();
         assert!(text.ends_with("Listo."), "{text}");
         assert_eq!(db.skills().await.unwrap()[0].name, "Cómo usar notify");
+    }
+
+    fn call(tool: &str) -> String {
+        format!(
+            "```boetos-action\n{{\"action\":\"call_mcp_tool\",\"server\":\"s\",\"tool\":\"{tool}\",\"arguments\":{{}}}}\n```"
+        )
+    }
+
+    /// Un agente que delega en «Ayudante» y espera su resultado; el ayudante contesta `helper`.
+    async fn delegating(
+        helper: impl Fn() -> String + Send + Sync + 'static,
+    ) -> (Orchestrator, Arc<SqliteRepository>, TempDir, Arc<FakeHost>) {
+        let base = fake_model(move |body| {
+            if body.contains("SOY-AYUDANTE") {
+                return helper();
+            }
+            if body.contains("terminó") || body.contains("[completed]") || body.contains("hecho-x")
+            {
+                return "Listo.".into();
+            }
+            match body.split("Ejecución ").nth(1).filter(|rest| rest.contains("iniciada")) {
+                Some(rest) => format!(
+                    "```boetos-action\n{{\"action\":\"wait_run\",\"id\":\"{}\",\"timeout_secs\":120}}\n```",
+                    rest.split(' ').next().unwrap()
+                ),
+                None => "```boetos-action\n{\"action\":\"delegate\",\"agent\":\"Ayudante\",\"goal\":\"ayudar\"}\n```".into(),
+            }
+        })
+        .await;
+        let (engine, db, dir) = engine(base).await;
+        db.create_agent(
+            AgentDraft {
+                name: "Ayudante".into(),
+                system_prompt: "Ayudás.\nSOY-AYUDANTE".into(),
+                model: String::new(),
+                max_steps: 3,
+                can_delegate: false,
+            },
+            2,
+        )
+        .await
+        .unwrap();
+        let host = Arc::new(FakeHost::default());
+        engine.set_host(host.clone());
+        (engine, db, dir, host)
+    }
+
+    async fn launch(engine: &Orchestrator) -> Run {
+        let main = engine.main_agent().await.unwrap();
+        engine
+            .start(
+                main.id,
+                None,
+                RunSource::Delegate,
+                "coordinar".into(),
+                RunAuthority {
+                    conversation_id: None,
+                    approval: ApprovalLevel::Automatic,
+                },
+                &engine.token(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// Espera a que no quede ninguna ejecución viva y devuelve todas.
+    async fn all_closed(db: &SqliteRepository) -> Vec<Run> {
+        wait_for(async || {
+            let runs = db.runs(50).await.unwrap();
+            runs.iter().all(|r| r.state.is_terminal()).then_some(runs)
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_run_stops_its_helpers_and_the_tool_they_were_using() {
+        let (engine, db, _dir, host) = delegating(|| call("lenta")).await;
+        let run = launch(&engine).await;
+        wait_for(async || (!host.calls().is_empty()).then_some(())).await;
+        engine.cancel_run(&run.id).await.unwrap();
+        let runs = all_closed(&db).await;
+        assert_eq!(runs.len(), 2);
+        assert!(
+            runs.iter().all(|r| r.state == RunState::Cancelled),
+            "{runs:?}"
+        );
+        assert_eq!(host.calls().last().unwrap(), "cortada");
+        assert!(engine.cancel_run(&run.id).await.is_err(), "ya terminó");
+    }
+
+    #[tokio::test]
+    async fn cancelling_right_after_starting_never_leaves_work_running() {
+        let (engine, db, _dir, host) = delegating(|| call("sorda")).await;
+        for _ in 0..8 {
+            let run = launch(&engine).await;
+            tokio::task::yield_now().await;
+            engine.cancel_run(&run.id).await.unwrap();
+        }
+        let runs = all_closed(&db).await;
+        assert!(runs.iter().all(|r| r.state == RunState::Cancelled));
+        assert!(engine.0.live.lock().unwrap().is_empty());
+        assert_eq!(engine.0.working.load(Ordering::Acquire), 0);
+        assert!(host.calls().is_empty(), "{:?}", host.calls());
+    }
+
+    #[tokio::test]
+    async fn stopping_a_reply_does_not_wait_for_an_action_that_ignores_it() {
+        let (engine, _db, _dir) = engine(fake_model(|_| call("sorda")).await).await;
+        let host = Arc::new(FakeHost::default());
+        engine.set_host(host.clone());
+        let main = engine.main_agent().await.unwrap();
+        let cancel = engine.token();
+        let mut sink = |_: &str| {};
+        let reply = engine.converse(&main, user("hola"), None, &cancel, &mut sink);
+        let stop = async {
+            wait_for(async || (!host.calls().is_empty()).then_some(())).await;
+            cancel.cancel();
+            Instant::now()
+        };
+        let (reply, stopped) = tokio::join!(reply, stop);
+        assert_eq!(reply.unwrap_err(), "cancelled");
+        assert!(stopped.elapsed() < CANCEL_GRACE + Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn runs_that_wait_for_their_helpers_leave_them_room() {
+        let (engine, db, _dir, _host) = delegating(|| "hecho-x".into()).await;
+        for _ in 0..CONCURRENT_RUNS {
+            launch(&engine).await;
+        }
+        let runs = all_closed(&db).await;
+        assert_eq!(runs.len(), CONCURRENT_RUNS * 2);
+        assert!(
+            runs.iter().all(|r| r.state == RunState::Completed),
+            "{runs:?}"
+        );
+        assert_eq!(engine.0.permits.available_permits(), CONCURRENT_RUNS);
+    }
+
+    #[tokio::test]
+    async fn a_panic_fails_its_run_and_nothing_else() {
+        let (engine, db, _dir) = engine(
+            fake_model(|body| {
+                if body.contains("sana") {
+                    "Todo bien.".into()
+                } else {
+                    call("explota")
+                }
+            })
+            .await,
+        )
+        .await;
+        engine.set_host(Arc::new(FakeHost::default()));
+        let broken = launch(&engine).await;
+        all_closed(&db).await;
+        let broken = db.run(broken.id).await.unwrap();
+        assert_eq!(
+            (broken.state, broken.error.as_deref()),
+            (RunState::Failed, Some("internal"))
+        );
+        let main = engine.main_agent().await.unwrap();
+        let healthy = engine
+            .start(
+                main.id,
+                None,
+                RunSource::Delegate,
+                "sana".into(),
+                RunAuthority::default(),
+                &engine.token(),
+            )
+            .await
+            .unwrap();
+        all_closed(&db).await;
+        assert_eq!(db.run(healthy.id).await.unwrap().state, RunState::Completed);
+        assert_eq!(engine.0.permits.available_permits(), CONCURRENT_RUNS);
+    }
+
+    #[tokio::test]
+    async fn closing_the_app_cancels_everything_and_admits_nothing_new() {
+        let (engine, db, _dir, host) = delegating(|| call("lenta")).await;
+        launch(&engine).await;
+        wait_for(async || (!host.calls().is_empty()).then_some(())).await;
+        engine.shutdown(Duration::from_secs(5)).await;
+        let runs = db.runs(10).await.unwrap();
+        assert_eq!(runs.len(), 2);
+        assert!(
+            runs.iter().all(|r| r.state == RunState::Cancelled),
+            "{runs:?}"
+        );
+        assert_eq!(host.calls().last().unwrap(), "cortada");
+        let main = engine.main_agent().await.unwrap();
+        let late = engine
+            .start(
+                main.id,
+                None,
+                RunSource::Delegate,
+                "tarde".into(),
+                RunAuthority::default(),
+                &engine.token(),
+            )
+            .await;
+        assert_eq!(late.unwrap_err(), "unavailable");
     }
 }

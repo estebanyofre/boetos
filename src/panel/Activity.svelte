@@ -73,7 +73,7 @@
                   {/each}
                 </ol>
                 {#if run.result}<p class="result"><b>{t('activity.result')}</b> {run.result}</p>{/if}
-                {#if run.error}<p class="fail"><b>{t('activity.error')}</b> {run.error}</p>{/if}
+                {#if run.error}<p class="fail"><b>{t('activity.error')}</b> {lookup(`error.${run.error}`, {}, run.error)}</p>{/if}
               </div>
             {/if}
           </li>

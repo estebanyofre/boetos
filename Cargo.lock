@@ -444,6 +444,7 @@ dependencies = [
  "boetos-tasks",
  "boetos-voice",
  "boetos-workflows",
+ "futures-util",
  "keyring-core",
  "muda",
  "objc2",

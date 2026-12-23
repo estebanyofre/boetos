@@ -244,7 +244,14 @@ impl OrchestraService {
                     approval: self.db.default_approval().await.map_err(storage)?,
                 };
                 engine
-                    .start(agent_id, None, RunSource::Delegate, goal, authority)
+                    .start(
+                        agent_id,
+                        None,
+                        RunSource::Delegate,
+                        goal,
+                        authority,
+                        &engine.token(),
+                    )
                     .await?;
             }
             OrchestraAction::CancelRun { id } => engine.cancel_run(&id).await?,

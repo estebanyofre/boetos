@@ -91,7 +91,7 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 - **Escuchar una respuesta**: debajo de cada respuesta hay un botón de reproducir ▶; vuelve a leerla en voz alta (con el motor de voz elegido).
 - **Notas de herramientas**: cuando Boetos usa una herramienta (delegar, buscar en la memoria, programar algo…) lo ves como una pastilla aparte, por ejemplo «Listar agentes». Es información sobre lo que hizo, no parte de lo que dice; **no se lee en voz alta**.
 - **Errores**: aparecen dentro del panel, nunca como ventanas emergentes.
-- **Tareas largas**: si el pedido es una tarea, la ves avanzar en la actividad y Boetos te avisa cuando termina. Podés cancelarla desde la bandeja o desde la actividad.
+- **Tareas largas**: si el pedido es una tarea, la ves avanzar en la actividad y Boetos te avisa cuando termina. Podés cancelarla desde la bandeja o desde la actividad: se detiene también lo que haya encargado a otros agentes. Salir de Boetos detiene todo; un workflow que esperaba tu respuesta la sigue esperando al volver a abrir.
 
 Debajo del campo de texto elegís **cuándo te pide permiso** en ese chat: **Manual** (siempre, también para leer), **Semiautomático** (lee sin preguntar y te pide permiso para lo que cambia algo; es el nivel inicial) o **Automático** (no te pide permiso). El cambio rige desde la próxima acción. En Ajustes › Agentes definís el nivel de los chats nuevos y retirás lo que hayas permitido siempre. Usá Automático con cuidado: un texto ajeno, como una web o un correo, podría hacerlo actuar sin que lo revises.
 

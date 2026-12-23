@@ -55,7 +55,7 @@ La lista es cerrada: `load_actions`, `delegate`, `list_agents`, `list_runs`, `ru
 
 ### Topes
 
-Topes: 4 ejecuciones a la vez, 12 vivas (en cola o corriendo) y 1 a 20 vueltas de modelo por ejecución. No hay tope de tiempo ni de consumo por ejecución más allá del tiempo de inactividad del proveedor. Cancelar una ejecución detiene solo esa ejecución: las que delegó siguen hasta terminar o hasta que alguien las detenga, y no hay entrega automática de resultados (el agente principal los obtiene con `wait_run` o `run_status` dentro de su misma ejecución).
+Topes: 4 ejecuciones a la vez, 12 vivas (en cola o corriendo) y 1 a 20 vueltas de modelo por ejecución. No hay tope de tiempo ni de consumo por ejecución más allá del tiempo de inactividad del proveedor. Una ejecución que espera a otra con `wait_run` cede su lugar entre las 4. Cancelar una ejecución detiene también a las que delegó, la llamada al modelo y la acción en curso (herramienta MCP o workflow incluidos); lo que no responde se abandona a los 3 s. Detener la respuesta de un chat hace lo mismo con lo que delegó esa respuesta. Un pánico deja solo a esa ejecución en `failed` (`internal`). Al salir de la app se cancela todo, con un plazo de 4 s. No hay entrega automática de resultados (el agente principal los obtiene con `wait_run` o `run_status` dentro de su misma ejecución).
 
 ### Preguntas a la persona (`ask_user`)
 
@@ -149,7 +149,7 @@ Boetos no lanza herramientas de terminal: esa función (Codex, Claude Code y Ope
 - Persistencia: `ProfileRepository` y `CatalogRepository` guardan perfiles, ítems del catálogo y asignaciones; `SqliteRepository` (`sqlite/orchestration.rs`, `sqlite/skills.rs`) guarda agentes, ejecuciones, pasos, disparadores y skills.
 - Ejecución: `TaskExecutor` es la interfaz del ejecutor de tareas (simulador y revisión con modelo); `AgentExecutor` (`boetos-provider`) es la del adaptador de revisión dividida. El motor que conversa con el proveedor, interpreta las acciones y aplica topes y disparos es `Orchestrator` (`src-tauri/src/orchestrator.rs`).
 - Catálogo y herramientas: MCP es una fuente de herramientas, no un mecanismo de autorización. La ejecución pasa por `ToolGateway`, la pasarela SQLite, que valida perfil, asignación y habilitación antes de enviar argumentos.
-- En la revisión dividida, cancelar el intento descarta la llamada activa e impide publicar resultados tardíos. **Estado actual:** en la orquestación, cancelar una ejecución no cancela las que delegó.
+- En la revisión dividida, cancelar el intento descarta la llamada activa e impide publicar resultados tardíos. En la orquestación, cancelar una ejecución cancela en cascada las que delegó.
 
 ## Adaptador interno de revisión
 

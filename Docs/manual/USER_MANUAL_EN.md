@@ -91,7 +91,7 @@ Type in the bottom field and send with Enter or the send button. Boetos streams 
 - **Listen to a reply**: under each reply there is a play ▶ button; it reads it aloud again (with the selected voice engine).
 - **Tool notes**: when Boetos uses a tool (delegate, search memory, schedule something…) you see it as a separate pill, for example "List agents". It is information about what it did, not part of what it says; **it is not read aloud**.
 - **Errors**: they appear inside the panel, never as pop-up windows.
-- **Long tasks**: if the request is a task, you see it progress in the activity view and Boetos tells you when it ends. You can cancel it from the tray or the activity view.
+- **Long tasks**: if the request is a task, you see it progress in the activity view and Boetos tells you when it ends. You can cancel it from the tray or the activity view: anything it handed to other agents stops too. Quitting Boetos stops everything; a workflow waiting for your answer is still waiting when you reopen it.
 
 Below the text field you choose **when it asks for your permission** in that chat: **Manual** (always, even to read), **Semi-automatic** (reads without asking and asks before changing anything; the starting level) or **Automatic** (never asks). The change applies from the next action. In Settings › Agents you set the level for new chats and take back anything you always allowed. Use Automatic with care: outside text, such as a web page or an email, could make it act without your review.
 
