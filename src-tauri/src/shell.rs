@@ -375,7 +375,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     gesture::update_window_metrics(&avatar)?;
     native::spawn_pointer_poll(avatar.clone());
     if !env_flag("BOETOS_TRAY_ONLY") {
-        gesture::place(&avatar, None)?;
+        // Sin poder ubicarlo aparece donde Windows lo creó: no es motivo para no abrir la app.
+        report(gesture::place(&avatar, None));
         gesture::set_visible(&avatar, true)?;
     }
     build_tray(app.handle())?;

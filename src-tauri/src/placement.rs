@@ -87,10 +87,13 @@ pub fn display_at(displays: &[Display], point: Point) -> Option<&Display> {
     })
 }
 
+/// Monitor donde está el cursor. Con la sesión bloqueada Windows no informa el cursor (por ejemplo,
+/// al abrir la app en un inicio de sesión automático): entonces vale el monitor de la ventana.
 pub fn active_display(window: &WebviewWindow) -> Result<Display, String> {
     let displays = native::displays(window)?;
-    let cursor = native::cursor()?;
-    let nearest = display_at(&displays, cursor).ok_or("No hay monitores disponibles")?;
+    let at = native::cursor()
+        .or_else(|_| native::window_position(window).map(|(position, _)| position))?;
+    let nearest = display_at(&displays, at).ok_or("No hay monitores disponibles")?;
     let key = nearest.key.clone();
     displays
         .into_iter()

@@ -27,7 +27,8 @@
 - **Orquestación:** agentes, ejecuciones, automatizaciones y protocolo de acciones (migración 0008).
 - **Proyectos** (migración 0009): carpetas registradas que Boetos puede mirar, solo lectura.
 - **Evaluación:** golden set versionado, línea base, runner con proveedor real con consentimiento de gasto, juez con rúbrica y exportación de muestra para contraste humano.
-- **CI** en `.github/workflows/ci.yml` para Windows y macOS, pausado por ahora; la validación es local.
+- **CI** en `.github/workflows/ci.yml` para Windows y macOS, con unitarios, contrato de permisos, e2e headless (Windows) y auditoría de dependencias (TK #97). Sigue desactivado en GitHub: falta una corrida en verde. La validación es local.
+- **Prueba nativa (TK #97):** `npm run test:native` y `npm run test:native:workflows` pasan en Windows con la sesión bloqueada; falta repetirlas con la sesión abierta para cubrir el atajo global. Encontró que la app no abría con la sesión bloqueada; corregido.
 
 ## Limitaciones conocidas
 

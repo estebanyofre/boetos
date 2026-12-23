@@ -16,6 +16,9 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python -I` no agrega el directorio del script
+from ipc_guard import mock_host, rejected  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -68,8 +71,9 @@ window.__TAURI_INTERNALS__ = {
       case 'set_demo_activity':
         if (command === 'set_demo_activity') window.mockEvent('demo_activity', args.activity);
         return null;
+      default:
+        return '__sin_simular__';
     }
-    return null;
   },
 };
 """
@@ -261,6 +265,8 @@ window.__TAURI_INTERNALS__ = {
         if (fields.length === 6 && fields[0].includes('*')) return {valid: true, too_frequent: true, next: []};
         return {valid: true, too_frequent: false, next: [1766090000, 1766176400, 1766262800]};
       }
+      case 'plugin:event|unlisten':
+      case 'hide_panel':
       case 'plugin:window|set_size':
       case 'plugin:window|start_resize_dragging':
         return null;
@@ -720,6 +726,8 @@ window.__TAURI_INTERNALS__ = {
         state.assignments = state.assignments.filter((a) => a.item_id !== args.itemId);
         return {revoked: before - state.assignments.length};
       }
+      default:
+        return '__sin_simular__';
     }
   },
 };
@@ -761,7 +769,7 @@ def chat_view(page):
 def native_panel(browser, snapshot, tasks=None, hold=False, plans=None, conversations=None,
                  messages=None, busy_delete=False, view="review"):
     context = browser.new_context(viewport={"width": 848, "height": 698})
-    context.add_init_script(NATIVE_MOCK)
+    mock_host(context, NATIVE_MOCK, "panel")
     context.add_init_script(
         f"window.backend.snapshot = {json.dumps(snapshot)};"
         f"window.backend.tasks = {json.dumps(tasks or {})};"
@@ -932,7 +940,7 @@ with sync_playwright() as playwright:
     page.close()
 
     context = browser.new_context(viewport={"width": 256, "height": 256})
-    context.add_init_script(AVATAR_MOCK)
+    mock_host(context, AVATAR_MOCK, "avatar")
     waiting = context.new_page()
     waiting.on("pageerror", lambda error: page_errors.append(str(error)))
     waiting.goto(f"{origin}/avatar.html", wait_until="networkidle")
@@ -1148,7 +1156,16 @@ with sync_playwright() as playwright:
     expect(panel.get_by_text("Ajustes guardados.")).to_be_visible()
     # --- Máscara nativa del avatar: coordenadas lógicas y proporciones en 64/128/256 -------------
     context = browser.new_context(viewport={"width": 128, "height": 128})
-    context.add_init_script(AVATAR_MOCK)
+    mock_host(context, AVATAR_MOCK, "avatar")
+    # El efecto de aparecer empieza al cargar y dura un momento: se anota desde el principio, para
+    # no perderlo con la máquina cargada.
+    context.add_init_script("""
+      window.fxSeen = [];
+      new MutationObserver(() => {
+        const fx = document.querySelector('[data-testid="avatar-fx"]')?.dataset.fx;
+        if (fx) window.fxSeen.push(fx);
+      }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-fx']});
+    """)
     avatar_native = context.new_page()
     avatar_native.on("pageerror", lambda error: page_errors.append(str(error)))
     avatar_native.goto(f"{origin}/avatar.html", wait_until="networkidle")
@@ -1168,7 +1185,7 @@ with sync_playwright() as playwright:
     # Sonidos: al cambiar de animación suena algo; con el interruptor apagado, nada.
     avatar_native.evaluate("mockEvent('window_visibility', {visible: true})")
     # Efecto de aparecer: anillo y destellos un momento, y después nada.
-    expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "appear")
+    avatar_native.wait_for_function("fxSeen.includes('appear')")
     # Se congela la animación a mitad de camino para poder verla en la captura.
     avatar_native.evaluate("document.getAnimations().forEach((a) => { a.pause(); a.currentTime = 330; })")
     avatar_native.screenshot(path=shots / "avatar-appear.png")
@@ -1223,7 +1240,7 @@ with sync_playwright() as playwright:
     expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     # Al cerrar la app el avatar se desvanece.
     avatar_native.evaluate("mockEvent('avatar_vanish', null)")
-    expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "vanish")
+    avatar_native.wait_for_function("fxSeen.includes('vanish')")
     avatar_native.wait_for_timeout(350)
     avatar_native.screenshot(path=shots / "avatar-vanish.png")
     # Tema de la persona: otro dibujo, otra zona clicable y otro efecto de inicio, sin reiniciar.
@@ -2710,6 +2727,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("El reintento debe usar el mismo pedido.")).to_have_count(0)
     page.close()
 
+    assert not rejected, sorted(set(rejected))
     assert not page_errors, page_errors
     browser.close()
 
