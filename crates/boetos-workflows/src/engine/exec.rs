@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -61,8 +61,9 @@ pub(crate) struct RunShared {
     pub state_lock: tokio::sync::Mutex<()>,
     /// Desde cuándo esperaba cada pausa antes de un reinicio (segundos Unix).
     pub waiting_since: HashMap<String, u64>,
-    /// El run ocupa un cupo simultáneo del planificador.
-    pub holds_permit: bool,
+    /// Cupo simultáneo del planificador que el run cede mientras espera a la persona; `None`
+    /// si no ocupa ninguno.
+    pub parked: Option<Parked>,
     pub tokens: AtomicU64,
     pub workflow_id: String,
     pub token_budget: u64,
@@ -74,6 +75,39 @@ pub(crate) struct RunShared {
     pub until: Option<String>,
     pub reuse: HashMap<String, StepRecord>,
     pub trace: TraceMode,
+}
+
+/// Cuenta un run detenido en una pausa. Al soltarse descuenta lo suyo: cancelar un run en pausa
+/// abandona el recorrido sin pasar por `unpark`.
+pub(crate) struct Parked {
+    total: Arc<AtomicUsize>,
+    counted: AtomicBool,
+}
+
+impl Parked {
+    pub fn new(total: Arc<AtomicUsize>) -> Self {
+        Self {
+            total,
+            counted: AtomicBool::new(false),
+        }
+    }
+
+    fn set(&self, waiting: bool) {
+        if self.counted.swap(waiting, Ordering::Relaxed) == waiting {
+            return;
+        }
+        if waiting {
+            self.total.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.total.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Parked {
+    fn drop(&mut self) {
+        self.set(false);
+    }
 }
 
 /// Qué pasa con los pasos que registra el recorrido.
@@ -160,7 +194,7 @@ pub(crate) async fn probe(
         clock: RunClock::new(Instant::now() + inner.limits.node_timeout),
         state_lock: tokio::sync::Mutex::new(()),
         waiting_since: HashMap::new(),
-        holds_permit: false,
+        parked: None,
         tokens: AtomicU64::new(0),
         workflow_id: def.id.clone(),
         token_budget: 0,
@@ -1334,8 +1368,8 @@ impl<'a> Walker<'a> {
     async fn park(&self) -> Result<(), Abort> {
         let _state = self.shared.state_lock.lock().await;
         if self.shared.clock.pause() {
-            if self.shared.holds_permit {
-                self.inner.parked.fetch_add(1, Ordering::Relaxed);
+            if let Some(parked) = &self.shared.parked {
+                parked.set(true);
             }
             self.set_run_state(RunState::WaitingForHuman).await?;
         }
@@ -1346,8 +1380,8 @@ impl<'a> Walker<'a> {
     async fn unpark(&self) -> Result<(), Abort> {
         let _state = self.shared.state_lock.lock().await;
         if self.shared.clock.resume() {
-            if self.shared.holds_permit {
-                self.inner.parked.fetch_sub(1, Ordering::Relaxed);
+            if let Some(parked) = &self.shared.parked {
+                parked.set(false);
             }
             self.set_run_state(RunState::Running).await?;
         }
@@ -1882,9 +1916,14 @@ impl<'a> Walker<'a> {
             Ok(None) => return Ok(Outcome::Err(format!("el workflow `{id}` no existe"))),
             Err(error) => return Ok(Outcome::Err(error.to_string())),
         };
-        if !self.shared.dry && record.summary.status == WorkflowStatus::Draft {
+        if !self.shared.dry
+            && !matches!(
+                record.summary.status,
+                WorkflowStatus::Approved | WorkflowStatus::Active
+            )
+        {
             return Ok(Outcome::Err(format!(
-                "el workflow `{id}` sigue en borrador"
+                "el workflow `{id}` está en borrador o en pausa"
             )));
         }
         let definition = record.definition;

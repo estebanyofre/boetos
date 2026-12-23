@@ -15,6 +15,7 @@ use boetos_tasks::{
     SqliteRepository, ToolGateway, ToolPreview,
 };
 use std::{
+    collections::HashSet,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -27,6 +28,28 @@ pub struct McpService {
     gateway: Arc<ToolGateway>,
     credentials: Arc<CredentialStore>,
     active: Mutex<Option<Call>>,
+    /// Servidores de los que ya se avisó que hay que volver a iniciar sesión.
+    signed_out: SignedOut,
+}
+
+/// Recuerda de qué servidores ya se avisó, para que un workflow que corre cada media hora no
+/// repita el aviso hasta que la sesión vuelva a andar.
+#[derive(Default)]
+pub(crate) struct SignedOut(Mutex<HashSet<String>>);
+
+impl SignedOut {
+    /// Registra si `item` pidió iniciar sesión. `true` si hay que avisarle a la persona.
+    pub(crate) fn note(&self, item: &str, needs_sign_in: bool) -> bool {
+        let Ok(mut told) = self.0.lock() else {
+            return false;
+        };
+        if needs_sign_in {
+            told.insert(item.to_owned())
+        } else {
+            told.remove(item);
+            false
+        }
+    }
 }
 struct Call {
     token: String,
@@ -76,6 +99,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         ),
         credentials: host_credentials,
         active: Mutex::default(),
+        signed_out: SignedOut::default(),
     });
     Ok(())
 }
@@ -90,6 +114,10 @@ impl McpService {
     /// La pasarela compartida con el motor de agentes.
     pub fn gateway(&self) -> Arc<ToolGateway> {
         Arc::clone(&self.gateway)
+    }
+
+    pub(crate) fn signed_out(&self) -> &SignedOut {
+        &self.signed_out
     }
 }
 
@@ -109,6 +137,7 @@ fn failure(error: GatewayError) -> &'static str {
         GatewayError::Denied => "denied",
         GatewayError::Declined => "declined",
         GatewayError::Cancelled => "cancelled",
+        GatewayError::SignIn => "sign_in",
         GatewayError::Transport => "transport",
         GatewayError::Store(_) => "storage",
     }
@@ -406,6 +435,16 @@ mod tests {
     use super::*;
     use boetos_tasks::{CatalogRepository, ModelOption, PREDEFINED_FAST_ID, ReasoningLevel};
 
+    #[test]
+    fn an_expired_session_is_announced_once_until_it_works_again() {
+        let told = SignedOut::default();
+        assert!(told.note("correo", true));
+        assert!(!told.note("correo", true), "no se repite");
+        assert!(told.note("agenda", true), "cada servidor avisa lo suyo");
+        assert!(!told.note("correo", false));
+        assert!(told.note("correo", true), "venció de nuevo");
+    }
+
     #[tokio::test]
     async fn local_process_requires_a_real_channel_decision() {
         let dir = std::env::temp_dir().join(format!("boetos-mcp-{}", Uuid::new_v4()));
@@ -425,6 +464,7 @@ mod tests {
                 || 100,
             )),
             credentials: Arc::new(crate::credentials::CredentialStore::mock()),
+            signed_out: SignedOut::default(),
             active: Mutex::default(),
         };
         let node = std::process::Command::new("node")

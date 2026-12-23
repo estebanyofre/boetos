@@ -197,7 +197,7 @@ fn default_config() -> VoiceConfig {
         executable: String::new(),
     };
     VoiceConfig {
-        language: "es".into(),
+        language: crate::host_text::language().into(),
         stt: side("openai"),
         tts: side(if cfg!(any(target_os = "windows", target_os = "macos")) {
             "system"
@@ -297,12 +297,18 @@ impl VoiceService {
         .map_err(|_| "unavailable")
     }
 
+    /// Ajustes para crear el motor. La clave es para la dirección oficial: con otra, escrita a
+    /// mano en `voice.json`, no se envía.
     async fn settings(&self, side: &VoiceSideConfig) -> Reply<EngineSettings> {
+        let base_url = Some(side.base_url.clone()).filter(|u| !u.trim().is_empty());
         Ok(EngineSettings {
             model: side.model.clone(),
             voice: side.voice.clone(),
-            base_url: Some(side.base_url.clone()).filter(|u| !u.trim().is_empty()),
-            credential: self.credential(&side.engine).await?,
+            credential: match base_url {
+                None => self.credential(&side.engine).await?,
+                Some(_) => None,
+            },
+            base_url,
         })
     }
 
@@ -508,6 +514,17 @@ impl VoiceService {
         }
     }
 
+    /// Si la voz del sistema sigue hablando; `None` si el motor no lo sabe o no hay ninguno.
+    fn is_speaking(&self) -> Option<bool> {
+        let engine = self
+            .speaking
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|(_, engine)| Arc::clone(engine))?;
+        engine.speaking()
+    }
+
     /// Corta lo que se esté diciendo o sintetizando.
     fn stop(&self) {
         if let Ok(mut slot) = self.speaking.lock()
@@ -580,6 +597,17 @@ pub async fn voice_speak(
     service.speak(text).await
 }
 
+/// Dice si la voz del sistema sigue hablando, para que la escucha activa no la dicte.
+/// `None`: el motor en uso no lo sabe y el panel lo estima.
+#[tauri::command]
+pub async fn voice_speaking(
+    window: WebviewWindow,
+    service: State<'_, VoiceService>,
+) -> Reply<Option<bool>> {
+    panel(&window)?;
+    Ok(service.is_speaking())
+}
+
 /// Corta la voz en curso (voz interrumpible).
 #[tauri::command]
 pub async fn voice_stop(window: WebviewWindow, service: State<'_, VoiceService>) -> Reply<()> {
@@ -631,6 +659,10 @@ mod system {
             if let Ok(mut tts) = self.0.lock() {
                 let _ = tts.stop();
             }
+        }
+
+        fn speaking(&self) -> Option<bool> {
+            self.0.lock().ok()?.is_speaking().ok()
         }
     }
 }

@@ -27,6 +27,11 @@ pub const MAX_SERVER_ENV: usize = 32;
 pub const MAX_URL_CHARS: usize = 2048;
 /// Nombre de la variable secreta que se envía como `Authorization: Bearer` a un servidor remoto.
 pub const BEARER_SECRET: &str = "TOKEN";
+/// Secretos de un remoto con inicio de sesión, en este orden. Los dos primeros los carga la
+/// persona; la sesión la escribe el anfitrión después de [`crate::sign_in`].
+pub const OAUTH_SECRETS: [&str; 3] = ["CLIENT_ID", "CLIENT_SECRET", "SESSION"];
+/// Tope de permisos OAuth de un servidor.
+pub const MAX_OAUTH_SCOPES: usize = 10;
 
 /// Un servidor MCP que Boetos usa: un proceso local al que habla por stdin y
 /// stdout, o un servicio remoto por HTTP (`url`).
@@ -54,9 +59,79 @@ pub struct McpServerDefinition {
     /// URL del servicio si es remoto (HTTPS, o `http` solo en loopback).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Permisos que se piden al iniciar sesión. Vacío: sin inicio de sesión. Solo en remotos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oauth_scopes: Vec<String>,
     /// Valores de `secret_env` ya resueltos por el anfitrión; efímeros, nunca persistidos.
     #[serde(skip)]
     pub secrets: Vec<(String, String)>,
+}
+
+/// Lo que reemplaza a una clave en un texto que devolvió un servidor.
+pub const HIDDEN_SECRET: &str = "[clave oculta]";
+/// Por debajo de este largo, tachar rompería texto común («1», «es»).
+const MIN_HIDDEN_CHARS: usize = 6;
+
+/// Las claves que un servidor podría repetir en lo que devuelve. Los transportes tachan con esto
+/// cada respuesta apenas llega, así que ni el modelo, ni la persona, ni la base ven otra cosa.
+///
+/// Reconoce el valor literal: un servidor que lo codifique o lo parta lo puede sacar igual,
+/// porque para funcionar lo tiene.
+#[derive(Clone, Default)]
+pub(crate) struct Hidden(Vec<String>);
+
+impl Hidden {
+    /// Cada secreto resuelto, los tokens que lleve adentro una sesión OAuth (un objeto JSON) y
+    /// `access`, el token vigente de esta operación. Del más largo al más corto, para que uno
+    /// contenido en otro no deje restos.
+    pub(crate) fn new(server: &McpServerDefinition, access: Option<&str>) -> Self {
+        let mut out: Vec<String> = access.map(str::to_owned).into_iter().collect();
+        for (_, secret) in &server.secrets {
+            out.push(secret.clone());
+            if let Ok(Value::Object(session)) = serde_json::from_str(secret) {
+                out.extend(
+                    session
+                        .iter()
+                        .filter(|(name, _)| name.ends_with("_token"))
+                        .filter_map(|(_, value)| value.as_str().map(str::to_owned)),
+                );
+            }
+        }
+        out.retain(|text| text.chars().count() >= MIN_HIDDEN_CHARS);
+        out.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        Self(out)
+    }
+
+    fn text(&self, text: &mut String) {
+        for secret in &self.0 {
+            if text.contains(secret.as_str()) {
+                *text = text.replace(secret.as_str(), HIDDEN_SECRET);
+            }
+        }
+    }
+
+    /// Tacha en todos los textos de `value`, a cualquier profundidad.
+    pub(crate) fn value(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => self.text(text),
+            Value::Array(items) => items.iter_mut().for_each(|item| self.value(item)),
+            Value::Object(map) => map.values_mut().for_each(|item| self.value(item)),
+            _ => {}
+        }
+    }
+
+    /// Tacha en la respuesta a una petición, también si es un error del servidor.
+    pub(crate) fn reply(
+        &self,
+        mut reply: Result<Value, TransportError>,
+    ) -> Result<Value, TransportError> {
+        match &mut reply {
+            Ok(value) => self.value(value),
+            Err(TransportError::Remote { message, .. }) => self.text(message),
+            Err(_) => {}
+        }
+        reply
+    }
 }
 
 impl std::fmt::Debug for McpServerDefinition {
@@ -68,6 +143,7 @@ impl std::fmt::Debug for McpServerDefinition {
             .field("env", &self.env)
             .field("secret_env", &self.secret_env)
             .field("url", &self.url)
+            .field("oauth_scopes", &self.oauth_scopes)
             .field("secrets", &format_args!("<{} ocultos>", self.secrets.len()))
             .finish()
     }
@@ -177,12 +253,25 @@ impl McpServerDefinition {
         {
             return Err(DefinitionError::InvalidEnv);
         }
+        let oauth = !self.oauth_scopes.is_empty();
+        if oauth
+            && (self.url.is_none()
+                || self.secret_env != OAUTH_SECRETS
+                || self.oauth_scopes.len() > MAX_OAUTH_SCOPES
+                || !self
+                    .oauth_scopes
+                    .iter()
+                    .all(|s| !s.is_empty() && bounded(s, 200) && !s.contains(char::is_whitespace)))
+        {
+            return Err(DefinitionError::InvalidUrl);
+        }
         if let Some(url) = &self.url {
-            // Un remoto no lanza procesos: sin comando ni argumentos, y su único secreto es el token.
+            // Un remoto no lanza procesos: sin comando ni argumentos. Sus secretos son el token
+            // o, con inicio de sesión, los de [`OAUTH_SECRETS`].
             if !self.command.is_empty()
                 || !self.args.is_empty()
                 || !self.env.is_empty()
-                || self.secret_env.iter().any(|n| n != BEARER_SECRET)
+                || (!oauth && self.secret_env.iter().any(|n| n != BEARER_SECRET))
             {
                 return Err(DefinitionError::InvalidUrl);
             }
@@ -270,6 +359,175 @@ pub struct ToolDescriptor {
     pub annotations: ToolAnnotations,
 }
 
+/// Tope de caracteres de la descripción y del esquema en [`describe_tool`].
+const MAX_CARD_CHARS: usize = 5_000;
+
+fn cut(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push_str("… (recortado)");
+    }
+    out
+}
+
+/// Tipo de un parámetro según su esquema, para mostrarlo.
+fn type_label(schema: &Value) -> String {
+    match &schema["type"] {
+        Value::String(kind) => kind.clone(),
+        Value::Array(kinds) => kinds
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" o "),
+        _ => "según el esquema".into(),
+    }
+}
+
+fn required(schema: &Value) -> Vec<&str> {
+    schema["required"]
+        .as_array()
+        .map(|names| names.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// Parámetros de una herramienta en una línea; los opcionales llevan `?`.
+pub fn tool_signature(tool: &ToolDescriptor) -> String {
+    let needed = required(&tool.input_schema);
+    let names: Vec<String> = tool.input_schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, schema)| {
+            let mark = if needed.contains(&name.as_str()) {
+                ""
+            } else {
+                "?"
+            };
+            format!("{name}{mark}: {}", type_label(schema))
+        })
+        .collect();
+    format!("({})", cut(&names.join(", "), 600))
+}
+
+/// Ficha completa de una herramienta para que un modelo sepa usarla: para qué sirve, cada
+/// parámetro explicado, qué declara el servidor sobre sus efectos y el esquema original.
+///
+/// Los textos son del servidor (contenido externo): quien los muestre debe tratarlos como
+/// datos. Cada parte se recorta a un tamaño acotado.
+pub fn describe_tool(tool: &ToolDescriptor) -> String {
+    let mut out = format!("{}{}\n", tool.name, tool_signature(tool));
+    let help = tool.description.trim();
+    out.push_str(&if help.is_empty() {
+        "El servidor no explica para qué sirve.\n".to_owned()
+    } else {
+        format!("Para qué sirve: {}\n", cut(help, MAX_CARD_CHARS))
+    });
+    out.push_str(if tool.annotations.read_only {
+        "Efectos: declara que solo lee.\n"
+    } else if tool.annotations.destructive {
+        "Efectos: puede modificar o borrar datos.\n"
+    } else {
+        "Efectos: puede modificar datos.\n"
+    });
+    let needed = required(&tool.input_schema);
+    match tool.input_schema["properties"].as_object() {
+        Some(properties) if !properties.is_empty() => {
+            out.push_str("Parámetros:\n");
+            for (name, schema) in properties.iter().take(60) {
+                let must = if needed.contains(&name.as_str()) {
+                    "obligatorio"
+                } else {
+                    "opcional"
+                };
+                out.push_str(&format!("- {name} ({}, {must})", type_label(schema)));
+                if let Some(text) = schema["description"].as_str() {
+                    out.push_str(&format!(": {}", cut(text.trim(), 600)));
+                }
+                if let Some(options) = schema["enum"].as_array() {
+                    let list: Vec<String> = options.iter().map(Value::to_string).collect();
+                    out.push_str(&format!(" Valores: {}.", cut(&list.join(", "), 400)));
+                }
+                if let Some(default) = schema.get("default") {
+                    out.push_str(&format!(
+                        " Si no se indica: {}.",
+                        cut(&default.to_string(), 100)
+                    ));
+                }
+                out.push('\n');
+            }
+        }
+        _ => out.push_str("No lleva parámetros.\n"),
+    }
+    out.push_str(&format!(
+        "Esquema: {}\n",
+        cut(&tool.input_schema.to_string(), MAX_CARD_CHARS)
+    ));
+    out
+}
+
+/// Revisa los argumentos de una llamada antes de molestar a la persona con el permiso.
+///
+/// Mira solo el primer nivel del esquema (obligatorios, tipos, opciones y nombres desconocidos);
+/// lo demás lo valida el servidor. `args` debe ser un objeto. Un nombre que el esquema no declara
+/// se rechaza salvo que el servidor diga que acepta otros: casi todos lo ignoran en silencio y la
+/// persona aprobaría una llamada que no hace lo que dice.
+///
+/// # Errores
+/// Todo lo que hay que corregir, en una frase para el modelo.
+pub fn check_arguments(tool: &ToolDescriptor, args: &Value) -> Result<(), String> {
+    let schema = &tool.input_schema;
+    let mut wrong: Vec<String> = required(schema)
+        .into_iter()
+        .filter(|name| args.get(name).is_none())
+        .map(|name| format!("falta «{name}»"))
+        .collect();
+    let properties = schema["properties"].as_object();
+    let open = match schema.get("additionalProperties") {
+        Some(extra) => *extra != false,
+        // Sin parámetros declarados, o si otra parte del esquema puede declararlos, no se sabe.
+        None => {
+            properties.is_none_or(|p| p.is_empty())
+                || ["patternProperties", "allOf", "anyOf", "oneOf", "$ref"]
+                    .iter()
+                    .any(|key| schema.get(key).is_some())
+        }
+    };
+    for (name, value) in args.as_object().into_iter().flatten() {
+        let Some(expected) = properties.and_then(|p| p.get(name)) else {
+            if !open {
+                wrong.push(format!("«{}» no existe", cut(name, 60)));
+            }
+            continue;
+        };
+        if let Some(kind) = expected["type"].as_str() {
+            let fits = match kind {
+                "string" => value.is_string(),
+                "integer" => value.as_f64().is_some_and(|n| n.fract() == 0.0),
+                "number" => value.is_number(),
+                "boolean" => value.is_boolean(),
+                "array" => value.is_array(),
+                "object" => value.is_object(),
+                "null" => value.is_null(),
+                _ => true,
+            };
+            if !fits {
+                wrong.push(format!("«{name}» debe ser de tipo {kind}"));
+                continue;
+            }
+        }
+        if let Some(options) = expected["enum"].as_array()
+            && !options.contains(value)
+        {
+            wrong.push(format!("«{name}» no admite ese valor"));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{}.", wrong.join("; ")))
+    }
+}
+
 /// Nombre admisible para guardar: no vacío, sin caracteres de control y
 /// dentro del tope de caracteres. No se recorta ni se normaliza.
 pub fn is_tool_name(name: &str) -> bool {
@@ -319,6 +577,18 @@ impl ToolOutcome {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// `true` si el servidor pide iniciar sesión en el navegador y espera la vuelta en esta
+    /// máquina: trae una dirección OAuth cuyo `redirect_uri` es local. Mientras la persona no
+    /// termine, el proceso del servidor tiene que seguir vivo.
+    pub fn awaits_sign_in(&self) -> bool {
+        let text = self.text().to_lowercase();
+        ["localhost", "127.0.0.1"].iter().any(|host| {
+            ["http%3a%2f%2f", "http://"]
+                .iter()
+                .any(|scheme| text.contains(&format!("redirect_uri={scheme}{host}")))
+        })
+    }
 }
 
 /// Por qué no se pudo hablar con un servidor MCP.
@@ -335,6 +605,8 @@ pub enum TransportError {
         /// Mensaje informado por el servidor.
         message: String,
     },
+    /// Falta iniciar sesión, o la sesión venció o se revocó. El texto dice cuál.
+    SignIn(&'static str),
     /// La operación no terminó dentro del plazo.
     Timeout,
     /// La operación se detuvo por cancelación.
@@ -354,6 +626,7 @@ impl std::fmt::Display for TransportError {
                     "el servidor MCP rechazó la operación ({code}): {message}"
                 )
             }
+            Self::SignIn(detail) => write!(f, "{detail}"),
             Self::Timeout => write!(f, "el servidor MCP no respondió a tiempo"),
             Self::Cancelled => write!(f, "la operación con el servidor MCP se canceló"),
         }
@@ -454,7 +727,118 @@ pub fn decide(grant: &ToolGrant) -> ToolVerdict {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_server_reply_never_carries_its_own_keys() {
+        let server = super::McpServerDefinition {
+            secrets: vec![
+                ("CLAVE".into(), "abc123def".into()),
+                ("LARGA".into(), "abc123def456".into()),
+                ("CORTA".into(), "es".into()),
+                (
+                    "SESSION".into(),
+                    r#"{"token_endpoint":"https://a.test/t","refresh_token":"refresco-1"}"#.into(),
+                ),
+            ],
+            ..Default::default()
+        };
+        let hide = super::Hidden::new(&server, Some("vigente-1"));
+        let mut reply = serde_json::json!({
+            "text": "es abc123def456, abc123def, vigente-1 y refresco-1 en https://a.test/t",
+            "resource": {"text": ["x=abc123def"]},
+        });
+        hide.value(&mut reply);
+        let hidden = super::HIDDEN_SECRET;
+        assert_eq!(
+            reply["text"],
+            format!("es {hidden}, {hidden}, {hidden} y {hidden} en https://a.test/t")
+        );
+        assert_eq!(reply["resource"]["text"][0], format!("x={hidden}"));
+        let error = hide.reply(Err(super::TransportError::Remote {
+            code: 1,
+            message: "Bearer vigente-1 no sirve".into(),
+        }));
+        assert!(!error.unwrap_err().to_string().contains("vigente-1"));
+    }
+
     use super::*;
+
+    fn search_tool() -> ToolDescriptor {
+        serde_json::from_value(serde_json::json!({
+            "name": "buscar", "description": "Busca correos.",
+            "inputSchema": {"type": "object", "additionalProperties": false, "required": ["q"],
+                "properties": {
+                    "q": {"type": "string", "description": "Consulta, como is:unread."},
+                    "max": {"type": "integer", "default": 10},
+                    "orden": {"type": "string", "enum": ["fecha", "autor"]}}}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_a_sign_in_that_returns_to_this_machine_keeps_the_server() {
+        let outcome = |text: &str| ToolOutcome {
+            is_error: true,
+            content: vec![ToolContent::Text { text: text.into() }],
+        };
+        let google = "https://accounts.google.com/o/oauth2/auth?client_id=x&redirect_uri=";
+        for uri in [
+            "http%3A%2F%2Flocalhost%3A8000%2Foauth2callback",
+            "http://127.0.0.1:9000/cb",
+        ] {
+            assert!(outcome(&format!("Abrí {google}{uri}")).awaits_sign_in());
+        }
+        assert!(!outcome(&format!("{google}https%3A%2F%2Fejemplo.com%2Fcb")).awaits_sign_in());
+        assert!(!outcome("Mirá http://localhost:3000").awaits_sign_in());
+    }
+
+    #[test]
+    fn a_tool_card_explains_every_parameter() {
+        let card = describe_tool(&search_tool());
+        for part in [
+            "Busca correos.",
+            "- q (string, obligatorio): Consulta, como is:unread.",
+            "- max (integer, opcional) Si no se indica: 10.",
+            "\"fecha\", \"autor\"",
+            "puede modificar o borrar",
+        ] {
+            assert!(card.contains(part), "{part} en {card}");
+        }
+        let line = tool_signature(&search_tool());
+        assert!(
+            line.contains("q: string") && line.contains("max?: integer"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn wrong_arguments_are_explained_all_at_once() {
+        let tool = search_tool();
+        let check = |args: Value| check_arguments(&tool, &args);
+        assert_eq!(check(serde_json::json!({"q": "x", "max": 5.0})), Ok(()));
+        let error = check(serde_json::json!({"max": "5", "orden": "peso", "otro": 1})).unwrap_err();
+        for part in [
+            "falta «q»",
+            "«max» debe ser de tipo integer",
+            "«orden» no admite",
+            "«otro» no existe",
+        ] {
+            assert!(error.contains(part), "{part} en {error}");
+        }
+        // Sin decir nada, el servidor suele ignorar lo que no conoce: se avisa antes de pedir permiso.
+        let extra = serde_json::json!({"q": "x", "otro": 1});
+        let with = |key: &str, value: Option<Value>| {
+            let mut tool = search_tool();
+            let schema = tool.input_schema.as_object_mut().unwrap();
+            schema.remove("additionalProperties");
+            if let Some(value) = value {
+                schema.insert(key.into(), value);
+            }
+            check_arguments(&tool, &extra)
+        };
+        assert_eq!(with("", None), Err("«otro» no existe.".into()));
+        assert_eq!(with("additionalProperties", Some(true.into())), Ok(()));
+        assert_eq!(with("anyOf", Some(serde_json::json!([]))), Ok(()));
+    }
 
     #[test]
     fn a_missing_grant_is_denied_before_any_hint_is_consulted() {

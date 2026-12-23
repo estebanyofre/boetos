@@ -11,7 +11,10 @@ use serde_json::{Value, json};
 
 use crate::{
     CancellationToken, ProviderError, ProviderKind, TokenUsage,
-    models::{ANTHROPIC_VERSION, auth_header, classify, client, join, validate},
+    models::{
+        ANTHROPIC_VERSION, auth_header, classify, classify_plan, client, join, openai_only,
+        validate,
+    },
     sse::SseDecoder,
 };
 
@@ -52,6 +55,105 @@ pub struct ChatReply {
     pub text: String,
     /// Consumo informado por el proveedor, si lo informó.
     pub usage: Option<TokenUsage>,
+    /// Funciones que pidió, en orden. Vacío salvo en [`chat_with_tools`].
+    pub calls: Vec<ToolCall>,
+    /// Partes tal como llegaron, para devolverlas en [`ChatTurn::reply`]: el proveedor exige
+    /// recibir intactas las firmas de razonamiento que traen.
+    native: Vec<Value>,
+}
+
+/// Función que se le ofrece al modelo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolSpec {
+    /// Nombre con que la pide.
+    pub name: String,
+    /// Para qué sirve y cuándo usarla.
+    pub description: String,
+    /// Esquema JSON del objeto de parámetros.
+    pub parameters: Value,
+}
+
+/// Función pedida por el modelo. Es contenido no confiable: el llamador la valida.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    /// Identificador del pedido, si el proveedor lo usa.
+    pub id: Option<String>,
+    /// Nombre pedido; puede no ser uno de los ofrecidos.
+    pub name: String,
+    /// Argumentos; `Null` si no mandó ninguno.
+    pub args: Value,
+}
+
+/// Turno de una conversación con funciones.
+///
+/// Lleva siempre una versión en texto y, si la hay, la nativa del proveedor. Así la misma
+/// conversación puede seguir sin funciones cuando el modelo no las admite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatTurn {
+    /// Autor y versión en texto.
+    pub message: ChatMessage,
+    native: Vec<Value>,
+}
+
+impl From<ChatMessage> for ChatTurn {
+    fn from(message: ChatMessage) -> Self {
+        Self {
+            message,
+            native: Vec::new(),
+        }
+    }
+}
+
+impl ChatTurn {
+    /// Turno del modelo. `content` es la versión en texto, con las funciones que pidió
+    /// escritas de forma que se entiendan sin la versión nativa.
+    pub fn reply(content: String, reply: &ChatReply) -> Self {
+        Self {
+            message: ChatMessage {
+                role: ChatRole::Assistant,
+                content,
+            },
+            native: reply.native.clone(),
+        }
+    }
+
+    /// Resultados de las funciones del turno anterior. `results` debe tener uno por cada
+    /// elemento de `calls`, en el mismo orden: el proveedor rechaza la conversación si falta
+    /// alguno. `content` es la versión en texto.
+    pub fn results(content: String, calls: &[ToolCall], results: &[String]) -> Self {
+        let native = calls
+            .iter()
+            .zip(results)
+            .map(|(call, result)| {
+                let mut response = json!({"name": call.name, "response": {"result": result}});
+                if let Some(id) = &call.id {
+                    response["id"] = json!(id);
+                }
+                json!({"functionResponse": response})
+            })
+            .collect();
+        Self {
+            message: ChatMessage {
+                role: ChatRole::User,
+                content,
+            },
+            native,
+        }
+    }
+
+    /// Tamaño que se envía, en caracteres (aproximado para la versión nativa).
+    fn size(&self) -> usize {
+        self.message
+            .content
+            .chars()
+            .count()
+            .max(self.native.iter().map(|p| p.to_string().len()).sum())
+    }
+}
+
+/// Dice si [`chat_with_tools`] puede ofrecer funciones con esta familia de proveedor.
+pub fn supports_tools(kind: ProviderKind) -> bool {
+    kind == ProviderKind::Gemini
 }
 
 /// Qué pasó en una llamada de chat, para el registro y para distinguir las causas
@@ -75,8 +177,11 @@ pub struct ChatDiagnostic {
     /// Hubo partes que no son texto (llamada a función/herramienta, razonamiento).
     pub non_text_parts: bool,
     /// Causa concreta cuando el resultado es `InvalidOutput`: `empty_reply`,
-    /// `malformed_event`, `event_too_large` o `reply_too_large`.
+    /// `malformed_call` (quiso usar una función y le salió mal), `malformed_event`,
+    /// `event_too_large`, `reply_too_large` o `incomplete`.
     pub cause: Option<&'static str>,
+    /// Con `malformed_call`, cuál de las funciones ofrecidas intentó usar, si se sabe.
+    pub failed_tool: Option<String>,
 }
 
 impl std::fmt::Display for ChatDiagnostic {
@@ -84,7 +189,7 @@ impl std::fmt::Display for ChatDiagnostic {
         let show = |value: &Option<String>| value.clone().unwrap_or_else(|| "-".into());
         write!(
             f,
-            "causa={} http={} eventos={} finish={} bloqueo={} error_stream={} partes_no_texto={}",
+            "causa={} http={} eventos={} finish={} bloqueo={} error_stream={} partes_no_texto={} funcion={}",
             self.cause.unwrap_or("-"),
             self.http_status
                 .map_or_else(|| "-".to_owned(), |s| s.to_string()),
@@ -93,6 +198,7 @@ impl std::fmt::Display for ChatDiagnostic {
             show(&self.block_reason),
             show(&self.stream_error),
             if self.non_text_parts { "si" } else { "no" },
+            show(&self.failed_tool),
         )
     }
 }
@@ -180,6 +286,36 @@ fn inspect(kind: ProviderKind, data: &[u8], diag: &mut ChatDiagnostic) {
     }
 }
 
+/// Cierres con los que Gemini informa que descartó una llamada a función mal hecha.
+fn is_malformed_call(diag: &ChatDiagnostic) -> bool {
+    matches!(
+        diag.finish_reason.as_deref(),
+        Some(
+            "MALFORMED_FUNCTION_CALL"
+                | "UNEXPECTED_TOOL_CALL"
+                | "TOO_MANY_TOOL_CALLS"
+                | "MALFORMED_RESPONSE"
+        )
+    )
+}
+
+/// Error que el proveedor informa dentro del stream, donde no hay estado HTTP: decide su `code`.
+/// Una cuota o un límite de la cuenta es `UsageLimited`; lo demás, también un servicio saturado,
+/// es `ProviderUnavailable`.
+fn stream_failure(code: &str) -> ProviderError {
+    let code = code.to_ascii_uppercase();
+    if ["RESOURCE_EXHAUSTED", "429", "RATE_LIMIT", "QUOTA"]
+        .iter()
+        .any(|limit| code.contains(limit))
+    {
+        ProviderError::UsageLimited {
+            retry_after_secs: None,
+        }
+    } else {
+        ProviderError::ProviderUnavailable
+    }
+}
+
 /// Clasifica una respuesta sin texto o con error interno según el diagnóstico.
 ///
 /// Un bloqueo de contenido es `ContentRejected`; un error del stream es
@@ -201,39 +337,35 @@ fn classify_stream(diag: &mut ChatDiagnostic) -> ProviderError {
             .any(|b| r.contains(b))
         });
     if let Some(code) = diag.stream_error.as_deref() {
-        let code = code.to_ascii_uppercase();
-        return if [
-            "RESOURCE_EXHAUSTED",
-            "429",
-            "RATE_LIMIT",
-            "OVERLOADED",
-            "QUOTA",
-        ]
-        .iter()
-        .any(|l| code.contains(l))
-        {
-            ProviderError::UsageLimited {
-                retry_after_secs: None,
-            }
-        } else {
-            ProviderError::ProviderUnavailable
-        };
+        return stream_failure(code);
     }
     if blocked {
         return ProviderError::ContentRejected;
     }
-    diag.cause = Some("empty_reply");
+    // En las demás familias, cerrar así sin texto es pedir una función que nadie ofreció.
+    let asked_for_tool = matches!(
+        diag.finish_reason.as_deref(),
+        Some("tool_calls" | "function_call" | "tool_use")
+    );
+    diag.cause = Some(if asked_for_tool || is_malformed_call(diag) {
+        "malformed_call"
+    } else {
+        "empty_reply"
+    });
     ProviderError::InvalidOutput
 }
 
-/// Cuerpo y URL de la petición según la familia.
+/// Cuerpo y URL de la petición según la familia. `tools` solo se usa con las que
+/// [`supports_tools`] admite; sin funciones, cada turno va en su versión de texto.
 fn request(
     kind: ProviderKind,
     base: &url::Url,
     model: &str,
-    messages: &[ChatMessage],
+    turns: &[ChatTurn],
+    tools: &[ToolSpec],
     max_output_tokens: Option<u32>,
 ) -> Result<(url::Url, Value), ProviderError> {
+    let messages: Vec<&ChatMessage> = turns.iter().map(|t| &t.message).collect();
     match kind {
         ProviderKind::OpenAi | ProviderKind::Compatible | ProviderKind::Ollama => {
             let path = if kind == ProviderKind::Ollama {
@@ -256,6 +388,24 @@ fn request(
                 body[field] = json!(limit);
             }
             Ok((join(base, path)?, body))
+        }
+        ProviderKind::ChatGpt => {
+            // Esta vía no admite mensajes `system` ni tope de tokens de salida.
+            let instructions: Vec<&str> = messages
+                .iter()
+                .filter(|m| m.role == ChatRole::System)
+                .map(|m| m.content.as_str())
+                .collect();
+            let input: Vec<Value> = messages
+                .iter()
+                .filter(|m| m.role != ChatRole::System)
+                .map(|m| json!({"role": m.role, "content": m.content}))
+                .collect();
+            let mut body = json!({"model": model, "input": input, "store": false, "stream": true});
+            if !instructions.is_empty() {
+                body["instructions"] = json!(instructions.join("\n\n"));
+            }
+            Ok((join(base, "/responses")?, body))
         }
         ProviderKind::Anthropic => {
             let system: Vec<&str> = messages
@@ -288,19 +438,42 @@ fn request(
                 .filter(|m| m.role == ChatRole::System)
                 .map(|m| m.content.as_str())
                 .collect();
-            let contents: Vec<Value> = messages
+            let contents: Vec<Value> = turns
                 .iter()
-                .filter(|m| m.role != ChatRole::System)
-                .map(|m| {
-                    let role = if m.role == ChatRole::User {
+                .filter(|t| t.message.role != ChatRole::System)
+                .map(|t| {
+                    let role = if t.message.role == ChatRole::User {
                         "user"
                     } else {
                         "model"
                     };
-                    json!({"role": role, "parts": [{"text": m.content}]})
+                    if tools.is_empty() || t.native.is_empty() {
+                        json!({"role": role, "parts": [{"text": t.message.content}]})
+                    } else {
+                        json!({"role": role, "parts": t.native})
+                    }
                 })
                 .collect();
             let mut body = json!({"contents": contents});
+            if !tools.is_empty() {
+                let declarations: Vec<Value> = tools
+                    .iter()
+                    .map(|tool| {
+                        let mut out = json!({"name": tool.name, "description": tool.description});
+                        // Sin parámetros no se manda esquema: un objeto vacío puede rechazarse.
+                        if tool.parameters["properties"]
+                            .as_object()
+                            .is_some_and(|p| !p.is_empty())
+                        {
+                            out["parametersJsonSchema"] = tool.parameters.clone();
+                        }
+                        out
+                    })
+                    .collect();
+                body["tools"] = json!([{"functionDeclarations": declarations}]);
+                // `VALIDATED` deja responder con texto, pero ajusta las llamadas al esquema.
+                body["toolConfig"] = json!({"functionCallingConfig": {"mode": "VALIDATED"}});
+            }
             if let Some(limit) = max_output_tokens {
                 body["generationConfig"] = json!({"maxOutputTokens": limit});
             }
@@ -344,14 +517,22 @@ fn parse_event(
                     output_tokens: number(&json["usage"]["output_tokens"]),
                 }),
             )),
-            Some("error") => Err(ProviderError::ProviderUnavailable),
+            Some("error") => Err(stream_failure(
+                json["error"]["type"].as_str().unwrap_or_default(),
+            )),
             _ => Ok((None, None)),
         };
     }
     if kind == ProviderKind::Gemini {
         let text: String = json["candidates"][0]["content"]["parts"]
             .as_array()
-            .map(|parts| parts.iter().filter_map(|p| p["text"].as_str()).collect())
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter(|p| p["thought"] != true)
+                    .filter_map(|p| p["text"].as_str())
+                    .collect()
+            })
             .unwrap_or_default();
         let usage = json["usageMetadata"].as_object().map(|u| TokenUsage {
             input_tokens: u
@@ -379,6 +560,148 @@ fn parse_event(
     }
 }
 
+/// Lo que un stream de Gemini trae además de texto cuando se ofrecieron funciones.
+#[derive(Default)]
+struct NativeReply {
+    parts: Vec<Value>,
+    calls: Vec<ToolCall>,
+    /// Texto de `finishMessage`: cita la llamada fallida. No se registra ni se devuelve.
+    complaint: String,
+}
+
+impl NativeReply {
+    /// Suma las partes de un evento ya validado. Conserva cada una como llegó y solo une el
+    /// texto corrido sin firma, para no reenviar cientos de fragmentos.
+    fn absorb(&mut self, data: &[u8]) {
+        let Ok(mut json) = serde_json::from_slice::<Value>(data) else {
+            return;
+        };
+        let candidate = &mut json["candidates"][0];
+        if let Some(message) = candidate["finishMessage"].as_str() {
+            self.complaint = message.to_owned();
+        }
+        let Value::Array(parts) = candidate["content"]["parts"].take() else {
+            return;
+        };
+        for part in parts {
+            if part["thought"] == true {
+                continue;
+            }
+            if let Some(name) = part["functionCall"]["name"].as_str() {
+                self.calls.push(ToolCall {
+                    id: part["functionCall"]["id"].as_str().map(str::to_owned),
+                    name: name.to_owned(),
+                    args: part["functionCall"]["args"].clone(),
+                });
+            }
+            let plain = |p: &Value| {
+                p.as_object()
+                    .is_some_and(|o| o.len() == 1 && o.get("text").is_some_and(Value::is_string))
+            };
+            if plain(&part) {
+                let text = part["text"].as_str().unwrap_or_default();
+                if text.is_empty() {
+                    continue;
+                }
+                if let Some(last) = self.parts.last_mut().filter(|p| plain(p))
+                    && let Value::String(joined) = &mut last["text"]
+                {
+                    joined.push_str(text);
+                    continue;
+                }
+            }
+            self.parts.push(part);
+        }
+    }
+
+    /// Función ofrecida que aparece citada en la queja del proveedor. Prefiere el nombre más
+    /// largo, para no confundir una con otra cuyo nombre la contiene.
+    fn blamed(&self, tools: &[ToolSpec]) -> Option<String> {
+        tools
+            .iter()
+            .map(|t| &t.name)
+            .filter(|name| self.complaint.contains(name.as_str()))
+            .max_by_key(|name| name.len())
+            .cloned()
+    }
+}
+
+/// Qué aporta un evento de la Responses API.
+#[derive(Default)]
+struct ResponseEvent {
+    fragment: Option<String>,
+    usage: Option<TokenUsage>,
+    completed: bool,
+}
+
+/// Lee un evento de la Responses API. Solo `response.completed` cierra bien una respuesta.
+fn parse_response_event(
+    data: &[u8],
+    diag: &mut ChatDiagnostic,
+) -> Result<ResponseEvent, ProviderError> {
+    let json: Value = serde_json::from_slice(data).map_err(|_| ProviderError::InvalidOutput)?;
+    let mut event = ResponseEvent::default();
+    match json["type"].as_str() {
+        Some("response.output_text.delta") => {
+            event.fragment = json["delta"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned);
+        }
+        Some("response.output_item.added") => {
+            // El razonamiento es normal; lo que no se puede atender es una herramienta.
+            if matches!(
+                json["item"]["type"].as_str(),
+                Some("function_call" | "custom_tool_call")
+            ) {
+                diag.non_text_parts = true;
+            }
+        }
+        Some("response.completed") => {
+            let usage = &json["response"]["usage"];
+            event.completed = true;
+            event.usage = usage.as_object().map(|_| TokenUsage {
+                input_tokens: usage["input_tokens"].as_u64().unwrap_or(0),
+                output_tokens: usage["output_tokens"].as_u64().unwrap_or(0),
+            });
+            diag.finish_reason = Some("completed".into());
+        }
+        Some("response.incomplete") => {
+            let reason = code_of(&json["response"]["incomplete_details"]["reason"]);
+            let blocked = reason.as_deref() == Some("content_filter");
+            diag.finish_reason = reason.or_else(|| Some("incomplete".into()));
+            if blocked {
+                return Err(ProviderError::ContentRejected);
+            }
+            diag.cause = Some("incomplete");
+            return Err(ProviderError::InvalidOutput);
+        }
+        Some("response.failed" | "error") => {
+            let error = if json["response"]["error"].is_null() {
+                &json
+            } else {
+                &json["response"]["error"]
+            };
+            let error = if error["error"].is_null() {
+                error
+            } else {
+                &error["error"]
+            };
+            diag.stream_error = code_of(&error["code"]).or_else(|| Some("unknown".into()));
+            // Dentro del stream no hay estado HTTP: decide el código.
+            let code = error["code"].as_str();
+            return Err(
+                match classify_plan(reqwest::StatusCode::SERVICE_UNAVAILABLE, code) {
+                    ProviderError::ProviderUnavailable => stream_failure(code.unwrap_or_default()),
+                    known => known,
+                },
+            );
+        }
+        _ => {}
+    }
+    Ok(event)
+}
+
 /// Envía la conversación y emite el texto a medida que llega.
 ///
 /// `messages` debe ser no vacío (hasta 200 turnos y 1 000 000 de caracteres);
@@ -388,7 +711,7 @@ fn parse_event(
 ///
 /// # Errores
 /// `InvalidConfiguration` (entrada fuera de rango o URL insegura),
-/// `AuthRequired`, `UsageLimited`, `ProviderTimeout`, `ProviderUnavailable`,
+/// `AuthRequired`, `AccountNotEligible`, `UsageLimited`, `ProviderTimeout`, `ProviderUnavailable`,
 /// `InvalidOutput` (evento no reconocible, respuesta vacía o mayor a 1 MiB) y
 /// `Cancelled`. Tras un error el texto ya emitido es parcial y debe descartarse.
 pub async fn chat(
@@ -434,13 +757,54 @@ pub async fn chat_diagnosed(
     on_fragment: &mut (dyn for<'a> FnMut(&'a str) + Send),
     diag: &mut ChatDiagnostic,
 ) -> Result<ChatReply, ProviderError> {
+    chat_with_tools(
+        kind,
+        base_url,
+        credential,
+        model,
+        &turns(messages),
+        &[],
+        cancel,
+        on_fragment,
+        diag,
+    )
+    .await
+}
+
+fn turns(messages: &[ChatMessage]) -> Vec<ChatTurn> {
+    messages.iter().cloned().map(ChatTurn::from).collect()
+}
+
+/// Igual que [`chat_diagnosed`], pero le ofrece `tools` al modelo como funciones nativas.
+///
+/// La respuesta puede traer texto, funciones pedidas (`calls`) o ambas cosas. Con `tools`
+/// vacío, o con una familia que [`supports_tools`] no admite, es una conversación de texto.
+///
+/// # Errores
+/// Los de [`chat_diagnosed`]. Una llamada que el proveedor descartó por mal formada es
+/// `InvalidOutput` con `diag.cause == "malformed_call"` aunque haya llegado texto antes. Si el
+/// modelo no admite funciones, `diag.http_status` es 400: se puede repetir sin `tools`.
+#[allow(clippy::too_many_arguments)]
+pub async fn chat_with_tools(
+    kind: ProviderKind,
+    base_url: Option<&str>,
+    credential: Option<&str>,
+    model: &str,
+    turns: &[ChatTurn],
+    tools: &[ToolSpec],
+    cancel: &CancellationToken,
+    on_fragment: &mut (dyn for<'a> FnMut(&'a str) + Send),
+    diag: &mut ChatDiagnostic,
+) -> Result<ChatReply, ProviderError> {
     *diag = ChatDiagnostic::default();
+    let tools = if supports_tools(kind) { tools } else { &[] };
     let result = run_chat(
         kind,
         base_url,
         credential,
         model,
-        messages,
+        turns,
+        tools,
         cancel,
         on_fragment,
         diag,
@@ -474,7 +838,8 @@ pub async fn chat_bounded(
         base_url,
         credential,
         model,
-        messages,
+        &turns(messages),
+        &[],
         cancel,
         &mut |_| {},
         &mut ChatDiagnostic::default(),
@@ -489,7 +854,8 @@ async fn run_chat(
     base_url: Option<&str>,
     credential: Option<&str>,
     model: &str,
-    messages: &[ChatMessage],
+    turns: &[ChatTurn],
+    tools: &[ToolSpec],
     cancel: &CancellationToken,
     on_fragment: &mut (dyn for<'a> FnMut(&'a str) + Send),
     diag: &mut ChatDiagnostic,
@@ -497,13 +863,9 @@ async fn run_chat(
 ) -> Result<ChatReply, ProviderError> {
     if model.trim().is_empty()
         || model.chars().any(char::is_control)
-        || messages.is_empty()
-        || messages.len() > MAX_MESSAGES
-        || messages
-            .iter()
-            .map(|m| m.content.chars().count())
-            .sum::<usize>()
-            > MAX_INPUT_CHARS
+        || turns.is_empty()
+        || turns.len() > MAX_MESSAGES
+        || turns.iter().map(ChatTurn::size).sum::<usize>() > MAX_INPUT_CHARS
     {
         return Err(ProviderError::InvalidConfiguration);
     }
@@ -511,12 +873,20 @@ async fn run_chat(
         .or(kind.default_base_url())
         .ok_or(ProviderError::InvalidConfiguration)?;
     let (base, loopback) = validate(base)?;
+    openai_only(kind, &base, loopback)?;
     let credential = match credential {
         Some(c) if !c.is_empty() && !c.chars().any(char::is_whitespace) => Some(c),
-        None if loopback && !matches!(kind, ProviderKind::Gemini | ProviderKind::Anthropic) => None,
+        None if loopback
+            && !matches!(
+                kind,
+                ProviderKind::Gemini | ProviderKind::Anthropic | ProviderKind::ChatGpt
+            ) =>
+        {
+            None
+        }
         _ => return Err(ProviderError::AuthRequired),
     };
-    let (url, body) = request(kind, &base, model, messages, max_output_tokens)?;
+    let (url, body) = request(kind, &base, model, turns, tools, max_output_tokens)?;
     let mut builder = client(IDLE_TIMEOUT)?
         .post(url)
         .header("accept", "text/event-stream")
@@ -538,18 +908,26 @@ async fn run_chat(
     let status = response.status();
     diag.http_status = Some(status.as_u16());
     if !status.is_success() {
-        // Se drena un tramo acotado para liberar la conexión; el cuerpo no se conserva.
-        let mut drained = 0;
-        while drained < MAX_ERROR_BODY_BYTES {
+        // Se lee un tramo acotado para liberar la conexión; del cuerpo solo se usa el código.
+        let retry = response.headers().get("retry-after").cloned();
+        let mut drained = Vec::new();
+        while drained.len() < MAX_ERROR_BODY_BYTES {
             match response.chunk().await {
-                Ok(Some(c)) => drained += c.len(),
+                Ok(Some(c)) => drained.extend_from_slice(&c),
                 _ => break,
             }
         }
-        return Err(classify(status, response.headers().get("retry-after")));
+        if kind == ProviderKind::ChatGpt {
+            let json: Value = serde_json::from_slice(&drained).unwrap_or_default();
+            diag.stream_error = code_of(&json["error"]["code"]);
+            return Err(classify_plan(status, json["error"]["code"].as_str()));
+        }
+        return Err(classify(status, retry.as_ref()));
     }
     let mut decoder = SseDecoder::new();
     let (mut text, mut usage, mut done) = (String::new(), None::<TokenUsage>, false);
+    let mut completed = false;
+    let mut native = NativeReply::default();
     while !done {
         let chunk = tokio::select! {
             biased;
@@ -571,12 +949,22 @@ async fn run_chat(
                 break;
             }
             diag.events += 1;
-            inspect(kind, &event, diag);
-            let (fragment, counted) = parse_event(kind, &event).inspect_err(|error| {
-                if *error == ProviderError::InvalidOutput {
-                    diag.cause = Some("malformed_event");
+            let (fragment, counted) = if kind == ProviderKind::ChatGpt {
+                let parsed = parse_response_event(&event, diag)?;
+                done = parsed.completed;
+                completed |= parsed.completed;
+                (parsed.fragment, parsed.usage)
+            } else {
+                inspect(kind, &event, diag);
+                if !tools.is_empty() {
+                    native.absorb(&event);
                 }
-            })?;
+                parse_event(kind, &event).inspect_err(|error| {
+                    if *error == ProviderError::InvalidOutput {
+                        diag.cause = Some("malformed_event");
+                    }
+                })?
+            };
             usage = match (usage, counted) {
                 (Some(a), Some(b)) => Some(TokenUsage {
                     input_tokens: a.input_tokens.max(b.input_tokens),
@@ -592,14 +980,29 @@ async fn run_chat(
                 on_fragment(&fragment);
                 text.push_str(&fragment);
             }
+            if done {
+                break;
+            }
         }
     }
     // Un error informado dentro del stream invalida la respuesta aunque haya texto
     // parcial; sin texto, el motivo de cierre dice si fue un bloqueo o un vacío.
-    if text.is_empty() || diag.stream_error.is_some() {
+    if kind == ProviderKind::ChatGpt && !completed {
+        return Err(ProviderError::ProviderUnavailable);
+    }
+    if (text.is_empty() && native.calls.is_empty())
+        || diag.stream_error.is_some()
+        || is_malformed_call(diag)
+    {
+        diag.failed_tool = native.blamed(tools);
         return Err(classify_stream(diag));
     }
-    Ok(ChatReply { text, usage })
+    Ok(ChatReply {
+        text,
+        usage,
+        calls: native.calls,
+        native: native.parts,
+    })
 }
 
 #[cfg(test)]
@@ -673,6 +1076,129 @@ mod tests {
                 content: "Un saludo".into(),
             },
         ]
+    }
+
+    async fn plan_call(
+        status: u16,
+        body: &str,
+    ) -> (
+        Result<ChatReply, ProviderError>,
+        String,
+        ChatDiagnostic,
+        String,
+    ) {
+        let (base, seen) = serve(status, body.into()).await;
+        let mut shown = String::new();
+        let mut diag = ChatDiagnostic::default();
+        let result = chat_diagnosed(
+            ProviderKind::ChatGpt,
+            Some(&base),
+            Some("tok"),
+            "gpt-x",
+            &conversation(),
+            &CancellationToken::new(),
+            &mut |text: &str| shown.push_str(text),
+            &mut diag,
+        )
+        .await;
+        let request = seen.lock().unwrap().clone();
+        (result, request, diag, shown)
+    }
+
+    const DELTA: &str = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hola\"}\n\n";
+
+    #[tokio::test]
+    async fn the_chatgpt_plan_uses_the_responses_api_without_unsupported_fields() {
+        let body = format!(
+            "{DELTA}data: {{\"type\":\"response.completed\",\"response\":{{\"usage\":{{\"input_tokens\":7,\"output_tokens\":2}}}}}}\n\n"
+        );
+        let (result, request, _, shown) = plan_call(200, &body).await;
+        let reply = result.unwrap();
+        assert_eq!((reply.text.as_str(), shown.as_str()), ("Hola", "Hola"));
+        assert_eq!(
+            reply.usage,
+            Some(TokenUsage {
+                input_tokens: 7,
+                output_tokens: 2
+            })
+        );
+        assert!(request.starts_with("POST /responses "), "{request}");
+        assert!(request.to_lowercase().contains("authorization: bearer tok"));
+        let sent: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(sent["instructions"], "Sé breve.");
+        assert_eq!(sent["store"], false);
+        assert_eq!(sent["stream"], true);
+        assert_eq!(sent["input"].as_array().unwrap().len(), 3);
+        assert_eq!(sent["input"][1]["role"], "assistant");
+        let mut keys: Vec<&String> = sent.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["input", "instructions", "model", "store", "stream"]);
+    }
+
+    #[tokio::test]
+    async fn a_token_limit_is_not_sent_to_the_chatgpt_plan() {
+        let body =
+            format!("{DELTA}data: {{\"type\":\"response.completed\",\"response\":{{}}}}\n\n");
+        let (base, seen) = serve(200, body).await;
+        chat_bounded(
+            ProviderKind::ChatGpt,
+            Some(&base),
+            Some("tok"),
+            "gpt-x",
+            &conversation(),
+            &CancellationToken::new(),
+            50,
+        )
+        .await
+        .unwrap();
+        assert!(!seen.lock().unwrap().contains("max_"));
+    }
+
+    #[tokio::test]
+    async fn only_a_completed_response_counts_as_success() {
+        let limited = ProviderError::UsageLimited {
+            retry_after_secs: None,
+        };
+        for (event, expected) in [
+            ("", ProviderError::ProviderUnavailable),
+            ("data: [DONE]\n\n", ProviderError::ProviderUnavailable),
+            (
+                "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\"}}}\n\n",
+                limited,
+            ),
+            (
+                "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n",
+                ProviderError::InvalidOutput,
+            ),
+            (
+                "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"content_filter\"}}}\n\n",
+                ProviderError::ContentRejected,
+            ),
+            (
+                "data: {\"type\":\"error\",\"code\":\"server_error\"}\n\n",
+                ProviderError::ProviderUnavailable,
+            ),
+        ] {
+            let (result, ..) = plan_call(200, &format!("{DELTA}{event}")).await;
+            assert_eq!(result.unwrap_err(), expected, "{event}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejection_before_the_stream_keeps_only_its_code() {
+        let (result, _, diag, _) = plan_call(
+            403,
+            r#"{"error":{"code":"subscription_sharing_user_not_eligible","message":"dato privado"}}"#,
+        )
+        .await;
+        assert_eq!(result.unwrap_err(), ProviderError::AccountNotEligible);
+        assert_eq!(
+            diag.stream_error.as_deref(),
+            Some("subscription_sharing_user_not_eligible")
+        );
+        assert!(!diag.to_string().contains("privado"));
+        let (result, ..) = plan_call(503, r#"{"detail":"sin ruta"}"#).await;
+        assert_eq!(result.unwrap_err(), ProviderError::ProviderUnavailable);
     }
 
     #[tokio::test]
@@ -918,14 +1444,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn function_call_without_text_is_an_empty_reply_with_the_reason() {
+    async fn a_malformed_function_call_has_its_own_cause() {
         let body = concat!(
             "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"x\"}}]},",
             "\"finishReason\":\"MALFORMED_FUNCTION_CALL\"}]}\n\n"
         );
         let (error, diag) = failing(ProviderKind::Gemini, "/v1beta", body).await;
         assert_eq!(error, ProviderError::InvalidOutput);
-        assert_eq!(diag.cause, Some("empty_reply"));
+        assert_eq!(diag.cause, Some("malformed_call"));
         assert!(diag.non_text_parts);
         assert_eq!(
             diag.finish_reason.as_deref(),
@@ -935,6 +1461,115 @@ mod tests {
         assert!(
             line.contains("finish=MALFORMED_FUNCTION_CALL") && line.contains("partes_no_texto=si")
         );
+    }
+
+    fn tools() -> Vec<ToolSpec> {
+        ["add", "add_server", "list"]
+            .map(|name| ToolSpec {
+                name: name.into(),
+                description: format!("Hace {name}."),
+                parameters: if name == "list" {
+                    json!({"type": "object", "properties": {}, "required": []})
+                } else {
+                    json!({"type": "object", "properties": {"x": {"type": "string"}}})
+                },
+            })
+            .into()
+    }
+
+    /// Una vuelta de Gemini con funciones: resultado, cuerpo enviado, texto mostrado y diagnóstico.
+    async fn gemini_with_tools(
+        turns: &[ChatTurn],
+        tools: &[ToolSpec],
+        status: u16,
+        body: &str,
+    ) -> (
+        Result<ChatReply, ProviderError>,
+        Value,
+        String,
+        ChatDiagnostic,
+    ) {
+        let (base, seen) = serve(status, body.into()).await;
+        let (mut shown, mut diag) = (String::new(), ChatDiagnostic::default());
+        let result = chat_with_tools(
+            ProviderKind::Gemini,
+            Some(&format!("{base}/v1beta")),
+            Some("k"),
+            "m",
+            turns,
+            tools,
+            &CancellationToken::new(),
+            &mut |text: &str| shown.push_str(text),
+            &mut diag,
+        )
+        .await;
+        let request = seen.lock().unwrap().clone();
+        let sent = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        (result, sent, shown, diag)
+    }
+
+    #[tokio::test]
+    async fn gemini_functions_go_out_and_their_calls_come_back_untouched() {
+        let body = concat!(
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"pienso\",\"thought\":true},{\"text\":\"Ve\"}]}}]}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"o\"}]}}]}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"id\":\"c1\",\"name\":\"add\",\"args\":{\"x\":\"1\"}},\"thoughtSignature\":\"firma\"},{\"functionCall\":{\"name\":\"list\"}}]},\"finishReason\":\"STOP\"}]}\n\n"
+        );
+        let mut turns = turns(&conversation());
+        let (result, sent, shown, _) = gemini_with_tools(&turns, &tools(), 200, body).await;
+        let declared = &sent["tools"][0]["functionDeclarations"];
+        assert_eq!(declared[0]["name"], "add");
+        assert_eq!(
+            declared[0]["parametersJsonSchema"]["properties"]["x"]["type"],
+            "string"
+        );
+        assert!(declared[2].get("parametersJsonSchema").is_none());
+        assert_eq!(
+            sent["toolConfig"]["functionCallingConfig"]["mode"],
+            "VALIDATED"
+        );
+        let reply = result.unwrap();
+        assert_eq!((reply.text.as_str(), shown.as_str()), ("Veo", "Veo"));
+        assert_eq!(reply.calls.len(), 2);
+        assert_eq!(reply.calls[0].args["x"], "1");
+        assert_eq!(reply.calls[1].args, Value::Null);
+
+        // La vuelta siguiente devuelve la firma y un resultado por llamada.
+        turns.push(ChatTurn::reply("en texto".into(), &reply));
+        turns.push(ChatTurn::results(
+            "resultados".into(),
+            &reply.calls,
+            &["uno".into(), "dos".into()],
+        ));
+        let ok = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Listo\"}]}}]}\n\n";
+        let (_, sent, ..) = gemini_with_tools(&turns, &tools(), 200, ok).await;
+        let contents = sent["contents"].as_array().unwrap();
+        let model = &contents[contents.len() - 2];
+        assert_eq!(model["parts"][0], json!({"text": "Veo"}));
+        assert_eq!(model["parts"][1]["thoughtSignature"], "firma");
+        let answers = &contents[contents.len() - 1]["parts"];
+        assert_eq!(answers[0]["functionResponse"]["id"], "c1");
+        assert_eq!(answers[1]["functionResponse"]["response"]["result"], "dos");
+
+        // La misma conversación puede seguir sin funciones.
+        let (_, sent, ..) = gemini_with_tools(&turns, &[], 200, ok).await;
+        assert!(sent.get("tools").is_none() && sent.get("toolConfig").is_none());
+        let sent = sent.to_string();
+        assert!(sent.contains("resultados") && !sent.contains("functionResponse"));
+    }
+
+    #[tokio::test]
+    async fn a_malformed_call_fails_even_after_some_text_and_names_the_function() {
+        let body = concat!(
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Voy a\"}]}}]}\n\n",
+            "data: {\"candidates\":[{\"finishReason\":\"MALFORMED_FUNCTION_CALL\",\"finishMessage\":\"Malformed function call: add_server(secreto\"}]}\n\n"
+        );
+        let (result, _, _, diag) =
+            gemini_with_tools(&turns(&conversation()), &tools(), 200, body).await;
+        assert_eq!(result.unwrap_err(), ProviderError::InvalidOutput);
+        assert_eq!(diag.cause, Some("malformed_call"));
+        assert_eq!(diag.failed_tool.as_deref(), Some("add_server"));
+        assert!(!diag.to_string().contains("secreto"));
     }
 
     #[tokio::test]
@@ -974,6 +1609,55 @@ mod tests {
         let (error, diag) = failing(ProviderKind::Compatible, "", body).await;
         assert_eq!(error, ProviderError::ProviderUnavailable);
         assert_eq!(diag.stream_error.as_deref(), Some("server_error"));
+    }
+
+    #[tokio::test]
+    async fn a_usage_limit_inside_the_stream_is_told_apart_in_every_family() {
+        let limited = ProviderError::UsageLimited {
+            retry_after_secs: None,
+        };
+        for (kind, base, body, expected) in [
+            (
+                ProviderKind::Anthropic,
+                "/v1",
+                r#"{"type":"error","error":{"type":"rate_limit_error","message":"secreto"}}"#,
+                limited,
+            ),
+            (
+                ProviderKind::Anthropic,
+                "/v1",
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"secreto"}}"#,
+                ProviderError::ProviderUnavailable,
+            ),
+            (
+                ProviderKind::ChatGpt,
+                "/v1",
+                r#"{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"secreto"}}}"#,
+                limited,
+            ),
+            (
+                ProviderKind::ChatGpt,
+                "/v1",
+                r#"{"type":"error","code":"insufficient_quota","message":"secreto"}"#,
+                limited,
+            ),
+            (
+                ProviderKind::ChatGpt,
+                "/v1",
+                r#"{"type":"response.failed","response":{"error":{"code":"server_error"}}}"#,
+                ProviderError::ProviderUnavailable,
+            ),
+            (
+                ProviderKind::OpenAi,
+                "/v1",
+                r#"{"error":{"code":"insufficient_quota","message":"secreto"}}"#,
+                limited,
+            ),
+        ] {
+            let (error, diag) = failing(kind, base, &format!("data: {body}\n\n")).await;
+            assert_eq!(error, expected, "{body}");
+            assert!(!diag.to_string().contains("secreto"));
+        }
     }
 
     #[tokio::test]

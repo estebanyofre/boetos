@@ -122,7 +122,7 @@ El juez LLM usa un modelo y prompt versionados distintos del evaluado, recibe la
 
 | Ejecución | Proveedor | Qué valida |
 |---|---|---|
-| Cada cambio que llega a `main` o `develop`, o en local antes de entregar (el CI de GitHub Actions está pausado) | Respuestas grabadas | Preparación, numeración, división, validador, reparación, mapeo a rutas y regresiones del runner. Sin red ni claves. |
+| Cada cambio que llega a `main` o `develop`, o en local antes de entregar (el CI de GitHub Actions está desactivado hasta tener una corrida en verde) | Respuestas grabadas | Preparación, numeración, división, validador, reparación, mapeo a rutas y regresiones del runner. Sin red ni claves. |
 | Cambio de prompt, modelo o parámetros | Real | Suite completa; comparar con línea base; adjuntar informe. |
 | Antes de cada release | Real | Suite completa con umbrales bloqueantes. |
 | Periódica (opcional) | Real | Detectar cambios silenciosos del proveedor; límite de costo por ejecución. |

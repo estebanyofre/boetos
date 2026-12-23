@@ -1470,7 +1470,7 @@ async fn waiting_for_an_event_takes_the_timeout_port_and_a_dry_run_does_not_wait
             json!({
                 "nodes": [
                     {"id": "espera", "type": "flow.wait_for_event",
-                     "params": {"event": "cli_finished", "timeout": "5s"}},
+                     "params": {"event": "run_completed", "timeout": "5s"}},
                     notify("llego", "llegó"),
                     notify("vencio", "venció")
                 ],
@@ -1493,7 +1493,7 @@ async fn waiting_for_an_event_takes_the_timeout_port_and_a_dry_run_does_not_wait
         .unwrap();
     assert_eq!(
         output_of(&h, &dry.id, "espera").await["event"],
-        "cli_finished"
+        "run_completed"
     );
     assert_eq!(h.host.titles(), ["venció"]);
 }

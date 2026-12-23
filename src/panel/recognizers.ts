@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { every } from '../shared/ticker';
 import { toBase64 } from './voice.svelte';
 import { toWav16k } from './wav';
 
@@ -65,7 +66,7 @@ export class HostRecognizer implements SpeechRecognizer {
   #stream?: MediaStream;
   #context?: AudioContext;
   #analyser?: AnalyserNode;
-  #timer?: ReturnType<typeof setInterval>;
+  #stopTimer?: () => void;
   #recorder?: MediaRecorder;
   #chunks: Blob[] = [];
   #lastVoice = 0;
@@ -79,16 +80,18 @@ export class HostRecognizer implements SpeechRecognizer {
     this.#events = events;
     try {
       this.#stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // `ended` llega si se desconecta el micrófono, no al cerrarlo nosotros.
+      this.#stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (this.#stream) events.error('mic_lost'); });
       this.#context = new AudioContext();
       this.#analyser = this.#context.createAnalyser();
       this.#analyser.fftSize = 1024;
       this.#context.createMediaStreamSource(this.#stream).connect(this.#analyser);
-      this.#timer = setInterval(() => this.#tick(), POLL_MS);
+      this.#stopTimer = every(POLL_MS, () => this.#tick());
       this.reset();
       return true;
-    } catch {
+    } catch (failure) {
       this.stop();
-      events.error('mic_denied');
+      events.error(failure instanceof DOMException && failure.name !== 'NotAllowedError' ? 'mic_lost' : 'mic_denied');
       return false;
     }
   }
@@ -126,8 +129,8 @@ export class HostRecognizer implements SpeechRecognizer {
 
   stop() {
     this.#generation++;
-    if (this.#timer) clearInterval(this.#timer);
-    this.#timer = undefined;
+    this.#stopTimer?.();
+    this.#stopTimer = undefined;
     const recorder = this.#recorder;
     this.#recorder = undefined;
     if (recorder && recorder.state !== 'inactive') {
@@ -211,6 +214,11 @@ function nativeConstructor(): (new () => NativeRecognition) | undefined {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 }
 
+/** Esperas (ms) antes de reabrir tras cortes de red seguidos; agotadas, se informa el fallo. */
+const CUT_RETRY_MS = [250, 500, 900];
+/** Una sesión que duró al menos esto (ms) funcionaba: su corte no cuenta como seguido del anterior. */
+const HEALTHY_MS = 5000;
+
 /**
  * Web Speech API del navegador. Da texto parcial al instante. El navegador corta la
  * sesión cada tanto: se la reabre sola y lo ya reconocido se conserva. Depende de que la
@@ -222,6 +230,9 @@ export class BrowserRecognizer implements SpeechRecognizer {
   /** Lo reconocido en sesiones del navegador ya cerradas dentro de esta sesión nuestra. */
   #carry = '';
   #current = '';
+  /** Cortes de red seguidos y cuándo empezó la sesión en curso del navegador. */
+  #cuts = 0;
+  #openedAt = 0;
 
   async start(events: RecognizerEvents): Promise<boolean> {
     this.#events = events;
@@ -284,13 +295,22 @@ export class BrowserRecognizer implements SpeechRecognizer {
     this.#current = '';
     rec.onresult = (event) => {
       if (this.#rec !== rec || events.busy()) return;
-      this.#current = Array.from(event.results, (result) => result[0]?.transcript ?? '').join(' ').replace(/\s+/g, ' ').trim();
+      const heard = Array.from(event.results, (result) => result[0]?.transcript ?? '').join(' ').replace(/\s+/g, ' ').trim();
+      this.#cuts = 0;
+      // El servicio manda resultados vacíos o repetidos: no son voz.
+      if (heard === this.#current) return;
+      this.#current = heard;
       events.voice();
       events.text(this.#session());
     };
     rec.onerror = (event) => {
       // Silencio, corte o fallas pasajeras: el navegador cierra la sesión y `onend` la reabre.
       if (['no-speech', 'aborted', 'audio-capture'].includes(event.error)) return;
+      if (event.error === 'network') {
+        this.#cuts = Date.now() - this.#openedAt >= HEALTHY_MS ? 1 : this.#cuts + 1;
+        if (this.#cuts <= CUT_RETRY_MS.length) return;
+        this.#cuts = 0;
+      }
       console.warn(`web speech: ${event.error}`);
       events.error(event.error === 'not-allowed' ? 'mic_denied' : 'speech_unavailable');
     };
@@ -302,16 +322,22 @@ export class BrowserRecognizer implements SpeechRecognizer {
       const reopen = (attempt: number) => {
         if (this.#rec !== rec) return;
         try {
+          this.#openedAt = Date.now();
           rec.start();
+          // Durante el corte no se oía: el silencio que envía el mensaje se cuenta desde acá.
+          if (this.#cuts && this.#carry) events.voice();
         } catch {
           if (attempt >= 4) events.error('speech_unavailable');
           else setTimeout(() => reopen(attempt + 1), 250);
         }
       };
-      reopen(0);
+      if (!this.#cuts) return reopen(0);
+      if (this.#carry) events.voice();
+      setTimeout(() => reopen(0), CUT_RETRY_MS[this.#cuts - 1]);
     };
     this.#rec = rec;
     try {
+      this.#openedAt = Date.now();
       rec.start();
     } catch {
       this.#rec = undefined;

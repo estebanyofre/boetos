@@ -7,8 +7,8 @@ de mentira en `127.0.0.1` (`stub_provider.py`): ni internet ni claves.
 
 Uso, desde la raíz del repo:  npm run test:native   (o `python -I tests/e2e/native_flow.py`)
 
-Antes: `npm run build` (la app sirve `dist/`). Si falta el ejecutable, se
-compila con `cargo build -p boetos --features custom-protocol --locked`.
+Antes: `npm run build` (la app sirve `dist/`). El ejecutable se compila siempre, con
+ `cargo build -p boetos --features custom-protocol --locked`.
 
 La prueba abre ventanas de verdad en el escritorio. El shell es de instancia
 única: si hay otra instancia de Boetos abierta, esta prueba la cierra.
@@ -82,6 +82,40 @@ def press_panel_shortcut() -> None:
         (VK_SPACE, KEYUP), (VK_SHIFT, KEYUP), (VK_CONTROL, KEYUP),
     ]:
         user32.keybd_event(vk, 0, flags, 0)
+
+
+def session_locked() -> bool:
+    """Con la sesión bloqueada Windows no entrega teclas inyectadas: el atajo no se puede probar."""
+    info, size = ctypes.c_void_p(), wintypes.DWORD()
+    wts = ctypes.windll.wtsapi32
+    # WTSSessionInfoEx de la sesión actual; SessionFlags (byte 16) vale 0 si está bloqueada.
+    if not wts.WTSQuerySessionInformationW(None, wintypes.DWORD(0xFFFFFFFF), 25, ctypes.byref(info), ctypes.byref(size)):
+        return False
+    try:
+        return int.from_bytes(ctypes.string_at(info, 20)[16:20], "little") == 0
+    finally:
+        wts.WTSFreeMemory(info)
+
+
+def open_panel(proc: subprocess.Popen, check: str) -> bool:
+    """Muestra el panel con el atajo global y registra `check`.
+
+    Con la sesión bloqueada lo abre un segundo lanzamiento (instancia única), para seguir con el
+    resto; en ese caso el atajo queda como omitido, nunca como aprobado.
+    """
+    locked = session_locked()
+    if locked:
+        env = os.environ.copy()
+        env["BOETOS_DATA_DIR"] = str(SESSION / "datos")
+        subprocess.run([str(EXE)], cwd=ROOT, env=env, timeout=30, check=False, creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        press_panel_shortcut()
+    visible = wait_panel_window(proc, True, 15.0)
+    if locked and visible:
+        record(check, "skip", "sesión bloqueada: el atajo no se probó; el panel se abrió con un segundo lanzamiento")
+    else:
+        record(check, "pass" if visible else "fail", "ventana del panel visible" if visible else "la ventana no se hizo visible")
+    return visible
 
 
 def app_windows(pid: int) -> list[dict]:
@@ -162,32 +196,40 @@ def kill_running_instances() -> None:
         time.sleep(1.0)
 
 
-def build_exe_if_missing() -> None:
-    if EXE.exists():
-        return
+def build_exe() -> None:
+    """Compila siempre: probar un ejecutable viejo daría un resultado que no es de este código.
+
+    Sin cambios tarda segundos. `custom-protocol` hace que la app sirva `dist/` y no el puerto de Vite.
+    """
     print("compilando el ejecutable (cargo build -p boetos --features custom-protocol --locked)…", flush=True)
+    os.utime(ROOT / "src-tauri" / "build.rs")  # que se vuelva a incluir `dist/`
     result = subprocess.run(
         ["cargo", "build", "-p", "boetos", "--features", "custom-protocol", "--locked"],
-        cwd=ROOT, capture_output=True, text=True, timeout=600,
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900,
     )
     if result.returncode != 0 or not EXE.exists():
         raise StepFailure(f"no se pudo compilar boetos.exe: {result.stderr[-2000:]}")
 
 
-def wait_cdp(proc: subprocess.Popen, port: int) -> None:
+def wait_cdp(proc: subprocess.Popen, port: int, log: str = "stderr.log") -> None:
+    """Espera a que el WebView2 publique el panel ya navegado.
+
+    Conectarse antes deja a Playwright con la página en `about:blank` para siempre.
+    """
     deadline = time.monotonic() + LAUNCH_TIMEOUT
-    url = f"http://127.0.0.1:{port}/json/version"
+    url = f"http://127.0.0.1:{port}/json"
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            stderr = (SESSION / "stderr.log").read_text("utf-8", errors="replace")
+            stderr = (SESSION / log).read_text("utf-8", errors="replace")
             raise StepFailure(f"la app terminó durante el arranque (código {proc.returncode}): {stderr[-1500:]}")
         try:
             with urllib.request.urlopen(url, timeout=1.0) as response:  # noqa: S310
-                if response.status == 200:
+                if b"/panel.html" in response.read():
                     return
         except OSError:
-            time.sleep(0.4)
-    raise StepFailure(f"el puerto de depuración {port} no respondió en {LAUNCH_TIMEOUT:.0f} s")
+            pass
+        time.sleep(0.4)
+    raise StepFailure(f"el panel no apareció en el puerto de depuración {port} en {LAUNCH_TIMEOUT:.0f} s")
 
 
 def find_page(browser: Browser, suffix: str, timeout_s: float = 30.0) -> Page:
@@ -281,7 +323,7 @@ def relaunch_instance(
         )
         browser: Browser | None = None
         try:
-            wait_cdp(proc, port)
+            wait_cdp(proc, port, f"stderr-reinicio{attempt}.log")
             browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
             page = find_page(browser, "panel.html")
             page.set_default_timeout(15_000)
@@ -353,12 +395,26 @@ def wait_panel_window(proc: subprocess.Popen, wanted: bool, timeout_s: float) ->
     return False
 
 
+def open_review(panel: Page) -> None:
+    """Ajustes › Revisión: ahí viven el proveedor de revisión, el pedido y su historial."""
+    gear = tid(panel, "panel:tab-settings")
+    if gear.get_attribute("aria-pressed") != "true":
+        gear.click()
+    tid(panel, "settings-tab-review").click()
+
+
+def new_review(panel: Page) -> None:
+    """Deja a la vista el pedido vacío; con la lista vacía ya está abierto."""
+    fresh = panel.get_by_role("button", name="Nueva tarea")
+    if fresh.count():
+        fresh.first.click()
+
+
 def history_entries(panel: Page) -> list[str]:
-    """Textos normalizados del historial («objetivo / estado»), ordenados para comparar."""
+    """Textos normalizados del historial («objetivo estado»), ordenados para comparar."""
     entries = panel.locator('[data-testid="panel:task-list"] li button').all_inner_texts()
-    return sorted(
-        " / ".join(line.strip() for line in text.splitlines() if line.strip()) for text in entries
-    )
+    # Los saltos de `innerText` cambian según la ventana esté visible u oculta: solo cuenta el texto.
+    return sorted(" ".join(text.split()) for text in entries)
 
 
 # ---------------------------------------------------------------------------------------------- #
@@ -366,7 +422,7 @@ def history_entries(panel: Page) -> list[str]:
 # ---------------------------------------------------------------------------------------------- #
 def step_settings(panel: Page, stub: StubProvider) -> None:
     """(a) Ajustes: proveedor stub + endpoint local + JsonText; guardar."""
-    tid(panel, "panel:tab-settings").click()
+    open_review(panel)
     tid(panel, "panel:settings-provider-id").fill("stub")
     tid(panel, "panel:settings-endpoint").fill(stub.endpoint)
     tid(panel, "panel:settings-model").fill("stub-model")
@@ -377,11 +433,6 @@ def step_settings(panel: Page, stub: StubProvider) -> None:
     except Exception:
         output.select_option(label="JSON como texto")
     tid(panel, "panel:settings-max-tokens").fill("2048")
-    language = tid(panel, "panel:settings-language")
-    try:
-        language.select_option("es")
-    except Exception:
-        language.select_option(label="Español")
     tid(panel, "panel:settings-save").click()
     expect(tid(panel, "panel:settings-status")).to_contain_text("Ajustes guardados.", timeout=15_000)
     record("settings_saved", "pass", f"endpoint={stub.endpoint}")
@@ -390,7 +441,7 @@ def step_settings(panel: Page, stub: StubProvider) -> None:
 def open_new_review(panel: Page, stub: StubProvider) -> int:
     """Tarea nueva con el diff del caso 30 y plan preparado. Devuelve el conteo de pedidos previo."""
     stub.mode = "ok"
-    panel.get_by_role("button", name="Nueva tarea").first.click()
+    new_review(panel)
     tid(panel, "panel:diff-input").fill(DIFF.read_text("utf-8"))
     tid(panel, "panel:prepare-review").click()
     privacy = tid(panel, "panel:privacy-view")
@@ -402,12 +453,12 @@ def open_new_review(panel: Page, stub: StubProvider) -> int:
 
 def step_review_ok(panel: Page, stub: StubProvider, shots: Path) -> None:
     """(b) Revisión completa: destino local, un pedido, resultado con referencias."""
-    tid(panel, "panel:tab-conversation").click()
+    open_review(panel)
     before = open_new_review(panel, stub)
-    tid(panel, "panel:send-review").click()
+    tid(panel, "panel:start-task").click()
     result = tid(panel, "panel:result", timeout_ms=60_000)
     expect(result).to_contain_text("Resumen de mentira", timeout=10_000)
-    expect(tid(panel, "panel:activity-state")).to_contain_text("Completado", timeout=15_000)
+    expect(tid(panel, "panel:result")).to_have_attribute("data-kind", "completed", timeout=15_000)
     # Al menos una referencia con ruta y líneas: el detalle interno del primer id citado.
     result.get_by_role("link").first.click()
     detail = panel.locator(".ref-detail")
@@ -422,12 +473,12 @@ def step_review_ok(panel: Page, stub: StubProvider, shots: Path) -> None:
 def step_review_repair(panel: Page, stub: StubProvider, shots: Path) -> None:
     """(c) Primera respuesta con referencia inexistente → reparación → resultado confirmado."""
     stub.mode = "repair"
-    panel.get_by_role("button", name="Nueva tarea").first.click()
+    new_review(panel)
     tid(panel, "panel:diff-input").fill(DIFF.read_text("utf-8"))
     tid(panel, "panel:prepare-review").click()
     expect(tid(panel, "panel:privacy-view")).to_contain_text("Servidor local", timeout=15_000)
     before = stub.count()
-    tid(panel, "panel:send-review").click()
+    tid(panel, "panel:start-task").click()
     result = tid(panel, "panel:result", timeout_ms=90_000)
     expect(result).to_contain_text("Resumen reparado", timeout=10_000)
     entries = stub.requests[before:]
@@ -447,16 +498,16 @@ def step_review_repair(panel: Page, stub: StubProvider, shots: Path) -> None:
 def step_cancel(panel: Page, stub: StubProvider, shots: Path) -> None:
     """(d) Modo lento: enviar, cancelar durante el borrador, el estado queda cancelado."""
     stub.mode = "slow"
-    panel.get_by_role("button", name="Nueva tarea").first.click()
+    new_review(panel)
     tid(panel, "panel:diff-input").fill(DIFF.read_text("utf-8"))
     tid(panel, "panel:prepare-review").click()
     expect(tid(panel, "panel:privacy-view")).to_contain_text("Servidor local", timeout=15_000)
     before = stub.count()
-    tid(panel, "panel:send-review").click()
+    tid(panel, "panel:start-task").click()
     draft = tid(panel, "panel:stream-draft", timeout_ms=30_000)
     expect(draft).not_to_be_empty()
     tid(panel, "panel:cancel-task").click()
-    expect(tid(panel, "panel:activity-state")).to_contain_text("Cancelado", timeout=30_000)
+    expect(tid(panel, "panel:result")).to_have_attribute("data-kind", "cancelled", timeout=30_000)
     expect(panel.get_by_text("Se detuvo la tarea. No hay resultado.")).to_be_visible(timeout=15_000)
     # El contenedor del intento existe también cancelado: lo que no puede haber es un resultado.
     transcript = panel.locator('[data-testid="panel:result"]')
@@ -470,12 +521,12 @@ def step_cancel(panel: Page, stub: StubProvider, shots: Path) -> None:
 def step_refuse(panel: Page, stub: StubProvider, shots: Path) -> None:
     """(e) HTTP 401 del servidor → error de credencial con su acción."""
     stub.mode = "refuse"
-    panel.get_by_role("button", name="Nueva tarea").first.click()
+    new_review(panel)
     tid(panel, "panel:diff-input").fill(DIFF.read_text("utf-8"))
     tid(panel, "panel:prepare-review").click()
     expect(tid(panel, "panel:privacy-view")).to_contain_text("Servidor local", timeout=15_000)
     before = stub.count()
-    tid(panel, "panel:send-review").click()
+    tid(panel, "panel:start-task").click()
     expect(panel.get_by_text("Falta la clave del proveedor.")).to_be_visible(timeout=30_000)
     entries = stub.requests[before:]
     record("refuse_one_request", "pass" if len(entries) == 1 else "fail", json.dumps(entries, ensure_ascii=False))
@@ -487,7 +538,7 @@ def step_refuse(panel: Page, stub: StubProvider, shots: Path) -> None:
 
 def step_feedback(panel: Page, stub: StubProvider, data_dir: Path, shots: Path) -> None:
     """(f) Una valoración 👍 sobre el resultado completado queda guardada."""
-    tid(panel, "panel:tab-conversation").click()
+    open_review(panel)
     task_list = tid(panel, "panel:task-list")
     task_list.get_by_role("button").filter(has_text="Completado").first.click()
     # La interfaz de valoraciones se está agregando en paralelo: esperarla más que al resto.
@@ -516,13 +567,13 @@ def step_hidden_during_task(
     la tarea, sin reenviar el pedido al proveedor.
     """
     stub.mode = "slow"
-    panel.get_by_role("button", name="Nueva tarea").first.click()
+    new_review(panel)
     tid(panel, "panel:objective-input").fill(HIDDEN_OBJECTIVE)
     tid(panel, "panel:diff-input").fill(DIFF.read_text("utf-8"))
     tid(panel, "panel:prepare-review").click()
     expect(tid(panel, "panel:privacy-view")).to_contain_text("Servidor local", timeout=15_000)
     before = stub.count()
-    tid(panel, "panel:send-review").click()
+    tid(panel, "panel:start-task").click()
     draft = tid(panel, "panel:stream-draft", timeout_ms=30_000)
     expect(draft).not_to_be_empty()
 
@@ -543,14 +594,9 @@ def step_hidden_during_task(
         f"intentos completed en la base: {completed_before} -> {completed_after}",
     )
 
-    press_panel_shortcut()
-    visible = wait_panel_window(proc, True, 15.0)
-    record(
-        "panel_reopened",
-        "pass" if visible else "fail",
-        "el atajo volvió a mostrar la ventana" if visible else "la ventana no reapareció con el atajo",
-    )
-    expect(tid(panel, "panel:activity-state")).to_contain_text("Completado", timeout=15_000)
+    visible = open_panel(proc, "panel_reopened")
+    open_review(panel)  # al reabrir, el panel vuelve al chat
+    expect(tid(panel, "panel:result")).to_have_attribute("data-kind", "completed", timeout=15_000)
     result = tid(panel, "panel:result", timeout_ms=30_000)
     expect(result).to_contain_text("Resumen de mentira", timeout=10_000)
     entries = stub.requests[before:]
@@ -575,6 +621,7 @@ def finish(shots: Path | None) -> int:
     summary = {
         "ok": passed and not MISSING_TESTIDS,
         "checks": CHECKS,
+        "skipped": [c["name"] for c in CHECKS if c["status"] == "skip"],
         "missing_testids": MISSING_TESTIDS,
         "notes": NOTES,
         "artifacts": {"capturas": str(shots) if shots else None, "logs": str(SESSION)},
@@ -600,7 +647,7 @@ def main() -> int:
         print("falta dist/: corré `npm run build` antes de la prueba nativa.")
         return 2
     try:
-        build_exe_if_missing()
+        build_exe()
     except StepFailure as error:
         print(str(error))
         return 2
@@ -675,25 +722,10 @@ def main() -> int:
 
         # Atajo global → panel visible en el escritorio.
         try:
-            if not wait_testid_attached(panel, "panel:tab-conversation", timeout_s=120):
-                raise StepFailure("data-testid faltante: panel:tab-conversation (esperé 120 s)")
-            press_panel_shortcut()
-            visible = False
-            for attempt in range(2):
-                for _ in range(50):
-                    if panel_window_visible(proc.pid):
-                        visible = True
-                        break
-                    time.sleep(0.2)
-                if visible:
-                    break
-                press_panel_shortcut()  # reintento único
-            expect(panel.locator('[data-testid="panel:tab-conversation"]')).to_be_visible(timeout=15_000)
-            record(
-                "shortcut_opens_panel",
-                "pass" if visible else "fail",
-                "ventana del panel visible en el escritorio" if visible else "la ventana no se hizo visible",
-            )
+            if not wait_testid_attached(panel, "panel:tab-settings", timeout_s=120):
+                raise StepFailure("data-testid faltante: panel:tab-settings (esperé 120 s)")
+            open_panel(proc, "shortcut_opens_panel")
+            expect(panel.locator('[data-testid="panel:tab-settings"]')).to_be_visible(timeout=15_000)
         except Exception as error:  # noqa: BLE001
             record("shortcut_opens_panel", "fail", str(error))
             return finish(shots)
@@ -732,11 +764,12 @@ def main() -> int:
             close_quietly(browser)
             proc, browser, panel = relaunch_instance(playwright, data_dir, logs)
             record("app_relaunched", "pass", f"pid={proc.pid}")
-            if not wait_testid_attached(panel, "panel:tab-conversation", timeout_s=120):
-                raise StepFailure("data-testid faltante tras reiniciar: panel:tab-conversation")
-            press_panel_shortcut()
-            visible = wait_panel_window(proc, True, 15.0)
-            expect(panel.locator('[data-testid="panel:tab-conversation"]')).to_be_visible(timeout=15_000)
+            if not wait_testid_attached(panel, "panel:tab-settings", timeout_s=120):
+                raise StepFailure("data-testid faltante tras reiniciar: panel:tab-settings")
+            visible = open_panel(proc, "shortcut_after_restart")
+            expect(panel.locator('[data-testid="panel:tab-settings"]')).to_be_visible(timeout=15_000)
+            open_review(panel)
+            tid(panel, "panel:task-list")
             after_restart = history_entries(panel)
             same = after_restart == before_restart
             record(
@@ -751,7 +784,7 @@ def main() -> int:
             task_list.get_by_role("button").filter(has_text=HIDDEN_OBJECTIVE).first.click()
             result = tid(panel, "panel:result", timeout_ms=30_000)
             expect(result).to_contain_text("Resumen de mentira", timeout=10_000)
-            expect(tid(panel, "panel:activity-state")).to_contain_text("Completado", timeout=15_000)
+            expect(tid(panel, "panel:result")).to_have_attribute("data-kind", "completed", timeout=15_000)
             record("result_after_restart", "pass", "resultado persistido consultado tras reiniciar")
             panel.screenshot(path=str(shots / "h-historial-reiniciado.png"), full_page=True)
         except StepFailure as error:

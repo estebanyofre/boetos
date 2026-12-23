@@ -12,15 +12,19 @@
     "build": "npm run check && vite build",
     "preview": "vite preview",
     "test:e2e": "python -I tests/e2e/frontend_smoke.py && python -I tests/e2e/workflows_smoke.py",
-    "test:unit": "node --test tests/unit/workflows_graph.test.ts tests/unit/workflows_edit.test.ts",
+    "check:docs": "node --test tests/unit/docs.test.ts",
+    "test:unit": "node --import ./tests/unit/svelte-loader.mjs --test tests/unit/*.test.ts",
     "test:native": "python -I tests/e2e/native_flow.py",
     "test:native:workflows": "python -I tests/e2e/native_workflows.py",
+    "test:native:chat": "python -I tests/e2e/native_chat.py",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.10.1",
     "@xyflow/svelte": "^2.1.0",
     "elkjs": "^0.12.2",
+    "marked": "18.4.4",
+    "mermaid": "13.0.0",
     "svelte": "^5.46.0"
   },
   "devDependencies": {

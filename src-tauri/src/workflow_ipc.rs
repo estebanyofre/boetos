@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
-use boetos_tasks::SqliteRepository;
+use boetos_tasks::{CatalogItem, GatewayError, SqliteRepository};
 use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
     WorkflowStatus, WorkflowStore,
@@ -27,10 +27,11 @@ use crate::{
     chat_ipc::ChatService,
     contract::{
         AGENT_INBOX_EVENT, AVATAR_LABEL, PANEL_LABEL, WORKFLOW_CHANGED_EVENT,
-        WORKFLOW_WAITING_EVENT, WORKFLOWS_LABEL, WorkflowAction, WorkflowPause, WorkflowRunInput,
-        WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView, WorkflowStarted,
-        WorkflowSummaryView, WorkflowView,
+        WORKFLOW_WAITING_EVENT, WORKFLOWS_LABEL, WorkflowAction, WorkflowPause,
+        WorkflowProposalView, WorkflowRunInput, WorkflowRunsView, WorkflowSchedulerInput,
+        WorkflowSchedulerView, WorkflowStarted, WorkflowSummaryView, WorkflowView,
     },
+    host_text::Text,
     orchestrator::Orchestrator,
     shell, workflow_grants,
 };
@@ -76,6 +77,10 @@ pub(crate) fn forward_hook(event: &str, detail: &str) {
     });
 }
 
+/// Lo que muestra la traza de un paso cuyo servidor pide iniciar sesión.
+const SIGN_IN_AGAIN: &str =
+    "venció la sesión del servidor MCP: pedile a Boetos en el chat que vuelva a iniciar sesión";
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -83,7 +88,35 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
-struct DesktopWorkflowHost(AppHandle);
+struct DesktopWorkflowHost(AppHandle, Arc<SqliteRepository>);
+
+impl DesktopWorkflowHost {
+    /// Avisa, una sola vez hasta que vuelva a andar, que `server` pide iniciar sesión. Un
+    /// workflow corre sin la persona: no abre el navegador.
+    fn track_sign_in<T>(&self, server: &CatalogItem, result: &Result<T, GatewayError>) {
+        let expired = match result {
+            Ok(_) => false,
+            Err(GatewayError::SignIn) => true,
+            // Una falla de red no dice nada de la sesión.
+            Err(_) => return,
+        };
+        let service = self.0.state::<crate::mcp_ipc::McpService>();
+        if !service.signed_out().note(&server.id, expired) {
+            return;
+        }
+        let body = format!("{} «{}».", Text::SignInAgainHow.get(), server.name);
+        if let Err(error) = self
+            .0
+            .notification()
+            .builder()
+            .title(Text::SignInAgain.get())
+            .body(body)
+            .show()
+        {
+            log_warn!("workflows: no se pudo avisar que venció una sesión MCP: {error}");
+        }
+    }
+}
 
 #[async_trait]
 impl NodeHost for DesktopWorkflowHost {
@@ -147,8 +180,14 @@ impl NodeHost for DesktopWorkflowHost {
             &CancellationToken::new(),
             request.max_tokens.ok_or("falta el presupuesto de salida")?,
         )
-        .await
-        .map_err(|error| error.code())?;
+        .await;
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) => {
+                provider.rejected(error).await;
+                return Err(crate::chat_ipc::account_code(provider.kind, error.code()).into());
+            }
+        };
         // Los compatibles pueden omitir el consumo. En ese caso usamos un
         // estimado conservador por bytes y no registramos el contenido en logs.
         let (input_tokens, output_tokens) = reply.usage.map_or_else(
@@ -175,16 +214,15 @@ impl NodeHost for DesktopWorkflowHost {
     }
 
     /// Llama a una herramienta MCP por la misma pasarela del agente: solo si
-    /// está habilitada, asignada y con el permiso «siempre» vigente.
+    /// está habilitada, asignada y permitida: al activar el workflow o con «siempre».
     async fn mcp_call(
         &self,
-        _key: &str,
+        key: &str,
         server: &str,
         tool: &str,
         arguments: serde_json::Value,
         read_only: bool,
     ) -> Result<McpReply, String> {
-        use boetos_tasks::GatewayError;
         let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
         let wanted = server.trim().to_lowercase();
         let found = gateway
@@ -200,9 +238,17 @@ impl NodeHost for DesktopWorkflowHost {
             .ok_or_else(|| {
                 format!("no hay una herramienta habilitada «{server}:{tool}» (Ajustes › MCP)")
             })?;
-        if !found.granted {
+        // La clave empieza con el id de la ejecución raíz: manda el permiso de ese workflow.
+        let run = key.split(':').next().unwrap_or_default().to_owned();
+        if !found.granted
+            && !self
+                .1
+                .workflow_tool_granted(run, found.server.id.clone(), tool.to_owned())
+                .await
+                .map_err(|_| "error de almacenamiento al revisar el permiso".to_owned())?
+        {
             return Err(format!(
-                "«{server}:{tool}» no tiene el permiso «siempre»: dáselo en Ajustes › MCP antes de activar el workflow"
+                "este workflow no tiene permiso para usar «{server}:{tool}», o la herramienta cambió: volvé a aprobarlo"
             ));
         }
         if read_only && !found.descriptor.annotations.read_only {
@@ -216,18 +262,20 @@ impl NodeHost for DesktopWorkflowHost {
                 tool.to_owned(),
                 arguments,
                 &CancellationToken::new(),
-                true,
+                found.granted,
             )
-            .await
-            .map_err(|error| match error {
-                GatewayError::Denied => {
-                    "la herramienta ya no está habilitada o se revocó el permiso".to_owned()
-                }
-                GatewayError::Declined => "la llamada no fue aprobada".to_owned(),
-                GatewayError::Cancelled => "la llamada se canceló".to_owned(),
-                GatewayError::Transport => "falló la comunicación con el servidor MCP".to_owned(),
-                GatewayError::Store(_) => "error de almacenamiento".to_owned(),
-            })?;
+            .await;
+        self.track_sign_in(&found.server, &outcome);
+        let outcome = outcome.map_err(|error| match error {
+            GatewayError::Denied => {
+                "la herramienta ya no está habilitada o se revocó el permiso".to_owned()
+            }
+            GatewayError::Declined => "la llamada no fue aprobada".to_owned(),
+            GatewayError::Cancelled => "la llamada se canceló".to_owned(),
+            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
+            GatewayError::Transport => "falló la comunicación con el servidor MCP".to_owned(),
+            GatewayError::Store(_) => "error de almacenamiento".to_owned(),
+        })?;
         Ok(McpReply {
             text: outcome.text(),
             is_error: outcome.is_error,
@@ -241,7 +289,6 @@ impl NodeHost for DesktopWorkflowHost {
         server: &str,
         uri: &str,
     ) -> Result<McpReply, String> {
-        use boetos_tasks::GatewayError;
         let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
         let storage = |_| "error de almacenamiento al buscar el servidor".to_owned();
         let assigned = gateway.assigned_servers().await.map_err(storage)?;
@@ -259,16 +306,20 @@ impl NodeHost for DesktopWorkflowHost {
                 format!("el servidor MCP «{server}» no está asignado al agente (Ajustes > MCP)")
             })?;
         let outcome = gateway
-            .read_resource(found.0.id, uri.to_owned(), &CancellationToken::new())
-            .await
-            .map_err(|error| match error {
-                GatewayError::Denied => "se revocó el acceso a ese servidor".to_owned(),
-                GatewayError::Cancelled => "la lectura se canceló".to_owned(),
-                GatewayError::Store(_) => {
-                    "la URI no es válida o falló el almacenamiento".to_owned()
-                }
-                _ => "el servidor MCP no pudo leer ese recurso".to_owned(),
-            })?;
+            .read_resource(
+                found.0.id.clone(),
+                uri.to_owned(),
+                &CancellationToken::new(),
+            )
+            .await;
+        self.track_sign_in(&found.0, &outcome);
+        let outcome = outcome.map_err(|error| match error {
+            GatewayError::Denied => "se revocó el acceso a ese servidor".to_owned(),
+            GatewayError::Cancelled => "la lectura se canceló".to_owned(),
+            GatewayError::Store(_) => "la URI no es válida o falló el almacenamiento".to_owned(),
+            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
+            _ => "el servidor MCP no pudo leer ese recurso".to_owned(),
+        })?;
         Ok(McpReply {
             text: outcome.text(),
             is_error: outcome.is_error,
@@ -320,7 +371,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     let engine = Engine::new(
         db.clone(),
         db.clone(),
-        Arc::new(DesktopWorkflowHost(app.clone())),
+        Arc::new(DesktopWorkflowHost(app.clone(), db.clone())),
         catalog.clone(),
         EngineLimits::default(),
     );
@@ -387,7 +438,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
 }
 
 /// Invalida la vista autorizada al cambiar definiciones o historial.
-fn changed(app: &AppHandle) {
+pub(crate) fn changed(app: &AppHandle) {
     for label in [PANEL_LABEL, WORKFLOWS_LABEL] {
         shell::report(app.emit_to(label, WORKFLOW_CHANGED_EVENT, ()));
     }
@@ -399,6 +450,25 @@ fn authorize(window: &WebviewWindow) -> Result<(), String> {
         Ok(())
     } else {
         Err("forbidden".into())
+    }
+}
+
+/// Resumen legible de una definición, con lo que hacen sus sub-workflows.
+async fn summary_view(
+    db: &SqliteRepository,
+    catalog: &Catalog,
+    definition: &boetos_workflows::Workflow,
+) -> WorkflowSummaryView {
+    let all = workflow_grants::whole(db, definition).await;
+    let text = summarize(&all, catalog, crate::host_text::english());
+    WorkflowSummaryView {
+        triggers: text.triggers,
+        reads: text.reads,
+        writes: text.writes,
+        sends: text.sends,
+        risk: text.risk,
+        cost: text.cost,
+        permissions: text.permissions,
     }
 }
 
@@ -436,20 +506,24 @@ pub async fn workflow_manage(
                 .map_err(|error| error.to_string())?
                 .ok_or("not_found")?;
             let issues = validate(&record.definition, &service.catalog);
-            let text = summarize(&record.definition, &service.catalog);
+            let summary = summary_view(db, &service.catalog, &record.definition).await;
             let versions = db.versions(&id).await.map_err(|error| error.to_string())?;
+            let proposed = window
+                .app_handle()
+                .try_state::<Arc<crate::desktop_host::DesktopHost>>()
+                .and_then(|host| host.proposed(&id, record.summary.current_version));
+            let proposed = match proposed {
+                Some(definition) => Some(Box::new(WorkflowProposalView {
+                    summary: summary_view(db, &service.catalog, &definition).await,
+                    definition: Box::new(definition),
+                })),
+                None => None,
+            };
             return Ok(WorkflowView::Detail {
+                proposed,
                 record: Box::new(record),
                 issues,
-                summary: WorkflowSummaryView {
-                    triggers: text.triggers,
-                    reads: text.reads,
-                    writes: text.writes,
-                    sends: text.sends,
-                    risk: text.risk,
-                    cost: text.cost,
-                    permissions: text.permissions,
-                },
+                summary,
                 versions,
             });
         }
@@ -541,22 +615,29 @@ pub async fn workflow_manage(
                         .app_handle()
                         .state::<crate::mcp_ipc::McpService>()
                         .gateway();
-                    let grants = workflow_grants::check(&gateway, &record.definition).await?;
+                    let all = workflow_grants::whole(db, &record.definition).await;
+                    let grants = workflow_grants::check(db, &gateway, &all).await?;
                     if !grants.unavailable.is_empty() {
                         return Err(workflow_grants::unavailable_message(&grants.unavailable));
                     }
-                    if !grants.missing.is_empty() {
-                        if grant_mcp != Some(true) {
-                            return Err(format!(
-                                "needs_grants:{}",
-                                grants.missing_labels().join("\n")
-                            ));
-                        }
-                        workflow_grants::grant(&gateway, &grants).await?;
+                    if !grants.missing.is_empty() && grant_mcp != Some(true) {
+                        return Err(format!("needs_grants:{}", grants.missing.join("\n")));
                     }
+                    workflow_grants::grant(db, &id, grants).await?;
                     (id, WorkflowStatus::Approved)
                 }
-                WorkflowAction::Activate { id } => (id, WorkflowStatus::Active),
+                WorkflowAction::Activate { id } => {
+                    // Uno inválido quedaría «activo» sin correr nunca: el planificador lo saltea.
+                    let record = db
+                        .get(&id)
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .ok_or("not_found")?;
+                    if let Some(issue) = validate(&record.definition, &service.catalog).first() {
+                        return Err(format!("{}: {}", issue.path, issue.message));
+                    }
+                    (id, WorkflowStatus::Active)
+                }
                 WorkflowAction::Pause { id } => (id, WorkflowStatus::Paused),
                 _ => unreachable!(),
             };

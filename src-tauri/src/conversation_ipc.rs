@@ -10,11 +10,11 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use boetos_tasks::{ApprovalLevel, Conversation, Message, MessageRole};
 use boetos_tasks::{
     AttemptState, ConversationRepository, DeleteTasks, RepositoryError, SqliteRepository,
     TaskService,
 };
-use boetos_tasks::{Conversation, Message, MessageRole};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{
@@ -145,6 +145,18 @@ impl ConversationService {
         Ok(self
             .repository
             .set_conversation_pinned(conversation_id, pinned)
+            .await?)
+    }
+
+    /// Cambia el nivel de aprobación de un chat; NotFound si no existe.
+    pub(crate) async fn set_approval(
+        &self,
+        conversation_id: &str,
+        level: ApprovalLevel,
+    ) -> Result<Conversation, ConversationIpcError> {
+        Ok(self
+            .repository
+            .set_conversation_approval(conversation_id, level)
             .await?)
     }
 
@@ -351,6 +363,16 @@ pub async fn set_conversation_pinned(
     pinned: bool,
 ) -> Result<Conversation, ConversationIpcError> {
     service.set_pinned(&conversation_id, pinned).await
+}
+
+/// Cambia cuándo pide permiso el agente en un chat; rige desde su próxima acción.
+#[tauri::command]
+pub async fn set_conversation_approval(
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+    level: ApprovalLevel,
+) -> Result<Conversation, ConversationIpcError> {
+    service.set_approval(&conversation_id, level).await
 }
 
 #[tauri::command]

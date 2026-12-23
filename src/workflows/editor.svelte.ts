@@ -43,6 +43,8 @@ export const ed = $state({
 });
 
 let validating: ReturnType<typeof setTimeout> | undefined;
+/** Cambia con cada edición: lo que vuelve del host para una anterior no cuenta. */
+let revision = 0;
 
 const catalog = (): Map<string, ComponentSpec> => wf.catalog;
 
@@ -65,11 +67,12 @@ function scheduleValidation() {
 /** Valida el borrador contra el catálogo del host. */
 export async function validateNow() {
   if (!ed.def) return;
+  const seen = revision;
   try {
     const view = await api.manage({ action: 'validate', definition: ed.def as never });
-    if (view.kind === 'issues') ed.issues = view.issues;
+    if (view.kind === 'issues' && seen === revision) ed.issues = view.issues;
   } catch (error) {
-    ed.message = String(error);
+    if (seen === revision) ed.message = String(error);
   }
 }
 
@@ -88,6 +91,7 @@ async function seedPositions(def: Workflow): Promise<Workflow> {
 /** Empieza a editar una definición (la de un workflow guardado o una nueva). */
 export async function startEdit(def: Workflow, savedId: string | null) {
   ed.def = await seedPositions(JSON.parse(JSON.stringify(def)) as Workflow);
+  revision++;
   ed.savedId = savedId;
   ed.on = true;
   ed.dirty = savedId === null;
@@ -102,6 +106,7 @@ export async function startEdit(def: Workflow, savedId: string | null) {
 
 /** Deja de editar y descarta lo no guardado. */
 export function stopEdit() {
+  revision++;
   ed.on = false;
   ed.def = null;
   ed.dirty = false;
@@ -119,6 +124,7 @@ export function mutate(change: (def: Workflow) => Workflow) {
   ed.future = [];
   ed.def = change(ed.def);
   ed.dirty = true;
+  revision++;
   scheduleValidation();
 }
 
@@ -129,6 +135,7 @@ export function undo() {
   ed.past = ed.past.slice(0, -1);
   ed.def = JSON.parse(last) as Workflow;
   ed.dirty = true;
+  revision++;
   scheduleValidation();
 }
 
@@ -139,6 +146,7 @@ export function redo() {
   ed.future = ed.future.slice(1);
   ed.def = JSON.parse(next) as Workflow;
   ed.dirty = true;
+  revision++;
   scheduleValidation();
 }
 
@@ -222,14 +230,19 @@ export async function extractSelection(name: string): Promise<boolean> {
   return true;
 }
 
-/** Guarda la definición como versión nueva (borrador). Con `confirm` acepta ampliar permisos. */
+/**
+ * Guarda la definición como versión nueva (borrador). Con `confirm` acepta ampliar permisos. Lo que
+ * se edite mientras se guarda sigue pendiente. `false` si falló o ya se estaba guardando.
+ */
 export async function save(confirm = false): Promise<boolean> {
-  if (!ed.def) return false;
+  const def = ed.def;
+  if (!def || ed.busy) return false;
+  const saved = revision;
   ed.busy = true;
   try {
-    await api.manage({ action: 'save', definition: ed.def as never, confirm_widening: confirm });
-    ed.savedId = ed.def.id;
-    ed.dirty = false;
+    await api.manage({ action: 'save', definition: def as never, confirm_widening: confirm });
+    if (ed.def?.id === def.id) ed.savedId = def.id;
+    if (saved === revision) ed.dirty = false;
     ed.widening = false;
     ed.message = null;
     await refresh();
@@ -243,10 +256,17 @@ export async function save(confirm = false): Promise<boolean> {
   }
 }
 
+/** Guarda y confirma que no quedó nada sin guardar, para poder dejar de editar sin perder cambios. */
+export async function saveAll(): Promise<boolean> {
+  if (!(await save())) return false;
+  if (ed.dirty) ed.message = 'wf.stillEditing';
+  return !ed.dirty;
+}
+
 /** Guarda y abre el workflow en modo lectura. */
 export async function saveAndClose() {
   const id = ed.def?.id;
-  if (await save()) {
+  if (await saveAll()) {
     stopEdit();
     if (id) await open(id);
   }
@@ -274,18 +294,19 @@ export async function rehearse(options: { until?: string; from?: string } = {}) 
     ed.message = 'wf.rehearse.invalid';
     return;
   }
+  const def = ed.def;
   if (!(await save(false))) return;
   const pinned: Record<string, unknown> = {};
   try {
     if (options.from && wf.runDetail) {
-      const view = await api.manage({ action: 'version', id: ed.def.id, version: wf.runDetail.run.version });
+      const view = await api.manage({ action: 'version', id: def.id, version: wf.runDetail.run.version });
       if (view.kind === 'version_definition') {
-        Object.assign(pinned, reusableOutputs(ed.def, view.definition, wf.runDetail.steps, options.from));
+        Object.assign(pinned, reusableOutputs(def, view.definition, wf.runDetail.steps, options.from));
       }
     }
     Object.assign(pinned, ed.pins);
     const started = await api.run({
-      workflow_id: ed.def.id, inputs: {} as never, dry_run: true, pinned: pinned as never, resume_from: null, until: options.until ?? null,
+      workflow_id: def.id, inputs: {} as never, dry_run: true, pinned: pinned as never, resume_from: null, until: options.until ?? null,
     });
     wf.runId = started.run_id;
     ed.message = null;

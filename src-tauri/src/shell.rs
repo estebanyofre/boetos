@@ -4,6 +4,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 #[cfg(target_os = "windows")]
@@ -12,13 +13,13 @@ use tauri::{
     App, AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
     ipc::Channel,
-    menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
+    menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
-    autostart_ipc, chat_ipc,
+    autostart_ipc, chat_ipc, chatgpt_ipc,
     contract::{
         AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
         DemoState, GestureVelocity, HitRegion, PANEL_LABEL, PUSH_TO_TALK_EVENT, SCHEMA_VERSION,
@@ -28,17 +29,20 @@ use crate::{
     credential_ipc::{self, DesktopCredentials},
     data_dir, desktop_host, export_case_ipc, feedback_ipc,
     gesture::{self, Avatar},
-    log, mcp_ipc, memory_ipc, native, oauth_ipc, orchestra_ipc, orchestrator, picker_ipc,
+    host_text::{self, Text},
+    log, mcp_ipc, memory_ipc, native, orchestra_ipc, orchestrator, picker_ipc,
     placement::Destination,
     profile_ipc,
     review_executor::{PlanLimits, ReviewExecutor},
     review_ipc, skill_ipc, splash,
     task_ipc::{self, DesktopTasks},
-    theme_ipc, ui_settings, voice_ipc,
+    theme_ipc, ui_settings, voice_ipc, workflow_ipc,
 };
 
 pub const AVATAR_SIZE: f64 = 256.0;
 const TRAY_ID: &str = "boetos";
+/// Plazo de cada parte para detener lo suyo al cerrar la app.
+const STOP_LIMIT: Duration = Duration::from_secs(4);
 
 /// Permite sonar sin un gesto previo en la página: la ventana del avatar no recibe clics (es
 /// transparente a ellos), así que sin esto el navegador embebido le bloquearía sus sonidos.
@@ -62,14 +66,46 @@ const PANEL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
 const MOVE_SHORTCUT: &str = "CommandOrControl+Shift+Alt+Space";
 /// Mantener apretado para dictar (push-to-talk); al soltar, el mensaje se envía.
 const TALK_SHORTCUT: &str = "CommandOrControl+Shift+M";
-pub const PLACES: [(&str, &str); 6] = [
-    ("top-left", "Arriba a la izquierda"),
-    ("top-right", "Arriba a la derecha"),
-    ("bottom-left", "Abajo a la izquierda"),
-    ("bottom-right", "Abajo a la derecha"),
-    ("center", "Centro del monitor activo"),
-    ("reset-avatar", "Restablecer posición"),
+/// Destinos del submenú «Mover avatar», en orden; el texto lo da [`label`].
+pub const PLACES: [&str; 6] = [
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+    "center",
+    "reset-avatar",
 ];
+const PLACES_MENU: &str = "avatar-places-menu";
+const SIZES_MENU: &str = "avatar-size-menu";
+
+/// Texto de un ítem de menú según su id. Los tamaños y el estado no están: se arman aparte.
+pub(crate) fn label(id: &str) -> Option<Text> {
+    Some(match id {
+        "open-panel" => Text::OpenPanel,
+        "open-workflows" => Text::Workflows,
+        "toggle-avatar" => Text::ToggleAvatar,
+        "hide-avatar" => Text::HideAvatar,
+        PLACES_MENU => Text::MoveAvatar,
+        "top-left" => Text::TopLeft,
+        "top-right" => Text::TopRight,
+        "bottom-left" => Text::BottomLeft,
+        "bottom-right" => Text::BottomRight,
+        "center" => Text::Center,
+        "reset-avatar" => Text::ResetPosition,
+        SIZES_MENU => Text::AvatarSize,
+        "cancel-task" => Text::CancelReview,
+        "exit" => Text::Exit,
+        _ => return None,
+    })
+}
+
+/// [`label`] ya resuelto; un id sin texto se muestra tal cual, para que se note.
+pub(crate) fn title(id: &str) -> &str {
+    match label(id) {
+        Some(text) => text.get(),
+        None => id,
+    }
+}
 
 #[derive(Default)]
 struct Shell {
@@ -87,6 +123,7 @@ struct ActivityProjection {
 }
 
 struct TaskMenu {
+    menu: Menu<tauri::Wry>,
     status: MenuItem<tauri::Wry>,
     cancel: MenuItem<tauri::Wry>,
 }
@@ -137,20 +174,24 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::append_message,
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
+            conversation_ipc::set_conversation_approval,
             conversation_ipc::attach_task,
             profile_ipc::list_profiles,
             chat_ipc::chat_get_config,
             chat_ipc::chat_set_config,
+            chat_ipc::chat_forget_key,
             chat_ipc::chat_list_models,
             chat_ipc::workflow_list_models,
+            chat_ipc::workflow_output_cap,
             chat_ipc::chat_reply,
             chat_ipc::chat_cancel,
             picker_ipc::pick_path,
-            oauth_ipc::oauth_get,
-            oauth_ipc::oauth_save,
-            oauth_ipc::oauth_login,
-            oauth_ipc::oauth_cancel,
-            oauth_ipc::oauth_logout,
+            chatgpt_ipc::chatgpt_get,
+            chatgpt_ipc::chatgpt_login,
+            chatgpt_ipc::chatgpt_cancel,
+            chatgpt_ipc::chatgpt_logout,
+            chatgpt_ipc::chatgpt_ack,
+            chatgpt_ipc::chatgpt_open_usage,
             skill_ipc::skill_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
@@ -162,11 +203,16 @@ pub fn run() -> tauri::Result<()> {
             voice_ipc::voice_delete_credential,
             voice_ipc::voice_transcribe,
             voice_ipc::voice_speak,
+            voice_ipc::voice_speaking,
             voice_ipc::voice_stop,
+            crate::limits_ipc::get_limits,
+            crate::limits_ipc::set_limits,
+            crate::limits_ipc::preview_retention,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
             orchestra_ipc::cron_preview,
             crate::local_triggers::workflow_webhook_token,
+            crate::local_triggers::workflow_webhook_status,
             crate::workflow_ipc::workflow_answer,
             crate::workflow_ipc::workflow_pauses,
             crate::workflow_ipc::workflow_waiting,
@@ -192,6 +238,8 @@ pub fn run() -> tauri::Result<()> {
             desktop_host::proposal_resolve,
             desktop_host::setting_undo,
             desktop_host::mcp_grants,
+            desktop_host::get_language,
+            desktop_host::set_language,
             ui_settings::ui_settings_get,
             ui_settings::ui_settings_set,
             feedback_ipc::save_feedback,
@@ -215,14 +263,41 @@ pub fn run() -> tauri::Result<()> {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
                         log_info!("cierre solicitado");
-                        // El avatar se desvanece antes de cerrar (efecto visual y sonido).
-                        if app.emit_to(AVATAR_LABEL, AVATAR_VANISH_EVENT, ()).is_ok() {
-                            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-                        }
-                        report(app.state::<DesktopTasks>().shutdown().await);
-                        if let Some(voice) = app.try_state::<voice_ipc::VoiceService>() {
-                            voice.shutdown().await;
-                        }
+                        // El avatar se desvanece mientras se detiene el trabajo. Cada parte tiene
+                        // un plazo: algo que no responde no puede impedir el cierre.
+                        let vanish = async {
+                            if app.emit_to(AVATAR_LABEL, AVATAR_VANISH_EVENT, ()).is_ok() {
+                                tokio::time::sleep(Duration::from_millis(900)).await;
+                            }
+                        };
+                        let agents = async {
+                            if let Some(engine) = app.try_state::<orchestrator::Orchestrator>() {
+                                engine.shutdown(STOP_LIMIT).await;
+                            }
+                        };
+                        let workflows = async {
+                            if let Some(service) = app.try_state::<workflow_ipc::WorkflowService>()
+                            {
+                                service.engine().shutdown(STOP_LIMIT).await;
+                            }
+                        };
+                        let tasks = async {
+                            let tasks = app.state::<DesktopTasks>();
+                            match tokio::time::timeout(STOP_LIMIT, tasks.shutdown()).await {
+                                Ok(done) => report(done),
+                                Err(_) => log_warn!("las tareas no se detuvieron a tiempo"),
+                            }
+                        };
+                        let voice = async {
+                            if let Some(voice) = app.try_state::<voice_ipc::VoiceService>()
+                                && tokio::time::timeout(STOP_LIMIT, voice.shutdown())
+                                    .await
+                                    .is_err()
+                            {
+                                log_warn!("la voz no se detuvo a tiempo");
+                            }
+                        };
+                        tokio::join!(vanish, agents, workflows, tasks, voice);
                         log_info!("cierre completo");
                         app.state::<Shell>()
                             .shutdown_complete
@@ -255,6 +330,9 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let repository = log::stage("base de tareas", || {
         DesktopTasks::setup(app.handle(), Arc::clone(&reviews))
     })?;
+    // Antes de armar menús y ajustes por defecto, para que nazcan en el idioma elegido.
+    let preferences = app.state::<DesktopTasks>().preferences();
+    host_text::set_language(&tauri::async_runtime::block_on(preferences.load())?.language);
     log::stage("revisión", || {
         review_ipc::setup(app.handle(), reviews, plan_limits, Arc::clone(&repository))
     })?;
@@ -268,12 +346,13 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         mcp_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     log::stage("chat", || {
-        oauth_ipc::setup(app.handle())?;
+        chatgpt_ipc::setup(app.handle())?;
         chat_ipc::setup(app.handle(), Arc::clone(&repository))
     })?;
     voice_ipc::setup(app.handle())?;
     memory_ipc::setup(app.handle(), Arc::clone(&repository))?;
     skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    crate::limits_ipc::setup(app.handle(), Arc::clone(&repository));
     theme_ipc::setup(app.handle())?;
     ui_settings::setup(app.handle())?;
     log::stage("orquestaci�n", || {
@@ -340,7 +419,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     gesture::update_window_metrics(&avatar)?;
     native::spawn_pointer_poll(avatar.clone());
     if !env_flag("BOETOS_TRAY_ONLY") {
-        gesture::place(&avatar, None)?;
+        // Sin poder ubicarlo aparece donde Windows lo creó: no es motivo para no abrir la app.
+        report(gesture::place(&avatar, None));
         gesture::set_visible(&avatar, true)?;
     }
     build_tray(app.handle())?;
@@ -426,6 +506,9 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .on_navigation(allow_desktop_navigation)
     .on_page_load(trace_page_load)
     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    // La escucha activa sigue con el panel oculto. Solo lo aplica macOS 14+; en Windows la
+    // ventana oculta no se frena (medido en el TK #80).
+    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
     .title("Boetos")
     // The web header is the panel's title bar, including its hide control.
     .decorations(false)
@@ -517,23 +600,17 @@ pub fn open_panel(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let panel = item(app, "open-panel", "Abrir panel")?;
-    let workflows = item(app, "open-workflows", "Workflows")?;
-    let avatar = item(app, "toggle-avatar", "Mostrar u ocultar avatar")?;
+    let panel = item(app, "open-panel")?;
+    let workflows = item(app, "open-workflows")?;
+    let avatar = item(app, "toggle-avatar")?;
     let places = places_menu(app)?;
     let sizes = size_menu(app)?;
-    let status = MenuItem::with_id(
-        app,
-        "demo-status",
-        "Simulación · Listo",
-        false,
-        None::<&str>,
-    )?;
-    let exit = item(app, "exit", "Salir de Boetos")?;
+    let status = MenuItem::with_id(app, "demo-status", Text::Review.get(), false, None::<&str>)?;
+    let exit = item(app, "exit")?;
     let cancel = MenuItem::with_id(
         app,
         "cancel-task",
-        "Cancelar tarea activa",
+        title("cancel-task"),
         false,
         None::<&str>,
     )?;
@@ -578,8 +655,52 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(TaskMenu { status, cancel });
+    app.manage(TaskMenu {
+        menu,
+        status,
+        cancel,
+    });
+    refresh_texts(app);
     Ok(())
+}
+
+/// Vuelve a escribir la bandeja en el idioma vigente, con el estado actual. El menú del avatar
+/// no hace falta: se arma cada vez que se abre.
+pub(crate) fn refresh_texts(app: &AppHandle) {
+    fn rename(items: tauri::Result<Vec<MenuItemKind<tauri::Wry>>>) {
+        match items {
+            Ok(items) => {
+                for kind in items {
+                    match kind {
+                        MenuItemKind::MenuItem(item) => {
+                            if let Some(text) = label(item.id().as_ref()) {
+                                report(item.set_text(text.get()));
+                            }
+                        }
+                        MenuItemKind::Submenu(submenu) => {
+                            if let Some(text) = label(submenu.id().as_ref()) {
+                                report(submenu.set_text(text.get()));
+                            }
+                            rename(submenu.items());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Err(error) => log_warn!("no se pudieron leer los ítems del menú: {error}"),
+        }
+    }
+    if let Some(tray) = app.try_state::<TaskMenu>() {
+        rename(tray.menu.items());
+    }
+    let state = app.state::<Shell>();
+    let shown = state
+        .activity
+        .lock()
+        .map(|shown| (shown.task.unwrap_or(shown.demo), shown.task.is_some()));
+    if let Ok((activity, persisted)) = shown {
+        paint_status(app, activity, persisted);
+    }
 }
 
 /// Submenú «Tamaño del avatar»: presets 25/50/75/100 % con la marca activa.
@@ -588,7 +709,7 @@ fn size_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
         .get_webview_window(AVATAR_LABEL)
         .map(|avatar| gesture::current_size_percent(&avatar))
         .unwrap_or(gesture::DEFAULT_SIZE_PERCENT);
-    let submenu = Submenu::with_id(app, "avatar-size-menu", "Tamaño del avatar", true)?;
+    let submenu = Submenu::with_id(app, SIZES_MENU, title(SIZES_MENU), true)?;
     let mut sizes = Vec::new();
     for percent in gesture::AVATAR_SIZES {
         let item = CheckMenuItem::with_id(
@@ -619,14 +740,15 @@ pub fn sync_avatar_size_menu(app: &AppHandle, percent: u32) {
     }
 }
 
-pub fn item(app: &AppHandle, id: &str, title: &str) -> tauri::Result<MenuItem<tauri::Wry>> {
-    MenuItem::with_id(app, id, title, true, None::<&str>)
+/// Ítem de menú habilitado; su texto sale de [`label`].
+pub fn item(app: &AppHandle, id: &str) -> tauri::Result<MenuItem<tauri::Wry>> {
+    MenuItem::with_id(app, id, title(id), true, None::<&str>)
 }
 
 pub fn places_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
-    let places = Submenu::new(app, "Mover avatar", true)?;
-    for (id, title) in PLACES {
-        places.append(&item(app, id, title)?)?;
+    let places = Submenu::with_id(app, PLACES_MENU, title(PLACES_MENU), true)?;
+    for id in PLACES {
+        places.append(&item(app, id)?)?;
     }
     Ok(places)
 }
@@ -752,19 +874,24 @@ pub fn set_task_projection(app: &AppHandle, task: Option<DemoActivity>) -> Resul
     emit_activity(app, activity, task.is_some())
 }
 
-fn emit_activity(app: &AppHandle, activity: DemoActivity, persisted: bool) -> Result<(), String> {
+/// Muestra en la bandeja cómo va la revisión de cambios; solo una persistida se puede cancelar.
+fn paint_status(app: &AppHandle, activity: DemoActivity, persisted: bool) {
     let status = match activity.state {
-        DemoState::Idle => "Listo",
-        DemoState::Queued => "En cola",
-        DemoState::Running => "En ejecución",
-        DemoState::Cancelling => "Cancelando",
-        DemoState::Completed => "Completado",
-        DemoState::Failed => "Fallido",
-        DemoState::Cancelled => "Cancelado",
-        DemoState::Interrupted => "Interrumpido",
-    };
+        DemoState::Idle => Text::Idle,
+        DemoState::Queued => Text::Queued,
+        DemoState::Running => Text::Running,
+        DemoState::Cancelling => Text::Cancelling,
+        DemoState::Completed => Text::Completed,
+        DemoState::Failed => Text::Failed,
+        DemoState::Cancelled => Text::Cancelled,
+        DemoState::Interrupted => Text::Interrupted,
+    }
+    .get();
     if let Some(menu) = app.try_state::<TaskMenu>() {
-        report(menu.status.set_text(format!("Simulación · {status}")));
+        report(
+            menu.status
+                .set_text(format!("{} · {status}", Text::Review.get())),
+        );
         report(menu.cancel.set_enabled(
             persisted && matches!(activity.state, DemoState::Queued | DemoState::Running),
         ));
@@ -772,6 +899,10 @@ fn emit_activity(app: &AppHandle, activity: DemoActivity, persisted: bool) -> Re
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         report(tray.set_tooltip(Some(format!("Boetos · {status}"))));
     }
+}
+
+fn emit_activity(app: &AppHandle, activity: DemoActivity, persisted: bool) -> Result<(), String> {
+    paint_status(app, activity, persisted);
     app.emit_to(AVATAR_LABEL, DEMO_ACTIVITY_EVENT, activity)
         .map_err(|e| e.to_string())?;
     app.emit_to(PANEL_LABEL, DEMO_ACTIVITY_EVENT, activity)
@@ -807,4 +938,25 @@ async fn begin_gesture(
 async fn show_avatar_menu(window: WebviewWindow) -> Result<(), String> {
     require(&window, AVATAR_LABEL)?;
     on_main(window, native::show_context_menu).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_menu_id_has_a_text() {
+        for id in PLACES.into_iter().chain([
+            "open-panel",
+            "open-workflows",
+            "toggle-avatar",
+            "hide-avatar",
+            PLACES_MENU,
+            SIZES_MENU,
+            "cancel-task",
+            "exit",
+        ]) {
+            assert!(label(id).is_some(), "{id}");
+        }
+    }
 }

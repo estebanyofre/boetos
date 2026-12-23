@@ -2,9 +2,9 @@
 
 > **«Dejá, yo me encargo».**
 
-Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Funciona en Windows y macOS (la prueba nativa completa está hecha solo en Windows; ver [Estado](Docs/IMPLEMENTATION_STATUS.md)).
+Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Está hecho para Windows y macOS, pero solo se probó en Windows ([Estado](Docs/IMPLEMENTATION_STATUS.md)).
 
-> Estado: implementación en curso (v1.0.0). Nombre anterior: «Brújula».
+> Estado: implementación en curso (v1.0.1). Nombre anterior: «Brújula».
 
 ## Índice
 
@@ -26,10 +26,12 @@ Boetos vive en el escritorio como un avatar que no roba el foco y un panel que s
 - **Conversar** con un modelo de lenguaje (OpenAI y compatibles, Anthropic, Gemini u Ollama local), con respuestas en streaming. La clave se guarda en el almacén de credenciales del sistema.
 - **Revisar cambios de código (diffs):** resume y señala riesgos con referencias verificadas a archivo y líneas; nunca confirma una referencia inventada. Si el diff es grande, lo divide en subtareas.
 - **Delegar en agentes:** un agente principal («Boetos») y subagentes con prompt, modelo y tope de vueltas propios; vista de actividad en tiempo real, cancelación y reintento.
-- **Automatizar:** cron y hooks (corren con la app abierta; lo que proponga un agente espera tu aprobación).
-- **Trabajar con proyectos:** registrar carpetas y lanzar `codex`, `claude` u `opencode` dentro de ellas (lista cerrada, sin shell).
-- **Extender:** skills (instrucciones), servidores MCP locales con permisos revocables y perfiles de modelo.
-- **Voz:** dictado y respuestas habladas (reconocimiento local con whisper.cpp, [ADR-0005](Docs/adr/0005-whisper-local.md)).
+- **Automatizar:** cron y hooks (corren con la app abierta).
+- **Armar workflows:** grafos de pasos que corren solos, pedidos en el chat o dibujados en un editor visual ([Workflows](Docs/WORKFLOWS.md)).
+- **Decidir cuánto control querés:** cada chat es Manual, Semiautomático o Automático ([Aprobaciones](Docs/SECURITY_MODEL.md#aprobaciones)).
+- **Seguir proyectos:** registrar carpetas y preguntarle por su estado de git y sus archivos recientes (solo lectura).
+- **Extender:** skills (instrucciones), servidores MCP locales y remotos con permisos revocables y perfiles de modelo.
+- **Voz:** dictado y respuestas habladas y escucha activa, con motores locales o de nube.
 - **Personalizar:** temas de personaje (`theme.json` + `character.svg`), idioma español/inglés, inicio con el sistema, tamaño y sonidos.
 
 El avatar refleja lo que pasa (pensando, trabajando, terminó, error) sin que tengas que abrir el panel. Cerrar las ventanas no cancela el trabajo.
@@ -38,7 +40,7 @@ El avatar refleja lo que pasa (pensando, trabajando, terminó, error) sin que te
 
 ### Con el instalador (Windows)
 
-1. Generá o descargá el `.msi` (`Boetos_1.0.0_x64_es-ES.msi`) y verificá su hash SHA-256 con el archivo `.sha256` que lo acompaña.
+1. Generá o descargá el `.msi` (`Boetos_<versión>_x64_es-ES.msi`) y verificá su hash SHA-256 con el archivo `.sha256` que lo acompaña.
 2. Ejecutalo y seguí el asistente. También se puede construir un instalador NSIS con `npm run tauri build`.
 3. Abrí Boetos desde el menú Inicio; el avatar aparece en el escritorio y hay un icono en la bandeja.
 4. Abrí el panel (atajo o clic en el avatar) → **Ajustes** → elegí proveedor, pegá la clave y elegí un modelo.
@@ -75,13 +77,16 @@ Instalador MSI (solo Windows): `pwsh -File scripts\build-installer.ps1` (`-SkipF
 
 | Qué | Comando |
 |---|---|
+| Unitarios del frontend, contrato de permisos y documentos | `npm run test:unit` |
+| Solo enlaces, DER y manuales | `npm run check:docs` |
 | Un solo paquete | `cargo test -p boetos-tasks --test migrations --locked` |
 | E2E de frontend (Edge headless, IPC simulado; requiere `npm run build` y Python `playwright`) | `npm run test:e2e` |
 | E2E nativa (solo Windows, app real con proveedor stub local; cerrá otras instancias) | `npm run test:native` |
+| Chat y fluidez en la app real (solo Windows, proveedor stub local) | `npm run test:native:chat` |
 | Evaluaciones grabadas (sin red ni claves) | `cargo run --locked -p boetos-review --bin review-evals` y `cargo run --locked -p boetos-provider --bin real-evals -- --replay` |
-| Bundle por ventana | `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel` |
+| Bundle por ventana | `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel,workflows` |
 
-La evaluación con proveedor real (`real-evals -- --i-accept-billing ...`) es facturable y solo se corre a mano ([Calidad y evaluaciones](Docs/QUALITY_AND_EVALS.md)). El CI de GitHub Actions está pausado: se valida en local.
+La evaluación con proveedor real (`real-evals -- --i-accept-billing ...`) es facturable y solo se corre a mano ([Calidad y evaluaciones](Docs/QUALITY_AND_EVALS.md)). El CI de GitHub Actions está desactivado hasta tener una corrida en verde: se valida en local.
 
 ### Contrato IPC generado
 
@@ -118,6 +123,7 @@ cargo run --locked -p boetos-workflows --bin export-types -- src/shared/workflow
 | [Arquitectura](Docs/ARCHITECTURE.md) | Módulos, flujo de tareas, etapas, IPC y ventanas |
 | [Calidad y evaluaciones](Docs/QUALITY_AND_EVALS.md) | Validación, golden set y métricas |
 | [Protocolo de agentes](Docs/AGENT_PROTOCOL.md) | Coordinador, subagentes, MCP y skills |
+| [Workflows](Docs/WORKFLOWS.md) | Disparadores, ejecución, editor y propuestas del agente |
 | [Seguridad](Docs/SECURITY_MODEL.md) | Permisos, privacidad y aislamiento |
 | [Voz y avatar](Docs/VOICE_AND_AVATAR.md) | Dirección visual, accesibilidad y audio |
 | [Movimiento](Docs/MOTION.md) / [Catálogo de animaciones](Docs/ANIMATION_CATALOG.md) | Animación del avatar y formato de temas |
@@ -135,12 +141,12 @@ cargo run --locked -p boetos-workflows --bin export-types -- src/shared/workflow
 |---|---|
 | Shell de escritorio | [Tauri 2](https://tauri.app) (WebView2 en Windows, WKWebView en macOS), bandeja, atajos globales, instancia única, notificaciones, autoarranque |
 | Backend / dominio | Rust (edición 2024, 1.100.0), Tokio, Serde, ts-rs (contrato TypeScript) |
-| Frontend | Svelte 5, TypeScript, Vite 7; avatar en SVG por capas |
+| Frontend | Svelte 5, TypeScript, Vite 8; avatar en SVG por capas |
 | Persistencia | SQLite con migraciones versionadas (escritor único, [ADR-0003](Docs/adr/0003-acceso-a-sqlite.md)) |
 | Credenciales | Credential Manager (Windows) y Keychain (macOS) vía `keyring` |
 | Modelos | OpenAI y compatibles, Anthropic, Gemini y Ollama local |
-| Voz | whisper.cpp como proceso aparte ([ADR-0005](Docs/adr/0005-whisper-local.md)) |
-| Extensiones | Model Context Protocol (MCP) por stdio, skills y temas de personaje |
+| Voz | whisper.cpp ([ADR-0005](Docs/adr/0005-whisper-local.md)) o faster-whisper locales, reconocimiento de Windows, Web Speech, OpenAI y Gemini |
+| Extensiones | Model Context Protocol (MCP) por stdio y HTTP, skills y temas de personaje |
 | Pruebas | `cargo test`, Playwright sobre Edge headless, E2E nativa con proveedor stub |
 | Empaquetado | MSI (WiX) y NSIS en Windows; app y dmg en macOS |
 
@@ -173,7 +179,7 @@ Crates del workspace:
 | `boetos-review` | Calidad: preparación del diff, validación, evals (código puro y determinista) |
 | `boetos-provider` | Proveedores de modelos, prompts, streaming y respuestas grabadas |
 | `boetos-voice` | Reconocimiento y síntesis de voz |
-| `boetos-workflows` | Workflows: modelo, validación y catálogo de componentes con búsqueda |
+| `boetos-workflows` | Workflows: modelo, validación, catálogo de componentes, motor y planificador |
 
 Ideas clave:
 
@@ -189,10 +195,10 @@ Detalle completo en [Arquitectura](Docs/ARCHITECTURE.md), [DER](Docs/DER.md) y [
 
 ```text
 Cargo.toml, package.json, vite.config.ts   # Workspace Cargo y proyecto npm en la raíz
-src/                                       # Frontend Svelte: avatar/, panel/, shared/ (avatar, temas, i18n es/en, IPC generado)
+src/                                       # Frontend Svelte: avatar/, panel/, workflows/, shared/ (avatar, temas, i18n es/en, IPC generado)
 src-tauri/                                 # Shell Tauri: IPC, ventanas, bandeja, native/ (windows, macos), themes/, capabilities/
 crates/                                    # boetos-tasks, boetos-review, boetos-provider, boetos-voice, boetos-workflows
-tests/e2e/                                 # Humo de frontend y flujo nativo
+tests/                                     # unit/ (frontend, permisos, documentos) y e2e/ (navegador y app real)
 scripts/                                   # Instalador, medición y pruebas locales
 Docs/                                      # Especificación, manuales, ADR y registros
 .agents/skills/                            # Skills para agentes de código (no son código del producto)
@@ -202,7 +208,7 @@ Docs/                                      # Especificación, manuales, ADR y re
 
 - Las credenciales viven en el almacén del sistema, por referencia, y nunca vuelven a la interfaz ni a SQLite.
 - Lo que envía a un proveedor remoto lo decidís vos; hay opción local con Ollama y voz local.
-- Las herramientas externas solo corren dentro de carpetas de proyectos registrados, de una lista cerrada, sin shell. Aviso: hoy corren con tus permisos y sin aislamiento ([Seguridad](Docs/SECURITY_MODEL.md)).
+- **Los servidores MCP locales corren con tus permisos y sin aislamiento:** pueden leer y modificar tus archivos y usar la red. Instalá solo los que te den confianza ([Seguridad](Docs/SECURITY_MODEL.md#qué-puede-tocar-un-agente)).
 - El registro nunca contiene secretos ni contenido de personas.
 
 ## Contribuir

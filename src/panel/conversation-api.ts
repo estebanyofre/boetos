@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { CONVERSATION_MESSAGE_EVENT, type ChatFragment, type Conversation, type Message } from '../shared/ipc.generated';
+import { CONVERSATION_MESSAGE_EVENT, type ApprovalLevel, type ChatFragment, type Conversation, type Message } from '../shared/ipc.generated';
 
 /** Frontera de conversaciones. La implementación nativa llama a Tauri; la demo vive en task-demo.ts. */
 export interface ConversationApi {
@@ -10,12 +10,14 @@ export interface ConversationApi {
   append(conversationId: string, content: string): Promise<Message>;
   remove(conversationId: string, deleteTasks: boolean): Promise<void>;
   attach(conversationId: string, taskId: string): Promise<void>;
-  /** Fija o desfija una conversaci�n; devuelve la conversaci�n actualizada. */
+  /** Fija o desfija una conversación; devuelve la conversación actualizada. */
   pin(conversationId: string, pinned: boolean): Promise<Conversation>;
-  /** Pide la respuesta del proveedor; los fragmentos son efímeros y el host guarda el mensaje final. Ausente en la demo. */
-  reply?(conversationId: string, onFragment: (text: string) => void): Promise<Message>;
-  /** Cancela la respuesta en curso. */
-  cancelReply?(): Promise<void>;
+  /** Cambia cuándo pide permiso el agente en una conversación; devuelve la conversación actualizada. */
+  approve(conversationId: string, level: ApprovalLevel): Promise<Conversation>;
+  /** Pide la respuesta del proveedor; los fragmentos son efímeros y el host guarda el mensaje final. Si falla, `onDetail` recibe el motivo técnico, quizá después del rechazo. Ausente en la demo. */
+  reply?(conversationId: string, onFragment: (text: string) => void, onDetail: (detail: string) => void): Promise<Message>;
+  /** Cancela la respuesta en curso de ese chat. */
+  cancelReply?(conversationId: string): Promise<void>;
   /** Resuelve cuando el oyente de `conversation_message` ya está registrado. */
   watchMessages(onMessage: (message: Message) => void): Promise<() => void>;
 }
@@ -30,12 +32,13 @@ export const nativeConversationApi: ConversationApi = {
   remove: (conversationId, deleteTasks) => invoke('delete_conversation', { conversationId, deleteTasks }),
   attach: (conversationId, taskId) => invoke('attach_task', { conversationId, taskId }),
   pin: (conversationId, pinned) => invoke('set_conversation_pinned', { conversationId, pinned }),
-  reply(conversationId, onFragment) {
+  approve: (conversationId, level) => invoke('set_conversation_approval', { conversationId, level }),
+  reply(conversationId, onFragment, onDetail) {
     const fragments = new Channel<ChatFragment>();
-    fragments.onmessage = ({ text }) => onFragment(text);
+    fragments.onmessage = ({ text, detail }) => (detail ? onDetail(detail) : onFragment(text));
     return invoke('chat_reply', { conversationId, fragments });
   },
-  cancelReply: () => invoke('chat_cancel'),
+  cancelReply: (conversationId) => invoke('chat_cancel', { conversationId }),
   async watchMessages(onMessage) {
     const stop = await listen<Message>(CONVERSATION_MESSAGE_EVENT, ({ payload }) => onMessage(payload), target);
     return () => stop();

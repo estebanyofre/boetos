@@ -72,12 +72,18 @@ async fn contract(store: &(impl TaskStore + boetos_tasks::FeedbackRepository + ?
 
     // A cutoff before every activity purges nothing.
     let cursor = store.snapshot().await.unwrap().cursor;
-    assert!(store.purge_history_before(PAST).await.unwrap().is_empty());
+    assert!(
+        store
+            .purge_history_before(PAST, 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(store.snapshot().await.unwrap().cursor, cursor);
     assert!(store.get_task(&old).await.unwrap().is_some());
 
     // A cutoff after every activity purges the terminal tasks and keeps the active one.
-    let events = store.purge_history_before(FUTURE).await.unwrap();
+    let events = store.purge_history_before(FUTURE, 100).await.unwrap();
     assert_eq!(events.len(), 2, "both terminal tasks are purged");
     assert!(
         events
@@ -119,7 +125,7 @@ async fn selective(repository: &SqliteRepository, path: &std::path::Path) {
     drop(raw);
 
     let events = repository
-        .purge_history_before("2026-06-01T00:00:00Z")
+        .purge_history_before("2026-06-01T00:00:00Z", 100)
         .await
         .unwrap();
     assert_eq!(events.len(), 1);

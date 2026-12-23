@@ -47,10 +47,10 @@ Detalle, métricas y procedimiento en [Calidad y evaluaciones](QUALITY_AND_EVALS
 |---|---|---|
 | VOICE-01 | Ampliación | Push-to-talk opcional en español e inglés; indicador de micrófono y reproducción interrumpible. |
 | MODEL-01 | Ampliación | Cambiar entre modelo local y cloud sin cambiar de interfaz. Si el cambio implica enviar datos fuera, solicitar consentimiento antes del envío. Un modelo nuevo debe pasar la evaluación de QUAL-02 antes de ofrecerse como predeterminado. |
-| AGENT-01 | Ampliación | Supervisar un agente externo y sus capacidades verificadas; luego añadir subtareas, paralelismo acotado y consolidación. |
+| AGENT-01 | Ampliación | Supervisar la delegación entre agentes de Boetos: subtareas, paralelismo acotado y consolidación. Los agentes externos por CLI quedan fuera (TK #93). |
 | AGENT-02 | Ampliación | Un Coordinador delega en varios subagentes. Probar que reutiliza un perfil predefinido, crea uno temporal y guarda uno permanente que puede reutilizar tras reiniciar. Cada perfil tiene su propio prompt y asignaciones; la tarea principal entrega un resultado consolidado y validado. |
 | CAT-01 | Ampliación | Una sección administra servidores MCP y skills y asigna elementos habilitados al Coordinador y perfiles de subagente. Comprobar que una herramienta sin asignación o revocada no se ejecuta aunque el prompt la solicite. |
-| AUTH-01 | Ampliación | Usar Codex con una cuenta ChatGPT o Claude Code con una cuenta Claude cuando el plan y el modo de integración oficial lo permitan. Probar inicio de sesión oficial, ejecución sin API key, sesión vencida y límite del plan. Mostrar la cuenta activa si la herramienta la expone; no cambiar a facturación por API automáticamente. |
+| AUTH-01 | Ampliación | Conversar con la cuenta de ChatGPT de la persona mediante el inicio de sesión oficial, sin API key ([ADR-0010](adr/0010-cuenta-de-chatgpt.md)). Probar sesión vencida y límite del plan; no cambiar a facturación por API automáticamente. Claude solo se usa con API key: Anthropic no permite el login de Claude.ai en otras apps. La parte de lanzar Codex o Claude Code se retiró (TK #93). |
 | EXT-01 | Ampliación | Incorporar herramientas, conectores y paquetes de personajes con permisos y revocación acordes a su alcance. |
 
 La beta del MVP requiere UX-01 a UX-05, PERF-01, PERF-02, TASK-01, TASK-02, DATA-01, SEC-01, ARCH-01 y QUAL-01 a QUAL-05. Validar en ambas plataformas desde el prototipo; la publicación puede comenzar en Windows, con macOS como objetivo comprobado por separado.

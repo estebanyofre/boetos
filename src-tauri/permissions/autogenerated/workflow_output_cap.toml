@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workflow-output-cap"
+description = "Enables the workflow_output_cap command without any pre-configured scope."
+commands.allow = ["workflow_output_cap"]
+
+[[permission]]
+identifier = "deny-workflow-output-cap"
+description = "Denies the workflow_output_cap command without any pre-configured scope."
+commands.deny = ["workflow_output_cap"]

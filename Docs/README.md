@@ -2,7 +2,7 @@
 
 **Eslogan:** «Dejá, yo me encargo».
 
-La [investigación y visión original](proyecto_brujula_investigacion_y_base_de_diseno.md) (no incluida en el repo) describe el producto completo. Esta especificación propone cómo construirlo y reordena la entrega para validar primero la experiencia de escritorio, la calidad de respuesta y una tarea supervisable. Donde difieran, prevalecen los documentos de esta tabla.
+La investigación y visión original (`proyecto_brujula_investigacion_y_base_de_diseno.md`, no incluida en el repo) describe el producto completo. Esta especificación propone cómo construirlo y reordena la entrega para validar primero la experiencia de escritorio, la calidad de respuesta y una tarea supervisable. Donde difieran, prevalecen los documentos de esta tabla.
 
 | Documento | Contenido |
 |---|---|
@@ -15,15 +15,16 @@ La [investigación y visión original](proyecto_brujula_investigacion_y_base_de_
 | [Glosario](../GLOSSARY.md) | Lenguaje común del dominio |
 | [DER](DER.md) | Entidades, relaciones y persistencia SQLite |
 | [UML](UML.md) | Clases, estados, etapas y secuencias en Mermaid |
-| [Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md) | Perfiles, prompts, asignaciones MCP, skills y calidad delegada |
-| [Seguridad](SECURITY_MODEL.md) | Permisos, privacidad y aislamiento |
+| [Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md) | Agentes, acciones, topes, servidores MCP y skills; al final, el diseño pendiente |
+| [Workflows](WORKFLOWS.md) | Disparadores, ejecución, editor y propuestas del agente |
+| [Seguridad](SECURITY_MODEL.md) | Qué puede tocar un agente, tabla única de aprobaciones y privacidad |
 | [Experiencia visual y voz](VOICE_AND_AVATAR.md) | Dirección visual, señales del avatar, accesibilidad y audio |
 | [Plan de desarrollo](DEVELOPMENT_PLAN.md) | Entregas, dependencias, TDD y preparación de releases |
 | [Pruebas gráficas locales](LOCAL_GRAPHICAL_TESTING.md) | Procedimiento manual con sesión gráfica, checklist por plataforma y política de evidencia |
 | [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md) | Protocolo PERF-01, plantillas de registro y activación de los controles PERF-02 en CI |
+| [Registros](registros/2026-12-18-fase-0-referencias.md) | Mediciones, sesiones de prueba e [investigación de agentes por CLI](registros/2026-12-21-interfaces-cli.md). Son de su fecha: no se actualizan |
 | [Manual de usuario (español)](manual/MANUAL_USUARIO_ES.md) / [User manual (English)](manual/USER_MANUAL_EN.md) | Cómo usar todas las funciones de la app, para quien la usa |
-| [Estado de la implementación](IMPLEMENTATION_STATUS.md) | Qué existe, qué se verificó y qué falta por fase, con las decisiones pendientes |
-| [Interfaces de los agentes por CLI](AGENT_CLI_INTERFACES.md) | Qué permiten las interfaces programáticas de Claude Code, Codex y OpenCode en Windows, comparación con ACP, condiciones de cuenta y recomendación para el ADR (investigación, TK #65) |
+| [Estado de la implementación](IMPLEMENTATION_STATUS.md) | Qué existe, qué se verificó y qué falta por área y por fase, con las decisiones pendientes |
 | [Decisiones (ADR)](adr/README.md) | Shell de escritorio, motor de animación, acceso a SQLite, voz, temas de personaje, agente con ajustes y MCP, y workflows |
 
-Estado: implementación inicial en curso. Los diagramas y el DER describen el diseño objetivo. Los valores de rendimiento, tiempos y umbrales de calidad son hipótesis iniciales que deben medirse y acordarse.
+`npm run check:docs` comprueba enlaces, anclas, que el DER tenga todas las tablas y columnas y que los dos manuales tengan las mismas secciones. El DER y los estados de UML describen lo implementado. Los valores de rendimiento, tiempos y umbrales de calidad son hipótesis iniciales que deben medirse y acordarse.

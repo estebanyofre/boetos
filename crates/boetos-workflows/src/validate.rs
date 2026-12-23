@@ -21,7 +21,7 @@ use crate::engine::scheduler::MIN_TRIGGER_SECS;
 use crate::model::ConcurrencyMode;
 
 use crate::{
-    catalog::{Catalog, Category, ComponentSpec, PermissionNeed},
+    catalog::{Catalog, Category, ComponentSpec, PermissionNeed, RETIRED_EVENTS},
     expr::{ExprError, Expressions, ROOTS, is_template},
     model::{
         EdgeWhen, MAX_DEFINITION_BYTES, MAX_EDGES, MAX_NODES, MAX_SUBWORKFLOW_DEPTH, MAX_TRIGGERS,
@@ -113,7 +113,7 @@ enum SubError {
     Cycle(String),
 }
 
-fn sub_target(node: &crate::model::Node) -> Option<&str> {
+pub(crate) fn sub_target(node: &crate::model::Node) -> Option<&str> {
     let (name, _) = split_kind(&node.kind)?;
     (name == "flow.sub_workflow")
         .then(|| node.params.get("workflow").and_then(Value::as_str))
@@ -415,6 +415,19 @@ impl<'a> Run<'a> {
                 .map(|error| (error.instance_path().to_string(), error.to_string()))
                 .collect();
             for (instance_path, message) in errors {
+                if instance_path == "/event"
+                    && let Some(event) = params["event"].as_str()
+                    && RETIRED_EVENTS.contains(&event)
+                {
+                    self.issue(
+                        format!("{base}/event"),
+                        "event.retired",
+                        format!(
+                            "El evento «{event}» ya no existe: Boetos dejó de lanzar herramientas de terminal. Elegí otro evento o quitá este paso."
+                        ),
+                    );
+                    continue;
+                }
                 self.issue(
                     format!("{base}{instance_path}"),
                     "params.invalid",

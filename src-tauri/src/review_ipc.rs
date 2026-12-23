@@ -323,7 +323,9 @@ fn prepare_plan(
     let provider = factory
         .build(settings, secret.as_ref().map(CredentialSecret::expose))
         .map_err(|error| match error {
-            ProviderError::AuthRequired => ReviewIpcError::AuthRequired,
+            ProviderError::AuthRequired | ProviderError::AccountNotEligible => {
+                ReviewIpcError::AuthRequired
+            }
             _ => ReviewIpcError::InvalidSettings,
         })?;
     drop(secret);
@@ -460,10 +462,13 @@ pub async fn get_settings(
 
 #[tauri::command]
 pub async fn set_settings(
+    app: AppHandle,
     service: State<'_, ReviewService>,
     settings: AppSettings,
 ) -> Result<AppSettingsView, ReviewIpcError> {
-    service.set_settings(settings).await
+    let view = service.set_settings(settings).await?;
+    crate::desktop_host::language_changed(&app).await;
+    Ok(view)
 }
 
 #[tauri::command]

@@ -70,13 +70,15 @@ pub trait TaskRepository: Send + Sync {
         self.transition(attempt_id, change).await
     }
     /// Deletes terminal tasks whose last attempt ended before `cutoff` (RFC 3339 UTC), with
-    /// their attempts, results, events and ratings, in one transaction. Active tasks are never
+    /// their attempts, results, events and ratings, in one transaction of at most `limit` tasks:
+    /// repeat until it returns none. Active tasks and those of a pinned conversation are never
     /// purged. Messages are linked to conversations, not to tasks ([DER](../../Docs/DER.md)),
     /// so none are removed here. Returns one tombstone per purged task, to publish to live
     /// clients. The default implementation purges nothing.
     async fn purge_history_before(
         &self,
         _cutoff: &str,
+        _limit: u32,
     ) -> Result<Vec<ActivityEvent>, RepositoryError> {
         Ok(Vec::new())
     }

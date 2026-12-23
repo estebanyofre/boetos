@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use chat::{
-    ChatDiagnostic, ChatMessage, ChatReply, ChatRole, chat, chat_bounded, chat_diagnosed,
+    ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, ToolCall, ToolSpec, chat,
+    chat_bounded, chat_diagnosed, chat_with_tools, supports_tools,
 };
 pub use coordinator::{
     AgentCall, AgentExecutor, CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError,
@@ -34,7 +35,7 @@ pub use coordinator::{
 pub use judge::{
     JUDGE_PROMPT_VERSION, JudgeInput, JudgeProvider, Judgement, RecordedJudge, parse_judgement,
 };
-pub use models::{ModelEntry, OAUTH_PREFIX, ProviderKind, list_models};
+pub use models::{ModelEntry, ProviderKind, list_models};
 pub use openai::{OpenAiCompatible, OpenAiConfig};
 pub use prompt::PROMPT_VERSION;
 pub use recorded::{RecordedProvider, Recording, RecordingStep, RecordingTurn};
@@ -186,6 +187,9 @@ pub enum ProviderError {
     /// Missing or invalid provider credentials.
     #[error("provider authentication required")]
     AuthRequired,
+    /// The signed-in ChatGPT account, workspace or policy does not allow using its plan.
+    #[error("the account cannot use its plan")]
+    AccountNotEligible,
     /// Provider rate limit or quota.
     #[error("provider usage limited")]
     UsageLimited {
@@ -218,6 +222,7 @@ impl ProviderError {
         match self {
             Self::Cancelled => "cancelled",
             Self::AuthRequired => "auth_required",
+            Self::AccountNotEligible => "account_not_eligible",
             Self::UsageLimited { .. } => "usage_limited",
             Self::ProviderTimeout => "provider_timeout",
             Self::ProviderUnavailable => "provider_unavailable",

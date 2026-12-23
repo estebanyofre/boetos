@@ -16,6 +16,9 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python -I` no agrega el directorio del script
+from ipc_guard import mock_host, rejected  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -68,8 +71,9 @@ window.__TAURI_INTERNALS__ = {
       case 'set_demo_activity':
         if (command === 'set_demo_activity') window.mockEvent('demo_activity', args.activity);
         return null;
+      default:
+        return '__sin_simular__';
     }
-    return null;
   },
 };
 """
@@ -126,6 +130,13 @@ const listeners = {};
 let chunkIndex = 0;
 let streamId = null;
 const clone = (v) => JSON.parse(JSON.stringify(v));
+/** Configuración del chat como la arma el host: la clave vale solo para su familia y su destino. */
+const chatView = () => {
+  const {config} = window.backend.chat;
+  const target = config?.base_url ? new URL(config.base_url).origin : null;
+  return clone({config, saved_keys: window.backend.savedKeys,
+    credential_saved: window.backend.savedKeys.some((key) => key.kind === config?.kind && key.destination === target)});
+};
 window.invocations = [];
 window.backend = {
   snapshot: {schema_version: 1, cursor: 0, tasks: []},
@@ -136,7 +147,8 @@ window.backend = {
   plans: [],
   skills: [],
   themes: {default: 'boetos-robot', warnings: [], list: __THEMES__},
-  oauth: {configured: false, connected: false, client_id: '', has_client_secret: false, auth_url: '', token_url: '', scopes: [], expires_at: null},
+  chatgpt: {connected: false, plan_enabled: false, registered: false, email: null, show_welcome: false, revocation_unconfirmed: false},
+  savedKeys: [], usageOpened: 0, holdLogin: false,
   chat: {config: null, saved: false, hold: false, release: null, models: [{id: 'gemini-2.5-flash', display_name: 'Gemini 2.5 Flash'}, {id: 'gemini-2.5-pro', display_name: null}]},
   conversations: [],
   messages: {},
@@ -260,6 +272,8 @@ window.__TAURI_INTERNALS__ = {
         if (fields.length === 6 && fields[0].includes('*')) return {valid: true, too_frequent: true, next: []};
         return {valid: true, too_frequent: false, next: [1766090000, 1766176400, 1766262800]};
       }
+      case 'plugin:event|unlisten':
+      case 'hide_panel':
       case 'plugin:window|set_size':
       case 'plugin:window|start_resize_dragging':
         return null;
@@ -285,6 +299,9 @@ window.__TAURI_INTERNALS__ = {
         return window.backend.started;
       case 'get_settings':
         return clone(window.backend.settings);
+      case 'set_settings':
+        window.backend.settings.settings = args.settings;
+        return clone(window.backend.settings);
       case 'prepare_review':
         return clone(window.backend.plans.shift());
       case 'discard_review_plan':
@@ -298,10 +315,18 @@ window.__TAURI_INTERNALS__ = {
         return clone(window.backend.conversations);
       case 'get_feedback':
         return [];
+      case 'set_language':
+        if (window.backend.failLanguage) throw 'storage';
+        window.backend.language = args.language;
+        return null;
+      case 'get_language':
+        return window.backend.language ?? null;
       case 'get_messages':
+        if (window.backend.brokenMessages) throw 'storage';
         return clone(window.backend.messages[args.conversationId] ?? []);
       case 'create_conversation': {
-        const conversation = {id: 'c' + ++window.backend.convSeq, title: args.title, created_at: '2026-12-17T10:00:00Z'};
+        const conversation = {id: 'c' + ++window.backend.convSeq, title: args.title, created_at: '2026-12-17T10:00:00Z',
+          approval: window.backend.orch?.default_approval ?? 'semi_automatic'};
         window.backend.conversations.unshift(conversation);
         return clone(conversation);
       }
@@ -341,43 +366,34 @@ window.__TAURI_INTERNALS__ = {
           ],
           triggers: [
             {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
-             cron: null, event: 'run_failed', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
+             cron: null, event: 'run_failed', approval: 'semi_automatic', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
             {id: 't-2', kind: 'schedule', name: 'Resumen diario', agent_id: 'a-inv', agent_name: 'Investigador', prompt: 'Resumí las novedades.',
-             cron: '0 9 * * *', event: null, enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
+             cron: '0 9 * * *', event: null, approval: 'automatic', enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
           ],
           runs: [
             {id: 'r-1', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'delegate', goal: 'Buscar tres ideas para el avatar',
-             state: 'running', result: null, error: null, steps: 2, created_at: 1766000000, started_at: 1766000001, finished_at: null},
+             state: 'running', result: null, error: null, steps: 2, created_at: 1766000000, started_at: 1766000001, finished_at: null,
+             provider: 'gemini', model: 'modelo-x', input_tokens: 12000, output_tokens: 345, tokens_estimated: true},
             {id: 'r-2', agent_id: 'a-main', agent_name: 'Boetos', parent_run_id: null, source: 'schedule', goal: 'Resumen diario',
-             state: 'completed', result: 'Todo en orden.', error: null, steps: 1, created_at: 1765990000, started_at: 1765990001, finished_at: 1765990009},
+             state: 'completed', result: 'Todo en orden.', error: null, steps: 1, created_at: 1765990000, started_at: 1765990001, finished_at: 1765990009,
+             provider: 'openai', model: 'modelo-y', input_tokens: 800, output_tokens: 50, tokens_estimated: false},
             {id: 'r-3', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'hook', goal: 'Revisar la falla',
-             state: 'failed', result: null, error: 'timeout', steps: 1, created_at: 1765980000, started_at: 1765980001, finished_at: 1765980009},
+             state: 'failed', result: null, error: 'run_tokens', steps: 1, created_at: 1765980000, started_at: 1765980001, finished_at: 1765980009,
+             provider: null, model: null, input_tokens: 0, output_tokens: 0, tokens_estimated: false},
           ],
         });
         o.projects ??= [{id: 'p-1', name: 'Boetos', path: 'D:/PROYECTOS/Agente'}];
-        o.cli_jobs ??= [
-          {id: 'j-1', project_id: 'p-1', project_name: 'Boetos', tool: 'claude', prompt: 'Arreglá el test que falla', state: 'running', origin: 'user',
-           exit_code: null, output: 'Leyendo el proyecto…\\nEditando src/lib.rs\\n', stalled: true, created_at: 1766000000, started_at: 1766000001, last_output_at: 1766000010, finished_at: null},
-          {id: 'j-2', project_id: 'p-1', project_name: 'Boetos', tool: 'codex', prompt: 'Actualizá la documentación', state: 'pending', origin: 'agent',
-           exit_code: null, output: '', stalled: false, created_at: 1766000050, started_at: null, last_output_at: null, finished_at: null},
-          {id: 'j-3', project_id: 'p-1', project_name: 'Boetos', tool: 'opencode', prompt: 'Corré las pruebas', state: 'completed', origin: 'user',
-           exit_code: 0, output: 'ok\\n', stalled: false, created_at: 1765990000, started_at: 1765990001, last_output_at: 1765990005, finished_at: 1765990006},
-        ];
         const r = args.request;
-        if (r.action === 'set_autonomy') o.autonomous = r.enabled;
+        o.default_approval ??= 'semi_automatic';
+        o.grants ??= [{key: 'remember', label: 'Guardar recuerdos'}];
+        if (r.action === 'set_default_approval') o.default_approval = r.level;
+        if (r.action === 'revoke_action_grant') o.grants = o.grants.filter((g) => g.key !== r.key);
+        if (r.action === 'set_trigger_approval') o.triggers.find((x) => x.id === r.id).approval = r.level;
         if (r.action === 'add_project') {
           if (!(r.path.startsWith('/') || r.path[1] === ':')) throw 'invalid_path';
           o.projects.push({id: 'p-' + (o.projects.length + 1), name: r.name.trim(), path: r.path.trim()});
         } else if (r.action === 'remove_project') {
           o.projects = o.projects.filter((x) => x.id !== r.id);
-        } else if (r.action === 'start_cli') {
-          const pr = o.projects.find((x) => x.id === r.project_id);
-          o.cli_jobs.unshift({id: 'j-' + (o.cli_jobs.length + 1), project_id: pr.id, project_name: pr.name, tool: r.tool, prompt: r.prompt, state: 'running', origin: 'user',
-            exit_code: null, output: '', stalled: false, created_at: 1766000100, started_at: 1766000101, last_output_at: 1766000101, finished_at: null});
-        } else if (r.action === 'approve_cli') {
-          o.cli_jobs.find((x) => x.id === r.id).state = 'running';
-        } else if (r.action === 'cancel_cli') {
-          o.cli_jobs.find((x) => x.id === r.id).state = 'cancelled';
         }
         if (r.action === 'save_agent') {
           const a = r.agent;
@@ -398,11 +414,12 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'start_run') {
           const ag = o.agents.find((x) => x.id === r.agent_id);
           o.runs.unshift({id: 'r-' + (o.runs.length + 1), agent_id: ag.id, agent_name: ag.name, parent_run_id: null, source: 'delegate', goal: r.goal,
-            state: 'running', result: null, error: null, steps: 0, created_at: 1766000100, started_at: 1766000101, finished_at: null});
+            state: 'running', result: null, error: null, steps: 0, created_at: 1766000100, started_at: 1766000101, finished_at: null,
+            provider: null, model: null, input_tokens: 0, output_tokens: 0, tokens_estimated: false});
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
-        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs, autonomous: o.autonomous !== false});
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, default_approval: o.default_approval, grants: o.grants});
       }      case 'client_log':
         return null;
       case 'memory_manage': {
@@ -459,9 +476,12 @@ window.__TAURI_INTERNALS__ = {
       }
       case 'voice_transcribe':
         window.lastTranscribe = args;
+        if (window.backend.failTranscribe) throw window.backend.failTranscribe;
         return 'hola desde el micrófono';
       case 'voice_speak':
         return {kind: 'native'};
+      case 'voice_speaking':
+        return window.backend.speaking ?? null;
       case 'voice_stop':
         return null;
       case 'get_active_theme': {
@@ -484,6 +504,13 @@ window.__TAURI_INTERNALS__ = {
         }
         return clone({themes: b.list, default_id: b.default, warnings: b.warnings});
       }
+      case 'get_limits':
+        return {...(window.backend.limits ??= {max_minutes: 30, max_tokens: 1000000, keep_days: null})};
+      case 'set_limits':
+        if (window.backend.limitsFail) throw 'storage';
+        return {...(window.backend.limits = args.limits)};
+      case 'preview_retention':
+        return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0};
       case 'get_autostart':
         return !!window.backend.autostart;
       case 'set_autostart':
@@ -492,34 +519,47 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_pauses': return window.backend.pauses ?? [];
       case 'workflow_answer': window.backend.pauses = []; window.mockEvent('workflow_changed', null); return null;
       case 'chat_get_config':
-        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+        return chatView();
+      case 'chat_forget_key':
+        window.backend.savedKeys = window.backend.savedKeys.filter((key) => key.kind !== args.kind);
+        window.backend.chat.saved = false;
+        return chatView();
       case 'pick_path':
         // El explorador del sistema: devuelve una carpeta o un archivo según el modo pedido.
         return args.mode === 'folder' ? 'D:\\\\trabajo\\\\elegida' : (args.extensions.includes('exe') ? 'C:\\\\whisper\\\\elegido.exe' : 'C:\\\\whisper\\\\elegido.bin');
-      case 'oauth_get':
-        return clone(window.backend.oauth);
-      case 'oauth_save': {
-        const o = window.backend.oauth;
-        Object.assign(o, {configured: true, client_id: args.input.client_id, auth_url: args.input.auth_url,
-          token_url: args.input.token_url, scopes: args.input.scopes, has_client_secret: o.has_client_secret || !!args.input.client_secret});
-        return clone(o);
-      }
-      case 'oauth_login':
-        if (!window.backend.oauth.configured) throw 'app_missing';
-        window.backend.oauth.connected = true;
-        window.backend.oauth.expires_at = 1766090000;
-        return clone(window.backend.oauth);
-      case 'oauth_logout':
-        window.backend.oauth.connected = false;
-        window.backend.oauth.expires_at = null;
-        return clone(window.backend.oauth);
-      case 'oauth_cancel':
+      case 'chatgpt_get':
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_login':
+        // Con holdLogin el navegador «no vuelve» hasta que se cancela.
+        if (window.backend.holdLogin) return new Promise((_, reject) => { window.backend.cancelLogin = () => reject('cancelled'); });
+        Object.assign(window.backend.chatgpt, {connected: true, plan_enabled: true, registered: true, email: 'persona@example.com', show_welcome: true, revocation_unconfirmed: false});
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_cancel':
+        window.backend.cancelLogin?.();
+        return null;
+      case 'chatgpt_ack':
+        window.backend.chatgpt.show_welcome = false;
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_logout':
+        Object.assign(window.backend.chatgpt, {connected: false, plan_enabled: false, show_welcome: false});
+        return clone(window.backend.chatgpt);
+      case 'chatgpt_open_usage':
+        window.backend.usageOpened += 1;
         return null;
       case 'chat_set_config':
         window.backend.chat.config = args.config;
-        if (args.secret) window.backend.chat.saved = true;
-        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved});
+        if (args.secret) {
+          window.backend.chat.saved = true;
+          // Como el host: la clave queda atada al destino con el que se guardó.
+          window.backend.savedKeys = window.backend.savedKeys.filter((key) => key.kind !== args.config.kind);
+          window.backend.savedKeys.push({kind: args.config.kind, destination: new URL(args.config.base_url).origin});
+        }
+        return chatView();
       case 'chat_list_models':
+        if (args.config.kind === 'chat_gpt') {
+          if (!window.backend.chatgpt.connected) throw 'chatgpt_signed_out';
+          return [{id: 'gpt-plan', display_name: 'GPT del plan'}, {id: 'gpt-mini', display_name: 'GPT mini'}];
+        }
         if (!window.backend.chat.saved && args.config.kind !== 'ollama') throw 'auth_required';
         return clone(window.backend.chat.models);
       case 'chat_cancel':
@@ -531,8 +571,14 @@ window.__TAURI_INTERNALS__ = {
           const list = window.backend.messages[args.conversationId];
           const last = list[list.length - 1].content;
           const content = last.startsWith('```boetos-resolution') ? 'Hecho, gracias.'
-            : 'Te propongo esto.\\n\\n```boetos-proposal\\n' + JSON.stringify(window.backend.chat.proposal) + '\\n```\\n\\n```boetos-change\\n'
+            : 'Te propongo esto.\\n\\n' + [].concat(window.backend.chat.proposal)
+                .map((p) => '```boetos-proposal\\n' + JSON.stringify(p) + '\\n```\\n\\n').join('') + '```boetos-change\\n'
               + JSON.stringify({id: 'ch-1', title: 'Sonidos', from: 'S\u00ed', to: 'No'}) + '\\n```';
+          if (window.backend.chat.hold) {
+            // La respuesta sigue abierta con las tarjetas ya a la vista.
+            callbacks[args.fragments.id]({index: 0, message: {text: content}});
+            await new Promise((resolve) => { window.backend.chat.release = resolve; });
+          }
           const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
             ordinal: list.length + 1, role: 'assistant', content};
           list.push(message);
@@ -554,6 +600,10 @@ window.__TAURI_INTERNALS__ = {
         callbacks[args.fragments.id]({index: 1, message: {text: 'soy Boetos.'}});
         callbacks[args.fragments.id]({index: 2, message: {text: '\\n\\n> \\u2699 Listar agentes\\n\\n'}});
         if (window.backend.chat.hold) await new Promise((resolve) => { window.backend.chat.release = resolve; });
+        if (window.backend.chat.broken) {
+          callbacks[args.fragments.id]({index: 3, message: {text: '', detail: window.backend.chat.broken}});
+          throw 'chat_blocked';
+        }
         const list = window.backend.messages[args.conversationId];
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
           ordinal: list.length + 1, role: 'assistant', content: 'Hola, soy Boetos.\\n\\n> \\u2699 Listar agentes\\n\\nListo.'};
@@ -563,6 +613,11 @@ window.__TAURI_INTERNALS__ = {
       case 'set_conversation_pinned': {
         const found = window.backend.conversations.find((c) => c.id === args.conversationId);
         found.pinned = args.pinned;
+        return clone(found);
+      }
+      case 'set_conversation_approval': {
+        const found = window.backend.conversations.find((c) => c.id === args.conversationId);
+        found.approval = args.level;
         return clone(found);
       }
       case 'delete_conversation':
@@ -658,14 +713,21 @@ window.__TAURI_INTERNALS__ = {
         window.pendingMcp = null;
         return null;
       case 'proposal_resolve':
+        if (args.id === 'pp-old') throw 'expired';
+        if (args.id === 'pa-3') return {ok: false, text: 'No se pudo crear el chat.'};
         if (args.decision === 'reject') return {ok: true, text: 'Rechazada.'};
-        return {ok: true, text: 'Servidor registrado.'};
+        return {ok: true, text: 'Servidor «x» registrado (id 7). No ofrece herramientas.'};
       case 'open_workflows':
         return null;
       case 'setting_undo':
         return {ok: true, text: 'Deshecho.'};
       case 'mcp_grants':
-        return clone(window.backend.grants ??= []);
+        window.backend.grants ??= [
+          {item_id: 'srv', server: 'Docs', tool: 'buscar', skill: false, valid: true},
+          {item_id: 'srv', server: 'Docs', tool: 'skill://guia/SKILL.md', skill: true, valid: true}];
+        if (args.request.action === 'revoke') window.backend.grants = window.backend.grants
+          .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
+        return clone(window.backend.grants);
       case 'ui_settings_get':
         return {};
       case 'ui_settings_set':
@@ -705,6 +767,8 @@ window.__TAURI_INTERNALS__ = {
         state.assignments = state.assignments.filter((a) => a.item_id !== args.itemId);
         return {revoked: before - state.assignments.length};
       }
+      default:
+        return '__sin_simular__';
     }
   },
 };
@@ -720,6 +784,45 @@ def count(page, command):
 
 def args_of(page, command, index=0):
     return page.evaluate("([c, n]) => invocations.filter((i) => i.command === c)[n].args", [command, index])
+
+
+def limits_and_retention(page, shots):
+    """Topes y retención en Ajustes › General: nada se borra sin ver cuánto y confirmarlo."""
+    saves = lambda: page.evaluate("invocations.filter((i) => i.command === 'set_limits').length")
+    keep = page.get_by_test_id("limit-keep")
+    expect(keep).to_have_value("0")
+    expect(page.get_by_test_id("limit-minutes")).to_have_value("30")
+    page.get_by_test_id("limit-minutes").select_option("60")
+    expect(page.get_by_test_id("limit-minutes")).to_be_enabled()
+    assert args_of(page, "set_limits", 0)["limits"] == {"max_minutes": 60, "max_tokens": 1000000, "keep_days": None}
+
+    # Cancelar no guarda nada y el selector vuelve a lo vigente.
+    keep.select_option("30")
+    expect(page.get_by_test_id("confirm-message")).to_contain_text("12 ejecuciones de agentes")
+    page.screenshot(path=shots / "retention-confirm.png")
+    page.get_by_test_id("confirm-no").click()
+    expect(keep).to_have_value("0")
+    assert saves() == 1
+
+    keep.select_option("30")
+    page.get_by_test_id("confirm-yes").click()
+    expect(page.get_by_test_id("limits-done")).to_contain_text("30")
+    expect(keep).to_have_value("30")
+    assert args_of(page, "set_limits", 1)["limits"]["keep_days"] == 30
+    page.get_by_test_id("limit-keep").scroll_into_view_if_needed()
+    page.screenshot(path=shots / "limits.png")
+
+    # Conservar más, o todo, no borra: no hace falta confirmar.
+    keep.select_option("90")
+    expect(page.get_by_test_id("limits-done")).to_contain_text("90")
+    page.evaluate("window.backend.limitsFail = true")
+    keep.select_option("0")
+    expect(page.get_by_test_id("limits-error")).to_be_visible()
+    expect(keep).to_have_value("90")
+    page.evaluate("window.backend.limitsFail = false")
+    keep.select_option("0")
+    expect(page.get_by_test_id("limits-error")).to_have_count(0)
+    expect(keep).to_have_value("0")
 
 
 def wait_command(page, command, minimum=1):
@@ -746,7 +849,7 @@ def chat_view(page):
 def native_panel(browser, snapshot, tasks=None, hold=False, plans=None, conversations=None,
                  messages=None, busy_delete=False, view="review"):
     context = browser.new_context(viewport={"width": 848, "height": 698})
-    context.add_init_script(NATIVE_MOCK)
+    mock_host(context, NATIVE_MOCK, "panel")
     context.add_init_script(
         f"window.backend.snapshot = {json.dumps(snapshot)};"
         f"window.backend.tasks = {json.dumps(tasks or {})};"
@@ -860,6 +963,20 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "history-pinned.png")
     rows.first.get_by_test_id("panel:conversation-pin").click()
     expect(rows.first).to_contain_text("Plan de la semana")
+    # Un título largo se corta: no empuja los botones de fijar y borrar fuera del historial (TK #81).
+    long_titles = [{"id": f"c{n}", "title": title, "created_at": "2026-12-17T10:00:00Z"}
+                   for n, title in enumerate(("Corto", "W" * 48, "x" * 200))]
+    titles_page = native_panel(browser, snapshot_of(1), conversations=long_titles, view=None)
+    for width in (848, 428):
+        titles_page.set_viewport_size({"width": width, "height": 698})
+        if not titles_page.get_by_test_id("panel:conversation-list").count():
+            titles_page.get_by_test_id("panel:history-toggle").click()
+        edge = titles_page.locator(".history-panel").bounding_box()
+        for button in titles_page.get_by_test_id("panel:conversation-delete").all():
+            box = button.bounding_box()
+            assert box["x"] + box["width"] <= edge["x"] + edge["width"], (width, box, edge)
+        titles_page.screenshot(path=shots / f"history-long-titles-{width}.png")
+    titles_page.close()
     # El audio de una respuesta se puede reproducir las veces que se quiera.
     plays = page.get_by_test_id("panel:message-play")
     expect(plays).to_have_count(1)
@@ -903,7 +1020,7 @@ with sync_playwright() as playwright:
     page.close()
 
     context = browser.new_context(viewport={"width": 256, "height": 256})
-    context.add_init_script(AVATAR_MOCK)
+    mock_host(context, AVATAR_MOCK, "avatar")
     waiting = context.new_page()
     waiting.on("pageerror", lambda error: page_errors.append(str(error)))
     waiting.goto(f"{origin}/avatar.html", wait_until="networkidle")
@@ -1050,7 +1167,7 @@ with sync_playwright() as playwright:
 
     # Historial: se abre con su icono, lista la conversación y se cierra con Escape.
     panel.get_by_test_id("panel:history-toggle").click()
-    expect(panel.get_by_test_id("panel:conversation-list")).to_contain_text("Nueva conversación")
+    expect(panel.get_by_test_id("panel:conversation-list")).to_contain_text("Mirá este cambio")
     panel.keyboard.press("Escape")
     expect(panel.get_by_test_id("panel:conversation-list")).to_have_count(0)
     # Borrar con confirmación: la conversación desaparece y las tareas quedan en el historial.
@@ -1101,25 +1218,18 @@ with sync_playwright() as playwright:
     expect(panel.locator(".exhibit-robot svg")).to_have_attribute("data-motion", "false")
     panel.screenshot(path=shots / "gallery.png", full_page=True)
 
-    # Idioma: guardar en inglés cambia la interfaz y el atributo lang.
-    settings_tab(panel, "review")
-    panel.locator("#language").select_option("en")
-    panel.get_by_role("button", name="Guardar ajustes").click()
-    expect(panel.get_by_role("button", name="Settings", exact=True)).to_be_visible()
-    expect(panel.get_by_text("Settings saved.")).to_be_visible()
-    expect(panel.locator("html")).to_have_attribute("lang", "en")
-    expect(panel.get_by_role("tab", name="Avatar")).to_be_visible()
-    settings_tab(panel, "avatar")
-    expect(panel.get_by_label("Avatar preview")).to_be_visible()
-    expect(panel.get_by_role("button", name="Play")).to_be_visible()
-    expect(panel.get_by_label("Animation", exact=True)).to_be_visible()
-    settings_tab(panel, "review")
-    panel.locator("#language").select_option("es")
-    panel.get_by_role("button", name="Save settings").click()
-    expect(panel.get_by_text("Ajustes guardados.")).to_be_visible()
     # --- Máscara nativa del avatar: coordenadas lógicas y proporciones en 64/128/256 -------------
     context = browser.new_context(viewport={"width": 128, "height": 128})
-    context.add_init_script(AVATAR_MOCK)
+    mock_host(context, AVATAR_MOCK, "avatar")
+    # El efecto de aparecer empieza al cargar y dura un momento: se anota desde el principio, para
+    # no perderlo con la máquina cargada.
+    context.add_init_script("""
+      window.fxSeen = [];
+      new MutationObserver(() => {
+        const fx = document.querySelector('[data-testid="avatar-fx"]')?.dataset.fx;
+        if (fx) window.fxSeen.push(fx);
+      }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-fx']});
+    """)
     avatar_native = context.new_page()
     avatar_native.on("pageerror", lambda error: page_errors.append(str(error)))
     avatar_native.goto(f"{origin}/avatar.html", wait_until="networkidle")
@@ -1139,7 +1249,7 @@ with sync_playwright() as playwright:
     # Sonidos: al cambiar de animación suena algo; con el interruptor apagado, nada.
     avatar_native.evaluate("mockEvent('window_visibility', {visible: true})")
     # Efecto de aparecer: anillo y destellos un momento, y después nada.
-    expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "appear")
+    avatar_native.wait_for_function("fxSeen.includes('appear')")
     # Se congela la animación a mitad de camino para poder verla en la captura.
     avatar_native.evaluate("document.getAnimations().forEach((a) => { a.pause(); a.currentTime = 330; })")
     avatar_native.screenshot(path=shots / "avatar-appear.png")
@@ -1157,7 +1267,7 @@ with sync_playwright() as playwright:
           return {frequency, connect() { return node(); }, start() {}, stop() {}};
         }
         createGain() { return {gain: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() { return node(); }}; }
-        resume() {}
+        async resume() {}
       };
     })()""")
     # Micrófono abierto: aparece la insignia roja y se ve a simple vista; al cerrarlo, desaparece.
@@ -1165,6 +1275,18 @@ with sync_playwright() as playwright:
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
     expect(avatar_native.get_by_test_id("avatar-mic")).to_be_visible()
     avatar_native.screenshot(path=shots / "avatar-mic.png")
+    # La insignia recibe clics (tiene su zona en la máscara nativa) y pide apagar el micrófono (TK #80).
+    for size in (64, 256):
+        avatar_native.evaluate("hitMasks.length = 0")
+        avatar_native.set_viewport_size({"width": size, "height": size})
+        avatar_native.wait_for_function("hitMasks.length > 0")
+        mask = avatar_native.evaluate("hitMasks[hitMasks.length - 1]")
+        badge = avatar_native.get_by_test_id("avatar-mic").bounding_box()
+        assert len(mask) == 6 and badge["width"] >= 16, (mask, badge)
+        assert mask[5]["x"] < badge["x"] and mask[5]["x"] + mask[5]["width"] > badge["x"] + badge["width"], (mask[5], badge)
+        avatar_native.evaluate("localStorage.removeItem('boetos:stop-listening')")
+        avatar_native.get_by_test_id("avatar-mic").click()
+        assert avatar_native.evaluate("localStorage.getItem('boetos:stop-listening')"), "el clic debe pedir apagar el micrófono"
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
     expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'true'}))")
@@ -1178,9 +1300,11 @@ with sync_playwright() as playwright:
     avatar_native.wait_for_timeout(300)
     assert avatar_native.evaluate("window.__osc") == 0, "con los sonidos apagados no debe sonar nada"
     avatar_native.evaluate("localStorage.removeItem('boetos.sfx')")
+    avatar_native.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:listening', newValue: 'false'}))")
+    expect(avatar_native.get_by_test_id("avatar-mic")).to_have_count(0)
     # Al cerrar la app el avatar se desvanece.
     avatar_native.evaluate("mockEvent('avatar_vanish', null)")
-    expect(avatar_native.get_by_test_id("avatar-fx")).to_have_attribute("data-fx", "vanish")
+    avatar_native.wait_for_function("fxSeen.includes('vanish')")
     avatar_native.wait_for_timeout(350)
     avatar_native.screenshot(path=shots / "avatar-vanish.png")
     # Tema de la persona: otro dibujo, otra zona clicable y otro efecto de inicio, sin reiniciar.
@@ -1498,7 +1622,7 @@ with sync_playwright() as playwright:
     settings_tab(page, "provider")
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
     page.get_by_test_id("chat-kind").select_option("anthropic")
-    expect(page.get_by_test_id("chat-kind")).to_contain_text("Anthropic (Claude)")
+    expect(page.get_by_test_id("chat-kind")).to_contain_text("Anthropic (API)")
     expect(page.get_by_test_id("chat-url")).to_have_value("https://api.anthropic.com/v1")
     # Una URL personalizada sobrevive al cambio de familia y se puede restaurar.
     page.get_by_test_id("chat-url").fill("https://proxy.example.test/v1")
@@ -1518,26 +1642,55 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "chat-provider.png", full_page=True)
     page.get_by_test_id("chat-save").click()
     expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada")
-    # Cuenta de la plataforma (OAuth): se carga la app, se inicia sesión y se cierra, sin ver secretos.
-    page.get_by_test_id("oauth").locator("summary").click()
-    expect(page.get_by_test_id("oauth-login")).to_be_disabled()
-    page.get_by_test_id("oauth-preset-google").click()
-    expect(page.get_by_test_id("oauth-token-url")).to_have_value("https://oauth2.googleapis.com/token")
-    page.get_by_test_id("oauth-client-id").fill("mi-cliente.apps.example.com")
-    page.get_by_test_id("oauth-client-secret").fill("secreto-de-prueba")
-    page.get_by_test_id("oauth-save").click()
-    expect(page.get_by_test_id("oauth-status")).to_contain_text("App registrada guardada")
-    assert "secreto-de-prueba" not in page.content()
-    expect(page.get_by_test_id("oauth-client-secret")).to_have_value("")
-    saved_oauth = args_of(page, "oauth_save", 0)
-    assert saved_oauth["input"]["client_id"] == "mi-cliente.apps.example.com" and saved_oauth["input"]["scopes"], saved_oauth
-    page.get_by_test_id("oauth-login").click()
-    expect(page.get_by_test_id("oauth-status")).to_contain_text("Sesión iniciada")
-    expect(page.get_by_test_id("oauth").locator("summary")).to_contain_text("sesión iniciada")
-    page.screenshot(path=shots / "oauth.png", full_page=True)
-    page.get_by_test_id("oauth-logout").click()
-    expect(page.get_by_test_id("oauth-login")).to_be_visible()
+    # Cuenta de ChatGPT: sin URL ni clave; se cancela, se inicia sesión, se eligen modelos y se cierra.
+    page.get_by_test_id("chat-kind").select_option("chat_gpt")
+    expect(page.get_by_test_id("chat-kind")).to_contain_text("ChatGPT (tu cuenta)")
+    expect(page.get_by_test_id("chat-url")).to_have_count(0)
+    expect(page.get_by_test_id("chat-key")).to_have_count(0)
+    page.evaluate("window.backend.holdLogin = true")
+    page.get_by_test_id("chatgpt-login").click()
+    expect(page.get_by_test_id("chatgpt-waiting")).to_be_visible()
+    page.get_by_test_id("chatgpt-cancel").click()
+    expect(page.get_by_test_id("chatgpt-login")).to_be_visible()
+    page.evaluate("window.backend.holdLogin = false")
+    page.get_by_test_id("chatgpt-login").click()
+    expect(page.get_by_test_id("chatgpt-welcome")).to_contain_text("tu plan de ChatGPT")
+    page.get_by_test_id("chatgpt-welcome-ok").click()
+    expect(page.get_by_test_id("chatgpt-welcome")).to_be_hidden()
+    expect(page.get_by_test_id("chatgpt-account")).to_contain_text("persona@example.com")
+    expect(page.get_by_test_id("chat-model")).to_have_value("gpt-plan")
+    expect(page.get_by_test_id("chat-model")).to_contain_text("GPT mini")
+    page.get_by_test_id("chatgpt-usage").click()
+    assert page.evaluate("window.backend.usageOpened") == 1
+    page.screenshot(path=shots / "chatgpt.png", full_page=True)
+    page.get_by_test_id("chat-save").click()
+    chat_view(page)
+    expect(page.get_by_test_id("panel:chatgpt-strip")).to_contain_text("Usando tu plan de ChatGPT")
+    settings_tab(page, "provider")
+    page.get_by_test_id("chatgpt-logout").click()
+    expect(page.get_by_test_id("chatgpt-status")).to_contain_text("Sesión cerrada")
+    expect(page.get_by_test_id("chatgpt-another")).to_be_visible()
+    chat_view(page)
+    expect(page.get_by_test_id("panel:chatgpt-strip")).to_have_count(0)
+    settings_tab(page, "provider")
+    # De vuelta a la API key: la clave de antes sigue guardada.
+    page.get_by_test_id("chat-kind").select_option("gemini")
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada")
+    page.get_by_test_id("chat-model").fill("gemini-2.5-flash")
+    page.get_by_test_id("chat-save").click()
     assert "clave-de-prueba" not in page.content()
+    # La clave es de su dirección: con otra se avisa que no se envía, y volver la recupera.
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("para https://generativelanguage.googleapis.com")
+    page.get_by_test_id("chat-url").fill("https://otro.example.test/v1")
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("no se envía a esta dirección")
+    page.get_by_test_id("chat-url-reset").click()
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada para")
+    # Borrarla pide confirmación y no toca lo que se está escribiendo.
+    page.get_by_test_id("chat-key-forget").click()
+    page.get_by_test_id("confirm-yes").click()
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
+    expect(page.get_by_test_id("chat-key-forget")).to_have_count(0)
+    expect(page.get_by_test_id("chat-model")).to_have_value("gemini-2.5-flash")
     saved_args = args_of(page, "chat_set_config", 1)
     assert saved_args["config"] == {"kind": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"}, saved_args
     page.evaluate("window.backend.chat.hold = true")
@@ -1565,6 +1718,55 @@ with sync_playwright() as playwright:
     page.wait_for_function(f"invocations.filter((i) => i.command === 'list_conversations').length > {listed}")
     assert count(page, "chat_reply") == 1
     page.screenshot(path=shots / "chat-reply.png")
+    page.close()
+
+    # Markdown completo y diagramas Mermaid (#77), con la misma CSP que la app.
+    csp = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text("utf-8"))["app"]["security"]["csp"]
+    rich = "\n".join([
+        "| Paso | Estado |", "|:--|--:|", "| **uno** | ok |", "",
+        "- a", "  - b &amp; c", "- [x] hecho", "", "> cita", "",
+        "[enlace](javascript:alert(1)) ![img](https://example.test/x.png)", "",
+        "```mermaid", '%%{init: {"htmlLabels": true}}%%', "flowchart LR", "  A[Inicio] --> B{Fin}", "```", "",
+        "```mermaid", "sequenceDiagram", "  Ana->>Beto: Hola", "```", "",
+        "```mermaid", "esto no es un diagrama", "```", "",
+        "```mermaid", "flowchart LR",
+    ])
+    convs = [{"id": "c1", "title": "Formato", "created_at": "2026-12-17T10:00:00Z"}]
+    page = native_panel(browser, snapshot_of(1), conversations=convs, view=None, messages={"c1": [
+        {"id": "m1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": rich}]})
+    violations = []
+    page.on("console", lambda m: violations.append(m.text) if "Content Security Policy" in m.text else None)
+
+    def with_csp(route):
+        response = route.fetch()
+        route.fulfill(response=response, headers={**response.headers, "content-security-policy": csp})
+
+    page.route("**/panel.html", with_csp)
+    page.reload(wait_until="networkidle")
+    body = page.get_by_test_id("panel:message-list").locator(".markdown")
+    expect(body.locator("table th")).to_have_count(2)
+    expect(body.locator("td strong")).to_have_text("uno")
+    expect(body.locator("ul ul li")).to_have_text("b & c")
+    expect(body.locator("li.task input")).to_be_checked()
+    expect(body.locator("blockquote")).to_have_text("cita")
+    expect(body.locator("a, script")).to_have_count(0)
+    expect(body).to_contain_text("enlace (javascript:alert(1))")
+    diagrams = body.get_by_test_id("diagram")
+    expect(diagrams).to_have_count(3)  # el bloque sin cerrar queda como código
+    drawn = body.get_by_role("img", name="Diagrama")
+    expect(drawn).to_have_count(2, timeout=15_000)
+    for index in range(2):
+        # Se decodificó como imagen y sin HTML incrustado, que dentro de <img> no se vería.
+        assert drawn.nth(index).evaluate("i => i.complete && i.naturalWidth > 50")
+        assert "foreignObject" not in drawn.nth(index).evaluate("i => decodeURIComponent(i.src)")
+    expect(diagrams.nth(2)).to_contain_text("No se pudo dibujar")
+    expect(page.locator("body > [id^='dmermaid']")).to_have_count(0)
+    page.screenshot(path=shots / "chat-markdown.png")
+    diagrams.first.get_by_role("button", name="Ver código").click()
+    expect(diagrams.first.locator("pre")).to_contain_text("flowchart LR")
+    diagrams.first.get_by_role("button", name="Ver diagrama").click()
+    expect(diagrams.first.get_by_role("img")).to_be_visible()
+    assert not violations, violations
     page.close()
 
     # Bloque de preguntas (ask_user): paso a paso, ida y vuelta, resumen y un solo envío.
@@ -1686,13 +1888,268 @@ with sync_playwright() as playwright:
     sent = [i["args"]["content"] for i in page.evaluate("invocations") if i["command"] == "append_message"]
     assert sent[-1].startswith("```boetos-resolution\n") and "tok-123" not in sent[-1], sent[-1]
     expect(page.get_by_test_id("proposal:resolution")).to_contain_text("Aprobaste")
-    expect(page.get_by_test_id("proposal:state")).to_contain_text("Servidor registrado.")
+    expect(page.get_by_test_id("proposal:state")).to_contain_text("Servidor «x» registrado (id 7).")
+    # El resultado se guarda en español para el modelo; con la app en inglés se lee en inglés.
+    assert "Servidor «x» registrado" in sent[-1], sent[-1]
+    page.evaluate("window.backend.language = 'en'; window.mockEvent('language_changed', null)")
+    expect(page.get_by_test_id("proposal:state")).to_contain_text("You approved — Server “x” registered (id 7). It offers no tools.")
+    page.evaluate("window.backend.language = 'es'; window.mockEvent('language_changed', null)")
+    expect(page.get_by_test_id("proposal:state")).to_contain_text("Aprobaste")
     expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hecho, gracias.")
     assert "boetos-resolution" not in page.get_by_test_id("panel:message-list").inner_text()
     # El cambio ya aplicado ofrece «Deshacer».
     page.get_by_test_id("proposal:undo").first.click()
     expect(page.get_by_text("Deshecho").first).to_be_visible()
     assert args_of(page, "setting_undo")["changeId"] == "ch-1"
+    page.close()
+    # Chat largo (TK #104): se dibuja lo último, y al subir se agrega lo anterior sin mover la lectura.
+    convs = [{"id": "c1", "title": "Largo", "created_at": "2026-12-17T10:00:00Z"}]
+    page = native_panel(browser, snapshot_of(1), conversations=convs, view=None, messages={"c1": [
+        {"id": f"m{n}", "conversation_id": "c1", "ordinal": n, "role": "user" if n % 2 else "assistant",
+         "content": f"Mensaje {n}" + "\n\notra línea" * (n % 4)} for n in range(1, 81)]})
+    rows = page.locator('[data-testid="panel:message-list"] > li')
+    expect(rows).to_have_count(30)
+    expect(rows.last).to_contain_text("Mensaje 80")
+    expect(rows.last).to_be_in_viewport()
+    reading = rows.filter(has_text=re.compile(r"^\s*Mensaje 51\b"))
+    page.evaluate("document.querySelector('.messages-scroll').scrollTop = 120")
+    top = reading.bounding_box()["y"]
+    expect(rows).to_have_count(60)
+    page.wait_for_timeout(100)
+    assert abs(reading.bounding_box()["y"] - top) < 3, (top, reading.bounding_box())
+    # Volver arriba en cada cuadro, también mientras se agrega una tanda, no la deja detenida.
+    page.reload(wait_until="networkidle")
+    expect(rows).to_have_count(30)
+    page.evaluate("""() => new Promise((done) => {
+      let left = 12;
+      const box = document.querySelector('.messages-scroll');
+      const top = () => { box.scrollTop = 0; if (left--) requestAnimationFrame(top); else done(); };
+      top();
+    })""")
+    expect(rows).to_have_count(80)
+    # También con el teclado, y al llegar al primero no queda nada por pedir.
+    page.reload(wait_until="networkidle")
+    expect(rows).to_have_count(30)
+    page.get_by_test_id("panel:earlier").press("Enter")
+    expect(rows).to_have_count(60)
+    page.get_by_test_id("panel:earlier").press("Enter")
+    expect(rows).to_have_count(80)
+    expect(rows.first).to_contain_text("Mensaje 1")
+    expect(page.get_by_test_id("panel:earlier")).to_have_count(0)
+    # Abrir el historial antes de que el host avise que el panel está visible no lo cierra (TK #105).
+    page.add_init_script("""(() => {
+      const host = window.__TAURI_INTERNALS__, real = host.invoke;
+      host.invoke = (command, ...rest) => command !== 'get_shell_snapshot' ? real(command, ...rest)
+        : new Promise((done) => { window.releaseShell = () => done(real(command, ...rest)); });
+    })()""")
+    page.reload(wait_until="networkidle")
+    page.get_by_test_id("panel:history-toggle").click()
+    page.evaluate("window.releaseShell()")
+    page.wait_for_timeout(200)
+    expect(page.locator("#history-panel")).to_be_visible()
+    # Al volver a mostrarlo, en cambio, empieza en el chat y listo para escribir.
+    page.evaluate("mockEvent('window_visibility', {visible: false}); mockEvent('window_visibility', {visible: true})")
+    expect(page.locator("#history-panel")).to_have_count(0)
+    expect(page.locator("#chat-input")).to_be_focused()
+    page.close()
+    # Niveles de aprobación (TK #94): el selector es de cada chat y no se mezcla entre ellos.
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}")
+    level = page.get_by_test_id("panel:approval")
+    expect(level).to_have_value("semi_automatic")
+    # Sin un chat abierto se recuerda la elección y la recibe el que se crea al escribir.
+    level.select_option("automatic")
+    expect(page.get_by_test_id("panel:approval-hint")).to_contain_text("un texto ajeno")
+    assert count(page, "set_conversation_approval") == 0
+    page.locator("#chat-input").fill("Hola")
+    page.get_by_role("button", name="Enviar").click()
+    wait_command(page, "chat_reply")
+    assert args_of(page, "set_conversation_approval") == {"conversationId": "c1", "level": "automatic"}
+    expect(level).to_have_value("automatic")
+    page.wait_for_timeout(450)
+    page.screenshot(path=shots / "approval-automatic.png")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(level).to_have_value("semi_automatic")
+    level.select_option("manual")
+    # El chat se crea al enviar, ya con el nivel elegido.
+    page.locator("#chat-input").fill("Con cuidado")
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_test_id("panel:message-list")).to_contain_text("Listo.")
+    expect(level).to_have_value("manual")
+    assert args_of(page, "set_conversation_approval", 1) == {"conversationId": "c2", "level": "manual"}
+    page.get_by_test_id("panel:history-toggle").click()
+    page.get_by_role("button", name="Abrir la conversación Hola").click()
+    expect(level).to_have_value("automatic")
+
+    # Semiautomático y Manual: varias tarjetas juntas; se deciden mientras el agente escribe, un
+    # mensaje en el medio no las descarta y él sigue solo, una vez, cuando no queda ninguna.
+    page.evaluate("""window.backend.chat.hold = true;
+      const card = (id, title, buttons) => ({id, kind: 'action', title, rows: [{label: 'Texto', value: 'Largo '.repeat(400)}],
+        warning: '', secrets: [], assign: null, buttons});
+      window.backend.chat.proposal = [card('pa-1', 'Recordar: Uno', ['once', 'always', 'reject']),
+        card('pa-2', 'Leer memorias', ['once', 'reject']), card('pp-old', 'Avisar', ['once', 'reject'])];""")
+    replies, sent = count(page, "chat_reply"), count(page, "append_message")
+    page.locator("#chat-input").fill("Guardá esto")
+    page.get_by_role("button", name="Enviar").click()
+    cards = page.get_by_test_id("proposal:card")
+    expect(cards).to_have_count(3)
+    expect(cards.nth(1).get_by_test_id("proposal:always")).to_have_count(0)
+    cards.nth(0).get_by_test_id("proposal:always").click()
+    expect(cards.nth(0).get_by_test_id("proposal:state")).to_contain_text("Permitiste siempre")
+    assert args_of(page, "proposal_resolve")["decision"] == "always"
+    # El agente todavía escribe: la decisión ya rige y el mensaje espera su turno.
+    assert count(page, "append_message") == sent + 1
+    page.screenshot(path=shots / "approval-cards.png")
+    page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
+    expect(page.get_by_test_id("proposal:resolution")).to_have_count(1)
+    cards.nth(1).scroll_into_view_if_needed()
+    page.wait_for_timeout(200)
+    before = page.evaluate("document.querySelector('.messages-scroll').scrollTop")
+    expect(cards.nth(0).get_by_test_id("proposal:state")).to_contain_text("Permitiste siempre")
+    cards.nth(1).get_by_test_id("proposal:reject").click()
+    expect(page.get_by_test_id("proposal:resolution")).to_have_count(2)
+    after = page.evaluate("document.querySelector('.messages-scroll').scrollTop")
+    bottom = page.evaluate("(() => { const s = document.querySelector('.messages-scroll'); return s.scrollHeight - s.clientHeight; })()")
+    assert after < bottom - 100, (before, after, bottom)  # la tarjeta que falta sigue a la vista
+    assert count(page, "chat_reply") == replies + 1, "queda una tarjeta: el agente espera"
+    # Una vencida lo dice y no traba a las demás.
+    cards.nth(2).get_by_test_id("proposal:once").click()
+    expect(cards.nth(2).get_by_test_id("proposal:state")).to_contain_text("venció")
+    expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hecho, gracias.")
+    assert count(page, "chat_reply") == replies + 2
+    # Otra tanda: escribir otra cosa la deja pendiente y se puede decidir después.
+    page.evaluate("window.backend.chat.proposal = {...window.backend.chat.proposal[1], id: 'pa-3'}")
+    page.locator("#chat-input").fill("Otra vez")
+    page.get_by_role("button", name="Enviar").click()
+    expect(cards).to_have_count(4)
+    page.evaluate("window.backend.chat.proposal = null")
+    page.locator("#chat-input").fill("¿Y el clima?")
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Listo.")
+    expect(cards.nth(3).get_by_test_id("proposal:once")).to_be_enabled()
+    cards.nth(3).get_by_test_id("proposal:once").click()
+    # Aprobada, pero falló: se ve como fallo y con su motivo, no como permitida.
+    expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_text("No se pudo aplicar — No se pudo crear el chat.")
+    expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_class(re.compile(r"\bfail\b"))
+    # En inglés, lo que el host escribió solo para el agente queda plegado y no como resultado.
+    page.evaluate("window.backend.language = 'en'; window.mockEvent('language_changed', null)")
+    expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_text("Could not apply — Could not create the chat.")
+    expect(cards.nth(3).get_by_test_id("proposal:raw")).to_have_count(0)
+    expect(cards.nth(1).get_by_test_id("proposal:state")).not_to_contain_text("Rechazada")
+    raw = cards.nth(1).get_by_test_id("proposal:raw")
+    expect(raw.get_by_text("Rechazada.")).to_be_hidden()
+    raw.locator("summary").click()
+    expect(raw.get_by_text("Rechazada.")).to_be_visible()
+    page.close()
+    # Cada chat por su lado (TK #96): mientras uno responde se puede usar otro.
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}; window.backend.chat.hold = true")
+    draft, listed = page.get_by_test_id("panel:chat-draft"), page.get_by_test_id("panel:message-list").locator("li")
+    page.locator("#chat-input").fill("Primero")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_contain_text("soy Boetos.")
+    # El lector de pantalla oye que responde; el borrador no se relee con cada fragmento.
+    expect(page.get_by_test_id("panel:announce")).to_have_text("Pensando…")
+    assert draft.get_attribute("aria-live") is None
+    page.evaluate("window.firstReply = window.backend.chat.release; window.backend.chat.hold = false")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(draft).to_have_count(0)
+    page.locator("#chat-input").fill("Segundo")
+    page.get_by_role("button", name="Enviar").click()
+    expect(listed).to_have_count(2)
+    expect(listed.last).to_contain_text("Listo.")
+    page.get_by_test_id("panel:history-toggle").click()
+    expect(page.get_by_test_id("panel:conversation-replying")).to_have_count(1)
+    page.wait_for_timeout(300)
+    page.screenshot(path=shots / "chat-parallel.png")
+    page.get_by_role("button", name="Abrir la conversación Primero").click()
+    expect(draft).to_contain_text("soy Boetos.")
+    page.get_by_test_id("panel:chat-stop").click()
+    assert args_of(page, "chat_cancel") == {"conversationId": "c1"}
+    page.get_by_test_id("panel:history-toggle").click()
+    page.get_by_role("button", name="Abrir la conversación Segundo").click()
+    page.evaluate("window.firstReply()")
+    expect(page.get_by_test_id("panel:unread")).to_be_visible()
+    expect(listed).to_have_count(2)
+    # Si un chat no carga, no se ven los mensajes del otro y se reintenta ahí mismo.
+    page.evaluate("window.backend.brokenMessages = true")
+    page.get_by_test_id("panel:history-toggle").click()
+    expect(page.get_by_test_id("panel:conversation-unread")).to_have_count(1)
+    page.get_by_role("button", name="Abrir la conversación Primero").click()
+    expect(page.get_by_test_id("panel:load-failed")).to_be_visible()
+    expect(listed).to_have_count(0)
+    page.screenshot(path=shots / "chat-load-failed.png")
+    page.evaluate("window.backend.brokenMessages = false")
+    page.get_by_test_id("panel:load-retry").click()
+    expect(listed).to_have_count(2)
+    expect(page.get_by_test_id("panel:unread")).to_have_count(0)
+    # Lo escrito y sin enviar es de cada chat (TK #121), también el del que todavía no se creó.
+    def go(name):
+        page.get_by_test_id("panel:history-toggle").click()
+        page.get_by_role("button", name=f"Abrir la conversación {name}").click()
+    field = page.locator("#chat-input")
+    field.fill("a medias en el primero")
+    go("Segundo")
+    expect(field).to_have_value("")
+    field.fill("a medias en el segundo")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(field).to_have_value("")
+    field.fill("para uno nuevo")
+    go("Primero")
+    expect(field).to_have_value("a medias en el primero")
+    go("Segundo")
+    expect(field).to_have_value("a medias en el segundo")
+    field.fill("")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(field).to_have_value("para uno nuevo")
+    field.fill("")
+    go("Primero")
+    field.fill("")
+    # Al terminar, la respuesta usa lo que ya estaba dibujado: rehacerla trababa un instante.
+    page.evaluate("window.backend.chat.hold = true")
+    field.fill("Con marca")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_contain_text("soy Boetos.")
+    page.evaluate("document.querySelector('[data-testid=\"panel:chat-draft\"] .markdown').marca = true")
+    page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
+    expect(draft).to_have_count(0)
+    assert page.evaluate("document.querySelector('.messages > li:last-child .markdown').marca === true")
+    expect(listed).to_have_count(4)
+    # Un fallo dice qué pasó y deja el motivo técnico a mano; el intento siguiente empieza limpio.
+    page.evaluate("window.backend.chat.broken = 'causa=- finish=SAFETY'")
+    field.fill("Algo que falla")
+    page.get_by_role("button", name="Enviar").click()
+    detail = page.get_by_test_id("panel:error-detail")
+    expect(detail.locator("code")).to_be_hidden()
+    detail.locator("summary").click()
+    expect(detail).to_contain_text("finish=SAFETY")
+    page.screenshot(path=shots / "chat-error-detail.png")
+    page.evaluate("window.backend.chat.broken = null")
+    field.fill("Otra vez")
+    page.get_by_role("button", name="Enviar").click()
+    expect(listed.last).to_contain_text("Listo.")
+    expect(detail).to_have_count(0)
+    # Quien subió a leer no pierde el lugar cuando llega texto; un botón lo lleva a lo último.
+    page.locator("#chat-input").fill("renglón\n" * 120)
+    page.evaluate("window.backend.chat.hold = true")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_be_visible()
+    page.evaluate("document.querySelector('.messages-scroll').scrollTop = 0")
+    latest = page.get_by_test_id("panel:to-latest")
+    expect(latest).to_be_visible()
+    page.evaluate("window.backend.chat.release()")
+    expect(draft).to_have_count(0)
+    page.wait_for_timeout(200)
+    assert page.evaluate("document.querySelector('.messages-scroll').scrollTop") == 0
+    page.screenshot(path=shots / "chat-latest.png")
+    latest.click()
+    expect(latest).to_have_count(0)
+    # Demasiado largo en bytes: lo dice y no pierde el texto.
+    page.evaluate("window.backend.chat.hold = false")
+    page.locator("#chat-input").fill("ñ" * 40000)
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_role("alert").filter(has_text="demasiado largo")).to_be_visible()
+    assert len(page.locator("#chat-input").input_value()) == 40000
     page.close()
     # El panel tiene la entrada «Workflows» que abre su ventana (TK #57).
     page = native_panel(browser, snapshot_of(1), view=None)
@@ -1842,6 +2299,121 @@ with sync_playwright() as playwright:
     local = saved[-1]["args"]["config"]["stt"]
     assert local["engine"] == "whisper-local" and local["executable"].endswith("whisper-server.exe") and local["model"].endswith("ggml-base.bin"), local
     page.close()
+    # Escucha activa con el panel oculto (TK #80): sigue, responde por voz y solo la apaga la persona.
+    page = native_panel(browser, snapshot_of(1))
+    page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}")
+    settings_tab(page, "voice")
+    for field, value in (("voice-wake", "hola"), ("voice-silence", "1")):
+        page.get_by_test_id(field).fill(value)
+        page.get_by_test_id(field).dispatch_event("change")
+    chat_view(page)
+    page.locator("#chat-input").fill("borrador a medias")
+    listen_button = page.get_by_test_id("panel:chat-listen")
+    spoke = "(text) => invocations.some((i) => i.command === 'voice_speak' && i.args.text.includes(text))"
+    listen_button.click()
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+    page.wait_for_function("invocations.some((i) => i.command === 'append_message')", timeout=40000)
+    expect(listen_button).to_have_attribute("aria-pressed", "true")
+    sent = args_of(page, "append_message")["content"]
+    assert "desde el micrófono" in sent and "borrador" not in sent, sent
+    expect(page.locator("#chat-input")).to_have_value("borrador a medias")
+    # La respuesta se dice aunque «Decir en voz alta las respuestas» esté apagado.
+    assert page.evaluate("window.backend.voice.config.speak_replies") is False
+    page.wait_for_function(spoke, arg="soy Boetos", timeout=10000)
+    # Una propuesta pide abrir el panel; nada se aprueba por voz.
+    page.evaluate("""window.backend.chat.proposal = {id: 'pp-voz', kind: 'mcp_add', title: 'Agregar Git', rows: [],
+      warning: '', secrets: [], assign: null, buttons: ['apply', 'reject']}""")
+    page.wait_for_function(spoke, arg="abrí el panel", timeout=60000)
+    assert count(page, "proposal_resolve") == 0
+    # Un fallo pasajero no la apaga: reintenta y se recupera.
+    status = page.get_by_test_id("panel:listen-status")
+    page.evaluate("window.backend.failTranscribe = 'provider_unavailable'")
+    expect(status).to_have_attribute("data-status", "retrying", timeout=30000)
+    expect(listen_button).to_have_attribute("aria-pressed", "true")
+    page.evaluate("window.backend.failTranscribe = null")
+    expect(status).not_to_have_attribute("data-status", "retrying", timeout=15000)
+    expect(page.get_by_test_id("panel:voice-error")).to_have_count(0, timeout=30000)
+    # El avatar la apaga.
+    page.evaluate("window.dispatchEvent(new StorageEvent('storage', {key: 'boetos:stop-listening', newValue: '1'}))")
+    expect(listen_button).to_have_attribute("aria-pressed", "false")
+    expect(status).to_have_count(0)
+    assert page.evaluate("localStorage.getItem('boetos:listening')") == "false"
+    # Un fallo que impide seguir sí la detiene, y se avisa por voz.
+    page.evaluate("mockEvent('window_visibility', {visible: true})")
+    listen_button.click()
+    expect(listen_button).to_have_attribute("aria-pressed", "true")
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+    # Recién con el panel oculto: con él visible, el fallo se muestra y no se dice.
+    page.evaluate("window.backend.failTranscribe = 'auth_required'")
+    page.wait_for_function(spoke, arg="se apagó", timeout=30000)
+    expect(listen_button).to_have_attribute("aria-pressed", "false")
+    page.evaluate("window.backend.failTranscribe = null")
+    # La voz del sistema cuenta como activa hasta que el host dice que terminó, no por tiempo estimado.
+    page.evaluate("window.backend.speaking = true; mockEvent('agent_inbox', {conversation_id: null, speak: 'Hola'})")
+    page.wait_for_timeout(2500)
+    expect(page.get_by_test_id("panel:voice-stop")).to_have_count(1)
+    page.evaluate("window.backend.speaking = false")
+    expect(page.get_by_test_id("panel:voice-stop")).to_have_count(0)
+    # Un dictado suelto (sin escucha activa) sí se corta al ocultar.
+    page.evaluate("mockEvent('window_visibility', {visible: true})")
+    page.get_by_test_id("panel:chat-mic").click()
+    expect(page.get_by_test_id("panel:chat-mic")).to_have_attribute("aria-pressed", "true")
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+    expect(page.get_by_test_id("panel:chat-mic")).to_have_attribute("aria-pressed", "false")
+    page.close()
+    # Motor del navegador con cortes de red (TK #83): un corte breve no pierde el mensaje.
+    page = native_panel(browser, snapshot_of(1))
+    page.evaluate("""() => {
+      window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'};
+      window.backend.speaking = false;
+      window.starts = 0;
+      window.SpeechRecognition = window.webkitSpeechRecognition = class {
+        start() { window.starts++; window.rec = this; if (window.offline) setTimeout(() => this.cut(), 20); }
+        say(text) { this.onresult?.({results: [[{transcript: text}]]}); }
+        cut() { this.onerror?.({error: 'network'}); this.onend?.(); }
+        stop() { this.onend?.(); }
+        abort() {}
+      };
+    }""")
+    settings_tab(page, "voice")
+    page.get_by_test_id("voice-stt-engine").select_option("web-speech")
+    page.get_by_test_id("voice-save").click()
+    expect(page.get_by_role("status").filter(has_text="guard")).to_be_visible()
+    chat_view(page)
+    page.get_by_test_id("panel:chat-listen").click()
+    status = page.get_by_test_id("panel:listen-status")
+    expect(status).to_have_attribute("data-status", "wake")
+    page.evaluate("mockEvent('window_visibility', {visible: false})")
+
+    def wake_up():
+        page.evaluate("rec.say('hola boetos')")
+        expect(status).to_have_attribute("data-status", "dictating")
+        page.wait_for_timeout(2500)  # termina «te estoy escuchando» y su margen de eco
+
+    wake_up()
+    # Un resultado vacío no cuenta como voz: el mensaje sigue abierto pasado el silencio de envío.
+    page.evaluate("rec.say('')")
+    page.wait_for_timeout(3500)
+    expect(status).to_have_attribute("data-status", "dictating")
+    starts = page.evaluate("rec.say('contame un'); window.starts")
+    page.evaluate("rec.cut()")
+    page.wait_for_function("(n) => window.starts > n", arg=starts)
+    page.evaluate("rec.say('chiste corto')")
+    wait_command(page, "append_message")
+    assert args_of(page, "append_message")["content"] == "contame un chiste corto", args_of(page, "append_message")
+    page.wait_for_function(spoke, arg="soy Boetos", timeout=10000)
+    page.wait_for_timeout(2500)
+    # Sin red: lo entendido queda escrito, no se envía a medias, y se avisa. Al volver la red, sigue.
+    wake_up()
+    page.evaluate("rec.say('esto queda escrito'); window.offline = true; rec.cut()")
+    page.wait_for_function(spoke, arg="quedó escrito", timeout=10000)
+    expect(status).to_have_attribute("data-status", "retrying")
+    expect(page.locator("#chat-input")).to_have_value("esto queda escrito")
+    assert count(page, "append_message") == 1
+    page.evaluate("window.offline = false")
+    expect(status).to_have_attribute("data-status", "wake", timeout=15000)
+    expect(page.get_by_test_id("panel:chat-listen")).to_have_attribute("aria-pressed", "true")
+    page.close()
     # Memoria: categorías, vida mínima de 30 días, relaciones (grafo) y chat de origen.
     page = native_panel(browser, snapshot_of(1))
     settings_tab(page, "memory")
@@ -1938,54 +2510,47 @@ with sync_playwright() as playwright:
     # Orquestación: actividad de subagentes, agente principal configurable, automatizaciones y skills propuestas.
     page = native_panel(browser, snapshot_of(1), view=None)
     page.get_by_test_id("panel:activity").click()
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("3")
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
     expect(page.get_by_test_id("activity-live")).to_contain_text("Buscar tres ideas para el avatar")
+    expect(page.get_by_test_id("activity-live").get_by_test_id("run-tokens")).to_contain_text("≈12,3")
+    expect(page.get_by_test_id("activity-recent").get_by_test_id("run-tokens")).to_have_text("850 tokens")
     page.get_by_test_id("activity-live").locator(".line").first.click()
+    expect(page.get_by_test_id("run-usage")).to_contain_text("modelo-x")
+    expect(page.get_by_test_id("run-usage")).to_contain_text("Aproximado")
     expect(page.locator(".detail ol")).to_contain_text("Voy a buscar la información.")
     expect(page.locator(".detail ol li[data-kind='action']")).to_contain_text("ListRuns")
     page.get_by_test_id("activity-recent").locator(".line").nth(1).click()
-    expect(page.locator(".detail .fail")).to_contain_text("timeout")
+    expect(page.locator(".detail .fail")).to_contain_text("máximo de tokens")
+    expect(page.locator(".detail")).to_have_count(1)
+    expect(page.get_by_test_id("run-usage")).to_have_count(0)  # sin consumo registrado
     page.get_by_test_id("activity-goal").fill("Resumí las novedades")
     page.get_by_test_id("activity-start").click()
     assert args_of(page, "orchestra_manage", 1)["request"] == {"action": "start_run", "agent_id": "a-main", "goal": "Resumí las novedades"}
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("4")
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("2")
     page.get_by_test_id("activity-live").get_by_test_id("activity-cancel").first.click()
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("3")
-    # Terminales: un trabajo propuesto por un agente se aprueba, uno en curso se vigila y se detiene.
-    expect(page.get_by_test_id("cli-pending")).to_contain_text("no se lanza hasta que lo apruebes")
-    expect(page.get_by_test_id("activity-cli-live")).to_contain_text("sin salida hace rato")
-    page.get_by_test_id("activity-cli-live").locator(".line").first.click()
-    expect(page.get_by_test_id("cli-output")).to_contain_text("Editando src/lib.rs")
-    page.wait_for_timeout(300)
-    page.screenshot(path=shots / "activity-cli.png")
-    page.get_by_test_id("cli-approve").click()
-    expect(page.get_by_test_id("cli-pending")).to_have_count(0)
-    page.get_by_test_id("cli-cancel").first.click()
-    page.get_by_test_id("activity-mode-cli").click()
-    page.get_by_test_id("activity-tool").select_option("opencode")
-    page.get_by_test_id("activity-goal").fill("Corré el linter")
-    page.get_by_test_id("activity-start").click()
-    last = args_of(page, "orchestra_manage", 5)["request"]
-    assert last["action"] == "start_cli" and last["tool"] == "opencode" and last["prompt"] == "Corré el linter", last
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    page.screenshot(path=shots / "activity.png")
     page.get_by_test_id("panel:activity").click()
     expect(page.locator("#chat-input")).to_be_visible()
 
     settings_tab(page, "agents")
     expect(page.get_by_test_id("agent-list")).to_contain_text("principal")
-    auto = page.get_by_test_id("autonomy")
-    expect(auto).to_be_checked()
-    auto.uncheck()
-    expect(auto).not_to_be_checked()
-    assert page.evaluate("invocations.some((i) => i.command === 'orchestra_manage' && i.args.request.action === 'set_autonomy' && i.args.request.enabled === false)")
-    auto.check()
-    expect(auto).to_be_checked()
-    page.screenshot(path=shots / "agents-autonomy.png")
+    default = page.get_by_test_id("approval-default")
+    expect(default).to_have_value("semi_automatic")
+    default.select_option("manual")
+    expect(page.get_by_test_id("approval-default-hint")).to_contain_text("también para leer")
+    assert page.evaluate("backend.orch.default_approval") == "manual"
+    # Un permiso «siempre» se ve y se retira.
+    expect(page.get_by_test_id("approval-grants")).to_contain_text("Guardar recuerdos")
+    page.screenshot(path=shots / "agents-approval.png")
+    page.get_by_test_id("approval-revoke").click()
+    expect(page.get_by_test_id("approval-grants")).to_have_count(0)
     page.get_by_test_id("agent-edit").first.click()
     expect(page.get_by_test_id("agent-form")).not_to_contain_text("Puede delegar")
     page.get_by_test_id("agent-prompt").fill("Sos Boetos. Respondé siempre con voseo.")
     page.get_by_test_id("agent-model").fill("modelo-especial")
     page.get_by_test_id("agent-save").click()
-    saved = args_of(page, "orchestra_manage", 8)["request"]
+    saved = args_of(page, "orchestra_manage", page.evaluate("invocations.filter((i) => i.command === 'orchestra_manage').length") - 1)["request"]
     assert saved["action"] == "save_agent" and saved["agent"]["model"] == "modelo-especial", saved
     expect(page.get_by_test_id("agent-list")).to_contain_text("voseo")
     page.get_by_test_id("agent-new").click()
@@ -2007,6 +2572,7 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "system-tab.png")
     box.uncheck()
     expect(box).not_to_be_checked()
+    limits_and_retention(page, shots)
     # Tamaño del panel: tamaños predefinidos y asas en los bordes.
     page.get_by_test_id("panel-size-large").click()
     page.wait_for_timeout(200)
@@ -2014,6 +2580,30 @@ with sync_playwright() as playwright:
     assert resized, "debe pedir el cambio de tamaño al host"
     assert page.evaluate("JSON.parse(localStorage.getItem('boetos.panel-size'))") == {"width": 1120, "height": 860}
     expect(page.get_by_test_id("size-error")).to_have_count(0)
+    # Idioma: se elige en General, cambia todo en el momento y no pide configurar la revisión.
+    page.evaluate("window.backend.failLanguage = true")
+    page.get_by_test_id("language").select_option("en")
+    expect(page.get_by_test_id("language-error")).to_contain_text("No se pudo guardar el idioma")
+    expect(page.get_by_test_id("language")).to_have_value("es")
+    page.evaluate("window.backend.failLanguage = false")
+    page.get_by_test_id("language").select_option("en")
+    expect(page.get_by_role("button", name="Settings", exact=True)).to_be_visible()
+    expect(page.get_by_test_id("language-error")).to_have_count(0)
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    assert args_of(page, "set_language", 1) == {"language": "en"}
+    expect(page.get_by_role("tab", name="Avatar")).to_be_visible()
+    settings_tab(page, "avatar")
+    expect(page.get_by_role("button", name="Play")).to_be_visible()
+    expect(page.get_by_label("Animation", exact=True)).to_be_visible()
+    # Guardar la revisión conserva el idioma vigente.
+    settings_tab(page, "review")
+    page.get_by_role("button", name="Save settings").click()
+    expect(page.get_by_text("Settings saved.")).to_be_visible()
+    assert args_of(page, "set_settings", 0)["settings"]["language"] == "en"
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    settings_tab(page, "system")
+    page.get_by_test_id("language").select_option("es")
+    expect(page.locator("html")).to_have_attribute("lang", "es")
     page.get_by_test_id("resize-se").dispatch_event("pointerdown", {"button": 0})
     grips = [i for i in page.evaluate("invocations") if i["command"] == "plugin:window|start_resize_dragging"]
     assert grips and grips[-1]["args"]["value"] == "SouthEast", grips
@@ -2123,6 +2713,13 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("mcp-result")).to_contain_text("<b>prueba</b>")
     expect(page.get_by_test_id("mcp-result").locator("b")).to_have_count(0)
     assert args_of(page, "mcp_respond", 1)["token"] != args_of(page, "mcp_respond")["token"]
+    # Las skills aprobadas de un servidor también se ven y se revocan (TK #120).
+    grants = page.get_by_test_id("mcp-grants")
+    expect(grants).to_contain_text("Skill aprobada")
+    grants.get_by_test_id("mcp-grant-revoke").nth(1).click()
+    expect(grants).not_to_contain_text("Skill aprobada")
+    expect(grants).to_contain_text("Docs / buscar")
+    assert args_of(page, "mcp_grants", 1)["request"] == {"action": "revoke", "item_id": "srv", "tool": "skill://guia/SKILL.md", "skill": True}
     page.get_by_test_id("mcp-audit").locator("summary").click()
     expect(page.get_by_test_id("mcp-audit")).to_contain_text("Completada")
     expect(page.get_by_test_id("mcp-audit")).not_to_contain_text("prueba")
@@ -2265,14 +2862,15 @@ with sync_playwright() as playwright:
     # La conversación más nueva queda seleccionada y sus mensajes cargados.
     expect(page.locator(".messages li[data-role='user']")).to_contain_text("Prepará la revisión")
     assert args_of(page, "get_messages") == {"conversationId": "c1"}
-    # Crear conversación nueva.
+    # Una conversación nueva empieza en blanco: se crea al enviar y toma el título del mensaje.
     page.get_by_test_id("panel:new-conversation").click()
-    assert args_of(page, "create_conversation") == {"title": "Nueva conversación"}
     expect(page.locator(".messages")).to_have_count(0)
+    assert count(page, "create_conversation") == 0
     # Enviar un mensaje de usuario.
     page.locator("#chat-input").fill("Hola Boetos")
     page.get_by_test_id("panel:chat-send").click()
     assert args_of(page, "append_message") == {"conversationId": "c2", "content": "Hola Boetos"}
+    assert args_of(page, "create_conversation") == {"title": "Hola Boetos"}
     expect(page.locator(".messages li[data-role='user']")).to_contain_text("Hola Boetos")
     # El mensaje del asistente llega por el evento, no por un comando.
     messages_before = count(page, "get_messages")
@@ -2356,6 +2954,7 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("El reintento debe usar el mismo pedido.")).to_have_count(0)
     page.close()
 
+    assert not rejected, sorted(set(rejected))
     assert not page_errors, page_errors
     browser.close()
 

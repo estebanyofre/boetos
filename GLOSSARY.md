@@ -25,22 +25,26 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Paso | Línea del registro observable de una ejecución: texto del modelo, acción pedida, resultado devuelto por el anfitrión o nota del sistema. |
 | Servicio de tareas | Conjunto de casos de uso Rust que inicia, cancela, recupera y proyecta tareas. Es código determinista, no un agente. |
 | Perfil | Par proveedor y modelo con un nivel de razonamiento, que recibe asignaciones del catálogo. Clases: predefinido (derivado al arrancar, no se guarda), permanente y temporal (con prompt propio y vencimiento). |
-| Skill | Texto de solo instrucciones que se suma al contexto de un perfil. No contiene código ni concede permisos. La que crea un agente queda pendiente de aprobación. |
+| Skill | Texto de solo instrucciones que se suma al contexto de los agentes. No contiene código ni concede permisos. La que crea un agente pide permiso según el nivel de aprobación. |
+| Skill aprendida | La que guarda la app cuando el modelo corrige una acción que había armado mal. Su texto sale del catálogo de acciones. |
 | Catálogo | Conjunto de servidores MCP y skills instalados (ítems del catálogo) y sus asignaciones por perfil. Las herramientas cuelgan de cada servidor y no son ítems. No confundir con catálogo evaluado: los modelos que Boetos probó y puede ofrecer como predeterminados. |
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
-| Servidor MCP | Programa local que Boetos lanza y al que habla por stdin y stdout. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
+| Servidor MCP | Programa local que Boetos lanza, con los permisos de la persona, o servicio remoto por HTTP que ofrece herramientas. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
 | Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
-| Autonomía | Opción por la que lo que crean los agentes rige de inmediato, sin aprobación de la persona. |
+| Tope de ejecución | Tiempo y tokens máximos de cada ejecución de un agente o respuesta del chat. Al pasarse, se detiene con un error claro. |
+| Retención | Días de actividad terminada que se conservan. De fábrica, todo. No alcanza a mensajes, memorias ni chats fijados. |
+| Nivel de aprobación | Cuándo pide permiso el agente en un chat o automatización: Manual (siempre), Semiautomático (para lo que cambia algo) o Automático (nunca). |
+| Permiso «siempre» | Decisión de la persona de no volver a preguntar por una acción o herramienta en Semiautomático. Se revoca en Ajustes. |
 | Memoria | Dato persistente del agente con categoría, vida mínima de 30 días (después temporal o permanente), conversación de origen y relaciones con otras memorias. |
-| Herramienta | Operación que anuncia un servidor MCP y que un perfil puede llamar con asignación, habilitación y confirmación de la persona. Lo que el servidor declara sobre ella es una pista, no una garantía. No confundir con acción ni con herramienta de terminal. |
+| Herramienta | Operación que anuncia un servidor MCP y que un perfil puede llamar con asignación, habilitación y confirmación de la persona. Lo que el servidor declara sobre ella es una pista, no una garantía. No confundir con acción. |
 | Habilitación | Marca explícita por herramienta: descubrirla no la habilita, y un descriptor cambiado la deshabilita hasta que se revise. |
 | Asignación | Par (perfil, ítem del catálogo). Selecciona una capacidad; no es una autorización de ejecución. |
 | Revocación | Quitar una asignación. Es inmediata y deja sin efecto las llamadas pendientes o en curso de ese par. |
 | Llamada a herramienta | Registro de una llamada: quién la pidió, qué herramienta y en qué versión, si hubo confirmación, estado y tiempos. Nunca guarda argumentos ni respuestas. |
 | Permiso | Autorización delimitada para una operación, un recurso y una vigencia. Hoy se expresa como asignaciones del catálogo y como la decisión que el núcleo toma en cada llamada. |
 | Aprobación | Decisión del usuario sobre una solicitud concreta (por ejemplo, una llamada a herramienta con ciertos argumentos). |
-| Pendiente de aprobación | Estado de un schedule, hook, skill o trabajo de terminal creado por un agente: no se dispara, no se inyecta ni arranca hasta que la persona lo aprueba. |
+| Pendiente de aprobación | Estado de un schedule, hook o skill creado por un agente: no se dispara ni se inyecta hasta que la persona lo aprueba. |
 | Origen | Quién creó un elemento: la persona (`user`) o un agente (`agent`). |
 | Disparador | Schedule o hook que despierta a un agente con un prompt. No confundir con el disparador de un workflow (ver abajo). |
 | Workflow | Grafo acíclico de nodos con disparadores, entradas, permisos y versiones inmutables (`boetos.workflow/v1`). Convive con los schedules y hooks: no los reemplaza ([ADR-0008](Docs/adr/0008-workflows.md)). |
@@ -60,12 +64,10 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Run de workflow | Una ejecución de un workflow con la versión exacta con que arrancó. No es una ejecución de agente (`agent_run`). |
 | Schedule | Disparador periódico: repite un prompt cada cierto intervalo (mínimo 60 segundos). |
 | Hook | Disparador que reacciona a un evento interno. |
-| Evento de hook | Suceso interno que un hook puede escuchar: `app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_finished`, `cli_failed`, `cli_stalled`. |
-| Acción | Pedido que el modelo escribe en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
-| Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Las herramientas de terminal se lanzan dentro de ella. |
-| Herramienta de terminal | Herramienta externa de una lista cerrada (Codex, Claude Code, OpenCode) que Boetos lanza en su modo no interactivo y sin intérprete de comandos. |
-| Trabajo de terminal | Una corrida de una herramienta de terminal en la carpeta de un proyecto. El de la persona arranca en cola; el que propone un agente queda pendiente de aprobación. Conserva solo la cola de su salida. |
-| Detenido | Trabajo de terminal en curso que lleva 300 segundos sin salida. Es un aviso: no se cancela solo. |
+| Evento de hook | Suceso interno que un hook puede escuchar: `app_started`, `run_completed`, `run_failed`, `conversation_message`. |
+| Grupo de acciones | Acciones de un mismo tema que se le ofrecen juntas al modelo; pide los que le faltan con `load_actions`. |
+| Acción | Pedido del modelo, como función nativa o en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
+| Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Boetos solo la mira. |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
 | Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
 | Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. No confundir con el resultado de una ejecución de agente, que es texto del modelo sin validar. |
@@ -79,7 +81,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Push-to-talk | Atajo global (`BOETOS_TALK_SHORTCUT`, por defecto `Ctrl+Mayús+M`): mantenido, el panel dicta; al soltar, envía lo dicho. |
 | Insignia de micrófono | Círculo rojo con micrófono sobre el avatar mientras el micrófono está abierto. |
 | Sonidos del avatar | Sonidos sintetizados al cambiar de animación o al aparecer/desaparecer; se apagan y regulan en Ajustes › General. |
-| OAuth (inicio de sesión) | Forma de usar un modelo con la cuenta de una plataforma: la persona inicia sesión en su sitio y el token resultante se guarda en el almacén del SO y se envía como Bearer. Usa PKCE y una redirección de loopback. |
+| Cuenta de ChatGPT (Sign in with ChatGPT) | Familia de proveedor que usa los modelos con el plan de ChatGPT de la persona, sin clave de API: inicia sesión en el sitio de OpenAI (PKCE y redirección de loopback) y los tokens se guardan en el almacén del SO. Ver [ADR-0010](Docs/adr/0010-cuenta-de-chatgpt.md). |
 | Propuesta | Algo que el agente quiere hacer y que necesita a la persona (un ajuste sensible, agregar un servidor MCP, usar una herramienta). No se ejecuta: queda en el host y el chat muestra una tarjeta con «Aprobar» o «Rechazar». Viaja como bloque `boetos-proposal`; la decisión vuelve como `boetos-resolution`. |
 | Permiso «siempre» | Permiso de la persona para que el agente use una herramienta MCP sin preguntar cada vez. Queda atado al descriptor de la herramienta (si el servidor la cambia, deja de regir) y se revoca en Ajustes → MCP. |
 | Servidor MCP remoto | Servidor MCP al que Boetos habla por HTTP (https) en lugar de lanzar un programa; su token vive en el almacén del SO. No confundir con el servidor local, que es un proceso en el equipo. |

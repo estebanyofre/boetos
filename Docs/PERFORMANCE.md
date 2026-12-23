@@ -16,17 +16,19 @@ Boetos debe poder quedar abierto todo el día sin notarse, responder al instante
 | Arranque en frío hasta bandeja disponible | Registrar; fijar presupuesto | Build release, equipo identificado |
 | Bundle de la ventana del avatar | Mínimo posible; sin dependencias de chat/markdown | Informe de build por entrada |
 
+`npm run test:native:chat` mide en Windows atajo, primer texto, cuadros durante el streaming y chat largo, con topes holgados que detectan trabas; los primeros números están en el [registro del 2026-12-23](registros/2026-12-23-fluidez-chat-windows.md). Son de un ejecutable de depuración; con `-- --release` mide el de release. `scripts/measure-idle.ps1` mide CPU y memoria en reposo ([registro](registros/2026-12-23-reposo-windows.md)). Ninguno reemplaza el protocolo de abajo.
+
 ## Técnicas obligatorias
 
 | Área | Técnica |
 |---|---|
 | Build Rust | Perfil release con `lto = true`, `codegen-units = 1`, `strip = true`; evaluar `opt-level = "s"` frente a `3` midiendo. |
-| Frontend | Svelte 5 compilado; una entrada Vite por ventana; secciones secundarias con import dinámico; fuentes en subconjunto; sin frameworks de UI pesados. |
+| Frontend | Svelte 5 compilado; una entrada Vite por ventana; secciones secundarias con import dinámico; un chat dibuja sus últimos 30 mensajes y suma los anteriores al subir, de a 5 por cuadro; fuentes en subconjunto; sin frameworks de UI pesados. |
 | IPC | `tauri::ipc::Channel` para streaming, fragmentos agrupados cada 16–50 ms; eventos solo para cambios persistidos; tipos generados para evitar validaciones redundantes en JS. |
 | Ventanas | Avatar no activable y con click-through en zonas transparentes; arrastre mediante el controlador de gesto nativo, sin IPC desde el WebView por cada movimiento del puntero y sin hooks globales fuera del gesto. Durante el gesto, el host envía al avatar como máximo 60 muestras de velocidad por segundo. Panel: medir precreado oculto frente a creado bajo demanda y elegir según latencia y memoria. |
 | Animación | Ver [Movimiento](MOTION.md): pausa por señal del host, temporizadores en reposo, solo `transform`/`opacity`, lienzo acotado. |
 | SQLite | WAL, `synchronous=NORMAL`, statements cacheados, un único escritor y lecturas en conexiones separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)). |
-| Runtime | Actividad periódica acotada: sondeo de puntero del avatar en Windows (30 Hz, decide el click-through), tick de 30 s de schedules/hooks de `agent_trigger` y tick de 30 s del planificador de workflows (en reposo solo lista workflows activos; la medición solo ocurre al vencer). Inicialización diferida de proveedores, credenciales, voz y agentes; liberar recursos al desactivar funciones. Sin medición de CPU en reposo todavía (PERF-01). |
+| Runtime | Actividad periódica acotada: sondeo de puntero del avatar en Windows (30 Hz, decide el click-through), tick de 30 s de schedules/hooks de `agent_trigger` y tick de 30 s del planificador de workflows (en reposo solo lista workflows activos; la medición solo ocurre al vencer). Inicialización diferida de proveedores, credenciales, voz y agentes; liberar recursos al desactivar funciones. CPU en reposo en Windows: 0,2–0,3 % de un núcleo ([registro](registros/2026-12-23-reposo-windows.md)). El audio de los sonidos se suspende al terminar cada uno. |
 | Red | Cliente HTTP reutilizado con keep-alive; streaming desde el primer byte. |
 
 ## Protocolo de medición
@@ -39,12 +41,12 @@ Boetos debe poder quedar abierto todo el día sin notarse, responder al instante
 
 ## Controles en CI (PERF-02)
 
-| Control | Umbral | Estado (2026-12-19) |
+| Control | Umbral | Estado |
 |---|---|---|
 | Tamaño de bundle por ventana | Presupuesto acordado + 5 % | En el CI, solo informa; bloquea cuando exista `.github/workflows/bundle-budgets.json`. |
-| Benchmarks `criterion` del núcleo (transiciones, snapshot, validador, preparación de diffs grandes) | Regresión > 10 % requiere justificación | Solo local: `crates/boetos-tasks/benchmarks/perf_02.rs` y `crates/boetos-review/benches/review.rs` (comandos en [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md)). Entran al CI cuando haya presupuesto y línea base. |
+| Benchmarks `criterion` del núcleo (transiciones, snapshot, validador, preparación de diffs grandes) | Regresión > 10 % requiere justificación | Solo local: `crates/boetos-tasks/benchmarks/perf_02.rs` y `crates/boetos-review/benches/review.rs` (comandos en [referencias de la fase 0](registros/2026-12-18-fase-0-referencias.md)). Entran al CI cuando haya presupuesto y línea base. |
 | Tiempo de arranque headless del núcleo | Presupuesto acordado | Solo local: `cargo run --locked --release -p boetos-tasks --example headless_startup -- 20`. |
 
-El CI de GitHub Actions está pausado; la validación es local, con los comandos de [AGENTS.md](../AGENTS.md).
+El CI de GitHub Actions está desactivado hasta tener una corrida en verde; la validación es local, con los comandos de [AGENTS.md](../AGENTS.md).
 
 Las mediciones de UI y memoria por SO se registran manualmente en cada entrega hasta disponer de equipos de CI con sesión gráfica.

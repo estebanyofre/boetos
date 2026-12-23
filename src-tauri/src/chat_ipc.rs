@@ -1,34 +1,53 @@
 //! Conversación con el proveedor elegido (solo panel).
 //!
-//! La configuración (familia, URL, modelo) vive en las preferencias; la clave,
-//! en el almacén del SO bajo [`CREDENTIAL_REFERENCE`], y nunca vuelve a la UI.
+//! La configuración (familia, URL, modelo) vive en las preferencias; cada familia tiene su
+//! clave en el almacén del SO (`chat-key-<familia>`), que nunca vuelve a la UI y solo se envía
+//! al destino para el que se guardó, aunque cambie la URL. La familia
+//! `ChatGpt` no usa clave sino la sesión de la cuenta (ver `chatgpt_ipc`).
 //! La respuesta del modelo es texto no confiable: se guarda como mensaje del
 //! asistente y no concede ninguna herramienta ni permiso.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use boetos_provider::{
     CancellationToken, ChatDiagnostic, ChatMessage, ChatRole, ProviderError, ProviderKind,
 };
 use boetos_tasks::{
-    ConversationRepository, MessageRole, PreferencesPatch, PreferencesRepository, SqliteRepository,
+    ConversationRepository, MessageRole, ModelUsage, PreferencesPatch, PreferencesRepository,
+    SqliteRepository,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
 use zeroize::Zeroizing;
 
 use crate::{
+    chatgpt_ipc::ChatGpt,
     contract::{
         CONVERSATION_MESSAGE_EVENT, ChatConfig, ChatConfigView, ChatFragment, ChatModelView,
-        ChatProviderKind, PANEL_LABEL, WORKFLOWS_LABEL,
+        ChatProviderKind, PANEL_LABEL, SavedKeyView, WORKFLOWS_LABEL,
     },
     credential_ipc::DesktopCredentials,
-    credentials::CredentialStore,
+    credentials::{CredentialStore, KeyFor, NOWHERE, destination},
     orchestrator::Orchestrator,
     shell,
 };
 
-/// Referencia fija de la clave del proveedor de conversación.
-const CREDENTIAL_REFERENCE: &str = "chat-provider";
+/// Clave única que compartían todas las familias en versiones anteriores.
+const LEGACY_REFERENCE: &str = "chat-provider";
+/// Familias que se autentican con clave.
+const KEY_KINDS: [ChatProviderKind; 5] = [
+    ChatProviderKind::OpenAi,
+    ChatProviderKind::Gemini,
+    ChatProviderKind::Ollama,
+    ChatProviderKind::Anthropic,
+    ChatProviderKind::Compatible,
+];
 /// Turnos previos que se envían al modelo.
 const HISTORY_LIMIT: usize = 40;
 const MAX_MODEL_CHARS: usize = 200;
@@ -36,20 +55,27 @@ const MAX_URL_CHARS: usize = 2048;
 
 type Reply<T> = Result<T, &'static str>;
 
-/// Estado del módulo: repositorio, almacén de claves y la respuesta en curso.
+/// Cada cuánto se entrega al panel lo que el modelo fue escribiendo: fluido a la vista y sin
+/// redibujar la respuesta entera por cada palabra.
+const FRAGMENTS_EVERY: Duration = Duration::from_millis(40);
+
+/// Estado del módulo: repositorio, almacén de claves y las respuestas en curso, por chat.
 pub struct ChatService {
     db: Arc<SqliteRepository>,
     credentials: Arc<CredentialStore>,
-    active: Mutex<Option<CancellationToken>>,
+    account: Arc<ChatGpt>,
+    active: Mutex<HashMap<String, CancellationToken>>,
+    /// Las claves de versiones anteriores ya se repartieron y ataron a su destino.
+    migrated: AtomicBool,
 }
 
 /// Libera la respuesta en curso aunque el runtime descarte el futuro.
-struct Lease<'a>(&'a Mutex<Option<CancellationToken>>);
+struct Lease<'a>(&'a Mutex<HashMap<String, CancellationToken>>, &'a str);
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         if let Ok(mut active) = self.0.lock() {
-            active.take();
+            active.remove(self.1);
         }
     }
 }
@@ -57,10 +83,13 @@ impl Drop for Lease<'_> {
 /// Registra el servicio; debe ir después de las credenciales y el repositorio.
 pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
     let credentials = app.state::<DesktopCredentials>().store();
+    let account = Arc::clone(app.state::<Arc<ChatGpt>>().inner());
     app.manage(ChatService {
         db,
         credentials,
+        account,
         active: Mutex::default(),
+        migrated: AtomicBool::new(false),
     });
     Ok(())
 }
@@ -81,6 +110,103 @@ fn kind(kind: ChatProviderKind) -> ProviderKind {
         ChatProviderKind::Ollama => ProviderKind::Ollama,
         ChatProviderKind::Anthropic => ProviderKind::Anthropic,
         ChatProviderKind::Compatible => ProviderKind::Compatible,
+        ChatProviderKind::ChatGpt => ProviderKind::ChatGpt,
+    }
+}
+
+/// Referencia de la clave de `kind`; la cuenta de ChatGPT no tiene.
+fn key_reference(kind: ChatProviderKind) -> Option<&'static str> {
+    Some(match kind {
+        ChatProviderKind::OpenAi => "chat-key-open_ai",
+        ChatProviderKind::Gemini => "chat-key-gemini",
+        ChatProviderKind::Ollama => "chat-key-ollama",
+        ChatProviderKind::Anthropic => "chat-key-anthropic",
+        ChatProviderKind::Compatible => "chat-key-compatible",
+        ChatProviderKind::ChatGpt => return None,
+    })
+}
+
+/// Destino al que `config` envía su clave: el de su URL o el oficial de la familia.
+fn config_destination(config: &ChatConfig) -> Option<String> {
+    let url = Some(config.base_url.as_str())
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| kind(config.kind).default_base_url())?;
+    destination(url)
+}
+
+/// Ata a un destino las claves guardadas por versiones anteriores, antes de que nada pueda
+/// cambiar la URL: la familia configurada, al que venía usando; las demás, al oficial. Sin
+/// destino oficial no se sabe para cuál era y hay que reescribirla.
+fn bind_keys(store: &CredentialStore, saved: Option<&ChatConfig>) -> Reply<()> {
+    for family in KEY_KINDS {
+        let Some(reference) = key_reference(family) else {
+            continue;
+        };
+        let target = match saved.filter(|config| config.kind == family) {
+            Some(config) => config_destination(config),
+            None => kind(family).default_base_url().and_then(destination),
+        };
+        store
+            .bind(reference, target.as_deref().unwrap_or(NOWHERE))
+            .map_err(|_| "unavailable")?;
+    }
+    Ok(())
+}
+
+/// La clave de `config` para enviarla a su dirección; `None` si no hay.
+///
+/// # Errores
+/// `key_destination` si la guardada es de otro destino y la familia no funciona sin clave. Un
+/// servidor propio (Ollama o compatible) puede no pedirla: ahí se sigue sin enviarla.
+fn key_for(store: &CredentialStore, config: &ChatConfig) -> Reply<Option<Zeroizing<String>>> {
+    let (Some(reference), Some(target)) = (key_reference(config.kind), config_destination(config))
+    else {
+        return Ok(None);
+    };
+    match store
+        .get_for(reference, &target)
+        .map_err(|_| "unavailable")?
+    {
+        KeyFor::Ready(secret) => Ok(Some(Zeroizing::new(secret.expose().to_owned()))),
+        KeyFor::Elsewhere
+            if !matches!(
+                config.kind,
+                ChatProviderKind::Ollama | ChatProviderKind::Compatible
+            ) =>
+        {
+            Err("key_destination")
+        }
+        KeyFor::Elsewhere | KeyFor::Missing => Ok(None),
+    }
+}
+
+/// Pasa la clave compartida de versiones anteriores a la familia configurada, que es con la que
+/// se venía usando.
+fn migrate_key(store: &CredentialStore, saved: ChatProviderKind) -> Reply<()> {
+    let Some(reference) = key_reference(saved) else {
+        return Ok(());
+    };
+    let unavailable = |_| "unavailable";
+    let Some(legacy) = store.get(LEGACY_REFERENCE).map_err(unavailable)? else {
+        return Ok(());
+    };
+    if store.get(reference).map_err(unavailable)?.is_none() {
+        store.set(reference, legacy.expose()).map_err(unavailable)?;
+    }
+    store.delete(LEGACY_REFERENCE).map_err(unavailable)
+}
+
+/// Los rechazos de la cuenta de ChatGPT tienen mensajes propios: el resto queda igual.
+pub(crate) fn account_code(kind: ProviderKind, code: &'static str) -> &'static str {
+    if kind != ProviderKind::ChatGpt {
+        return code;
+    }
+    match code {
+        "auth_required" => "chatgpt_signed_out",
+        "usage_limited" => "chatgpt_usage_limited",
+        "account_not_eligible" => "chatgpt_not_eligible",
+        "unavailable" | "chat_unavailable" | "provider_unavailable" => "chatgpt_unavailable",
+        other => other,
     }
 }
 
@@ -88,6 +214,7 @@ fn kind(kind: ChatProviderKind) -> ProviderKind {
 pub(crate) fn failure(error: ProviderError) -> &'static str {
     match error {
         ProviderError::AuthRequired => "auth_required",
+        ProviderError::AccountNotEligible => "account_not_eligible",
         ProviderError::UsageLimited { .. } => "usage_limited",
         ProviderError::ProviderTimeout => "timeout",
         ProviderError::Cancelled => "cancelled",
@@ -102,18 +229,14 @@ pub(crate) fn failure(error: ProviderError) -> &'static str {
 /// `failure` sirve al listado de modelos y a las claves; en el chat un
 /// `InvalidOutput` o un `ProviderUnavailable` no pueden mostrar los textos de la
 /// revisión ni del almacén de credenciales. Códigos propios (`chat_*`) distinguen
-/// respuesta vacía, intento de llamar a una herramienta, bloqueo del proveedor,
+/// respuesta vacía, acción mal armada, bloqueo del proveedor,
 /// stream ilegible, proveedor caído y contexto excedido; el resto sigue igual.
 /// El motivo exacto (finishReason, etc.) va al registro, no por IPC.
 pub(crate) fn chat_failure(error: ProviderError, diag: &ChatDiagnostic) -> &'static str {
     match error {
-        ProviderError::InvalidOutput if diag.cause == Some("empty_reply") => {
-            if diag.non_text_parts {
-                "chat_tool_call"
-            } else {
-                "chat_empty_reply"
-            }
-        }
+        ProviderError::InvalidOutput if diag.cause == Some("malformed_call") => "chat_tool_call",
+        ProviderError::InvalidOutput if diag.cause == Some("empty_reply") => "chat_empty_reply",
+        ProviderError::InvalidOutput if diag.cause == Some("incomplete") => "chat_incomplete",
         ProviderError::InvalidOutput => "chat_unreadable",
         ProviderError::ContentRejected => "chat_blocked",
         ProviderError::ContextExceeded => "chat_context",
@@ -124,9 +247,14 @@ pub(crate) fn chat_failure(error: ProviderError, diag: &ChatDiagnostic) -> &'sta
 
 /// Normaliza y valida la configuración sin usar la red.
 fn normalize(config: &ChatConfig) -> Option<ChatConfig> {
+    // La cuenta de ChatGPT solo habla con OpenAI: no admite otra URL.
+    let base_url = match config.kind {
+        ChatProviderKind::ChatGpt => String::new(),
+        _ => config.base_url.trim().trim_end_matches('/').to_owned(),
+    };
     let config = ChatConfig {
         kind: config.kind,
-        base_url: config.base_url.trim().trim_end_matches('/').to_owned(),
+        base_url,
         model: config.model.trim().to_owned(),
     };
     let model_ok = config.model.chars().count() <= MAX_MODEL_CHARS
@@ -143,17 +271,33 @@ pub(crate) struct Provider {
     pub base: Option<String>,
     pub model: String,
     pub secret: Option<Zeroizing<String>>,
+    /// La sesión, si la familia es la cuenta de ChatGPT.
+    pub account: Option<Arc<ChatGpt>>,
+}
+
+impl Provider {
+    /// Cierra el ciclo de un pedido rechazado: si OpenAI no aceptó el token de la cuenta, la
+    /// sesión se revisa (y se borra si terminó).
+    pub(crate) async fn rejected(&self, error: ProviderError) {
+        if error == ProviderError::AuthRequired
+            && let Some(account) = &self.account
+        {
+            account.rejected().await;
+        }
+    }
 }
 
 impl ChatService {
     /// Configuración vigente más la clave; `not_configured` si falta el modelo.
     pub(crate) async fn provider(&self) -> Reply<Provider> {
         let config = self.config().await?.ok_or("not_configured")?;
+        let secret = self.secret(&config).await?;
         Ok(Provider {
             kind: kind(config.kind),
             base: (!config.base_url.is_empty()).then_some(config.base_url),
             model: config.model,
-            secret: self.secret().await?,
+            secret,
+            account: (config.kind == ChatProviderKind::ChatGpt).then(|| Arc::clone(&self.account)),
         })
     }
 
@@ -162,7 +306,18 @@ impl ChatService {
         self.config().await
     }
 
-    /// Cambia solo los campos dados de la configuración ya guardada y conserva la clave.
+    /// Si la configuración vigente tiene una clave guardada que no se envía a su dirección.
+    pub(crate) async fn key_withheld(&self) -> bool {
+        self.view().await.is_ok_and(|view| {
+            !view.credential_saved
+                && view
+                    .config
+                    .is_some_and(|c| view.saved_keys.iter().any(|key| key.kind == c.kind))
+        })
+    }
+
+    /// Cambia solo los campos dados de la configuración ya guardada. La clave no se toca: si
+    /// cambia el destino, deja de enviarse hasta volver al suyo o que la persona escriba otra.
     /// Falla con `not_configured` si todavía no hay proveedor elegido (el agente no lo crea
     /// de cero: eso lo hace la persona en Ajustes) o con `invalid_input` si no se normaliza.
     pub(crate) async fn patch_config(
@@ -189,44 +344,100 @@ impl ChatService {
         Ok(serde_json::from_value(preferences.chat).ok())
     }
 
-    /// Lee la clave fuera de los hilos async; `None` si no hay.
-    async fn secret(&self) -> Reply<Option<Zeroizing<String>>> {
-        // Con una sesión OAuth iniciada, el token de acceso manda sobre la clave guardada.
-        if let Some(token) = crate::oauth_ipc::access_secret(&self.credentials).await {
-            return Ok(Some(token));
+    /// Credencial para `config`: el token de la cuenta de ChatGPT o la clave de esa familia y
+    /// ese destino (`None` si no hay).
+    async fn secret(&self, config: &ChatConfig) -> Reply<Option<Zeroizing<String>>> {
+        if key_reference(config.kind).is_none() {
+            return self.account.access_token().await.map(Some);
         }
+        self.migrate().await?;
+        let (store, config) = (Arc::clone(&self.credentials), config.clone());
+        tauri::async_runtime::spawn_blocking(move || key_for(&store, &config))
+            .await
+            .map_err(|_| "unavailable")?
+    }
+
+    /// Pone al día las claves de versiones anteriores, antes de que cambie la configuración.
+    /// Una vez por arranque: las que se guardan después ya nacen con destino.
+    async fn migrate(&self) -> Reply<()> {
+        if self.migrated.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let saved = self.config().await?;
         let store = Arc::clone(&self.credentials);
         tauri::async_runtime::spawn_blocking(move || {
-            store
-                .get(CREDENTIAL_REFERENCE)
-                .map(|secret| secret.map(|s| Zeroizing::new(s.expose().to_owned())))
+            if let Some(config) = &saved {
+                migrate_key(&store, config.kind)?;
+            }
+            bind_keys(&store, saved.as_ref())
         })
         .await
-        .map_err(|_| "unavailable")?
-        .map_err(|_| "unavailable")
+        .map_err(|_| "unavailable")??;
+        self.migrated.store(true, Ordering::Release);
+        Ok(())
     }
 
     async fn view(&self) -> Reply<ChatConfigView> {
+        self.migrate().await?;
+        let config = self.config().await?;
+        let store = Arc::clone(&self.credentials);
+        let saved_keys = tauri::async_runtime::spawn_blocking(move || {
+            let mut saved = Vec::new();
+            for kind in KEY_KINDS {
+                if let Some(reference) = key_reference(kind)
+                    && let Some(destination) =
+                        store.bound_to(reference).map_err(|_| "unavailable")?
+                {
+                    saved.push(SavedKeyView { kind, destination });
+                }
+            }
+            Ok::<_, &'static str>(saved)
+        })
+        .await
+        .map_err(|_| "unavailable")??;
         Ok(ChatConfigView {
-            config: self.config().await?,
-            credential_saved: self.secret().await?.is_some(),
+            credential_saved: config.as_ref().is_some_and(|c| {
+                let target = config_destination(c);
+                target.is_some()
+                    && saved_keys
+                        .iter()
+                        .any(|key| key.kind == c.kind && key.destination == target)
+            }),
+            config,
+            saved_keys,
         })
     }
 
-    /// Guarda la configuración; `secret` vacío o ausente conserva la clave previa.
+    /// Borra la clave guardada de una familia. Borrar una que no existe no es un error.
+    async fn forget_key(&self, kind: ChatProviderKind) -> Reply<ChatConfigView> {
+        let reference = key_reference(kind).ok_or("invalid_input")?;
+        self.migrate().await?;
+        let store = Arc::clone(&self.credentials);
+        tauri::async_runtime::spawn_blocking(move || store.delete(reference))
+            .await
+            .map_err(|_| "unavailable")?
+            .map_err(|_| "unavailable")?;
+        self.view().await
+    }
+
+    /// Guarda la configuración; `secret` vacío o ausente conserva la clave previa y su destino.
     async fn set_config(
         &self,
         config: ChatConfig,
         secret: Option<String>,
     ) -> Reply<ChatConfigView> {
         let config = normalize(&config).ok_or("invalid_input")?;
+        self.migrate().await?;
         let secret = secret.map(Zeroizing::new).filter(|s| !s.is_empty());
-        if let Some(secret) = secret {
+        if let (Some(secret), Some(reference)) = (secret, key_reference(config.kind)) {
             let store = Arc::clone(&self.credentials);
-            tauri::async_runtime::spawn_blocking(move || store.set(CREDENTIAL_REFERENCE, &secret))
-                .await
-                .map_err(|_| "unavailable")?
-                .map_err(|_| "invalid_secret")?;
+            let target = config_destination(&config).ok_or("invalid_input")?;
+            tauri::async_runtime::spawn_blocking(move || {
+                store.set_for(reference, &target, &secret)
+            })
+            .await
+            .map_err(|_| "unavailable")?
+            .map_err(|_| "invalid_secret")?;
         }
         self.db
             .update(&PreferencesPatch {
@@ -239,7 +450,8 @@ impl ChatService {
     }
 
     async fn list_models(&self, config: ChatConfig) -> Reply<Vec<ChatModelView>> {
-        let secret = self.secret().await?;
+        let config = normalize(&config).ok_or("invalid_input")?;
+        let secret = self.secret(&config).await?;
         let base = (!config.base_url.is_empty()).then_some(config.base_url.as_str());
         let models = boetos_provider::list_models(
             kind(config.kind),
@@ -247,14 +459,21 @@ impl ChatService {
             secret.as_ref().map(|s| s.as_str()),
             &CancellationToken::new(),
         )
-        .await
-        .map_err(|error| {
-            log_warn!(
-                "chat: listado de modelos falló ({:?}): {error:?}",
-                config.kind
-            );
-            failure(error)
-        })?;
+        .await;
+        let models = match models {
+            Ok(models) => models,
+            Err(error) => {
+                log_warn!(
+                    "chat: listado de modelos falló ({:?}): {error:?}",
+                    config.kind
+                );
+                if config.kind == ChatProviderKind::ChatGpt && error == ProviderError::AuthRequired
+                {
+                    self.account.rejected().await;
+                }
+                return Err(account_code(kind(config.kind), failure(error)));
+            }
+        };
         Ok(models
             .into_iter()
             .map(|m| ChatModelView {
@@ -287,7 +506,18 @@ pub async fn chat_set_config(
     service.set_config(config, secret).await
 }
 
-/// Pregunta al proveedor, con la clave guardada, qué modelos ofrece.
+/// Borra la clave guardada de una familia; no hay forma de leerla antes.
+#[tauri::command]
+pub async fn chat_forget_key(
+    window: WebviewWindow,
+    service: State<'_, ChatService>,
+    kind: ChatProviderKind,
+) -> Reply<ChatConfigView> {
+    panel(window.label())?;
+    service.forget_key(kind).await
+}
+
+/// Pregunta al proveedor, con la credencial guardada, qué modelos ofrece.
 #[tauri::command]
 pub async fn chat_list_models(
     window: WebviewWindow,
@@ -299,9 +529,8 @@ pub async fn chat_list_models(
 }
 
 /// Modelos del proveedor **guardado**, para elegir el `model` de `llm.call` en
-/// la ventana de workflows. No recibe parámetros a propósito: `chat_list_models`
-/// envía la clave guardada a la URL que le pasen, y esta ventana no debe elegir
-/// destino.
+/// la ventana de workflows. No recibe parámetros a propósito: esta ventana no
+/// elige destino.
 ///
 /// # Errores
 /// `"denied"` fuera de la ventana de workflows; `"not_configured"` sin
@@ -318,12 +547,35 @@ pub async fn workflow_list_models(
     service.list_models(config).await
 }
 
-/// Cancela la respuesta en curso, si la hay.
+/// Si el proveedor configurado respeta el tope de tokens de salida de `llm.call`; con la cuenta
+/// de ChatGPT esa vía no admite enviarlo.
+///
+/// # Errores
+/// `"denied"` fuera de la ventana de workflows.
 #[tauri::command]
-pub fn chat_cancel(window: WebviewWindow, service: State<'_, ChatService>) -> Reply<()> {
+pub async fn workflow_output_cap(
+    window: WebviewWindow,
+    service: State<'_, ChatService>,
+) -> Reply<bool> {
+    if window.label() != WORKFLOWS_LABEL {
+        return Err("denied");
+    }
+    Ok(service
+        .config()
+        .await?
+        .is_none_or(|config| config.kind != ChatProviderKind::ChatGpt))
+}
+
+/// Cancela la respuesta en curso de ese chat, si la hay.
+#[tauri::command]
+pub fn chat_cancel(
+    window: WebviewWindow,
+    service: State<'_, ChatService>,
+    conversation_id: String,
+) -> Reply<()> {
     panel(window.label())?;
     if let Ok(active) = service.active.lock()
-        && let Some(token) = active.as_ref()
+        && let Some(token) = active.get(&conversation_id)
     {
         token.cancel();
     }
@@ -333,8 +585,9 @@ pub fn chat_cancel(window: WebviewWindow, service: State<'_, ChatService>) -> Re
 /// Responde al último mensaje de la conversación con el agente principal y
 /// guarda la respuesta como mensaje del asistente; los fragmentos visibles
 /// llegan por `fragments` mientras tanto. El agente puede delegar, programar y
-/// guardar skills (ver `orchestrator`). Una sola respuesta a la vez (`busy`).
-/// Un error no deja mensaje parcial.
+/// guardar skills (ver `orchestrator`). Una sola respuesta a la vez por chat (`busy`);
+/// los fragmentos viajan agrupados cada [`FRAGMENTS_EVERY`].
+/// Un error no deja mensaje parcial; si falló el modelo, el último fragmento trae el detalle técnico.
 #[tauri::command]
 pub async fn chat_reply(
     window: WebviewWindow,
@@ -345,15 +598,15 @@ pub async fn chat_reply(
     fragments: Channel<ChatFragment>,
 ) -> Reply<boetos_tasks::Message> {
     panel(window.label())?;
-    let cancel = CancellationToken::new();
+    let cancel = orchestrator.token();
     {
         let mut active = service.active.lock().map_err(|_| "unavailable")?;
-        if active.is_some() {
+        if active.contains_key(&conversation_id) {
             return Err("busy");
         }
-        *active = Some(cancel.clone());
+        active.insert(conversation_id.clone(), cancel.clone());
     }
-    let _lease = Lease(&service.active);
+    let _lease = Lease(&service.active, &conversation_id);
     let history = service
         .db
         .messages(&conversation_id)
@@ -382,26 +635,61 @@ pub async fn chat_reply(
     let agent = orchestrator.main_agent().await?;
     let notifier = orchestrator.inner().clone();
     tauri::async_runtime::spawn(async move { notifier.notify_message(&content).await });
-    let text = orchestrator
-        .converse_in(
+    let buffer = Mutex::new(String::new());
+    let flush = || {
+        let text = buffer.lock().map(|mut b| std::mem::take(&mut *b));
+        if let Ok(text) = text
+            && !text.is_empty()
+        {
+            shell::report(fragments.send(ChatFragment { text, detail: None }));
+        }
+    };
+    let mut sink = |text: &str| {
+        if let Ok(mut buffer) = buffer.lock() {
+            buffer.push_str(text);
+        }
+    };
+    let mut spent = ModelUsage::default();
+    let text = {
+        let work = orchestrator.converse_counting(
             &agent,
             messages,
             None,
             Some(&conversation_id),
             &cancel,
-            &mut |text: &str| {
-                shell::report(fragments.send(ChatFragment {
-                    text: text.to_owned(),
-                }));
-            },
-        )
-        .await?;
+            &mut sink,
+            &mut spent,
+        );
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
+        loop {
+            tokio::select! {
+                done = &mut work => break done,
+                _ = tick.tick() => flush(),
+            }
+        }
+    };
+    flush();
+    let detail = orchestrator.take_failure(&conversation_id);
+    if text.is_err() && detail.is_some() {
+        let text = String::new();
+        shell::report(fragments.send(ChatFragment { text, detail }));
+    }
+    let text = text?;
     log_info!("chat: respuesta de {} caracteres", text.chars().count());
     let message = service
         .db
         .append_message(&conversation_id, MessageRole::Assistant, &text)
         .await
         .map_err(|_| "storage")?;
+    // La respuesta ya está a salvo: sin el registro del consumo igual vale.
+    if let Err(error) = service
+        .db
+        .save_message_usage(message.id.clone(), spent)
+        .await
+    {
+        log_warn!("chat: no se guardó el consumo: {error}");
+    }
     shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()));
     Ok(message)
 }
@@ -468,8 +756,8 @@ mod tests {
             ..ChatDiagnostic::default()
         };
         let tool = ChatDiagnostic {
-            non_text_parts: true,
-            ..empty.clone()
+            cause: Some("malformed_call"),
+            ..ChatDiagnostic::default()
         };
         let code = |error, diag: &ChatDiagnostic| chat_failure(error, diag);
         assert_eq!(
@@ -486,5 +774,77 @@ mod tests {
         );
         assert_eq!(code(ProviderError::AuthRequired, &none), "auth_required");
         assert_eq!(code(ProviderError::ProviderTimeout, &none), "timeout");
+    }
+
+    #[test]
+    fn the_shared_key_moves_to_the_configured_family_only() {
+        let store = CredentialStore::mock();
+        store.set(LEGACY_REFERENCE, "clave-vieja").unwrap();
+        // La cuenta de ChatGPT no hereda claves.
+        migrate_key(&store, ChatProviderKind::ChatGpt).unwrap();
+        assert!(store.get(LEGACY_REFERENCE).unwrap().is_some());
+        migrate_key(&store, ChatProviderKind::Anthropic).unwrap();
+        assert!(store.get(LEGACY_REFERENCE).unwrap().is_none());
+        for kind in KEY_KINDS {
+            let saved = store.get(key_reference(kind).unwrap()).unwrap();
+            assert_eq!(
+                saved.map(|s| s.expose().to_owned()),
+                (kind == ChatProviderKind::Anthropic).then(|| "clave-vieja".to_owned()),
+                "{kind:?}"
+            );
+        }
+        assert!(key_reference(ChatProviderKind::ChatGpt).is_none());
+    }
+
+    #[test]
+    fn a_new_address_never_receives_the_saved_key() {
+        let store = CredentialStore::mock();
+        let mut chosen = config("", "m", ChatProviderKind::OpenAi);
+        store.set("chat-key-open_ai", "clave-vieja").unwrap();
+        store.set("chat-key-anthropic", "clave-vieja").unwrap();
+        store.set("chat-key-compatible", "clave-vieja").unwrap();
+        bind_keys(&store, Some(&chosen)).unwrap();
+        assert!(key_for(&store, &chosen).unwrap().is_some());
+        // Otra ruta del mismo servidor sigue siendo el mismo destino.
+        chosen.base_url = "https://api.openai.com/v2".into();
+        assert!(key_for(&store, &chosen).unwrap().is_some());
+        for elsewhere in ["https://malo.example.test/v1", "http://api.openai.com/v1"] {
+            chosen.base_url = elsewhere.into();
+            // Volver a atar, como en el próximo arranque, no la muda.
+            bind_keys(&store, Some(&chosen)).unwrap();
+            assert_eq!(key_for(&store, &chosen), Err("key_destination"));
+        }
+        chosen.base_url.clear();
+        assert!(key_for(&store, &chosen).unwrap().is_some());
+        // Las que no estaban en uso quedan en su destino oficial o en ninguno.
+        let other = config(
+            "https://malo.example.test",
+            "m",
+            ChatProviderKind::Anthropic,
+        );
+        assert_eq!(key_for(&store, &other), Err("key_destination"));
+        let own = config("http://127.0.0.1:1234", "m", ChatProviderKind::Compatible);
+        assert_eq!(key_for(&store, &own), Ok(None));
+    }
+
+    #[test]
+    fn the_chatgpt_account_takes_no_url_and_has_its_own_messages() {
+        let cleaned = normalize(&config(
+            "https://proxy.example.test/v1",
+            "gpt",
+            ChatProviderKind::ChatGpt,
+        ))
+        .unwrap();
+        assert_eq!(cleaned.base_url, "");
+        for (generic, own) in [
+            ("auth_required", "chatgpt_signed_out"),
+            ("usage_limited", "chatgpt_usage_limited"),
+            ("account_not_eligible", "chatgpt_not_eligible"),
+            ("chat_unavailable", "chatgpt_unavailable"),
+            ("timeout", "timeout"),
+        ] {
+            assert_eq!(account_code(ProviderKind::ChatGpt, generic), own);
+            assert_eq!(account_code(ProviderKind::OpenAi, generic), generic);
+        }
     }
 }

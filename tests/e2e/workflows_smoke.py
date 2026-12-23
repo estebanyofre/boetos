@@ -4,6 +4,7 @@ Uso, desde la raíz del repo (requiere `npm run build` previo):  python -I tests
 Sirve `dist/` en un puerto efímero y simula el IPC del host (sin red ni ventana nativa).
 """
 import json
+import sys
 import tempfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +12,9 @@ from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python -I` no agrega el directorio del script
+from ipc_guard import mock_host, rejected  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -97,7 +101,9 @@ window.__TAURI_INTERNALS__ = {
     switch (command) {
       case 'plugin:event|listen': listeners[args.event] = args.handler; return args.handler;
       case 'plugin:event|unlisten': return null;
+      case 'plugin:window|is_maximized': return false;
       case 'get_active_theme': return theme;
+      case 'get_language': return b.language ?? 'es';
       case 'client_log': return null;
       case 'cron_preview': return {valid: true, too_frequent: false, next: []};
       case 'workflow_scheduler': return {config: b.config, triggers: b.triggers};
@@ -110,6 +116,9 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_run': b.lastRun = args.request; return {run_id: 'r-new', state: 'running'};
       case 'workflow_cancel': return true;
       case 'workflow_answer': if (args.accept && args.value === 'mal') throw 'respuesta inválida'; b.answers = [...(b.answers ?? []), args]; return null;
+      case 'workflow_webhook_status': return !!b.webhookToken;
+      case 'workflow_webhook_token': b.webhookToken = `token-${++b.tokenSeq}`; return b.webhookToken;
+      case 'workflow_output_cap': return !b.chatgpt;
       case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
         const r = args.request;
@@ -120,10 +129,10 @@ window.__TAURI_INTERNALS__ = {
           const item = b.list.find((w) => w.id === r.id);
           if (!item) throw 'not_found';
           const def = b.defs[r.id];
-          return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def),
+          return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def), proposed: b.proposed?.[r.id] ? {definition: clone(b.proposed[r.id]), summary: {...summaryOf(b.proposed[r.id]), sends: ['datos a api.ejemplo.com']}} : null,
             versions: r.id === 'correo_nuevo' ? [{version: 2, hash: 'h2', author: 'agent', created_at: 1766000000}, {version: 1, hash: 'h', author: 'user', created_at: 1766000000}] : []};
         }
-        if (r.action === 'approve') { if (b.needsGrant && !r.grant_mcp) throw 'needs_grants:correo:unread\\ncorreo:list'; b.lastApprove = r; b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
+        if (r.action === 'approve') { if (b.failApprove) throw b.failApprove; if (b.needsGrant && !r.grant_mcp) throw 'needs_grants:correo:unread\\ncorreo:list'; b.lastApprove = r; b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'activate') { b.list.find((w) => w.id === r.id).status = 'active'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'pause') { b.list.find((w) => w.id === r.id).status = 'paused'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'delete') { b.list = b.list.filter((w) => w.id !== r.id); return {kind: 'list', workflows: clone(b.list)}; }
@@ -145,7 +154,7 @@ window.__TAURI_INTERNALS__ = {
         if (r.action === 'version') return {kind: 'version_definition', version: r.version, definition: clone(b.defs[r.id].__old ?? b.defs[r.id])};
         throw 'unsupported ' + r.action;
       }
-      default: throw 'comando sin simular: ' + command;
+      default: return '__sin_simular__';
     }
   },
 };
@@ -181,7 +190,7 @@ def calls(page, command):
 
 def open_window(browser, hash_=""):
     context = browser.new_context(viewport={"width": 1180, "height": 760})
-    context.add_init_script(MOCK.replace("__BACKEND__", json.dumps(BACKEND)))
+    mock_host(context, MOCK.replace("__BACKEND__", json.dumps(BACKEND)), "workflows")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -411,6 +420,63 @@ with sync_playwright() as playwright:
     assert not errors, errors
     page.close()
 
+    # Un cambio propuesto sobre uno en uso se ve entero antes de aprobarlo (TK #120), y no se confunde con el actual.
+    page, errors = open_window(browser)
+    page.evaluate("""() => {
+      const now = backend.defs.correo_nuevo;
+      backend.proposed = {correo_nuevo: {...now, nodes: [...now.nodes, {...now.nodes[2], id: 'segundo_aviso'}]}};
+    }""")
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    expect(page.get_by_test_id("wf:proposal-banner")).to_contain_text("Sigue corriendo la versión actual")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_have_count(0)
+    page.get_by_test_id("wf:see-proposal").click()
+    expect(page.get_by_test_id("wf:diff")).to_contain_text("segundo_aviso")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_be_visible()
+    expect(page.get_by_test_id("wf:cmp-approve")).to_have_count(0)
+    # Los permisos a la vista son los de la propuesta: es lo que se va a aprobar.
+    expect(page.get_by_text("datos a api.ejemplo.com")).to_be_visible()
+    page.screenshot(path=shots / "wf-proposal.png")
+    page.get_by_test_id("wf:view:json").click()
+    expect(page.locator("#wf-view")).to_contain_text("segundo_aviso")
+    page.get_by_test_id("wf:view:canvas").click()
+    # Al decidirla en el chat, vuelve sola a la versión actual; la tarjeta la abre directamente.
+    page.evaluate("window.kept = backend.proposed; backend.proposed = null; mockEvent('workflow_changed', null)")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_have_count(0)
+    expect(page.get_by_test_id("wf:cmp")).to_have_count(0)
+    expect(page.get_by_text("datos a api.ejemplo.com")).to_have_count(0)
+    page.evaluate("backend.proposed = window.kept; mockEvent('workflows_open', {id: 'correo_nuevo'})")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_be_visible()
+    assert not errors, errors
+    page.close()
+
+    # Token del webhook: se ve una sola vez, y reemplazarlo pide un segundo clic.
+    page, errors = open_window(browser, "#limpieza")
+    expect(page.get_by_test_id("wf:webhook-token")).to_have_count(0)
+    page.evaluate("""() => {
+      backend.tokenSeq = 0;
+      backend.defs.correo_nuevo.triggers.push({id: 'entrada', type: 'trigger.webhook@1', params: {}, enabled: true, map: {}});
+    }""")
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    token = page.get_by_test_id("wf:webhook-token")
+    expect(token).to_contain_text("Todavía no tiene token")
+    page.get_by_test_id("wf:token-new").click()
+    expect(page.get_by_test_id("wf:token-value")).to_have_text("token-1")
+    expect(token).to_contain_text("no se vuelve a mostrar")
+    page.get_by_test_id("wf:row:limpieza").click()
+    expect(token).to_have_count(0)
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    expect(token).to_contain_text("Ya tiene un token")
+    assert "token-1" not in page.content()
+    page.get_by_test_id("wf:token-new").click()
+    expect(token).to_contain_text("deja de funcionar enseguida")
+    page.get_by_test_id("wf:token-keep").click()
+    assert len(calls(page, "workflow_webhook_token")) == 1
+    page.get_by_test_id("wf:token-new").click()
+    page.get_by_test_id("wf:token-new").click()
+    expect(page.get_by_test_id("wf:token-value")).to_have_text("token-2")
+    assert not errors, errors
+    page.close()
+
     # Modelo de llm.call: la lista sale del proveedor configurado; vacío = el configurado.
     def add_llm(page):
         page.get_by_test_id("wf:edit").click()
@@ -432,6 +498,7 @@ with sync_playwright() as playwright:
     expect(select).to_have_value("")
     select.select_option("modelo-b")
     assert saved_llm(page)["params"]["model"] == "modelo-b"
+    expect(page.get_by_test_id("wf:model-cap")).to_have_count(0)
     assert not errors, errors
     page.close()
     # Sin proveedor queda el campo de texto.
@@ -440,6 +507,13 @@ with sync_playwright() as playwright:
     add_llm(page)
     expect(page.get_by_test_id("wf:input:model")).to_be_visible()
     expect(page.get_by_test_id("wf:model-select")).to_have_count(0)
+    assert not errors, errors
+    page.close()
+    # Con la cuenta de ChatGPT se avisa que no hay tope de tokens de salida.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.evaluate("backend.chatgpt = true")
+    add_llm(page)
+    expect(page.get_by_test_id("wf:model-cap")).to_contain_text("tope de tokens")
     assert not errors, errors
     page.close()
     # Pausa para la persona: la traza muestra la pregunta y manda la respuesta.
@@ -481,6 +555,54 @@ with sync_playwright() as playwright:
     assert page.evaluate("backend.lastApprove.grant_mcp") is True
     assert not errors, errors
     page.close()
+    # Diálogos con teclado (TK #96): foco adentro, Escape cierra, el foco vuelve y los atajos no actúan detrás.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.get_by_test_id("wf:edit").click()
+    page.get_by_test_id("wf:add-note").click()
+    expect(page.get_by_test_id("wf:undo")).to_be_enabled()
+    opener = page.get_by_test_id("wf:shortcuts")
+    opener.click()
+    box = page.get_by_test_id("wf:shortcuts-dialog")
+    expect(page.get_by_role("dialog", name="Atajos")).to_be_visible()
+    for _ in range(4):
+        page.keyboard.press("Tab")
+        assert page.evaluate("!document.activeElement || document.activeElement === document.body || !!document.activeElement.closest('dialog')")
+    page.keyboard.press("Control+z")
+    expect(page.get_by_test_id("wf:undo")).to_be_enabled()
+    page.screenshot(path=shots / "dialog.png")
+    page.keyboard.press("Escape")
+    expect(box).to_have_count(0)
+    expect(opener).to_be_focused()
+    page.keyboard.press("Control+z")
+    expect(page.get_by_test_id("wf:undo")).to_be_disabled()
+    # El idioma es el de Ajustes y cambia en vivo.
+    page.evaluate("backend.language = 'en'; mockEvent('language_changed', null)")
+    expect(page.get_by_test_id("wf:undo")).to_contain_text("Undo")
+    assert not errors, errors
+    page.close()
+    # Un error de una acción queda a la vista tras la relectura, hasta cerrarlo.
+    page, errors = open_window(browser, "#limpieza")
+    page.evaluate("backend.failApprove = 'la versión cambió desde la revisión'")
+    page.get_by_test_id("wf:approve").click()
+    expect(page.get_by_test_id("wf:error")).to_contain_text("la versión cambió")
+    page.evaluate("mockEvent('workflow_changed', null)")
+    page.wait_for_timeout(400)
+    expect(page.get_by_test_id("wf:error")).to_contain_text("la versión cambió")
+    page.get_by_test_id("wf:error-close").click()
+    expect(page.get_by_test_id("wf:error")).to_have_count(0)
+    # Borrar solo con teclado: la confirmación toma el foco, Escape la cierra y el foco vuelve al botón.
+    page.get_by_test_id("wf:delete").focus()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("alertdialog")).to_be_visible()
+    assert page.evaluate("!!document.activeElement.closest('dialog')")
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id("wf:delete-yes")).to_have_count(0)
+    expect(page.get_by_test_id("wf:delete")).to_be_focused()
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    expect(page.get_by_role("heading", name="Aviso de correo nuevo")).to_be_visible()
+    expect(page.get_by_test_id("wf:delete-yes")).to_have_count(0)
+    assert not errors, errors
+    page.close()
     # Abrir desde la tarjeta: el fragmento de la URL elige el workflow.
     page, errors = open_window(browser, "#correo_nuevo")
     expect(page.get_by_role("heading", name="Aviso de correo nuevo")).to_be_visible()
@@ -490,5 +612,7 @@ with sync_playwright() as playwright:
     assert not errors, errors
     page.close()
     browser.close()
+
+assert not rejected, sorted(set(rejected))
 
 print("ok; capturas en", shots)

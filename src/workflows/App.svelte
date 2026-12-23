@@ -3,14 +3,15 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import Icon from '../shared/Icon.svelte';
-  import { setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
+  import { lookup, setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
+  import { watchLanguage } from '../shared/language';
   import {
-    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, setLimit, compare, clearCompare, restore, open as openWorkflow,
+    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, setLimit, compare, clearCompare, seeProposal, restore, refresh, open as openWorkflow,
     type ViewMode,
   } from './store.svelte';
   import {
     ed, blank, startEdit, stopEdit, undo, redo, insert, link, unlink, move, removeSelection, copySelection, pasteClipboard,
-    addStickyNote, replaceFromJson, save, saveAndClose, extractSelection, rehearse, validateNow,
+    addStickyNote, replaceFromJson, save, saveAll, saveAndClose, extractSelection, rehearse, validateNow,
   } from './editor.svelte';
   import WorkflowList from './WorkflowList.svelte';
   import WorkflowCanvas from './WorkflowCanvas.svelte';
@@ -19,6 +20,7 @@
   import PermissionsPanel from './PermissionsPanel.svelte';
   import RunDialog from './RunDialog.svelte';
   import ImportDialog from './ImportDialog.svelte';
+  import Modal from './Modal.svelte';
   import Palette from './Palette.svelte';
   import Inspector from './Inspector.svelte';
   import MetaPanel from './MetaPanel.svelte';
@@ -33,7 +35,15 @@
 
   type Dialog = 'run' | 'import' | 'new' | 'rename' | 'shortcuts' | 'guard' | 'extract' | null;
   let dialog = $state<Dialog>(null);
-  let confirming = $state(false);
+  const dialogLabel = $derived(dialog === 'run' ? t('wf.inputsTitle') : dialog === 'import' ? t('wf.importTitle')
+    : dialog === 'rename' ? t('wf.rename') : dialog === 'extract' ? t('wf.extract')
+    : dialog === 'shortcuts' ? t('wf.shortcuts') : dialog === 'guard' ? t('wf.guard.title') : t('wf.new'));
+  function closeDialog() {
+    dialog = null;
+    pendingGuard = null;
+  }
+  /** Workflow cuyo borrado espera confirmación. */
+  let confirming = $state<string | null>(null);
   let sideTab = $state<'inspector' | 'meta' | 'problems' | 'runs'>('inspector');
   let pendingGuard = $state<(() => void) | null>(null);
   let jsonText = $state('');
@@ -42,19 +52,6 @@
   let newTemplate = $state('');
   let templates = $state<Workflow[]>([]);
   let groupName = $state('');
-  /** Tokens de webhook ya pedidos a la ventana (TK #62). */
-  let webhookTokens = $state<Record<string, string>>({});
-
-  /** Pide el token del workflow al host; con `rotate`, el anterior deja de valer. */
-  async function showToken(triggerId: string, rotate: boolean) {
-    if (!isTauri() || !record) return;
-    try {
-      const token = await invoke<string>('workflow_webhook_token', { id: record.id, rotate });
-      webhookTokens = { ...webhookTokens, [triggerId]: token };
-    } catch (error) {
-      wf.error = String(error);
-    }
-  }
   const views: ViewMode[] = ['canvas', 'steps', 'json'];
 
   // Titlebar propia (TK #61): la ventana no tiene decoración nativa, así que
@@ -121,7 +118,8 @@
   }
 
   onMount(() => {
-    setLanguage(navigator.language.toLowerCase().startsWith('en') ? 'en' : 'es');
+    if (!isTauri()) setLanguage(navigator.language.toLowerCase().startsWith('en') ? 'en' : 'es');
+    const stopLanguage = watchLanguage();
     let stop = () => {};
     void init().then((off) => (stop = off));
     let unlisten: (() => void) | undefined;
@@ -133,15 +131,61 @@
     }
     return () => {
       stop();
+      stopLanguage();
       unlisten?.();
     };
   });
 
   const detail = $derived(wf.detail);
   const record = $derived(detail?.record ?? null);
+
+  /** Si el workflow abierto ya tiene token de webhook; `null` mientras no se sabe. */
+  let webhookSaved = $state<boolean | null>(null);
+  /** Token recién generado: se muestra una vez y se olvida al cambiar de workflow o cerrar. */
+  let webhookToken = $state('');
+  /** Reemplazar un token corta a quien lo usa: el botón pide un segundo clic. */
+  let webhookAsking = $state(false);
+  const webhookId = $derived(
+    record?.definition.triggers.some((trigger) => baseType(trigger.type) === 'trigger.webhook') ? record.id : null,
+  );
+
+  $effect(() => {
+    const id = webhookId;
+    webhookToken = '';
+    webhookSaved = null;
+    webhookAsking = false;
+    if (!isTauri() || !id) return;
+    invoke<boolean>('workflow_webhook_status', { id })
+      .then((saved) => { if (id === webhookId) webhookSaved = saved; })
+      .catch((error) => { if (id === webhookId) wf.error = String(error); });
+  });
+
+  /** Genera un token nuevo; si había uno, deja de valer y por eso se confirma antes. */
+  async function newToken() {
+    const id = webhookId;
+    if (!isTauri() || !id) return;
+    if (webhookSaved && !webhookAsking) {
+      webhookToken = '';
+      webhookAsking = true;
+      return;
+    }
+    webhookAsking = false;
+    try {
+      const token = await invoke<string>('workflow_webhook_token', { id });
+      if (id !== webhookId) return;
+      webhookToken = token;
+      webhookSaved = true;
+    } catch (error) {
+      wf.error = String(error);
+    }
+  }
+
   const editing = $derived(ed.on && ed.def !== null);
-  /** La definición que se muestra: el borrador en edición o la guardada. */
-  const shown = $derived<Workflow | null>(editing ? ed.def : (record?.definition ?? null));
+  const proposed = $derived(wf.proposal ? detail?.proposed : undefined);
+  /** La definición que se muestra: el borrador en edición, el cambio propuesto o la guardada. */
+  const shown = $derived<Workflow | null>(editing ? ed.def : (proposed?.definition ?? record?.definition ?? null));
+  /** Resumen y permisos de lo que se muestra: los de la propuesta, si es lo que se está mirando. */
+  const summary = $derived(proposed?.summary ?? detail?.summary);
   const steps = $derived(wf.runDetail?.steps ?? null);
   const subNodes = $derived((shown?.nodes ?? []).filter((node) => baseType(node.type) === 'flow.sub_workflow'));
   const subTarget = (params: unknown) => ((params as { workflow?: string } | null)?.workflow ?? '');
@@ -186,7 +230,7 @@
 
   async function beginEdit() {
     if (!record) return;
-    wf.cmp = null;
+    clearCompare();
     await startEdit(record.definition, record.id);
     jsonText = JSON.stringify(ed.def, null, 2);
     sideTab = 'inspector';
@@ -237,7 +281,7 @@
     dialog = null;
     if (!name || name === record.name) return;
     await startEdit({ ...record.definition, name } as Workflow, record.id);
-    if (await save()) {
+    if (await saveAll()) {
       stopEdit();
       await openWorkflow(record.id);
     }
@@ -293,7 +337,8 @@
 
   /** Atajos del editor; no actúan mientras se escribe en un campo. */
   function keydown(event: KeyboardEvent) {
-    if (!editing) return;
+    // Detrás de un diálogo los atajos no actúan.
+    if (!editing || document.querySelector('dialog:modal')) return;
     const target = event.target as HTMLElement;
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
     const mod = event.ctrlKey || event.metaKey;
@@ -350,7 +395,12 @@
     </div>
   </header>
   {#if wf.config?.paused}<p class="wf-banner" role="status">{t('wf.pausedAll')}</p>{/if}
-  {#if wf.error}<p class="wf-banner err" role="alert" data-testid="wf:error">{wf.error}</p>{/if}
+  {#if wf.error}
+    <p class="wf-banner err" role="alert" data-testid="wf:error">{lookup(`wf.err.${wf.error}`, {}, wf.error)}
+      <button class="wf-btn" aria-label={t('wf.dismiss')} title={t('wf.dismiss')} data-testid="wf:error-close" onclick={() => (wf.error = null)}><Icon name="close" size={12} /></button></p>
+  {/if}
+  {#if wf.loadError}<p class="wf-banner err" role="alert" data-testid="wf:load-error">{lookup(`wf.err.${wf.loadError}`, {}, wf.loadError)}
+    <button class="wf-btn" data-testid="wf:reload" onclick={() => void refresh()}>{t('conv.retry')}</button></p>{/if}
   {#if ed.message}<p class="wf-banner err" role="alert" data-testid="wf:edit-error">{ed.message.startsWith('wf.') ? t(ed.message as MessageKey) : ed.message}</p>{/if}
 
   <div class="wf-body" style="--wf-left:{leftW}px;--wf-right:{rightW}px">
@@ -407,7 +457,7 @@
                   onclick={() => void approve(record.id, record.current_version)}><Icon name="check" size={14} /> {t('wf.approve')}</button>
               {/if}
               {#if record.status === 'approved' || record.status === 'paused'}
-                <button class="wf-btn primary" disabled={wf.busy} data-testid="wf:activate" onclick={() => void activate(record.id)}><Icon name="play" size={14} /> {t('wf.activate')}</button>
+                <button class="wf-btn primary" disabled={wf.busy || (detail?.issues.length ?? 0) > 0} data-testid="wf:activate" onclick={() => void activate(record.id)}><Icon name="play" size={14} /> {t('wf.activate')}</button>
               {/if}
               {#if record.status === 'active'}
                 <button class="wf-btn" disabled={wf.busy} data-testid="wf:pause" onclick={() => void pause(record.id)}><Icon name="pause" size={14} /> {t('wf.pause')}</button>
@@ -417,15 +467,7 @@
               <button class="wf-btn" data-testid="wf:edit" onclick={() => void beginEdit()}><Icon name="edit" size={14} /> {t('wf.edit')}</button>
               <button class="wf-btn" data-testid="wf:duplicate" onclick={() => void duplicate()}>{t('wf.duplicate')}</button>
               <button class="wf-btn" data-testid="wf:rename" onclick={() => { newName = record.name; dialog = 'rename'; }}>{t('wf.rename')}</button>
-              {#if confirming}
-                <span class="wf-confirm" role="alertdialog" aria-label={t('wf.confirmDelete')}>
-                  {t('wf.confirmDelete')}
-                  <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = false; void remove(record.id); }}>{t('wf.yes')}</button>
-                  <button class="wf-btn" onclick={() => (confirming = false)}>{t('wf.no')}</button>
-                </span>
-              {:else}
-                <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = true)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
-              {/if}
+              <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = record.id)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
             </div>
           {/if}
         </header>
@@ -436,9 +478,15 @@
             <button class="wf-btn" data-testid="wf:see-changes" onclick={() => void compare(record.current_version - 1)}>{t('wf.seeChanges')}</button>
           </p>
         {/if}
+        {#if detail?.proposed && !wf.proposal && !editing}
+          <p class="wf-banner" role="status" data-testid="wf:proposal-banner">
+            {t('wf.proposal.pending')}
+            <button class="wf-btn" data-testid="wf:see-proposal" onclick={seeProposal}>{t('wf.proposal.see')}</button>
+          </p>
+        {/if}
         {#if wf.cmp && !editing && record}
           <div class="wf-cmp" data-testid="wf:cmp">
-            <p class="wf-banner" role="status">{t('wf.comparing', { version: wf.cmp.version, current: record.current_version })}
+            <p class="wf-banner" role="status">{wf.proposal ? t('wf.proposal.comparing', { current: record.current_version }) : t('wf.comparing', { version: wf.cmp.version, current: record.current_version })}
               {#if record.status === 'draft'}
                 <button class="wf-btn primary" disabled={wf.busy || (detail?.issues.length ?? 0) > 0} data-testid="wf:cmp-approve"
                   onclick={() => void approve(record.id, record.current_version)}>{t('wf.approve')}</button>
@@ -453,7 +501,7 @@
         {#if shown.description && !editing}<p class="muted wf-desc">{shown.description}</p>{/if}
         {#if !editing}
           <ul class="wf-triggers" aria-label={t('wf.triggers')}>
-            {#each detail?.summary.triggers ?? [] as sentence, index (index)}<li>{sentence}</li>{/each}
+            {#each summary?.triggers ?? [] as sentence, index (index)}<li>{sentence}</li>{/each}
             {#each wf.triggers.filter((item) => item.workflow_id === record?.id) as item (item.trigger_id)}
               {#if item.measurements || item.last_error}
                 <li class="muted" data-testid="wf:probe:{item.trigger_id}">
@@ -468,13 +516,22 @@
             {#each record.definition.triggers.filter((trigger) => baseType(trigger.type) === 'trigger.webhook') as trigger (trigger.id)}
               <div class="wf-webhook" data-testid="wf:webhook:{trigger.id}">
                 <code>POST http://127.0.0.1:47821/w/{record.id}/{trigger.id}</code>
-                <span class="wf-actions">
-                  <button class="wf-btn" data-testid="wf:token-show:{trigger.id}" onclick={() => void showToken(trigger.id, false)}>{t('wf.webhook.show')}</button>
-                  <button class="wf-btn" data-testid="wf:token-rotate:{trigger.id}" onclick={() => void showToken(trigger.id, true)}>{t('wf.webhook.rotate')}</button>
-                </span>
-                {#if webhookTokens[trigger.id]}<code data-testid="wf:token-value:{trigger.id}">{webhookTokens[trigger.id]}</code>{/if}
               </div>
             {/each}
+            {#if webhookId && webhookSaved !== null}
+              <div class="wf-webhook" data-testid="wf:webhook-token">
+                {#if webhookToken}
+                  <code data-testid="wf:token-value">{webhookToken}</code>
+                  <span role="status">{t('wf.webhook.once')}</span>
+                {:else}
+                  <span role={webhookAsking ? 'alert' : undefined}>{t(webhookAsking ? 'wf.webhook.ask' : webhookSaved ? 'wf.webhook.saved' : 'wf.webhook.none')}</span>
+                {/if}
+                <span class="wf-actions">
+                  <button class="wf-btn" data-testid="wf:token-new" onclick={() => void newToken()}>{t(webhookSaved ? 'wf.webhook.rotate' : 'wf.webhook.new')}</button>
+                  {#if webhookAsking}<button class="wf-btn" data-testid="wf:token-keep" onclick={() => webhookAsking = false}>{t('wf.webhook.keep')}</button>{/if}
+                </span>
+              </div>
+            {/if}
           {/if}
         {/if}
         {#if issues.length && !editing}
@@ -522,7 +579,7 @@
           </p>
         {/if}
       {:else}
-        <div class="wf-placeholder" data-testid="wf:placeholder"><p class="muted">{wf.ready ? t('wf.pick') : t('wf.loading')}</p></div>
+        <div class="wf-placeholder" data-testid="wf:placeholder"><p class="muted">{wf.ready && !wf.stack.length ? t('wf.pick') : t('wf.loading')}</p></div>
       {/if}
     </main>
 
@@ -553,7 +610,7 @@
             <RunTrace />
           {/if}
         {:else if detail}
-          <PermissionsPanel summary={detail.summary} definition={record!.definition} />
+          <PermissionsPanel summary={summary!} definition={proposed?.definition ?? record!.definition} />
           <section class="wf-versions" aria-label={t('wf.versions')} data-testid="wf:versions">
             <h3>{t('wf.versions')}</h3>
             <ul>
@@ -575,11 +632,11 @@
   </div>
 
   {#if ed.palette}
-    <div class="wf-modal" role="presentation"><Palette from={ed.palette.from} oninsert={insertSpec} onclose={() => (ed.palette = null)} /></div>
+    <Modal label={t('wf.palette')} onclose={() => (ed.palette = null)}><Palette from={ed.palette.from} oninsert={insertSpec} onclose={() => (ed.palette = null)} /></Modal>
   {/if}
   {#if wf.grants}
-    <div class="wf-modal" role="presentation">
-      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.grants.title')} data-testid="wf:grants">
+    <Modal alert label={t('wf.grants.title')} onclose={() => (wf.grants = null)}>
+      <div class="wf-dialog" data-testid="wf:grants">
         <h3>{t('wf.grants.title')}</h3>
         <p>{t('wf.grants.body')}</p>
         <ul>{#each wf.grants.tools as tool (tool)}<li><code>{tool}</code></li>{/each}</ul>
@@ -588,11 +645,23 @@
           <button class="wf-btn danger" data-testid="wf:grants-yes" onclick={() => void approve(wf.grants!.id, wf.grants!.version, true)}>{t('wf.grants.confirm')}</button>
         </div>
       </div>
-    </div>
+    </Modal>
+  {/if}
+  {#if record && confirming === record.id}
+    <Modal alert label={t('wf.confirmDelete')} onclose={() => (confirming = null)}>
+      <div class="wf-dialog" data-testid="wf:delete-ask">
+        <h3>{t('wf.confirmDelete')}</h3>
+        <p>{record.name}</p>
+        <div class="wf-actions">
+          <button class="wf-btn" onclick={() => (confirming = null)}>{t('wf.no')}</button>
+          <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = null; void remove(record.id); }}>{t('wf.delete')}</button>
+        </div>
+      </div>
+    </Modal>
   {/if}
   {#if wf.widenRestore !== null}
-    <div class="wf-modal" role="presentation">
-      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.widening.title')} data-testid="wf:widening-restore">
+    <Modal alert label={t('wf.widening.title')} onclose={() => (wf.widenRestore = null)}>
+      <div class="wf-dialog" data-testid="wf:widening-restore">
         <h3>{t('wf.widening.title')}</h3>
         <p>{t('wf.widening.body')}</p>
         <div class="wf-actions">
@@ -600,12 +669,12 @@
           <button class="wf-btn danger" data-testid="wf:widening-restore-yes" onclick={() => void restore(wf.widenRestore!, true)}>{t('wf.widening.confirm')}</button>
         </div>
       </div>
-    </div>
+    </Modal>
   {/if}
 
   {#if ed.widening}
-    <div class="wf-modal" role="presentation">
-      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.widening.title')} data-testid="wf:widening">
+    <Modal alert label={t('wf.widening.title')} onclose={() => (ed.widening = false)}>
+      <div class="wf-dialog" data-testid="wf:widening">
         <h3>{t('wf.widening.title')}</h3>
         <p>{t('wf.widening.body')}</p>
         <div class="wf-actions">
@@ -613,10 +682,10 @@
           <button class="wf-btn danger" data-testid="wf:widening-yes" onclick={() => void save(true)}>{t('wf.widening.confirm')}</button>
         </div>
       </div>
-    </div>
+    </Modal>
   {/if}
   {#if dialog}
-    <div class="wf-modal" role="presentation">
+    <Modal alert={dialog === 'guard'} label={dialogLabel} onclose={closeDialog}>
       {#if dialog === 'run' && record}
         <RunDialog definition={record.definition} oncancel={() => (dialog = null)}
           onrun={(inputs, dry) => { dialog = null; void runNow(record.id, inputs, dry); }} />
@@ -656,7 +725,7 @@
           </div>
         </form>
       {:else if dialog === 'shortcuts'}
-        <div class="wf-dialog" role="dialog" aria-label={t('wf.shortcuts')} data-testid="wf:shortcuts-dialog">
+        <div class="wf-dialog" data-testid="wf:shortcuts-dialog">
           <h3>{t('wf.shortcuts')}</h3>
           <dl class="wf-keys">
             <dt>Ctrl + S</dt><dd>{t('wf.save')}</dd>
@@ -670,16 +739,16 @@
           <div class="wf-actions"><button class="wf-btn primary" onclick={() => (dialog = null)}>{t('wf.close')}</button></div>
         </div>
       {:else if dialog === 'guard'}
-        <div class="wf-dialog" role="alertdialog" aria-label={t('wf.guard.title')} data-testid="wf:guard">
+        <div class="wf-dialog" data-testid="wf:guard">
           <h3>{t('wf.guard.title')}</h3>
           <p>{t('wf.guard.body')}</p>
           <div class="wf-actions">
             <button class="wf-btn" onclick={() => { dialog = null; pendingGuard = null; }}>{t('wf.guard.cancel')}</button>
             <button class="wf-btn danger" data-testid="wf:guard-discard" onclick={() => { const go = pendingGuard; dialog = null; pendingGuard = null; stopEdit(); go?.(); }}>{t('wf.guard.discard')}</button>
-            <button class="wf-btn primary" data-testid="wf:guard-save" onclick={async () => { const go = pendingGuard; dialog = null; pendingGuard = null; if (await save()) { stopEdit(); go?.(); } }}>{t('wf.save')}</button>
+            <button class="wf-btn primary" data-testid="wf:guard-save" onclick={async () => { const go = pendingGuard; dialog = null; pendingGuard = null; if (await saveAll()) { stopEdit(); go?.(); } }}>{t('wf.save')}</button>
           </div>
         </div>
       {/if}
-    </div>
+    </Modal>
   {/if}
 </div>

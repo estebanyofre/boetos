@@ -429,7 +429,9 @@ fn classify(error: &ReviewError) -> ErrorCode {
     match error {
         ReviewError::InvalidOutput { .. } => ErrorCode::InvalidOutput,
         ReviewError::Provider(error) => match error {
-            ProviderError::AuthRequired => ErrorCode::AuthRequired,
+            ProviderError::AuthRequired | ProviderError::AccountNotEligible => {
+                ErrorCode::AuthRequired
+            }
             ProviderError::UsageLimited { .. } => ErrorCode::UsageLimited,
             ProviderError::ProviderTimeout => ErrorCode::ProviderTimeout,
             ProviderError::ContextExceeded => ErrorCode::ContextExceeded,

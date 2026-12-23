@@ -1,23 +1,27 @@
 <script lang="ts">
+  import ChatGptStrip from './ChatGptStrip.svelte';
   import WorkflowPauses from './WorkflowPauses.svelte';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
   import AnswerCard from './AnswerCard.svelte';
+  import ApprovalSelect from './ApprovalSelect.svelte';
   import ResolutionCard from './ResolutionCard.svelte';
-  import { resolutionMessage, type ProposalBlock, type ProposalButton } from '../shared/proposals';
+  import type { ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import { invoke } from '@tauri-apps/api/core';
-  import { answersMessage, answersOf, blockStatuses, proposalStatuses, resolutionOf, type AnswerBlock } from '../shared/questions';
+  import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, splitBlocks, type AnswerBlock } from '../shared/questions';
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
   import type { AppSettingsView } from '../shared/ipc.generated';
+  import { watchLanguage } from '../shared/language';
   import { duration, ease } from '../shared/motion';
   import { playChime } from './chime';
   import { listen } from '@tauri-apps/api/event';
-  import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, signalWake, watchReducedMotion, watchShell } from '../shared/visual-host';
+  import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, signalWake, watchReducedMotion, watchShell, watchStopListening } from '../shared/visual-host';
   import { nativeConversationApi, type ConversationApi } from './conversation-api';
-  import { ConversationSync } from './conversations.svelte';
+  import { ConversationSync, PAGE, STEP } from './conversations.svelte';
   import Activity from './Activity.svelte';
   import { orchestra, startOrchestra } from './orchestra.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -50,24 +54,40 @@
   let review = $state<ReviewApi>();
   let settings = $state<AppSettingsView>();
   let conversations = $state<ConversationSync>();
+  /** Lo escrito y sin enviar en el chat elegido. */
   let chat = $state('');
+  /** De qué chat es `chat` (`''`: uno nuevo; sin definir hasta leer la lista) y lo escrito en los demás. */
+  let chatOf: string | undefined;
+  const unsent = new Map<string, string>();
   let chatField: HTMLTextAreaElement | undefined = $state();
   let historyOpen = $state(false);
   let historyButton: HTMLButtonElement | undefined = $state();
   let convFailure = $state('');
   const voice = new VoiceController();
-  let wasReplying = false;
+  /** Lo que se anuncia al lector de pantalla: que está respondiendo y, una vez, la respuesta completa. */
+  let announced = $state('');
 
-  /** Dice en voz alta la respuesta recién terminada si la persona lo activó. */
+  /**
+   * Dice en voz alta la respuesta recién terminada si la persona lo activó o si conversa con la
+   * escucha activa y el panel oculto: ahí la voz es la única forma de enterarse, también de un fallo.
+   */
   $effect(() => {
-    const replying = conversations?.replying ?? false;
-    if (wasReplying && !replying && voice.view?.config.speak_replies) {
-      void tick().then(() => {
-        const last = conversations?.messages.at(-1);
-        if (last?.role === 'assistant') void voice.speak(last.content, last.id);
-      });
-    }
-    wasReplying = replying;
+    const done = conversations?.finished;
+    if (!done) return;
+    untrack(() => {
+      // Una respuesta de otro chat espera a que se lo abra: no se lee encima de este.
+      if (!conversations || done.conversationId !== conversations.selected) return;
+      const { message, error } = done;
+      announced = message ? splitBlocks(message.content).filter((part) => typeof part === 'string').join(' ') : '';
+      const unseen = !visible && listener.handsFree;
+      if (!unseen && !voice.view?.config.speak_replies) return;
+      if (message) {
+        const pending = unseen && proposalsOf(message.content).length > 0;
+        void voice.speak(pending ? `${message.content}\n\n${t('voice.needsPanel')}` : message.content, message.id);
+      } else if (unseen && error && error !== 'cancelled') {
+        void voice.speak(t('voice.replyFailed', { reason: syncError(error) }));
+      }
+    });
   });
 
   /** Identificador de la confirmación hablada de la escucha activa. */
@@ -78,6 +98,8 @@
   const listener = new Listener();
   /** Lo que había escrito en el campo cuando empezó el mensaje dictado; lo dictado se agrega detrás. */
   let dictationBase = '';
+  /** El mensaje se dicta con el panel oculto: va aparte, sin tocar el borrador del campo. */
+  let detached = false;
 
   /** Conecta la escucha con el campo de texto y el envío del chat. */
   const hooks: ListenHooks = {
@@ -91,14 +113,28 @@
         void voice.speak(ackPhrase(voice.view.config.language), ACK_ID);
       }
     },
-    begin() { dictationBase = chat.trim(); },
-    text(value) { chat = [dictationBase, value].filter(Boolean).join(' '); },
+    begin() {
+      detached = !visible;
+      dictationBase = detached ? '' : chat.trim();
+    },
+    text(value) { if (!detached) chat = [dictationBase, value].filter(Boolean).join(' '); },
     send(value) {
+      if (detached) return void sendSpoken(value);
       chat = [dictationBase, value].filter(Boolean).join(' ');
       dictationBase = '';
       void sendMessage();
     },
-    error(code) { voice.error = code; },
+    error(code, { stopped, lost, partial }) {
+      // Con el panel visible, `text` ya lo dejó en el campo.
+      if (detached && partial) chat = [chat.trim(), partial].filter(Boolean).join(' ');
+      const unseen = !visible;
+      const reason = lookup(`voice.err.${code}`, undefined, t('voice.err.unknown'));
+      const notice = [stopped && t('voice.stopped', { reason }), lost && t(partial ? 'voice.partial' : 'voice.lost')]
+        .filter(Boolean).join(' ');
+      if (unseen && notice) void voice.speak(notice);
+      voice.error = code;
+    },
+    recovered() { voice.error = ''; },
     // Mientras la app habla (también la confirmación «te estoy escuchando») y un instante después, el
     // micrófono podría captarla: no se escucha, para que no se dicte lo que dice la propia app.
     busy: () => {
@@ -108,6 +144,31 @@
     engine: () => voice.view?.config.stt.engine ?? 'openai',
     language: () => (voice.view?.config.language === 'en' ? 'en-US' : 'es-AR'),
   };
+
+  /** Envía lo dictado con el panel oculto; si no se puede, lo deja en el campo y lo avisa por voz. */
+  async function sendSpoken(value: string) {
+    if (conversations && !conversations.replying && await conversations.send(value)) return;
+    chat = [chat.trim(), value].filter(Boolean).join(' ');
+    void voice.speak(t('voice.sendFailed'));
+  }
+
+  /**
+   * Ocultar el panel no apaga la escucha activa: solo la apaga la persona. Un dictado suelto sí se
+   * corta. Un mensaje a medio dictar sigue aparte y el campo recupera el borrador que tenía.
+   */
+  function panelHidden() {
+    if (!listener.handsFree) return listener.stop();
+    if (listener.mode !== 'dictate' || detached) return;
+    chat = dictationBase;
+    detached = true;
+  }
+
+  /** Al volver a mostrarse, el mensaje que se esté dictando pasa a verse en el campo. */
+  function panelShown() {
+    if (listener.mode !== 'dictate' || !detached || listener.status === 'transcribing') return;
+    detached = false;
+    dictationBase = chat.trim();
+  }
 
   /** Micrófono: empieza a dictar; con el dictado en curso, lo termina y deja el texto listo en el campo. */
   async function toggleMic() {
@@ -132,11 +193,32 @@
     await voice.load();
     await listener.listen(hooks);
   }
+
+  /** Cada chat conserva lo suyo: al cambiar se guarda lo escrito y vuelve lo que tenía el otro. */
+  $effect.pre(() => {
+    const next = conversations?.selected ?? '';
+    if (!conversations?.ready) return;
+    untrack(() => {
+      if (next === chatOf) return;
+      // Lo escrito antes de leer la lista, o en un chat que se crea al enviarlo, sigue en el campo.
+      const carried = chatOf === undefined || (chatOf === '' && conversations?.sending);
+      if (!carried) {
+        // Lo que se está dictando acompaña a la persona; en el chat anterior queda lo que ya había.
+        const dictating = listener.mode === 'dictate' && !detached;
+        unsent.set(chatOf!, dictating ? dictationBase : chat);
+        chat = unsent.get(next) ?? '';
+        if (dictating) dictationBase = chat.trim();
+      }
+      unsent.delete(next);
+      chatOf = next;
+    });
+  });
   const syncError = (code: string) => lookup(`error.${code}`, undefined, t('error.unknown'));
 
   onMount(() => {
     let stopSize = () => {};
     let stopAgent = () => {};
+    const stopLanguage = watchLanguage();
     if (native) {
       void voice.load();
       void restorePanelSize();
@@ -172,13 +254,18 @@
       sync = current;
       await current.start();
     })();
+    let reported = false;
     const stopShell = watchShell('panel', {
       activity() { /* el panel proyecta tareas persistidas; el avatar recibe su estado del host */ },
       visibility(value) {
-        if (!value) listener.stop();
         const reopened = value && !visible;
+        if (!value) panelHidden();
+        else if (reopened) panelShown();
         visible = value;
-        if (reopened) {
+        // El primer aviso llega con el panel ya a la vista: no deshace lo que la persona abrió mientras cargaba.
+        const touched = !reported && (currentView !== 'chat' || historyOpen);
+        reported = true;
+        if (reopened && !touched) {
           currentView = 'chat';
           historyOpen = false;
           // UX-01: con el atajo, el campo de escritura queda listo.
@@ -188,6 +275,7 @@
       error() { hostError = t('host.connect'); },
     });
     const stopMotion = watchReducedMotion((value) => reduced = value);
+    const stopMicRequest = watchStopListening(() => listener.stop());
     // Push-to-talk (atajo global): mantener apretado dicta; al soltar, se envía lo dicho.
     const stopTalk = native
       ? listen<{ pressed: boolean }>('push_to_talk', ({ payload }) => {
@@ -210,38 +298,82 @@
       closed = true;
       listener.stop();
       stopSize();
+      stopLanguage();
       stopAgent();
       current?.stop();
       currentChats?.stop();
       stopShell();
       stopMotion();
+      stopMicRequest();
     };
   });
 
+  /** Borrador del chat a la vista o, si ese no responde, el de otro que sí. */
+  const working = $derived(conversations?.replying ? conversations.draft : Object.values(conversations?.drafts ?? {})[0]);
   /** El avatar refleja la respuesta: razonando, escribiendo o usando una herramienta. */
   $effect(() => {
     if (!native) return;
-    setChatPhase(conversations?.replying ? chatPhaseOf(conversations.draft) : 'idle');
+    setChatPhase(working === undefined ? 'idle' : chatPhaseOf(working));
   });
   /** Cada fragmento nuevo hace «teclear» al avatar mientras escribe. */
-  $effect(() => { if (native && conversations?.draft) publishDemoFragment(); });
+  $effect(() => { if (native && working) publishDemoFragment(); });
 
   /** El avatar cambia a «escuchando» mientras el micrófono esté abierto. */
   $effect(() => { if (native) setListening(listener.active); });
 
+  /** La vista sigue lo último. Subir a leer la suelta; volver abajo, enviar o cambiar de chat la retoma. */
+  let following = $state(true);
+  const toBottom = () => scroller?.scrollTo({ top: scroller.scrollHeight });
+  function scrolled() {
+    if (!scroller) return;
+    following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    if (!following && scroller.scrollTop < 400) void showEarlier();
+  }
+  /** Agrega mensajes anteriores, una tanda chica por cuadro, sin mover lo que se está leyendo. */
+  let growing = false;
+  /** Mensajes por tanda: empieza en uno y se ajusta a lo que este equipo dibuja en `BATCH_MS`. */
+  let batch = 1;
+  const BATCH_MS = 16;
+  async function showEarlier() {
+    if (growing || !scroller || !conversations?.earlier) return;
+    growing = true;
+    const chat = conversations.selected;
+    try {
+      // Volver arriba durante la carga no avisa de nuevo: se sigue mientras el borde esté cerca.
+      const from = conversations.earlier;
+      while (scroller && conversations.earlier && conversations.selected === chat
+        && (from - conversations.earlier < PAGE || scroller.scrollTop < 400)) {
+        const { scrollTop, scrollHeight } = scroller;
+        const start = performance.now();
+        conversations.showEarlier(batch);
+        await tick();
+        if (!scroller) break;
+        scroller.scrollTop = scrollTop + scroller.scrollHeight - scrollHeight;
+        const each = (performance.now() - start) / batch;
+        batch = Math.max(1, Math.min(STEP, batch + 1, Math.floor(BATCH_MS / each)));
+        await new Promise(requestAnimationFrame);
+      }
+    } finally { growing = false; }
+  }
+  $effect(() => {
+    void conversations?.selected;
+    following = true;
+  });
   /** Mantiene visible lo último de la conversación al llegar mensajes o fragmentos. */
   $effect(() => {
     void conversations?.messages.length;
     void conversations?.draft;
     void conversations?.selected;
-    if (currentView !== 'chat') return;
-    void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
+    if (currentView !== 'chat' || !untrack(() => following)) return;
+    // Tras decidir una tarjeta puede quedar otra arriba: no se mueve lo que se está leyendo.
+    const last = conversations?.messages.at(-1);
+    if (last && resolutionOf(last.content) && !conversations?.replying) return;
+    void tick().then(toBottom);
   });
 
   if (native) startOrchestra();
   const liveRuns = $derived(
-    (orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length
-    + (orchestra.view?.cli_jobs ?? []).filter((job) => job.state === 'queued' || job.state === 'running' || job.state === 'pending').length);
+    (orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length);
 
   /** Actividad: el mismo bot�n entra y sale de la vista de subagentes y tareas. */
   function toggleActivity() {
@@ -289,7 +421,7 @@
   async function startConversation() {
     historyOpen = false;
     convFailure = '';
-    await conversations?.create();
+    conversations?.startNew();
     await navigate('chat');
     chatField?.focus();
   }
@@ -322,21 +454,30 @@
   const blockStatus = $derived(blockStatuses(conversations?.messages ?? []));
 
   const proposalStatus = $derived(proposalStatuses(conversations?.messages ?? []));
+  /** Lo que ya se decidió manda aunque el mensaje con la decisión todavía no esté guardado. */
+  const proposalOf = (id: string): ProposalStatus | undefined => {
+    const resolution = conversations?.decided[id];
+    return resolution ? { status: 'resolved', resolution } : proposalStatus.get(id);
+  };
+  const approval = $derived(conversations?.approval ?? orchestra.view?.default_approval ?? 'semi_automatic');
 
   /**
-   * La persona decide una propuesta del agente: el host la aplica y el resultado vuelve al agente
-   * como mensaje con su decisión. Si la propuesta venció, se informa igual para que el agente la repita.
+   * La persona decide una propuesta del agente, también mientras él sigue escribiendo: el host la
+   * aplica en el momento y el resultado vuelve al agente como mensaje. Si venció, se informa igual
+   * para que la repita. Devuelve `false` si la tarjeta sigue pendiente.
    */
   async function resolveProposal(block: ProposalBlock, decision: ProposalButton, secrets: Record<string, string>, assign: boolean): Promise<boolean> {
-    if (!conversations || conversations.sending || conversations.replying) return false;
+    const conversationId = conversations?.selected;
+    if (!conversations || !conversationId) return false;
     let result = { ok: false, text: t('proposal.failed') };
     try {
       result = await invoke<{ ok: boolean; text: string }>('proposal_resolve', { id: block.id, decision, secrets, assign });
     } catch (error) {
-      if (error === 'missing_secret') return false;
-      result = { ok: false, text: error === 'expired' ? 'La propuesta venció; pedila de nuevo.' : t('proposal.failed') };
+      if (error === 'missing_secret' || error === 'invalid') return false;
+      if (error === 'expired') result = { ok: false, text: t('proposal.expired') };
     }
-    return conversations.send(resolutionMessage({ proposal: block.id, decision, ok: result.ok, text: result.text }));
+    await conversations.resolve(conversationId, { proposal: block.id, decision, ok: result.ok, text: result.text });
+    return true;
   }
 
   /** Deshace un cambio de ajuste del agente. */
@@ -359,8 +500,11 @@
     event?.preventDefault();
     const text = chat;
     if (!text.trim() || !conversations || conversations.sending || conversations.replying) return;
+    following = true;
     if (await conversations.send(text)) {
-      chat = '';
+      // Lo enviado sale de su chat, aunque ya se esté mirando otro.
+      if (chat === text) chat = '';
+      for (const [id, kept] of unsent) if (kept === text) unsent.delete(id);
       await tick();
       chatField?.focus();
     }
@@ -415,9 +559,10 @@
     <div class="tools">
       <button class="icon-btn" title={t('conv.new')} aria-label={t('conv.new')} data-testid="panel:new-conversation"
         onclick={startConversation}><Icon name="plus" /></button>
-      <button class="icon-btn" title={t('panel.history')} aria-label={t('panel.history')} data-testid="panel:history-toggle"
+      <button class="icon-btn activity-btn" title={t('panel.history')} aria-label={t('panel.history')} data-testid="panel:history-toggle"
         data-history-toggle aria-expanded={historyOpen} aria-controls="history-panel" bind:this={historyButton}
-        onclick={toggleHistory}><Icon name="history" /></button>
+        onclick={toggleHistory}><Icon name="history" />{#if Object.keys(conversations?.unread ?? {}).length}<span class="live-dot" data-testid="panel:unread"
+          role="img" aria-label={t('conv.unread')}></span>{/if}</button>
       {#if native}
         <button class="icon-btn activity-btn" title={t('panel.activity')} aria-label={t('panel.activity')} data-testid="panel:activity"
           aria-pressed={currentView === 'activity'} onclick={toggleActivity}>
@@ -448,6 +593,8 @@
                               <button type="button" class="conv-open" aria-current={conversation.id === conversations?.selected ? 'true' : undefined}
                   aria-label={t('conv.open', { title: conversation.title })} onclick={() => pickConversation(conversation.id)}>
                   <span class="history-title">{conversation.title}</span>
+                  {#if conversations.isReplying(conversation.id)}<small data-testid="panel:conversation-replying">{t('conv.thinking')}</small>
+                  {:else if conversations.unread[conversation.id]}<small class="new" data-testid="panel:conversation-unread">{t('conv.unread')}</small>{/if}
                 </button>
                 <button type="button" class="icon-btn pin" title={conversation.pinned ? t('conv.unpin') : t('conv.pin')}
                   aria-label={conversation.pinned ? t('conv.unpin') : t('conv.pin')} aria-pressed={conversation.pinned}
@@ -468,17 +615,24 @@
     {#if currentView === 'chat'}
       <section class="chat" aria-label={t('panel.chat')}>
         <WorkflowPauses />
-        <div class="messages-scroll" bind:this={scroller}>
+        <p class="sr-only" role="status" data-testid="panel:announce">{conversations?.replying ? t('conv.thinking') : announced}</p>
+        <div class="messages-scroll" bind:this={scroller} onscroll={scrolled}>
           {#if conversations?.messages.length || conversations?.replying}
+            {#if conversations?.earlier}
+              <button type="button" class="earlier" data-testid="panel:earlier" onclick={showEarlier}>{t('conv.earlier')}</button>
+            {/if}
             <ul class="messages" data-testid="panel:message-list">
-              {#each conversations?.messages ?? [] as message (message.id)}
-                <li data-role={message.role}>
-                  {#if message.role === 'assistant'}
-                    <div class="content md"><RichContent source={message.content} statusOf={(id) => blockStatus.get(id)}
+              {#each conversations?.rows ?? [] as { key, message } (key)}
+                <li data-role={message?.role ?? 'assistant'} class={{ 'reply-draft': !message }} aria-busy={message ? undefined : 'true'}
+                  data-testid={message ? undefined : 'panel:chat-draft'}>
+                  {#if !message && !conversations?.draft}
+                    <p class="content">{t('conv.thinking')}</p>
+                  {:else if !message || message.role === 'assistant'}
+                    <div class="content md"><RichContent source={message?.content ?? conversations?.draft ?? ''} running={!message} statusOf={(id) => blockStatus.get(id)}
                       onanswer={conversations?.replying ? undefined : sendAnswers}
-                      proposalOf={(id) => proposalStatus.get(id)} onresolve={native && !conversations?.replying ? resolveProposal : undefined}
+                      {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onundo={native ? undoChange : undefined}/></div>
-                    {#if native && voice.view}
+                    {#if message && native && voice.view}
                       <div class="bubble-tools">
                         <button type="button" class="icon-btn mini" data-testid="panel:message-play"
                           title={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
@@ -498,44 +652,49 @@
                   {/if}
                 </li>
               {/each}
-              {#if conversations?.replying}
-                <li data-role="assistant" class="reply-draft" role="status" aria-live="polite" data-testid="panel:chat-draft">
-                  {#if conversations.draft}
-                    <div class="content md"><RichContent source={conversations.draft} running/></div>
-                  {:else}
-                    <p class="content">{t('conv.thinking')}</p>
-                  {/if}
-                </li>
-              {/if}
             </ul>
-          {:else}
+          {:else if conversations?.loadFailed}
+            <div class="load-failed" role="alert" data-testid="panel:load-failed">
+              <p>{t('conv.loadFailed')}</p>
+              <Btn icon="refresh" label={t('conv.retry')} variant="outline" data-testid="panel:load-retry" onclick={() => conversations?.reload()} />
+            </div>
+          {:else if !conversations?.loading}
             <div class="empty-chat" aria-hidden="true"><Character pose={animationFor(idle)} visible={false} reduced/></div>
           {/if}
         </div>
+        {#if !following && conversations?.messages.length}
+          <div class="to-latest"><button type="button" class="icon-btn" title={t('conv.latest')} aria-label={t('conv.latest')}
+            data-testid="panel:to-latest" onclick={() => { following = true; toBottom(); }}><Icon name="down" size={16} /></button></div>
+        {/if}
 
         {#if conversations?.error}
           <p class="host-error inline" role="alert">{syncError(conversations.error)}</p>
+          {#if conversations.errorDetail}
+            <details class="error-detail" data-testid="panel:error-detail"><summary>{t('conv.errorDetail')}</summary><code>{conversations.errorDetail}</code></details>
+          {/if}
         {/if}
         {#if voice.error}
           <p class="host-error inline" role="alert" data-testid="panel:voice-error">{lookup(`voice.err.${voice.error}`, undefined, t('voice.err.unknown'))}</p>
         {/if}
         {#if listener.active}
           <p class="listen-status" role="status" data-testid="panel:listen-status" data-status={listener.status}>
-            {listener.status === 'wake' ? t('voice.status.wake', { phrase: listenPrefs.wakePhrase })
+            {listener.status === 'wake' ? t('voice.status.wake', { phrase: listener.phrase })
+              : listener.status === 'retrying' ? t('voice.status.retrying')
               : listener.status === 'transcribing' ? t('voice.status.transcribing')
               : listener.status === 'hearing' ? t('voice.status.hearing') : t('voice.status.dictating')}
           </p>
         {/if}
+        {#if native}<ChatGptStrip failure={conversations?.error} />{/if}
         <form class="composer" onsubmit={sendMessage}>
           <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
           <textarea id="chat-input" bind:this={chatField} bind:value={chat} rows="1"
             placeholder={t('conv.placeholder')} onkeydown={composerKey}></textarea>
           {#if native}
-            {#if listenPrefs.wakePhrase.trim()}
-              <button type="button" class="icon-btn" class:listening={listener.mode === 'wake'} data-testid="panel:chat-listen"
-                title={listener.mode === 'wake' ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
-                aria-label={listener.mode === 'wake' ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
-                aria-pressed={listener.mode === 'wake'} onclick={toggleListening}><Icon name="listen" /></button>
+            {#if listenPrefs.wakePhrase.trim() || listener.handsFree}
+              <button type="button" class="icon-btn" class:listening={listener.handsFree} data-testid="panel:chat-listen"
+                title={listener.handsFree ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
+                aria-label={listener.handsFree ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
+                aria-pressed={listener.handsFree} onclick={toggleListening}><Icon name="listen" /></button>
             {/if}
             <button type="button" class="icon-btn" class:recording={listener.mode === 'dictate'} data-testid="panel:chat-mic"
               title={listener.mode === 'dictate' ? t('voice.stopRecording') : t('voice.record')}
@@ -554,6 +713,11 @@
               disabled={!chat.trim() || conversations?.sending}><Icon name="send" /></button>
           {/if}
         </form>
+        {#if native}
+          <div class="chat-approval">
+            <ApprovalSelect value={approval} hint testid="panel:approval" onchange={(level) => void conversations?.setApproval(level)} />
+          </div>
+        {/if}
       </section>
     {/if}
     {#if currentView === 'activity'}

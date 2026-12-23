@@ -29,6 +29,8 @@ interface Detail {
   issues: Issue[];
   summary: WorkflowSummaryView;
   versions: WorkflowVersionInfo[];
+  /** Cambio propuesto por el agente que espera en una tarjeta del chat. */
+  proposed?: { definition: Workflow; summary: WorkflowSummaryView } | null;
 }
 
 export const wf = $state({
@@ -49,12 +51,17 @@ export const wf = $state({
   selection: [] as string[],
   /** Comparación con otra versión (diff visual). */
   cmp: null as { version: number; definition: Workflow } | null,
+  /** Se mira el cambio que propuso el agente (`detail.proposed`), comparado con la versión actual. */
+  proposal: false,
   /** Versión por restaurar que amplía permisos y espera confirmación. */
   widenRestore: null as number | null,
   /** Disparadores de cada workflow, para mostrarlos en la lista. */
   defTriggers: {} as Record<string, { type: string; params?: unknown }[]>,
   view: 'canvas' as ViewMode,
+  /** Falla de la última acción: queda hasta la siguiente o hasta cerrarla. */
   error: null as string | null,
+  /** Falla al leer: se va sola cuando una lectura sale bien. */
+  loadError: null as string | null,
   busy: false,
   grants: null as { id: string; version: number; tools: string[] } | null,
 });
@@ -62,13 +69,21 @@ export const wf = $state({
 /** El workflow que se está viendo. */
 export const currentId = () => wf.stack.at(-1) ?? null;
 
+const textOf = (error: unknown) => (typeof error === 'string' ? error : error instanceof Error ? error.message : String(error));
+
 function fail(error: unknown) {
-  wf.error = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error);
+  wf.error = textOf(error);
 }
+
+/** Número de cada lectura: una respuesta que llega tarde no pisa lo que se pidió después. */
+let listTurn = 0;
+let detailTurn = 0;
 
 /** Lista, planificador y último run de cada workflow. */
 async function loadList() {
+  const turn = ++listTurn;
   const [view, sched] = await Promise.all([api.manage({ action: 'list' }), api.scheduler()]);
+  if (turn !== listTurn) return;
   if (view.kind === 'list') {
     wf.list = view.workflows;
     wf.defTriggers = view.triggers ?? {};
@@ -81,7 +96,7 @@ async function loadList() {
       return [item.id, view?.kind === 'list' ? view.runs[0] : undefined] as const;
     }),
   );
-  wf.lastRun = Object.fromEntries(latest);
+  if (turn === listTurn) wf.lastRun = Object.fromEntries(latest);
 }
 
 async function loadCatalog() {
@@ -93,26 +108,36 @@ async function loadCatalog() {
 
 /** Definición, historial y, si hay uno elegido, la traza del workflow abierto. */
 async function loadDetail() {
+  const turn = ++detailTurn;
   const id = currentId();
-  if (!id) {
+  if (wf.detail?.record.id !== id) {
+    // Mientras carga otro no se puede actuar sobre el anterior.
     wf.detail = null;
     wf.runs = [];
     wf.runDetail = null;
-    return;
   }
+  if (!id) return;
   try {
     const view = await api.manage({ action: 'describe', id });
-    if (view.kind === 'detail') wf.detail = view;
+    if (turn !== detailTurn) return;
+    if (view.kind === 'detail') {
+      wf.detail = view;
+      // Ya se decidió o venció: vuelve la versión actual.
+      if (!view.proposed && wf.proposal) clearCompare();
+    }
     const history = await api.runs(id);
+    if (turn !== detailTurn) return;
     wf.runs = history.kind === 'list' ? history.runs : [];
     if (wf.runId && !wf.runs.some((run) => run.id === wf.runId)) wf.runId = null;
-    if (wf.runId) {
-      const detail = await api.runs(id, wf.runId);
-      wf.runDetail = detail.kind === 'detail' ? { run: detail.run, steps: detail.steps } : null;
-    } else {
+    if (!wf.runId) {
       wf.runDetail = null;
+      return;
     }
+    const detail = await api.runs(id, wf.runId);
+    if (turn === detailTurn) wf.runDetail = detail.kind === 'detail' ? { run: detail.run, steps: detail.steps } : null;
   } catch (error) {
+    if (turn !== detailTurn) return;
+    if (textOf(error) !== 'not_found') throw error;
     // Borrado desde otro lado: se vuelve a la lista.
     wf.detail = null;
     wf.stack = [];
@@ -120,13 +145,23 @@ async function loadDetail() {
   }
 }
 
+/** Lee el detalle y deja el error a la vista si falla. */
+async function showDetail() {
+  try {
+    await loadDetail();
+    wf.loadError = null;
+  } catch (error) {
+    wf.loadError = textOf(error);
+  }
+}
+
 /** Relee todo lo visible. Seguro de llamar en ráfaga. */
 export async function refresh() {
   try {
     await Promise.all([loadList(), loadDetail()]);
-    wf.error = null;
+    wf.loadError = null;
   } catch (error) {
-    fail(error);
+    wf.loadError = textOf(error);
   }
 }
 
@@ -141,26 +176,27 @@ export async function init(): Promise<() => void> {
   const stops: Array<Promise<() => void>> = [];
   if (isTauri()) {
     stops.push(listen('workflow_changed', scheduleRefresh));
-    stops.push(listen<{ id: string }>('workflows_open', (event) => void open(event.payload.id)));
+    stops.push(listen<{ id: string }>('workflows_open', (event) => void open(event.payload.id, true)));
   }
   try {
     await Promise.all([loadCatalog(), loadList()]);
   } catch (error) {
-    fail(error);
+    wf.loadError = textOf(error);
   }
   wf.ready = true;
   const target = decodeURIComponent(location.hash.replace(/^#/, ''));
-  if (target) await open(target);
+  if (target) await open(target, true);
   return () => void Promise.all(stops).then((offs) => offs.forEach((off) => off()));
 }
 
-/** Abre un workflow desde la lista (reinicia la pila). */
-export async function open(id: string) {
+/** Abre un workflow (reinicia la pila); con `proposal`, en el cambio que propuso el agente si hay uno. */
+export async function open(id: string, proposal = false) {
   wf.stack = [id];
   wf.runId = null;
   wf.selection = [];
-  wf.cmp = null;
-  await loadDetail();
+  clearCompare();
+  await showDetail();
+  if (proposal && currentId() === id) seeProposal();
 }
 
 /** Entra a un sub-workflow desde un nodo `flow.sub_workflow`. */
@@ -169,8 +205,8 @@ export async function enter(id: string) {
   wf.stack = [...wf.stack, id];
   wf.runId = null;
   wf.selection = [];
-  wf.cmp = null;
-  await loadDetail();
+  clearCompare();
+  await showDetail();
 }
 
 /** Vuelve un nivel, o a la lista si no hay más. */
@@ -178,21 +214,21 @@ export async function back() {
   wf.stack = wf.stack.slice(0, -1);
   wf.runId = null;
   wf.selection = [];
-  wf.cmp = null;
-  await loadDetail();
+  clearCompare();
+  await showDetail();
 }
 
 export async function pickRun(runId: string | null) {
   wf.runId = runId;
-  await loadDetail();
+  await showDetail();
 }
 
 /** Ejecuta una acción de estado y relee; deja el error visible si falla. */
 async function act(action: () => Promise<unknown>) {
   wf.busy = true;
+  wf.error = null;
   try {
     await action();
-    wf.error = null;
   } catch (error) {
     fail(error);
   } finally {
@@ -228,7 +264,7 @@ export const remove = (id: string) =>
 export async function runNow(id: string, inputs: unknown, dryRun = false) {
   await act(async () => {
     const started = await api.run({ workflow_id: id, inputs: inputs as never, dry_run: dryRun, pinned: {}, resume_from: null, until: null });
-    wf.runId = started.run_id;
+    if (currentId() === id) wf.runId = started.run_id;
   });
 }
 
@@ -237,7 +273,7 @@ export async function runNow(id: string, inputs: unknown, dryRun = false) {
 export async function retryRun(run: { id: string; workflow_id: string; dry_run: boolean }) {
   await act(async () => {
     const started = await api.run({ workflow_id: run.workflow_id, inputs: null as never, dry_run: run.dry_run, pinned: {}, resume_from: run.id, until: null });
-    wf.runId = started.run_id;
+    if (currentId() === run.workflow_id) wf.runId = started.run_id;
   });
 }
 
@@ -275,7 +311,7 @@ export async function compare(version: number) {
   if (!id) return;
   try {
     const view = await api.manage({ action: 'version', id, version });
-    if (view.kind === 'version_definition') wf.cmp = { version, definition: view.definition };
+    if (view.kind === 'version_definition' && currentId() === id) wf.cmp = { version, definition: view.definition };
   } catch (error) {
     fail(error);
   }
@@ -283,19 +319,28 @@ export async function compare(version: number) {
 
 export function clearCompare() {
   wf.cmp = null;
+  wf.proposal = false;
+}
+
+/** Muestra entero el cambio propuesto por el agente, marcado contra la versión actual. */
+export function seeProposal() {
+  if (!wf.detail?.proposed) return;
+  const { definition, current_version: version } = wf.detail.record;
+  wf.cmp = { version, definition };
+  wf.proposal = true;
 }
 
 /** Restaura una versión vieja como versión nueva (vuelve a borrador y pide aprobación). */
 export async function restore(version: number, confirm = false) {
   const id = currentId();
   if (!id) return;
+  wf.error = null;
   try {
     const view = await api.manage({ action: 'version', id, version });
     if (view.kind !== 'version_definition') return;
     await api.manage({ action: 'save', definition: view.definition as never, confirm_widening: confirm });
     wf.widenRestore = null;
     wf.cmp = null;
-    wf.error = null;
   } catch (error) {
     // La versión vieja pide más que la aprobada: hace falta que la persona lo diga.
     if (String(error) === 'widens_permissions') wf.widenRestore = version;

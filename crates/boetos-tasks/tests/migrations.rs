@@ -149,7 +149,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 21);
 }
 
 #[tokio::test]
@@ -188,7 +188,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 21);
 }
 
 #[tokio::test]
@@ -228,7 +228,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 21);
 }
 
 #[tokio::test]
@@ -327,7 +327,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 21);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.
@@ -383,4 +383,92 @@ async fn upgrading_a_version_16_database_keeps_workflow_runs_and_steps() {
     assert_eq!(kept, (1, 1));
     db.execute_batch("UPDATE workflow_run SET state='waiting_for_human'; UPDATE workflow_step SET state='waiting';")
         .unwrap();
+}
+
+/// La 19 retira los trabajos de terminal: se van con sus automatizaciones, los proyectos
+/// quedan y un workflow que escuchaba esos eventos se pausa en vez de borrarse.
+#[tokio::test]
+async fn upgrading_a_version_18_database_removes_cli_jobs_and_pauses_their_workflows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    {
+        let old = Connection::open(&path).unwrap();
+        old.pragma_update(None, "foreign_keys", false).unwrap();
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut files: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        files.sort();
+        for file in &files[..18] {
+            old.execute_batch(&std::fs::read_to_string(file).unwrap())
+                .unwrap();
+        }
+        old.pragma_update(None, "user_version", 18).unwrap();
+        old.execute_batch(
+            "INSERT INTO project(id,name,path,created_at) VALUES('p','App','C:/app',1);
+             INSERT INTO cli_job(id,project_id,tool,prompt,state,origin,created_at)
+               VALUES('j','p','claude','x','running','user',1);
+             INSERT INTO agent(id,name,role,system_prompt,created_at,updated_at)
+               VALUES('a','Boetos','main','x',1,1);
+             INSERT INTO agent_trigger(id,kind,name,agent_id,prompt,event,created_at)
+               VALUES('t1','hook','cli','a','x','cli_failed',1),('t2','hook','run','a','x','run_failed',1);
+             INSERT INTO agent_trigger(id,kind,name,agent_id,prompt,cron,created_at)
+               VALUES('t3','schedule','diario','a','x','0 9 * * *',1);",
+        )
+        .unwrap();
+        let hook = r#"{"triggers":[{"id":"h","type":"trigger.hook","params":{"event":"cli_finished"}}],"nodes":[]}"#;
+        let wait = r#"{"triggers":[],"nodes":[{"id":"e","type":"flow.wait_for_event@1","params":{"event":"cli_stalled","timeout":"1m"}}]}"#;
+        let other = r#"{"triggers":[{"id":"h","type":"trigger.hook","params":{"event":"run_failed"}}],"nodes":[{"id":"c","type":"data.set","params":{"event":"cli_failed"}}]}"#;
+        for (id, status, current, versions) in [
+            ("hook", "active", 1, vec![hook]),
+            ("espera", "approved", 1, vec![wait]),
+            ("borrador", "draft", 1, vec![hook]),
+            ("ajeno", "active", 1, vec![other]),
+            ("corregido", "active", 2, vec![hook, other]),
+            ("roto", "active", 1, vec!["no es json"]),
+        ] {
+            old.execute(
+                "INSERT INTO workflow(id,name,status,origin,current_version,created_at,updated_at)
+                 VALUES(?1,?1,?2,'user',?3,1,1)",
+                rusqlite::params![id, status, current],
+            )
+            .unwrap();
+            for (index, definition) in versions.into_iter().enumerate() {
+                old.execute(
+                    "INSERT INTO workflow_version(workflow_id,version,definition,hash,author,created_at)
+                     VALUES(?,?,?,'h','user',1)",
+                    rusqlite::params![id, index + 1, definition],
+                )
+                .unwrap();
+            }
+        }
+    }
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    assert_eq!(repo.projects().await.unwrap()[0].name, "App");
+    let db = Connection::open(&path).unwrap();
+    let column = |sql: &str| -> Vec<String> {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    assert!(column("SELECT name FROM sqlite_master WHERE name='cli_job'").is_empty());
+    assert_eq!(
+        column("SELECT id FROM agent_trigger ORDER BY id"),
+        ["t2", "t3"]
+    );
+    assert_eq!(
+        column("SELECT id || ':' || status FROM workflow ORDER BY id"),
+        [
+            "ajeno:active",
+            "borrador:draft",
+            "corregido:active",
+            "espera:paused",
+            "hook:paused",
+            "roto:active"
+        ]
+    );
 }

@@ -19,8 +19,10 @@
   } = $props();
 
   let models = $state<ChatModelView[]>([]);
+  let capped = $state(true);
 
   onMount(() => {
+    void invoke<boolean>('workflow_output_cap').then((value) => { capped = value !== false; }).catch(() => {});
     void invoke<ChatModelView[]>('workflow_list_models')
       .then((list) => { models = list; })
       .catch(() => { models = []; });
@@ -36,3 +38,8 @@
 {:else}
   <ExpressionInput {value} {label} {suggestions} {onchange} testid="wf:input:model" />
 {/if}
+{#if !capped}<p class="cap" role="note" data-testid="wf:model-cap">{t('wf.model.noCap')}</p>{/if}
+
+<style>
+  .cap { margin: 4px 0 0; color: var(--muted); font-size: .76rem; }
+</style>

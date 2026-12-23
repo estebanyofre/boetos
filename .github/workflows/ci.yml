@@ -5,12 +5,13 @@
 # Layout fijo en la raíz del repo:
 # - Proyecto npm con scripts check/build y package-lock.json (npm ci, sin
 #   instalación sin lock).
-# - Workspace Cargo: src-tauri, crates/boetos-tasks, crates/boetos-review,
-#   crates/boetos-provider. Los comandos cargo que resuelven dependencias usan
+# - Workspace Cargo: src-tauri y crates/*. Los comandos cargo que resuelven dependencias usan
 #   --locked: un Cargo.lock desactualizado falla el CI en lugar de resolverse
 #   contra la red.
 # - Versiones fijadas por .node-version y rust-toolchain.toml; las leen
 #   setup-node y setup-rust-toolchain. No se pisa el toolchain con stable.
+# - Las acciones de terceros van fijadas por SHA (la versión, en el comentario);
+#   Dependabot propone las actualizaciones (.github/dependabot.yml).
 #
 # PERF-02: el tamaño de bundle por ventana se informa siempre; solo bloquea
 # (presupuesto + 5 %) cuando exista .github/workflows/bundle-budgets.json con
@@ -45,6 +46,28 @@ defaults:
     shell: bash
 
 jobs:
+  audit:
+    name: vulnerabilidades conocidas
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: npm audit
+        run: npm audit --audit-level=high
+
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-audit@0.23.0
+
+      # Falla con una vulnerabilidad; un paquete sin mantenimiento solo se informa.
+      - name: cargo audit
+        run: cargo audit
+
   build:
     name: build (${{ matrix.os }})
     timeout-minutes: 45
@@ -54,11 +77,11 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # ---------- Frontend ----------
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           cache: npm
@@ -70,19 +93,36 @@ jobs:
       - name: Comprobación de tipos (npm run check)
         run: npm run check
 
+      - name: Unitarios del frontend, contrato de permisos del IPC y documentos
+        run: npm run test:unit
+
       - name: Build del frontend (npm run build)
         run: npm run build
 
       - name: Tamaño de bundle por ventana (PERF-02)
-        run: node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel
+        run: node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel,workflows
+
+      # E2E con IPC simulado sobre el Edge del runner: no abre la app ni usa red.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.14'
+
+      - name: E2E del frontend (npm run test:e2e)
+        if: runner.os == 'Windows'
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python -m pip install -r tests/e2e/requirements.txt
+          npm run test:e2e
 
       # ---------- Rust ----------
       # El frontend corre antes: tauri-build exige que exista frontendDist (../dist).
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         # Sin input de toolchain: lee rust-toolchain.toml (canal 1.100.0, con clippy y rustfmt).
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Formato (cargo fmt --all --check)
         run: cargo fmt --all --check
@@ -124,7 +164,7 @@ jobs:
           cargo run --locked -p boetos-review --bin review-evals -- "${args[@]}" |
             tee "${RUNNER_TEMP}/evals-report.json"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && (steps.recorded-evals.outcome == 'success' || steps.recorded-evals.outcome == 'failure') }}
         with:
           name: evals-report-${{ matrix.os }}

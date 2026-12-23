@@ -91,10 +91,11 @@ impl TaskRepository for MemoryRepository {
     async fn purge_history_before(
         &self,
         cutoff: &str,
+        limit: u32,
     ) -> Result<Vec<ActivityEvent>, RepositoryError> {
         let mut data = self.data.lock().map_err(storage)?;
         let mut events = Vec::new();
-        for task_id in data.purgable(cutoff) {
+        for task_id in data.purgable(cutoff).into_iter().take(limit as usize) {
             events.push(data.remove_task(&task_id)?);
         }
         Ok(events)
@@ -262,19 +263,29 @@ impl TaskRepository for MemoryRepository {
 }
 
 impl Data {
+    /// Whether the task belongs to a pinned conversation.
+    fn is_pinned(&self, task_id: &str) -> bool {
+        self.links.get(task_id).is_some_and(|linked| {
+            self.conversations
+                .iter()
+                .any(|c| c.pinned && c.id == *linked)
+        })
+    }
+
     /// Terminal tasks whose last attempt ended before `cutoff`, oldest first.
     fn purgable(&self, cutoff: &str) -> Vec<String> {
         let mut ids: Vec<(String, String)> = self
             .tasks
             .iter()
-            .filter(|(_, record)| {
-                record.task.attempts.last().is_some_and(|attempt| {
-                    attempt.state.is_terminal()
-                        && attempt
-                            .ended_at
-                            .as_deref()
-                            .is_some_and(|ended| ended < cutoff)
-                })
+            .filter(|(task_id, record)| {
+                !self.is_pinned(task_id)
+                    && record.task.attempts.last().is_some_and(|attempt| {
+                        attempt.state.is_terminal()
+                            && attempt
+                                .ended_at
+                                .as_deref()
+                                .is_some_and(|ended| ended < cutoff)
+                    })
             })
             .map(|(task_id, record)| (task_id.clone(), record.task.created_at.clone()))
             .collect();
@@ -467,6 +478,7 @@ impl ConversationRepository for MemoryRepository {
             title: validate_title(title)?,
             created_at: utc_now(),
             pinned: false,
+            approval: crate::ApprovalLevel::default(),
         };
         let mut data = self.data.lock().map_err(storage)?;
         data.conversations.push(conversation.clone());
@@ -492,6 +504,21 @@ impl ConversationRepository for MemoryRepository {
             .find(|c| c.id == conversation_id)
             .ok_or(RepositoryError::NotFound)?;
         found.pinned = pinned;
+        Ok(found.clone())
+    }
+
+    async fn set_conversation_approval(
+        &self,
+        conversation_id: &str,
+        level: crate::ApprovalLevel,
+    ) -> Result<Conversation, RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        let found = data
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == conversation_id)
+            .ok_or(RepositoryError::NotFound)?;
+        found.approval = level;
         Ok(found.clone())
     }
 

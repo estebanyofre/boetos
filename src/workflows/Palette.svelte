@@ -45,7 +45,7 @@
   }
 </script>
 
-<div class="wf-palette" role="dialog" aria-label={t('wf.palette')} data-testid="wf:palette">
+<div class="wf-palette" data-testid="wf:palette">
   <header>
     <Icon name="plus" size={14} />
     <input bind:this={input} type="search" placeholder={t('wf.palette.search')} aria-label={t('wf.palette.search')} bind:value={query}

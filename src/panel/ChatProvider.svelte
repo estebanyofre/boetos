@@ -2,12 +2,14 @@
   import Btn from '../shared/Btn.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
-  import type { ChatConfig, ChatConfigView, ChatModelView, ChatProviderKind } from '../shared/ipc.generated';
+  import type { ChatConfig, ChatConfigView, ChatModelView, ChatProviderKind, SavedKeyView } from '../shared/ipc.generated';
   import { lookup, t } from '../shared/i18n.svelte';
+  import { confirmAction } from './confirm.svelte';
   import { errorCode } from './task-api';
-  import OAuthAccount from './OAuthAccount.svelte';
+  import ChatGptAccount from './ChatGptAccount.svelte';
+  import { chatgpt } from './chatgpt.svelte';
 
-  const kinds: ChatProviderKind[] = ['open_ai', 'anthropic', 'gemini', 'ollama', 'compatible'];
+  const kinds: ChatProviderKind[] = ['chat_gpt', 'open_ai', 'anthropic', 'gemini', 'ollama', 'compatible'];
 
   /** Espejo de ProviderKind::default_base_url del host; el host sigue siendo quien valida la URL. */
   const defaults: Record<ChatProviderKind, string> = {
@@ -16,6 +18,7 @@
     gemini: 'https://generativelanguage.googleapis.com/v1beta',
     ollama: 'http://127.0.0.1:11434',
     compatible: '',
+    chat_gpt: '',
   };
 
   let kind = $state<ChatProviderKind>('open_ai');
@@ -23,11 +26,22 @@
   let previousKind: ChatProviderKind = 'open_ai';
   let model = $state('');
   let secret = $state('');
-  let saved = $state(false);
+  let savedKeys = $state<SavedKeyView[]>([]);
   let models = $state<ChatModelView[]>([]);
   let message = $state('');
   let error = $state('');
   let busy = $state(false);
+
+  /** Esquema, host y puerto de la dirección escrita: lo que el host compara antes de enviar la clave. */
+  const target = $derived.by(() => {
+    try { return new URL(baseUrl.trim() || defaults[kind]).origin; } catch { return ''; }
+  });
+  const savedKey = $derived(savedKeys.find((key) => key.kind === kind));
+  const keyState = $derived(
+    !savedKey ? t('chat.keyNone')
+      : !savedKey.destination ? t('chat.keyNowhere')
+        : t(savedKey.destination === target ? 'chat.keySaved' : 'chat.keyElsewhere', { where: savedKey.destination }),
+  );
 
   const config = (): ChatConfig => ({ kind, base_url: baseUrl, model });
 
@@ -37,7 +51,8 @@
   }
 
   function apply(view: ChatConfigView) {
-    saved = view.credential_saved;
+    savedKeys = view.saved_keys;
+    chatgpt.selected = view.config?.kind === 'chat_gpt';
     if (view.config) {
       ({ kind, base_url: baseUrl, model } = view.config);
       previousKind = kind;
@@ -51,6 +66,9 @@
     if (!baseUrl.trim() || baseUrl === defaults[previousKind]) baseUrl = defaults[kind];
     previousKind = kind;
     models = [];
+    // Una clave escrita para otra familia no viaja a la nueva.
+    secret = '';
+    error = message = '';
   }
 
   onMount(() => {
@@ -61,6 +79,12 @@
     }).catch(fail);
   });
 
+  /** La sesión de ChatGPT cambió: con el plan disponible se piden sus modelos. */
+  function accountChanged(ready: boolean) {
+    models = [];
+    if (ready && kind === 'chat_gpt') void loadModels(true);
+  }
+
   /** Pide los modelos al proveedor. quiet (carga automática) no muestra error si falla. */
   async function loadModels(quiet = false) {
     if (busy) return;
@@ -69,7 +93,12 @@
     try {
       // Si hay una clave nueva sin guardar, se guarda antes: el listado usa la del almacén.
       if (secret) await save(false);
-      models = await invoke<ChatModelView[]>('chat_list_models', { config: config() });
+      const asked = kind;
+      const listed = await invoke<ChatModelView[]>('chat_list_models', { config: config() });
+      if (asked !== kind) return;
+      models = listed;
+      // Con la cuenta de ChatGPT, el primero de la lista es el que la cuenta propone.
+      if (kind === 'chat_gpt' && listed.length && !listed.some((entry) => entry.id === model)) model = listed[0].id;
       if (!quiet) message = t('chat.modelsLoaded', { n: models.length });
     } catch (failure) {
       if (!quiet) fail(failure);
@@ -82,6 +111,21 @@
     apply(await invoke<ChatConfigView>('chat_set_config', { config: config(), secret: secret || null }));
     secret = '';
     if (announce) message = t('chat.saved');
+  }
+
+  async function forget() {
+    if (busy || !(await confirmAction(t('chat.keyForgetAsk')))) return;
+    busy = true;
+    error = message = '';
+    try {
+      // Solo las claves: lo que la persona esté escribiendo en el formulario queda como está.
+      savedKeys = (await invoke<ChatConfigView>('chat_forget_key', { kind })).saved_keys;
+      message = t('chat.keyForgotten');
+    } catch (failure) {
+      fail(failure);
+    } finally {
+      busy = false;
+    }
   }
 
   async function submit(event: SubmitEvent) {
@@ -108,6 +152,9 @@
         {#each kinds as option (option)}<option value={option}>{t(`chat.kind.${option}`)}</option>{/each}
       </select>
     </label>
+    {#if kind === 'chat_gpt'}
+      <ChatGptAccount onchange={accountChanged} />
+    {:else}
     <label>{t('chat.url')}
       <input data-testid="chat-url" maxlength="2048" spellcheck="false" autocomplete="off" placeholder={t('chat.urlRequired')} bind:value={baseUrl} />
     </label>
@@ -117,7 +164,11 @@
     <label>{t('chat.key')}
       <input data-testid="chat-key" type="password" autocomplete="off" spellcheck="false" bind:value={secret} />
     </label>
-    <p class="note" data-testid="chat-key-state">{saved ? t('chat.keySaved') : t('chat.keyNone')}</p>
+    <p class="note" data-testid="chat-key-state">{keyState}</p>
+    {#if savedKey}
+      <div><Btn icon="trash" label={t('chat.keyForget')} variant="danger" type="button" data-testid="chat-key-forget" disabled={busy} onclick={forget} /></div>
+    {/if}
+    {/if}
     <label>{t('chat.model')}
       {#if models.length}
         <select data-testid="chat-model" bind:value={model}>
@@ -136,7 +187,6 @@
   {#if error || message}
     <p class={error ? 'host-error inline' : 'ok'} role={error ? 'alert' : 'status'} data-testid="chat-status">{error || message}</p>
   {/if}
-  <OAuthAccount onchange={() => { void invoke<ChatConfigView>('chat_get_config').then(apply).catch(fail); void loadModels(true); }} />
 </section>
 
 <style>

@@ -2,7 +2,7 @@
   import { confirmAction } from './confirm.svelte';
   import Btn from '../shared/Btn.svelte';
   import type { AppSettings, AppSettingsView } from '../shared/ipc.generated';
-  import { lookup, setLanguage, t } from '../shared/i18n.svelte';
+  import { locale, lookup, t } from '../shared/i18n.svelte';
   import { errorCode } from './task-api';
   import type { ReviewApi } from './review-api';
 
@@ -52,10 +52,11 @@
     try {
       const next = await review.setSettings({
         ...form,
+        // El idioma se elige en General: acá solo se conserva el vigente.
+        language: locale.lang,
         context_window: Number(form.context_window),
         max_completion_tokens: Number(form.max_completion_tokens),
       });
-      if (next.settings) setLanguage(next.settings.language);
       onchange(next);
       message = t('settings.saved');
     } catch (failure) {
@@ -168,12 +169,6 @@
 
     <label for="max-tokens">{t('settings.maxTokens')}</label>
     <input id="max-tokens" data-testid="panel:settings-max-tokens" type="number" min="1" step="1" bind:value={form.max_completion_tokens} required/>
-
-    <label for="language">{t('settings.language')}</label>
-    <select id="language" data-testid="panel:settings-language" bind:value={form.language}>
-      <option value="es">Español</option>
-      <option value="en">English</option>
-    </select>
 
     <div class="actions"><Btn icon="save" label={t('settings.save')} variant="solid" type="submit" data-testid="panel:settings-save" disabled={busy} /></div>
   </form>

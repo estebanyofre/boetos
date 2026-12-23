@@ -1,6 +1,6 @@
 # DER — persistencia local
 
-Modelo físico de SQLite para tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación y proyectos (migraciones 0001 a 0009). Voz y conectores todavía no tienen tablas, y no hay DAG de tareas: una subtarea es una llamada por grupo dentro de un mismo intento. El modo de acceso (escritor único, WAL) está en [ADR-0003](adr/0003-acceso-a-sqlite.md).
+Modelo físico de SQLite. La fuente es `crates/boetos-tasks/migrations/`; `npm run check:docs` falla si acá falta o sobra una tabla o una columna. La configuración de voz y los temas viven en archivos, los conectores todavía no guardan nada y no hay DAG de tareas: una subtarea es una llamada por grupo dentro de un mismo intento. El modo de acceso (escritor único, WAL) está en [ADR-0003](adr/0003-acceso-a-sqlite.md).
 
 La migración 0004 guarda perfiles personalizados (`profile`), servidores MCP y skills (`catalog_item`) y sus asignaciones (`catalog_assignment`, clave compuesta por perfil e ítem). Los predefinidos se derivan en ejecución, por eso solo el ítem tiene clave foránea. Al eliminar, podar o crear un perfil se limpian las asignaciones de ese id en la misma transacción. Antes de autorizar una acción hay que validar la vigencia del perfil además de consultar la asignación.
 
@@ -10,20 +10,31 @@ La migración 0006 vincula `mcp_server` a `catalog_item` y guarda en `mcp_tool` 
 
 La migración 0007 guarda skills de solo instrucciones: un ítem del catálogo de clase `skill` más su texto (`skill`). No contienen código ni conceden permisos. La baja del ítem elimina la skill y, por cascada, sus asignaciones.
 
-La migración 0008 agrega la orquestación. `agent` guarda agentes configurables: hay exactamente uno con rol `main` (índice único parcial) y los nombres no se repiten. `agent_run` registra una ejecución de un agente sobre un objetivo, con su origen (`chat`, `schedule`, `hook`, `delegate`) y una autorreferencia `parent_run_id` para las delegaciones; `agent_run_step` es su registro observable. `agent_trigger` guarda schedules (periódicos, con intervalo de 60 segundos o más) y hooks (ligados a un evento interno). Disparadores y skills llevan `origin` y `approved`: lo creado por un agente no se dispara ni se inyecta hasta que la persona lo aprueba. Las ejecuciones no se vinculan con tareas ni intentos y no guardan la configuración efectiva de un intento: esa información queda en `ATTEMPT`.
+La migración 0008 agrega la orquestación. `agent` guarda agentes configurables: hay exactamente uno con rol `main` (índice único parcial) y los nombres no se repiten. `agent_run` registra una ejecución de un agente sobre un objetivo, con su origen (`chat`, `schedule`, `hook`, `delegate`) y una autorreferencia `parent_run_id` para las delegaciones; `agent_run_step` es su registro observable. `agent_trigger` guarda schedules y hooks (ligados a un evento interno); la migración 0012 cambió el intervalo de los schedules por una expresión `cron` en hora local. Disparadores y skills llevan `origin` y `approved`: lo creado por un agente no se dispara ni se inyecta hasta que la persona lo aprueba. Las ejecuciones no se vinculan con tareas ni intentos: la configuración efectiva de un intento queda en `ATTEMPT`.
 
 La migración 0014 agrega los workflows ([ADR-0008](adr/0008-workflows.md)). `workflow` guarda el estado (`draft`, `approved`, `active`, `paused`), el origen (`user` o `agent`) y la versión vigente; `workflow_version` guarda cada versión como JSON, inmutable, con el hash de su contenido (sin `ui`) y quién la escribió. Guardar contenido distinto agrega una versión y vuelve el workflow a `draft`; guardar el mismo contenido solo actualiza las posiciones del lienzo. La definición se valida en el dominio (`boetos-workflows`), no en la base: SQLite solo garantiza los estados permitidos y que no haya versiones huérfanas. Los workflows no se relacionan con `agent_trigger`: conviven.
 
 La migración 0015 agrega `workflow_run` (versión, hash, disparador, estado, tiempos y consumo), `workflow_step` (intento, datos recortados, puertos, duración, error y clave de idempotencia) y `workflow_state` (valores persistentes por clave). Cada intento tiene una única fila por `(run_id, path, attempt)`. Un efecto queda en `running` antes de llamar al host y en un estado terminal al registrar el resultado; si hubo un corte entre ambos, el reintento queda bloqueado hasta que la persona revise qué pasó.
 
+La migración 0017 reconstruye `workflow_run` y `workflow_step` para sumar los estados `waiting_for_human` y `waiting` de las pausas.
+
 La migración 0016 agrega el planificador: `workflow_trigger_state` guarda un cursor por `(workflow_id, trigger_id)` — próxima fecha, versión para la que se calculó, contador y última medición de sondeos, último error de sonda y el estado de detección de cambio en JSON (`poll`: valor anterior, ids vistos como huellas SHA-256 acotadas y candidato pendiente de `for`). Activar un workflow borra sus cursores, para que la primera medición cebe. `workflow_scheduler` guarda una sola fila: el interruptor «pausar todos» y los topes de disparos automáticos por hora y simultáneos. Los cursores no guardan contenido de personas ni secretos: solo lo que la sonda midió.
 
-La migración 0009 guarda proyectos (una carpeta de trabajo cada uno) y trabajos de terminal: una herramienta externa (Codex, Claude Code u OpenCode) lanzada dentro de la carpeta de un proyecto. Lo que propone un agente queda pendiente hasta que la persona lo aprueba. Borrar un proyecto se lleva sus trabajos en cascada; la carpeta no se toca. `cli_job.output` conserva solo la cola de la salida (20 000 caracteres), que es contenido producido por una herramienta externa dentro de SQLite.
+La migración 0009 guarda proyectos (una carpeta de trabajo cada uno). También creaba `cli_job`, los trabajos de terminal; la migración 0019 (TK #93) la borra con su historial, elimina los disparadores que escuchaban `cli_finished`, `cli_failed` o `cli_stalled` y pone en `paused` los workflows aprobados o activos cuya versión vigente usa esos eventos.
+
+La migración 0010 guarda la memoria del agente. `memory_item` tiene categoría, texto, origen y vencimiento opcional, nunca menor a 30 días desde el alta; `memory_link` son relaciones dirigidas con nombre entre dos memorias distintas. La conversación de origen no tiene clave foránea: borrar el chat no borra el recuerdo. La migración 0011 agrega `conversation.pinned`.
+
+Las migraciones 0013 y 0018 guardan lo que la persona le permitió al agente con servidores MCP. `mcp_grant` es el «siempre» de una herramienta y queda atado al descriptor visto; `mcp_skill_grant`, la aprobación de una skill del servidor, atada a su manifiesto completo. Si el servidor cambia uno u otro, el permiso deja de valer. `mcp_server_info` guarda las indicaciones que el servidor escribió sobre sí mismo (texto externo).
+
+La migración 0020 (TK #94) agrega el nivel de aprobación (`manual`, `semi_automatic` o `automatic`) a `conversation`, `agent_trigger` y `agent_run`, y el chat del que salió cada ejecución. Una ejecución usa el nivel vigente de su chat y, si no tiene, el propio. `approval_default` (una fila) es el de los chats nuevos. `action_grant` guarda los «siempre» de acciones propias, y `workflow_tool_grant`, las herramientas MCP que un workflow activado puede usar: valen solo para él.
+
+La migración 0021 (TK #98) registra el consumo y los topes. `agent_run` suma proveedor, modelo, tokens de entrada y salida, y `tokens_estimated` si el proveedor no informó alguna llamada y se calculó por el texto (cuatro caracteres por token). `message_usage` guarda lo mismo por respuesta del chat y se borra con su mensaje. `run_limit` tiene una sola fila con los topes por ejecución (30 minutos y un millón de tokens de fábrica). La retención sigue en la preferencia `retention` (`{"keep_days": n}`, sin esa clave se conserva todo).
 
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context
     CONVERSATION ||--o{ MESSAGE : contains
+    MESSAGE ||--o| MESSAGE_USAGE : costs
     TASK ||--|{ ATTEMPT : executes
     ATTEMPT ||--|{ TASK_EVENT : records
     ATTEMPT ||--o| TASK_RESULT : produces
@@ -32,6 +43,8 @@ erDiagram
     CONVERSATION {
       TEXT id PK
       TEXT title
+      INTEGER pinned
+      TEXT approval
       TEXT created_at
     }
     MESSAGE {
@@ -103,21 +116,19 @@ erDiagram
     }
 ```
 
-- IDs opacos. Tareas, conversación y perfiles guardan sus fechas de alta en RFC 3339 UTC; el vencimiento de los perfiles temporales y todas las marcas de MCP, skills, orquestación y proyectos son segundos Unix. Activar claves foráneas en cada conexión. `TASK.conversation_id` es nullable.
+- IDs opacos. Tareas, conversación y perfiles guardan sus fechas de alta en RFC 3339 UTC; el vencimiento de los perfiles temporales y todas las marcas de MCP, skills, memoria, orquestación, workflows y proyectos son segundos Unix. Activar claves foráneas en cada conexión. `TASK.conversation_id` es nullable.
 - `UNIQUE(conversation_id, ordinal)` y `UNIQUE(task_id, attempt_no)`. Índice único parcial por `task_id` para intentos no terminales (`queued`, `running`, `cancelling`). Estado de tarea derivado del intento de mayor número. Limitar el MVP a una ejecución global desde el servicio de tareas.
 - `ATTEMPT.stage` es la proyección de la última etapa; solo tiene valor mientras el intento está `running`. `error_code` usa la clasificación de [Arquitectura](ARCHITECTURE.md#errores-clasificados). `prompt_version`, `params_json`, tokens y `first_token_ms` permiten reproducir y comparar respuestas (QUAL-05); `params_json` nunca contiene secretos. `first_token_ms` y `duration_ms` se miden desde el inicio de la ejecución (no incluyen la espera en cola); los metadatos se guardan también cuando el intento falla.
 - `TASK.retry_key` es opcional: un discriminante estable que permite reintentar con otro payload efímero si coinciden el objetivo y la clave; sin clave, el reintento exige la misma entrada. La columna no tiene restricción única en SQLite.
 - `MESSAGE.role` es `user`, `assistant` o `system`. `PREFERENCE` guarda un JSON por clave (`language`, `provider`, `shell`, `retention`, `chat`); un valor ausente o con forma inválida se lee como el predeterminado.
-- `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. La retención no borra eventos sueltos: elimina tareas sin intentos activos cuyo último intento terminó antes del corte, con todo su historial, y publica una lápida `task_deleted` por tarea.
+- `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. La retención no borra eventos sueltos: elimina tareas sin intentos activos cuyo último intento terminó antes del corte, con todo su historial, y publica una lápida `task_deleted` por tarea. También borra, por lotes, ejecuciones de agentes, llamadas de `tool_call` y ejecuciones de workflows terminadas. Nunca alcanza a mensajes, memorias, trabajo en curso ni a lo vinculado con un chat fijado.
 - `TASK_EVENT.event_type` distingue `state_changed`, `stage_changed` y `task_deleted` (lápida que se publica al borrar o purgar una tarea; la fila la retira la cascada). Los mensajes se guardan como clave localizable con argumentos, no como texto en un idioma fijo.
 - El resultado se escribe con la transición a `completed` en la misma transacción. Solo una transición terminal es válida por intento. `result_json` guarda la salida validada completa; `references_json` contiene IDs (`F1:H2`) ya resueltos a ruta y rango de líneas; `validation_json` registra comprobaciones, reparación usada y referencias descartadas; `omissions_json` lista archivos o hunks excluidos y el motivo.
 - `FEEDBACK` es opcional (QUAL-06) y no copia contenido. Exportar un caso al golden set es una operación aparte, fuera de esta base, con consentimiento explícito.
 - Al eliminar una conversación, borrar mensajes en cascada y desvincular tareas por defecto (`SET NULL`). Si el usuario incluye las tareas, eliminar también sus intentos, eventos, resultados y feedback en la misma transacción. Una tarea activa debe quedar detenida antes de su eliminación.
 - Guardar el objetivo y referencias mínimas, nunca el diff completo en el historial de tareas por defecto. El reintento de un diff vuelve a pedir selección y revisión del contenido. Las credenciales quedan fuera de SQLite, vinculadas por identificador de proveedor en el almacén del SO.
 
-## Perfiles, catálogo, MCP, orquestación y proyectos
-
-Migraciones 0004 y 0006 a 0009. Se omiten las marcas de tiempo de alta y de cierre; figuran solo las que el código usa para decidir.
+## Perfiles, catálogo, MCP, memoria, orquestación, workflows y proyectos
 
 ```mermaid
 erDiagram
@@ -126,6 +137,13 @@ erDiagram
     CATALOG_ITEM ||--o{ CATALOG_ASSIGNMENT : item_id
     PROFILE o|--o{ CATALOG_ASSIGNMENT : profile_id
     MCP_SERVER ||--o{ MCP_TOOL : item_id
+    MCP_SERVER ||--o{ MCP_GRANT : item_id
+    MCP_SERVER ||--o| MCP_SERVER_INFO : item_id
+    MCP_SERVER ||--o{ MCP_SKILL_GRANT : item_id
+    MCP_SERVER ||--o{ WORKFLOW_TOOL_GRANT : item_id
+    WORKFLOW ||--o{ WORKFLOW_TOOL_GRANT : workflow_id
+    MEMORY_ITEM ||--o{ MEMORY_LINK : from_id
+    MEMORY_ITEM ||--o{ MEMORY_LINK : to_id
     AGENT ||--o{ AGENT_RUN : agent_id
     AGENT_RUN o|--o{ AGENT_RUN : parent_run_id
     AGENT_RUN ||--o{ AGENT_RUN_STEP : run_id
@@ -135,14 +153,13 @@ erDiagram
     WORKFLOW_RUN ||--o{ WORKFLOW_STEP : run_id
     WORKFLOW ||--o{ WORKFLOW_STATE : workflow_id
     WORKFLOW ||--o{ WORKFLOW_TRIGGER_STATE : workflow_id
-    PROJECT ||--o{ CLI_JOB : project_id
 
     CATALOG_ITEM {
       TEXT id PK
       TEXT name
       TEXT kind
       TEXT version
-      TEXT read_only
+      INTEGER read_only
     }
     PROFILE {
       TEXT id PK
@@ -153,6 +170,7 @@ erDiagram
       TEXT reasoning
       TEXT prompt
       INTEGER expires_at
+      TEXT created_at
     }
     CATALOG_ASSIGNMENT {
       TEXT profile_id PK
@@ -167,13 +185,61 @@ erDiagram
       TEXT item_id PK, FK
       TEXT name PK
       TEXT descriptor
-      TEXT enabled
+      INTEGER enabled
+    }
+    MCP_SERVER_INFO {
+      TEXT item_id PK, FK
+      TEXT instructions
+    }
+    MCP_GRANT {
+      TEXT item_id PK, FK
+      TEXT tool PK
+      TEXT descriptor
+      INTEGER granted_at
+    }
+    MCP_SKILL_GRANT {
+      TEXT item_id PK, FK
+      TEXT uri PK
+      TEXT manifest
+      INTEGER granted_at
+    }
+    WORKFLOW_TOOL_GRANT {
+      TEXT workflow_id PK, FK
+      TEXT item_id PK, FK
+      TEXT tool PK
+      TEXT descriptor
+    }
+    ACTION_GRANT {
+      TEXT key PK
+      TEXT label
+      INTEGER granted_at
+    }
+    APPROVAL_DEFAULT {
+      INTEGER id PK
+      TEXT level
+    }
+    MEMORY_ITEM {
+      TEXT id PK
+      TEXT category
+      TEXT title
+      TEXT content
+      TEXT origin
+      TEXT source_conversation_id
+      INTEGER expires_at
+      INTEGER created_at
+    }
+    MEMORY_LINK {
+      TEXT from_id PK, FK
+      TEXT to_id PK, FK
+      TEXT relation PK
+      INTEGER created_at
     }
     SKILL {
       TEXT item_id PK, FK
       TEXT instructions
       TEXT origin
       INTEGER approved
+      INTEGER updated_at
     }
     TOOL_CALL {
       TEXT id PK
@@ -181,7 +247,7 @@ erDiagram
       TEXT item_id
       TEXT version
       TEXT tool
-      TEXT approved
+      INTEGER approved
       TEXT state
       INTEGER started_at
       INTEGER finished_at
@@ -194,23 +260,49 @@ erDiagram
       TEXT model
       INTEGER max_steps
       INTEGER can_delegate
+      INTEGER created_at
+      INTEGER updated_at
     }
     AGENT_RUN {
       TEXT id PK
       TEXT agent_id FK
       TEXT parent_run_id FK
+      TEXT conversation_id FK
+      TEXT approval
       TEXT source
       TEXT goal
       TEXT state
       TEXT result
       TEXT error
       INTEGER steps
+      TEXT provider
+      TEXT model
+      INTEGER input_tokens
+      INTEGER output_tokens
+      INTEGER tokens_estimated
+      INTEGER created_at
+      INTEGER started_at
+      INTEGER finished_at
+    }
+    MESSAGE_USAGE {
+      TEXT message_id PK, FK
+      TEXT provider
+      TEXT model
+      INTEGER input_tokens
+      INTEGER output_tokens
+      INTEGER tokens_estimated
+    }
+    RUN_LIMIT {
+      INTEGER id PK
+      INTEGER max_secs
+      INTEGER max_tokens
     }
     AGENT_RUN_STEP {
       TEXT run_id PK, FK
       INTEGER ordinal PK
       TEXT kind
       TEXT text
+      INTEGER created_at
     }
     AGENT_TRIGGER {
       TEXT id PK
@@ -218,13 +310,15 @@ erDiagram
       TEXT name
       TEXT agent_id FK
       TEXT prompt
-      INTEGER interval_secs
+      TEXT cron
       TEXT event
-      TEXT enabled
+      INTEGER enabled
       TEXT origin
       INTEGER approved
+      TEXT approval
       INTEGER next_run_at
       INTEGER last_run_at
+      INTEGER created_at
     }
     WORKFLOW {
       TEXT id PK
@@ -242,6 +336,49 @@ erDiagram
       TEXT hash
       TEXT author
       INTEGER created_at
+    }
+    WORKFLOW_RUN {
+      TEXT id PK
+      TEXT workflow_id FK
+      INTEGER version
+      TEXT hash
+      TEXT trigger_kind
+      TEXT state
+      INTEGER dry_run
+      TEXT inputs
+      TEXT trigger
+      TEXT output
+      TEXT error
+      INTEGER duration_ms
+      INTEGER tokens
+      TEXT resumed_from
+      INTEGER started_at
+      INTEGER ended_at
+    }
+    WORKFLOW_STEP {
+      TEXT run_id PK, FK
+      INTEGER seq PK
+      TEXT path UK
+      TEXT node_id
+      TEXT node_type
+      INTEGER attempt UK
+      TEXT state
+      TEXT input
+      TEXT output
+      TEXT error
+      TEXT ports
+      INTEGER duration_ms
+      INTEGER tokens
+      INTEGER untrusted
+      TEXT note
+      TEXT idempotency_key
+      INTEGER started_at
+    }
+    WORKFLOW_STATE {
+      TEXT workflow_id PK, FK
+      TEXT key PK
+      TEXT value
+      INTEGER updated_at
     }
     WORKFLOW_TRIGGER_STATE {
       TEXT workflow_id PK, FK
@@ -263,17 +400,7 @@ erDiagram
       TEXT id PK
       TEXT name UK
       TEXT path UK
-    }
-    CLI_JOB {
-      TEXT id PK
-      TEXT project_id FK
-      TEXT tool
-      TEXT prompt
-      TEXT state
-      TEXT origin
-      INTEGER exit_code
-      TEXT output
-      INTEGER stalled
+      INTEGER created_at
     }
 ```
 
@@ -281,7 +408,7 @@ erDiagram
 - `catalog_item` es un servidor MCP o una skill, con versión y marca de solo lectura. `catalog_assignment` es el par (perfil, ítem): selecciona una capacidad, no autoriza una ejecución, y no tiene clave foránea al perfil porque también alcanza a los predefinidos. Revocar borra el par al instante.
 - Las herramientas (`mcp_tool`) cuelgan de su servidor y no son ítems del catálogo. No se versionan: al redescubrir, un descriptor cambiado reemplaza al anterior y deja la herramienta deshabilitada; la trazabilidad queda en `tool_call.version`. Las skills tampoco se versionan: son texto, con origen y aprobación.
 - `tool_call` no tiene claves foráneas: la auditoría sobrevive a la baja del servidor o del perfil. Los disparadores `revoke_mcp_assignment`, `revoke_mcp_profile`, `disable_mcp_tool` y `remove_mcp_tool` marcan como `revoked` las llamadas pendientes o en curso.
-- `agent_run` no guarda la configuración efectiva de un intento ni la versión del prompt de un perfil; lo que un intento sabe de proveedor, modelo y prompt vive en `ATTEMPT`.
+- `agent_run` guarda proveedor, modelo y consumo, pero no la versión del prompt.
 
 | Clave foránea | Al borrar el origen |
 |---|---|
@@ -290,13 +417,18 @@ erDiagram
 | `task_event.attempt_id`, `task_result.attempt_id` → `attempt` | `CASCADE` |
 | `feedback.task_id` → `task`, `feedback.attempt_id` → `attempt` | `CASCADE` |
 | `message.conversation_id` → `conversation` | `CASCADE` |
+| `message_usage.message_id` → `message` | `CASCADE` |
 | `catalog_assignment.item_id` → `catalog_item` | `CASCADE` (`profile_id` no tiene clave foránea) |
 | `mcp_server.item_id` → `catalog_item` | `CASCADE` |
 | `mcp_tool.item_id` → `mcp_server` | `CASCADE` |
 | `skill.item_id` → `catalog_item` | `CASCADE` |
+| `mcp_server_info`, `mcp_grant`, `mcp_skill_grant`, `workflow_tool_grant` (`item_id`) → `mcp_server` | `CASCADE` |
+| `workflow_tool_grant.workflow_id` → `workflow` | `CASCADE` |
+| `memory_link.from_id`, `memory_link.to_id` → `memory_item` | `CASCADE` (`memory_item.source_conversation_id` no tiene clave foránea) |
 | `tool_call` | sin claves foráneas |
 | `agent_run.agent_id` → `agent` | `CASCADE` |
 | `agent_run.parent_run_id` → `agent_run` | `SET NULL` |
+| `agent_run.conversation_id` → `conversation` | `SET NULL` |
 | `agent_run_step.run_id` → `agent_run` | `CASCADE` |
 | `agent_trigger.agent_id` → `agent` | `CASCADE` |
 | `workflow_version.workflow_id` → `workflow` | `CASCADE` |
@@ -304,4 +436,3 @@ erDiagram
 | `workflow_step.run_id` → `workflow_run` | `CASCADE` |
 | `workflow_state.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_trigger_state.workflow_id` → `workflow` | `CASCADE` |
-| `cli_job.project_id` → `project` | `CASCADE` |

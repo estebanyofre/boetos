@@ -1,27 +1,39 @@
 //! Cliente stdio con lanzamiento aislado explícito o ejecución manual de confianza.
 mod http;
+pub(crate) mod oauth;
 #[cfg(windows)]
 mod sandbox;
+pub mod skills;
 use crate::{
     McpServerDefinition, ToolContent, ToolDescriptor, ToolOutcome, ToolTransport,
-    TransportError as Error, is_tool_name,
+    TransportError as Error, is_tool_name, tools::Hidden,
 };
 pub use http::McpHttp;
+pub use oauth::{SIGN_IN_TIMEOUT, SignInError, sign_in};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Mutex,
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
-    process::Command,
+    process::{Child, Command},
+    task::JoinHandle,
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
 
 const LIMIT: usize = 1024 * 1024;
+/// Tope de las indicaciones de un servidor que se conservan.
+const MAX_INSTRUCTIONS: usize = 4_000;
+/// Plazo de arranque. `uvx` y `npx` descargan el servidor la primera vez, y eso solo puede
+/// llevar medio minuto.
+const INIT: Duration = Duration::from_secs(90);
+/// Cuánto se espera a que la persona termine de iniciar sesión en el navegador.
+const SIGN_IN: Duration = Duration::from_secs(5 * 60);
 
 /// Variables del entorno de Boetos que un servidor local de confianza hereda. Ningún
 /// secreto de Boetos viaja en ellas; las del servidor se suman aparte (`env`, `secrets`).
@@ -46,15 +58,62 @@ const INHERITED_ENV: &[&str] = &[
     "LANG",
 ];
 
-/// Transporte sin permisos propios. Cada operación abre una sesión independiente.
+/// Transporte sin permisos propios. Cada operación abre una sesión independiente y la cierra
+/// al terminar, salvo que el servidor quede esperando un inicio de sesión en el navegador
+/// ([`ToolOutcome::awaits_sign_in`]): ese proceso sigue vivo unos minutos o hasta la próxima
+/// llamada al mismo servidor.
 pub struct McpStdio {
     isolated: bool,
     dir: PathBuf,
     init: Duration,
     request: Duration,
+    /// Servidores que esperan un inicio de sesión, por comando y argumentos.
+    waiting: Mutex<HashMap<String, JoinHandle<()>>>,
+}
+
+/// Revisión sin negociación previa: cada petición lleva versión y capacidades en `_meta`.
+pub(crate) const MODERN: &str = "2026-07-28";
+/// Id de la sonda `server/discover`; una respuesta tardía suya se ignora.
+pub(crate) const DISCOVER_ID: u64 = 100;
+/// Errores propios de la revisión moderna: quien los envía no entiende `initialize`.
+pub(crate) const MODERN_ERRORS: [i64; 3] = [-32020, -32021, -32022];
+
+/// Lo que se supo del servidor al conectar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// Habla la revisión `2026-07-28`.
+    pub modern: bool,
+    /// Declara la extensión de skills.
+    pub skills: bool,
+    /// Indicaciones de uso escritas por el servidor. Texto externo, no confiable.
+    pub instructions: Option<String>,
+}
+
+/// `_meta` obligatorio de una petición moderna.
+pub(crate) fn with_meta(mut params: Value) -> Value {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientInfo": {"name": "boetos", "version": env!("CARGO_PKG_VERSION")},
+        "io.modelcontextprotocol/clientCapabilities": {"extensions": {skills::EXTENSION: {}}},
+    });
+    params
+}
+
+/// Un resultado moderno que no esté completo (por ejemplo, pide datos a la persona) no se admite.
+pub(crate) fn complete(result: Value) -> Result<Value, Error> {
+    match result.get("resultType").and_then(Value::as_str) {
+        None | Some("complete") => Ok(result),
+        _ => Err(invalid()),
+    }
 }
 
 struct Channel {
+    /// Lo que se tacha de cada respuesta. El lanzador aislado lo deja vacío y [`McpStdio::run`] lo completa.
+    hidden: Hidden,
+    modern: bool,
+    /// Cuánto se espera la sonda antes de tratar al servidor como anterior.
+    probe: Duration,
+    info: ServerInfo,
     input: Box<dyn AsyncWrite + Unpin + Send>,
     output: BufReader<Box<dyn AsyncRead + Unpin + Send>>,
 }
@@ -76,9 +135,20 @@ impl Channel {
         self.input.flush().await.map_err(|_| invalid())
     }
 
-    /// Espera el ID exacto sin aceptar solicitudes de capacidades del servidor.
-    /// Devuelve el resultado JSON o un error de protocolo/remoto.
+    /// Pide y devuelve el resultado JSON, o un error de protocolo o remoto, ya sin las claves
+    /// del servidor.
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
+        let reply = self.exchange(id, method, params).await;
+        self.hidden.reply(reply)
+    }
+
+    /// Espera el ID exacto sin aceptar solicitudes de capacidades del servidor.
+    async fn exchange(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
+        let params = if self.modern {
+            with_meta(params)
+        } else {
+            params
+        };
         self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
         loop {
@@ -109,10 +179,13 @@ impl Channel {
                 continue;
             }
             if msg["id"] != id {
+                if msg["id"] == DISCOVER_ID {
+                    continue;
+                }
                 return Err(invalid());
             }
             return match (msg.get("result"), msg.get("error")) {
-                (Some(result), None) if result.is_object() => Ok(result.clone()),
+                (Some(result), None) if result.is_object() => complete(result.clone()),
                 (None, Some(err)) => Err(Error::Remote {
                     code: err["code"].as_i64().ok_or_else(invalid)?,
                     message: err["message"].as_str().ok_or_else(invalid)?.into(),
@@ -124,7 +197,8 @@ impl Channel {
 
     /// Negocia versiones compatibles con herramientas; falla antes de enviar datos de usuario.
     async fn initialize(&mut self) -> Result<(), Error> {
-        initialize_session(self).await
+        self.info = initialize_session(self).await?;
+        Ok(())
     }
 
     /// Reúne hasta 16 páginas; una lista ambigua o truncada invalida el descubrimiento.
@@ -146,6 +220,27 @@ impl Rpc for Channel {
     async fn notify(&mut self, method: &str) -> Result<(), Error> {
         self.send(json!({"jsonrpc":"2.0","method":method})).await
     }
+
+    async fn discover(&mut self) -> Result<Option<Value>, Error> {
+        let probe = self.probe;
+        let reply = timeout(
+            probe,
+            Channel::rpc(self, DISCOVER_ID, "server/discover", with_meta(json!({}))),
+        )
+        .await;
+        match reply {
+            Ok(Ok(result)) => {
+                self.modern = true;
+                Ok(Some(result))
+            }
+            Ok(Err(Error::Remote { code, message })) if MODERN_ERRORS.contains(&code) => {
+                Err(Error::Remote { code, message })
+            }
+            // Cualquier otro error, o silencio: es un servidor anterior.
+            Ok(Err(Error::Remote { .. })) | Err(_) => Ok(None),
+            Ok(Err(error)) => Err(error),
+        }
+    }
 }
 
 /// Lo mínimo que el protocolo MCP necesita de un transporte: una petición con
@@ -155,6 +250,9 @@ pub(crate) trait Rpc {
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error>;
     /// Envía una notificación (sin id, sin respuesta).
     async fn notify(&mut self, method: &str) -> Result<(), Error>;
+    /// Sondea `server/discover`. `Some` si el servidor es moderno (y desde entonces cada
+    /// petición lleva `_meta`); `None` si hay que negociar con `initialize`.
+    async fn discover(&mut self) -> Result<Option<Value>, Error>;
 }
 
 /// Mensaje de protocolo inválido o canal cerrado, sin detalles que puedan filtrar datos.
@@ -163,7 +261,27 @@ pub(crate) fn protocol_error() -> Error {
 }
 
 /// Negocia la versión y las capacidades; exige la capacidad `tools`.
-pub(crate) async fn initialize_session<R: Rpc>(rpc: &mut R) -> Result<(), Error> {
+pub(crate) async fn initialize_session<R: Rpc>(rpc: &mut R) -> Result<ServerInfo, Error> {
+    let instructions = |result: &Value| {
+        result["instructions"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| text.chars().take(MAX_INSTRUCTIONS).collect())
+    };
+    if let Some(found) = rpc.discover().await? {
+        let supported = found["supportedVersions"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|v| v == MODERN));
+        if !supported || !found["capabilities"]["tools"].is_object() {
+            return Err(invalid());
+        }
+        return Ok(ServerInfo {
+            modern: true,
+            skills: found["capabilities"]["extensions"][skills::EXTENSION].is_object(),
+            instructions: instructions(&found),
+        });
+    }
     let result=rpc.rpc(1,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"boetos","version":env!("CARGO_PKG_VERSION")}})).await?;
     if !matches!(
         result["protocolVersion"].as_str(),
@@ -172,7 +290,11 @@ pub(crate) async fn initialize_session<R: Rpc>(rpc: &mut R) -> Result<(), Error>
     {
         return Err(invalid());
     }
-    rpc.notify("notifications/initialized").await
+    rpc.notify("notifications/initialized").await?;
+    Ok(ServerInfo {
+        instructions: instructions(&result),
+        ..Default::default()
+    })
 }
 
 /// Reúne hasta 16 páginas de `tools/list`; una lista ambigua o truncada es un error.
@@ -216,7 +338,16 @@ pub(crate) async fn call_tool<R: Rpc>(
         Some(v) => v.as_bool().ok_or_else(invalid)?,
     };
     let mut content = Vec::new();
-    for block in result["content"].as_array().ok_or_else(invalid)? {
+    let blocks = result["content"].as_array().ok_or_else(invalid)?;
+    // Algunos servidores mandan el resultado solo como estructura.
+    if blocks.is_empty()
+        && let Some(data) = result.get("structuredContent")
+    {
+        content.push(ToolContent::Text {
+            text: data.to_string(),
+        });
+    }
+    for block in blocks {
         let kind = block["type"].as_str().ok_or_else(invalid)?;
         content.push(if kind == "text" {
             ToolContent::Text {
@@ -266,9 +397,9 @@ impl McpStdio {
         }
     }
 
-    /// Usa un directorio existente y plazos de 10 s para negociar y 60 s para operar.
+    /// Usa un directorio existente y plazos de 90 s para arrancar y 60 s para operar.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self::with_timeouts(dir, Duration::from_secs(10), Duration::from_secs(60))
+        Self::with_timeouts(dir, INIT, Duration::from_secs(60))
     }
 
     /// Fija plazos independientes; el de petición cubre todas las páginas juntas.
@@ -278,6 +409,49 @@ impl McpStdio {
             dir: dir.into(),
             init,
             request,
+            waiting: Mutex::default(),
+        }
+    }
+
+    fn waiting_key(server: &McpServerDefinition) -> String {
+        format!("{}\0{}", server.command, server.args.join("\0"))
+    }
+
+    /// Cierra el proceso que esperaba un inicio de sesión: quien llama de nuevo ya terminó o
+    /// empieza otro, y los dos usarían el mismo puerto local.
+    async fn release(&self, server: &McpServerDefinition) {
+        let held = self
+            .waiting
+            .lock()
+            .ok()
+            .and_then(|mut waiting| waiting.remove(&Self::waiting_key(server)));
+        if let Some(held) = held {
+            held.abort();
+            let _ = held.await;
+        }
+    }
+
+    /// Mantiene vivo un servidor hasta [`SIGN_IN`] o hasta que termine solo. Lo que escriba
+    /// mientras tanto se descarta.
+    fn hold(&self, server: &McpServerDefinition, child: Child, channel: Channel) {
+        let held = tokio::spawn(async move {
+            let _child = child;
+            // La entrada se retiene a propósito: al cerrarse, el servidor termina.
+            let Channel {
+                input: _input,
+                mut output,
+                ..
+            } = channel;
+            let _ = timeout(
+                SIGN_IN,
+                tokio::io::copy(&mut output, &mut tokio::io::sink()),
+            )
+            .await;
+        });
+        if let Ok(mut waiting) = self.waiting.lock()
+            && let Some(old) = waiting.insert(Self::waiting_key(server), held)
+        {
+            old.abort();
         }
     }
 
@@ -291,13 +465,19 @@ impl McpStdio {
         cancel: &CancellationToken,
         authorize: impl AsyncFnOnce(bool) -> bool,
     ) -> Result<ToolOutcome, Error> {
-        self.run(server, cancel, async |channel| {
-            let matches = channel.list().await?.iter().any(|item| item == expected);
-            if !authorize(matches).await || !matches || cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            channel.call(&expected.name, args).await
-        })
+        self.release(server).await;
+        self.run(
+            server,
+            cancel,
+            ToolOutcome::awaits_sign_in,
+            async |channel| {
+                let matches = channel.list().await?.iter().any(|item| item == expected);
+                if !authorize(matches).await || !matches || cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                channel.call(&expected.name, args).await
+            },
+        )
         .await
     }
 
@@ -309,12 +489,17 @@ impl McpStdio {
         cancel: &CancellationToken,
         authorize: impl AsyncFnOnce() -> bool,
     ) -> Result<ToolOutcome, Error> {
-        self.run(server, cancel, async |channel| {
-            if !authorize().await || cancel.is_cancelled() {
-                return Err(Error::Cancelled);
-            }
-            read_resource(channel, uri).await
-        })
+        self.run(
+            server,
+            cancel,
+            |_| false,
+            async |channel| {
+                if !authorize().await || cancel.is_cancelled() {
+                    return Err(Error::Cancelled);
+                }
+                read_resource(channel, uri).await
+            },
+        )
         .await
     }
 
@@ -322,7 +507,7 @@ impl McpStdio {
     /// soltar el futuro descarta el canal y la guarda de proceso del llamador.
     async fn exchange<R>(
         &self,
-        mut channel: Channel,
+        channel: &mut Channel,
         cancel: &CancellationToken,
         op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -331,17 +516,57 @@ impl McpStdio {
             _=cancel.cancelled()=>Err(Error::Cancelled),
             result=async{
                 timeout(self.init,channel.initialize()).await.map_err(|_|Error::Timeout)??;
-                timeout(self.request,op(&mut channel)).await.map_err(|_|Error::Timeout)?
+                timeout(self.request,op(channel)).await.map_err(|_|Error::Timeout)?
             }=>result,
         }
     }
 
     /// Abre un ejecutable absoluto sin heredar el entorno. La rama de confianza
-    /// solo controla al hijo directo y nunca se usa como recuperación de errores.
+    /// solo controla al hijo directo y nunca se usa como recuperación de errores. Si `keep`
+    /// acepta el resultado, el proceso de confianza queda vivo ([`hold`](Self::hold)); uno
+    /// aislado se cierra siempre.
+    /// Conecta y devuelve lo que el servidor dijo de sí mismo.
+    pub(crate) async fn info(
+        &self,
+        server: &McpServerDefinition,
+        cancel: &CancellationToken,
+    ) -> Result<ServerInfo, Error> {
+        self.run(
+            server,
+            cancel,
+            |_| false,
+            async |channel| Ok(channel.info.clone()),
+        )
+        .await
+    }
+
+    /// Una petición de skills (`skills/*`, `resources/read`) si el servidor declara la extensión.
+    pub(crate) async fn skill_request(
+        &self,
+        server: &McpServerDefinition,
+        method: &str,
+        params: Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value, Error> {
+        self.run(
+            server,
+            cancel,
+            |_| false,
+            async |channel| {
+                if !channel.info.skills {
+                    return Err(Error::Protocol("el servidor no publica skills".into()));
+                }
+                channel.rpc(20, method, params).await
+            },
+        )
+        .await
+    }
+
     async fn run<R>(
         &self,
         server: &McpServerDefinition,
         cancel: &CancellationToken,
+        keep: impl FnOnce(&R) -> bool,
         op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
     ) -> Result<R, Error> {
         if cancel.is_cancelled() {
@@ -362,14 +587,16 @@ impl McpStdio {
                 let _stop = token.clone().drop_guard();
                 let launch =
                     tokio::task::spawn_blocking(move || sandbox::launch(&dir, &definition, &token));
-                let (channel, _job) = tokio::select! {
+                let (mut channel, _job) = tokio::select! {
                     biased;
                     _=cancel.cancelled()=>return Err(Error::Cancelled),
                     result=timeout(self.init,launch)=>result.map_err(|_|Error::Timeout)?
                         .map_err(|_|Error::Spawn("falló el lanzador".into()))?
                         .map_err(|e|Error::Spawn(e.to_string()))?,
                 };
-                return self.exchange(channel, cancel, op).await;
+                channel.probe = self.init * 2 / 3;
+                channel.hidden = Hidden::new(server, None);
+                return self.exchange(&mut channel, cancel, op).await;
             }
         }
         let mut cmd = Command::new(path);
@@ -410,12 +637,21 @@ impl McpStdio {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| Error::Spawn(e.to_string()))?;
-        let channel = Channel {
+        let mut channel = Channel {
+            hidden: Hidden::new(server, None),
+            modern: false,
+            probe: self.init * 2 / 3,
+            info: ServerInfo::default(),
             input: Box::new(child.stdin.take().ok_or_else(invalid)?),
             output: BufReader::new(Box::new(child.stdout.take().ok_or_else(invalid)?)),
         };
-        let result = self.exchange(channel, cancel, op).await;
-        let _ = child.kill().await;
+        let result = self.exchange(&mut channel, cancel, op).await;
+        if result.as_ref().is_ok_and(keep) {
+            self.hold(server, child, channel);
+        } else {
+            drop(channel);
+            let _ = child.kill().await;
+        }
         result
     }
 }
@@ -427,7 +663,7 @@ impl ToolTransport for McpStdio {
         server: &McpServerDefinition,
         cancel: &CancellationToken,
     ) -> Result<Vec<ToolDescriptor>, Error> {
-        self.run(server, cancel, Channel::list).await
+        self.run(server, cancel, |_| false, Channel::list).await
     }
     async fn call_tool(
         &self,
@@ -439,9 +675,13 @@ impl ToolTransport for McpStdio {
         if !is_tool_name(tool) || !arguments.is_object() {
             return Err(invalid());
         }
-        self.run(server, cancel, async |channel| {
-            channel.call(tool, arguments).await
-        })
+        self.release(server).await;
+        self.run(
+            server,
+            cancel,
+            ToolOutcome::awaits_sign_in,
+            async |channel| channel.call(tool, arguments).await,
+        )
         .await
     }
 }

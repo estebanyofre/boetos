@@ -4,9 +4,9 @@ use std::{
 };
 
 use boetos_tasks::{
-    ActivityEvent, ActivitySnapshot, Attempt, AttemptState, EventType, PreferencesRepository,
-    RepositoryError, SqliteRepository, Stage, StartTaskInput, StartedTask, StreamChunk, Task,
-    TaskService, TaskStore, TimeLimits,
+    ActivityEvent, ActivitySnapshot, Attempt, AttemptState, EventType, PreferencesPatch,
+    PreferencesRepository, RepositoryError, SqliteRepository, Stage, StartTaskInput, StartedTask,
+    StreamChunk, Task, TaskService, TaskStore, TimeLimits,
 };
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Channel};
@@ -82,9 +82,19 @@ impl DesktopTasks {
         let directory = data_dir::resolve(app)?;
         std::fs::create_dir_all(&directory)?;
         let executor = Arc::clone(&reviews);
+        let path = directory.join("tasks.sqlite3");
+        let new_profile = !path.exists();
         let (repository, service, snapshot) = tauri::async_runtime::block_on(async {
-            let repository =
-                Arc::new(SqliteRepository::open(directory.join("tasks.sqlite3")).await?);
+            let repository = Arc::new(SqliteRepository::open(path).await?);
+            if new_profile {
+                // Solo la primera vez: después manda lo que la persona elija.
+                repository
+                    .update(&PreferencesPatch {
+                        language: Some(crate::host_text::system_language().to_owned()),
+                        ..PreferencesPatch::default()
+                    })
+                    .await?;
+            }
             let service = TaskService::new(
                 Arc::clone(&repository) as Arc<dyn TaskStore>,
                 executor,

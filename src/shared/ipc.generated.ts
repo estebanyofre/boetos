@@ -19,13 +19,26 @@ export const TASK_SCHEMA_VERSION = 1;
 export const TASK_ACTIVITY_EVENT = "task_activity";
 export const TASK_ACTIVITY_RESYNC = "task_activity_resync";
 export const CONVERSATION_MESSAGE_EVENT = "conversation_message";
-export type ChatProviderKind = "open_ai" | "gemini" | "ollama" | "anthropic" | "compatible";
+export type ChatProviderKind = "open_ai" | "gemini" | "ollama" | "anthropic" | "compatible" | "chat_gpt";
 export type ChatConfig = { kind: ChatProviderKind,
 /**
  * Vacío usa la URL por defecto de la familia.
  */
 base_url: string, model: string, };
-export type ChatConfigView = { config: ChatConfig | null, credential_saved: boolean, };
+export type SavedKeyView = { kind: ChatProviderKind,
+/**
+ * Esquema, host y puerto del único destino que la recibe; `null` si hay que reescribirla.
+ */
+destination: string | null, };
+export type ChatConfigView = { config: ChatConfig | null,
+/**
+ * La configuración vigente tiene una clave que se puede enviar a su dirección.
+ */
+credential_saved: boolean,
+/**
+ * Claves guardadas; cada una se usa solo con su familia y su destino.
+ */
+saved_keys: Array<SavedKeyView>, };
 export type VoiceEngineView = { id: string, label: string, needs_credential: boolean, default_model: string, default_voice: string, };
 export type VoiceSideConfig = { engine: string,
 /**
@@ -61,7 +74,11 @@ export type VoiceConfigView = { config: VoiceConfig, stt_engines: Array<VoiceEng
 credentials: Array<string>, };
 export type VoiceSpeech = { "kind": "audio", mime: string, data: string, } | { "kind": "native" };
 export type ChatModelView = { id: string, display_name: string | null, };
-export type ChatFragment = { text: string, };
+export type ChatFragment = { text: string,
+/**
+ * Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
+ */
+detail?: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
 export type ThemeEffectView = {
 /**
@@ -133,13 +150,39 @@ export type RunView = { id: string, agent_id: string, agent_name: string, parent
 /**
  * chat|schedule|hook|delegate.
  */
-source: string, goal: string, state: string, result: string | null, error: string | null, steps: number, created_at: number, started_at: number | null, finished_at: number | null, };
+source: string, goal: string, state: string, result: string | null, error: string | null, steps: number, created_at: number, started_at: number | null, finished_at: number | null,
+/**
+ * Proveedor y modelo; `null` si todavía no lo llamó o es anterior al registro.
+ */
+provider: string | null, model: string | null, input_tokens: number, output_tokens: number,
+/**
+ * Parte de los tokens se calculó porque el proveedor no los informó.
+ */
+tokens_estimated: boolean, };
+export type LimitsView = {
+/**
+ * De 1 a 1440.
+ */
+max_minutes: number,
+/**
+ * Entrada más salida, de 10 000 a 100 000 000.
+ */
+max_tokens: number,
+/**
+ * De 7 a 3650; `null` conserva todo.
+ */
+keep_days: number | null, };
+export type HistoryCountView = { tasks: number, runs: number, tool_calls: number, workflow_runs: number, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**
  * Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
  */
-cron: string | null, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
+cron: string | null,
+/**
+ * Con qué nivel de aprobación corre.
+ */
+approval: ApprovalLevel, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
 export type CronPreview = {
 /**
  * Se pudo leer (5 o 6 campos válidos).
@@ -153,60 +196,69 @@ too_frequent: boolean,
  * Los próximos disparos (segundos Unix, hora local de la máquina); hasta 3.
  */
 next: Array<number>, };
-export type OAuthView = {
+export type ChatGptView = {
 /**
- * Hay una app registrada (cliente y URLs) guardada.
+ * Hay una sesión iniciada.
  */
-configured: boolean,
+connected: boolean,
 /**
- * Hay una sesión iniciada (tokens guardados).
+ * Se permitió usar el plan; sin esto no se envía ningún pedido.
  */
-connected: boolean, client_id: string,
+plan_enabled: boolean,
 /**
- * Se guardó un secreto de cliente (no se devuelve).
+ * Hay una cuenta registrada en este equipo, con o sin sesión.
  */
-has_client_secret: boolean, auth_url: string, token_url: string, scopes: Array<string>,
+registered: boolean,
 /**
- * Cuándo vence el token de acceso (segundos Unix); se renueva solo si hay token de renovación.
+ * Correo de esa cuenta.
  */
-expires_at: number | null, };
-export type OAuthInput = { client_id: string, client_secret: string | null, auth_url: string, token_url: string, scopes: Array<string>, };
+email: string | null,
+/**
+ * Falta avisar, por primera vez, que se usa el plan.
+ */
+show_welcome: boolean,
+/**
+ * El último cierre de sesión no se pudo confirmar en OpenAI.
+ */
+revocation_unconfirmed: boolean, };
 export type ProjectView = { id: string, name: string, path: string, };
-export type CliJobView = { id: string, project_id: string, project_name: string, tool: string, prompt: string, state: string,
-/**
- * user|agent.
- */
-origin: string, exit_code: number | null,
-/**
- * Cola de la salida combinada.
- */
-output: string,
-/**
- * Sin salida durante el plazo de vigilancia.
- */
-stalled: boolean, created_at: number, started_at: number | null, last_output_at: number | null, finished_at: number | null, };
 export type TriggerInput = { kind: string, name: string, agent_id: string | null, prompt: string,
 /**
  * Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
  */
-cron: string | null, event: string | null, };
-export type OrchestraAction = { "action": "list" } | { "action": "save_agent", agent: AgentInput, } | { "action": "delete_agent", id: string, } | { "action": "create_trigger", trigger: TriggerInput, } | { "action": "set_trigger", id: string, enabled: boolean, approve: boolean, } | { "action": "delete_trigger", id: string, } | { "action": "start_run", agent_id: string, goal: string, } | { "action": "cancel_run", id: string, } | { "action": "add_project", name: string, path: string, } | { "action": "remove_project", id: string, } | { "action": "start_cli", project_id: string, tool: string, prompt: string, } | { "action": "approve_cli", id: string, } | { "action": "cancel_cli", id: string, } | { "action": "set_autonomy", enabled: boolean, };
-export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerView>, runs: Array<RunView>, projects: Array<ProjectView>, cli_jobs: Array<CliJobView>,
+cron: string | null,
 /**
- * Los agentes crean y lanzan sin pedir aprobación.
+ * Con qué nivel de aprobación corre.
  */
-autonomous: boolean, };
+approval: ApprovalLevel, event: string | null, };
+export type OrchestraAction = { "action": "list" } | { "action": "save_agent", agent: AgentInput, } | { "action": "delete_agent", id: string, } | { "action": "create_trigger", trigger: TriggerInput, } | { "action": "set_trigger", id: string, enabled: boolean, approve: boolean, } | { "action": "delete_trigger", id: string, } | { "action": "start_run", agent_id: string, goal: string, } | { "action": "cancel_run", id: string, } | { "action": "add_project", name: string, path: string, } | { "action": "remove_project", id: string, } | { "action": "set_default_approval", level: ApprovalLevel, } | { "action": "set_trigger_approval", id: string, level: ApprovalLevel, } | { "action": "revoke_action_grant", key: string, };
+export type ApprovalLevel = "manual" | "semi_automatic" | "automatic";
+export type ActionGrantView = { key: string, label: string, };
+export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerView>, runs: Array<RunView>, projects: Array<ProjectView>,
+/**
+ * Nivel de aprobación de los chats nuevos.
+ */
+default_approval: ApprovalLevel,
+/**
+ * Permisos «siempre» de acciones (los de herramientas MCP van aparte).
+ */
+grants: Array<ActionGrantView>, };
 export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, confirm_widening: boolean, } | { "action": "version", id: string, version: number, } | { "action": "approve", id: string, version: number,
 /**
  * La persona confirmó dar permiso «siempre» a las herramientas que faltan.
  */
 grant_mcp?: boolean, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "templates" } | { "action": "search", query: string, category: string | null, } | { "action": "validate", definition: Workflow, };
 export type WorkflowSummaryView = { triggers: Array<string>, reads: Array<string>, writes: Array<string>, sends: Array<string>, risk: Risk, cost: string, permissions: Array<string>, };
+export type WorkflowProposalView = { definition: Workflow, summary: WorkflowSummaryView, };
 export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>,
 /**
  * Disparadores de la versión vigente, por id de workflow, para la lista.
  */
-triggers: { [key in string]: Array<TriggerDef> }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, } | { "kind": "hits", components: Array<ComponentSummary>, } | { "kind": "templates", templates: Array<Workflow>, } | { "kind": "version_definition", version: number, definition: Workflow, };
+triggers: { [key in string]: Array<TriggerDef> }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>,
+/**
+ * Cambio que propuso el agente y espera en una tarjeta del chat; todavía no se guardó.
+ */
+proposed: WorkflowProposalView | null, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, } | { "kind": "hits", components: Array<ComponentSummary>, } | { "kind": "templates", templates: Array<Workflow>, } | { "kind": "version_definition", version: number, definition: Workflow, };
 export type WorkflowRunInput = { workflow_id: string, inputs: JsonValue, dry_run: boolean, pinned: { [key in string]: JsonValue }, resume_from: string | null,
 /**
  * «Ejecutar hasta aquí»: termina apenas corre este nodo.
@@ -241,10 +293,15 @@ export type McpView = { servers: Array<McpServerView>, audit: Array<McpAuditView
 export type McpApproval = { token: string, profile_id: string, name: string, version: string, command: string, args: Array<string>, tool: string, arguments: string, };
 export type McpResult = { text: string, is_error: boolean, };
 export type ProposalResult = { ok: boolean, text: string, };
-export type McpGrantAction = { "action": "list" } | { "action": "revoke", item_id: string, tool: string, };
-export type McpGrantView = { item_id: string, server: string, tool: string,
+export type McpGrantAction = { "action": "list" } | { "action": "revoke", item_id: string, tool: string, skill: boolean, };
+export type McpGrantView = { item_id: string, server: string,
 /**
- * `false` si el servidor cambió la herramienta desde que se concedió: ya no rige.
+ * Nombre de la herramienta o uri de la skill.
+ */
+tool: string, skill: boolean,
+/**
+ * `false` si el servidor cambió la herramienta desde que se concedió: ya no rige. De una
+ * skill no se sabe sin preguntarle al servidor: es siempre `true`.
  */
 valid: boolean, };
 export type DemoState = "idle" | "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -378,7 +435,11 @@ export type Conversation = { id: string, title: string, created_at: string,
 /**
  * Fijada por la persona: el listado la muestra antes que las demás.
  */
-pinned: boolean, };
+pinned: boolean,
+/**
+ * Cuándo pide permiso el agente en este chat.
+ */
+approval: ApprovalLevel, };
 export type MessageRole = "user" | "assistant" | "system";
 export type Message = { id: string, conversation_id: string,
 /**

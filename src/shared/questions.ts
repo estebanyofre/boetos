@@ -187,25 +187,35 @@ export type BlockStatus =
   | { status: 'dismissed' };
 
 /**
- * Estado de cada propuesta de una conversación: resuelta si un mensaje posterior de la persona
- * lleva su decisión, descartada si la persona escribió otra cosa después, pendiente si no.
+ * Estado de cada propuesta de una conversación: resuelta si un mensaje de la persona lleva su
+ * decisión, pendiente si no. Escribir otra cosa no la descarta, y la decisión puede haber quedado
+ * antes que la respuesta que la mostró (se decide también mientras el agente escribe).
  */
 export function proposalStatuses(messages: { role: string; content: string }[]): Map<string, ProposalStatus> {
+  const decided = new Map(messages.filter((message) => message.role === 'user')
+    .flatMap((message) => resolutionOf(message.content) ?? []).map((resolution) => [resolution.proposal, resolution]));
   const statuses = new Map<string, ProposalStatus>();
-  messages.forEach((message, index) => {
-    if (message.role !== 'assistant') return;
-    for (const block of proposalsOf(message.content)) {
-      let status: ProposalStatus = { status: 'pending' };
-      for (const later of messages.slice(index + 1)) {
-        if (later.role !== 'user') continue;
-        const resolution = resolutionOf(later.content);
-        status = resolution?.proposal === block.id ? { status: 'resolved', resolution } : { status: 'dismissed' };
-        break;
-      }
-      statuses.set(block.id, status);
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    for (const { id } of proposalsOf(message.content)) {
+      const resolution = decided.get(id);
+      statuses.set(id, resolution ? { status: 'resolved', resolution } : { status: 'pending' });
     }
-  });
+  }
   return statuses;
+}
+
+/**
+ * Si tras decidir `proposal` el agente ya puede seguir: el mensaje que la mostró no tiene otra
+ * tarjeta ni pregunta pendiente. Falso si ese mensaje no quedó guardado (respuesta cancelada).
+ */
+export function readyToContinue(messages: { role: string; content: string }[], proposal: string): boolean {
+  const source = messages.find((message) => message.role === 'assistant' && proposalsOf(message.content).some((block) => block.id === proposal));
+  if (!source) return false;
+  const statuses = proposalStatuses(messages);
+  const question = questionsOf(source.content);
+  return proposalsOf(source.content).every((block) => statuses.get(block.id)?.status === 'resolved')
+    && (!question || blockStatuses(messages).get(question.id)?.status !== 'pending');
 }
 
 /**
@@ -221,7 +231,8 @@ export function blockStatuses(messages: { role: string; content: string }[]): Ma
     if (!block) return;
     let status: BlockStatus = { status: 'pending' };
     for (const later of messages.slice(index + 1)) {
-      if (later.role !== 'user') continue;
+      // Decidir una tarjeta no es cambiar de tema: la pregunta sigue abierta.
+      if (later.role !== 'user' || resolutionOf(later.content)) continue;
       const answers = answersOf(later.content);
       status = answers?.block === block.id ? { status: 'answered', answers } : { status: 'dismissed' };
       break;

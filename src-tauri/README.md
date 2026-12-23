@@ -3,11 +3,16 @@
 `npm run dev` (Vite, puerto 1420) más `cargo run` desde `src-tauri/` cargan
 `avatar.html` y `panel.html` en ventanas independientes. El atajo predeterminado del panel es
 `Ctrl+Mayús+Espacio` en Windows y `⌘+Mayús+Espacio` en macOS. La bandeja
-también abre el panel y la ventana de **Workflows** (ADR-0009: lista, lienzo y trazas; una sola
-instancia, cerrarla la oculta y recuerda tamaño y posición) y permite mover el avatar. `BOETOS_PANEL_SHORTCUT` y
-`BOETOS_TALK_SHORTCUT` (push-to-talk; por defecto `Ctrl+Mayús+M`), `BOETOS_MOVE_SHORTCUT` aceptan las combinaciones de Tauri; la segunda centra el
-avatar en el monitor activo y por defecto es `Ctrl+Mayús+Alt+Espacio` en Windows
-y `⌘+Mayús+Alt+Espacio` en macOS.
+también abre el panel y la ventana de [Workflows](../Docs/WORKFLOWS.md), y permite
+mover el avatar.
+
+Los atajos aceptan las combinaciones de Tauri (`⌘` en lugar de `Ctrl` en macOS):
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `BOETOS_PANEL_SHORTCUT` | `Ctrl+Mayús+Espacio` | Abre u oculta el panel |
+| `BOETOS_MOVE_SHORTCUT` | `Ctrl+Mayús+Alt+Espacio` | Centra el avatar en el monitor activo |
+| `BOETOS_TALK_SHORTCUT` | `Ctrl+Mayús+M` | Push-to-talk, mientras se mantiene |
 
 Para comparar los escenarios del prototipo: `BOETOS_LAZY_PANEL=1` difiere la
 creación del panel al primer uso y `BOETOS_TRAY_ONLY=1` arranca con el avatar
@@ -24,40 +29,35 @@ tiempos de arranque y de carga de páginas, los pánicos y los errores del
 frontend (`client_log`, con tope de 60 entradas por minuto). Nunca registra
 contenido de personas ni secretos. `BOETOS_DATA_DIR` también redirige el registro.
 
+## Comandos y eventos
+
+La lista no se copia acá: envejece. Las fuentes son
+
+- `src/contract.rs`: tipos de comandos y eventos, de donde se genera
+  `src/shared/ipc.generated.ts`;
+- `build.rs`: comandos que existen para los permisos de Tauri;
+- `capabilities/<ventana>.json`: qué puede llamar cada ventana.
+
+`npm run test:unit` falla si no coinciden entre sí o con lo que llama cada
+ventana. El avatar solo tiene gesto, menú, tema, si hay un workflow esperando y registro
+de errores; la ventana de workflows, lo suyo; el resto es del panel.
+
+| Área | Módulo | Qué resuelve |
+|---|---|---|
+| Ventanas y bandeja | `shell.rs`, `gesture.rs`, `native/`, `workflows_window.rs` | Creación, foco, gesto, atajos y geometría |
+| Chat | `chat_ipc.rs` | Proveedor, streaming y errores del chat |
+| Agentes | `orchestrator.rs`, `agent_host.rs`, `desktop_host.rs` | Vueltas, acciones, permisos, topes y tarjetas |
+| MCP y skills | `mcp_ipc.rs`, `skill_ipc.rs` | Servidores, llamadas manuales y skills |
+| Textos del sistema | `host_text.rs` | Menús de bandeja y avatar y avisos, en español e inglés |
+| Workflows | `workflow_ipc.rs`, `local_triggers.rs` | Motor, webhook y carpeta vigilada |
+| Límites | `limits_ipc.rs` | Topes y retención |
+| Voz y temas | `voice_ipc.rs`, `theme_ipc.rs` | Motores de voz y personajes |
+
+Un cambio se guarda primero y se avisa después: la ventana vuelve a pedir el
+estado al recibir el evento. La actividad de tareas tiene además secuencia
+([protocolo](../Docs/ARCHITECTURE.md#ejecución-cancelación-y-recuperación)).
+
 ## Revisión con modelo y conversaciones: flujo del host
-
-El host registra 51 comandos (contrato en `src/contract.rs`, tipos en
-`src/shared/ipc.generated.ts`). Solo el avatar: `set_avatar_hit_mask`,
-`begin_gesture`, `show_avatar_menu`. Compartidos por ambas ventanas:
-`get_shell_snapshot` y `client_log`. El resto es solo del panel:
-
-- Shell y tareas: `set_demo_activity`, `hide_panel`, `start_task`, `retry_task`,
-  `cancel_task`, `get_task`, `get_activity`, `subscribe_stream`,
-  `unsubscribe_stream`.
-- Revisión y credenciales: `get_settings`, `set_settings`, `prepare_review`,
-  `discard_review_plan`, `credential_status`, `save_credential`,
-  `delete_credential`.
-- Conversaciones y valoraciones: `list_conversations`, `get_messages`,
-  `create_conversation`, `append_message`, `delete_conversation`, `attach_task`,
-  `save_feedback`, `get_feedback`, `preview_export_case`, `export_case`.
-- Chat: `chat_get_config`, `chat_set_config`, `chat_list_models`, `chat_reply`,
-  `chat_cancel`.
-- Orquestación: `orchestra_manage`, `orchestra_run_steps`.
-- MCP y skills: `mcp_manage`, `mcp_run`, `mcp_respond`, `skill_manage`.
-- Perfiles y catálogo: `list_profiles`, `create_profile`, `update_profile`,
-  `delete_profile`, `list_catalog`, `effective_catalog_items`,
-  `assign_catalog_item`, `revoke_catalog_item`, `revoke_catalog_item_everywhere`.
-
-Eventos del host: al panel, `task_activity`, `task_activity_resync`,
-`conversation_message` y `orchestra_changed`; a ambas ventanas, `demo_activity` y
-`window_visibility`; al avatar, `avatar_scale` y los cinco `gesture_*`
-(`gesture_click`, `gesture_drag_started`, `gesture_hang_started`,
-`gesture_released`, `gesture_cancelled`).
-
-`orchestra_manage` y `orchestra_run_steps` llegaron sin permiso y el panel nativo
-no podía usarlos; la corrección (`build.rs`, capability del panel y permisos
-generados) está en el árbol de trabajo y falta repetir la prueba nativa (ver
-[Estado de la implementación](../Docs/IMPLEMENTATION_STATUS.md)).
 
 1. `set_settings` valida y guarda proveedor, endpoint, modelo, contexto, modo de
    salida, tope de completado e idioma en las preferencias del mismo

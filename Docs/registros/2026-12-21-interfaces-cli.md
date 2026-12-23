@@ -1,5 +1,7 @@
 # Interfaces programáticas de Claude Code, Codex y OpenCode
 
+> **Histórico.** Boetos dejó de lanzar estas herramientas (TK #93, 2026-12-22). Se conserva como registro; su recomendación ya no está vigente.
+
 Investigación del TK #65. Probado el 2026-12-21 en **Windows 11**. **macOS: no verificado.** No se cambió código de producto ni se instaló nada.
 
 ## Resumen
@@ -21,7 +23,7 @@ En el equipo hay además un OpenCode 2.4.6 más atrás en el `PATH`; no se prob�
 
 ## Método
 
-Guiones Python descartables (fuera del repo) que lanzan cada ejecutable con `shell=False`, dentro de un *job object* de Windows para cerrar el árbol de procesos. Cada uno trabajó en una carpeta vacía. El host solo aprobó crear un archivo de texto concreto en esa carpeta y negó el resto. Las salidas crudas quedan fuera de Git, según la [política de evidencia](LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
+Guiones Python descartables (fuera del repo) que lanzan cada ejecutable con `shell=False`, dentro de un *job object* de Windows para cerrar el árbol de procesos. Cada uno trabajó en una carpeta vacía. El host solo aprobó crear un archivo de texto concreto en esa carpeta y negó el resto. Las salidas crudas quedan fuera de Git, según la [política de evidencia](../LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
 
 ## Capacidades
 
@@ -148,7 +150,7 @@ Por vía:
 - [Terms of Use](https://openai.com/policies/terms-of-use/) (vigentes desde 2026-01-01, cuentas individuales): no compartir credenciales ni la cuenta; no extraer datos o salidas en forma automática o programática; no esquivar límites.
 - [Autenticación](https://learn.chatgpt.com/docs/auth): Codex admite ChatGPT (suscripción) o clave de API, y recomienda la clave para flujos programáticos como CI.
 - [app-server](https://learn.chatgpt.com/docs/app-server): está documentado para integrarlo en productos propios. Hay que identificarse con `clientInfo.name`; las integraciones pensadas para empresas deben pedir a OpenAI que las registre.
-- [Sign in with ChatGPT, uso del plan](https://developers.openai.com/siwc/token-sharing-open-source): vía oficial para apps **de código abierto y alojadas localmente**; la app registra su propio cliente OAuth y puede configurar [app-server con ese token](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server). Está en vista previa y [con límites](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Una app paga o alojada en remoto tiene que pedir acceso. No probada.
+- [Sign in with ChatGPT, uso del plan](https://developers.openai.com/siwc/token-sharing-open-source): vía oficial para apps **de código abierto y alojadas localmente**; la app registra su propio cliente OAuth y puede configurar [app-server con ese token](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server). Está en vista previa y [con límites](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Una app paga o alojada en remoto tiene que pedir acceso. No probada en esta investigación; el TK #25 la implementa sin `app-server` ([ADR-0010](../adr/0010-cuenta-de-chatgpt.md)).
 - El [código de Codex](https://github.com/openai/codex/blob/main/LICENSE) es Apache-2.0; la licencia no cambia las condiciones del servicio.
 
 | Vía | Lectura |

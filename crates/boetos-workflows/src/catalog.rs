@@ -367,17 +367,18 @@ fn expr(description: &str) -> Value {
 }
 
 /// Eventos de la app que un `trigger.hook` escucha y `flow.wait_for_event` espera.
-const APP_EVENTS: [&str; 9] = [
+const APP_EVENTS: [&str; 6] = [
     "app_started",
     "run_completed",
     "run_failed",
     "conversation_message",
-    "cli_finished",
-    "cli_failed",
-    "cli_stalled",
     "workflow_finished",
     "workflow_failed",
 ];
+
+/// Eventos que dejaron de existir. Un workflow guardado puede seguir nombrándolos: la
+/// validación los explica en vez de decir solo que el valor no está en la lista.
+pub(crate) const RETIRED_EVENTS: [&str; 3] = ["cli_finished", "cli_failed", "cli_stalled"];
 
 fn builtin_components() -> Vec<ComponentSpec> {
     use Category::{Ai, Data, Flow, Human, Integration, Io, Trigger};
@@ -454,7 +455,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
             "trigger.hook",
             Trigger,
             "Ante un evento de la app",
-            "Corre cuando ocurre un evento de Boetos: arranque, fin o fallo de una ejecución, mensaje en una conversación, fin de un trabajo de terminal u otro workflow.",
+            "Corre cuando ocurre un evento de Boetos: arranque, fin o fallo de una ejecución, mensaje en una conversación o fin de otro workflow.",
         )
         .tags(&["evento", "hook", "event", "cuando termine", "al fallar", "encadenar", "arranque"])
         .params(
@@ -487,7 +488,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
                     "type": "object",
                     "properties": {
                         "strategy": {"enum": ["changed", "unique", "greatest"],
-                            "description": "changed: el valor es distinto al anterior; unique: aparece un id no visto; greatest: un número o fecha supera al mayor visto."},
+                            "description": "changed: el valor es distinto al anterior; unique: aparece un id no visto (lo indicado para correos o elementos nuevos); greatest: un número o fecha supera al mayor visto."},
                         "key": expr("Expresión sobre la salida de la sonda, por ejemplo `nodes.contar.output.unread`."),
                         "prime_on_enable": {"type": "boolean", "default": true,
                             "description": "La primera medición al activar solo guarda el valor y no dispara."},
@@ -751,7 +752,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
             "Esperar un evento",
             "Detiene el run hasta que ocurra un evento de la app (los de `trigger.hook`) y sale por `received`, o por `timeout` si no llega a tiempo. Solo cuentan los eventos posteriores a que el nodo empiece a esperar. La espera no sobrevive a un reinicio y cuenta para el plazo del run.",
         )
-        .tags(&["esperar evento", "wait for event", "cuando termine", "hasta que", "sincronizar", "workflow_finished", "cli_finished"])
+        .tags(&["esperar evento", "wait for event", "cuando termine", "hasta que", "sincronizar", "workflow_finished"])
         .ports(&["received", "timeout"])
         .params(
             json!({"event": {"enum": APP_EVENTS},

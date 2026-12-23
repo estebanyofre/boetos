@@ -73,6 +73,7 @@
 //! de inicio se almacena en claro y debe estar libre de credenciales.
 //! Agente (solo panel): `proposal_resolve({ id, decision, secrets, assign })` → ProposalResult
 //! (decide una propuesta: ajuste sensible, servidor MCP o permiso de herramienta),
+//! `set_conversation_approval({ conversationId, level })` → Conversation,
 //! `setting_undo({ changeId })` → ProposalResult, `mcp_grants({ request })` → McpGrantView[],
 //! `ui_settings_get()` → objeto, `ui_settings_set({ patch })` → objeto. Eventos al panel:
 //! `agent_setting` ({ id, value }) y `agent_open_settings` ({ tab }). Los secretos de una
@@ -84,6 +85,8 @@
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use boetos_tasks::ApprovalLevel;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const AVATAR_LABEL: &str = "avatar";
@@ -222,6 +225,8 @@ pub enum ChatProviderKind {
     Ollama,
     Anthropic,
     Compatible,
+    /// La cuenta de ChatGPT: sin URL ni clave (ver `ChatGptView`).
+    ChatGpt,
 }
 
 /// Proveedor de conversación elegido. La clave vive en el almacén del SO.
@@ -233,11 +238,22 @@ pub struct ChatConfig {
     pub model: String,
 }
 
-/// Configuración vigente y si hay una clave guardada para ella.
+/// Una clave guardada: de qué familia es y adónde se puede enviar. Nunca lleva el valor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct SavedKeyView {
+    pub kind: ChatProviderKind,
+    /// Esquema, host y puerto del único destino que la recibe; `null` si hay que reescribirla.
+    pub destination: Option<String>,
+}
+
+/// Configuración vigente y qué familias tienen clave guardada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ChatConfigView {
     pub config: Option<ChatConfig>,
+    /// La configuración vigente tiene una clave que se puede enviar a su dirección.
     pub credential_saved: bool,
+    /// Claves guardadas; cada una se usa solo con su familia y su destino.
+    pub saved_keys: Vec<SavedKeyView>,
 }
 
 /// Motor de voz que se puede elegir.
@@ -305,6 +321,10 @@ pub struct ChatModelView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ChatFragment {
     pub text: String,
+    /// Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -950,6 +970,13 @@ pub struct WorkflowSummaryView {
     pub permissions: Vec<String>,
 }
 
+/// Cambio propuesto por el agente, con su propio resumen: puede pedir más que la versión actual.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowProposalView {
+    pub definition: Box<boetos_workflows::Workflow>,
+    pub summary: WorkflowSummaryView,
+}
+
 /// Resultado de una operación del editor; los cambios devuelven la lista vigente.
 #[derive(serde::Serialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -967,6 +994,8 @@ pub enum WorkflowView {
         issues: Vec<boetos_workflows::Issue>,
         summary: WorkflowSummaryView,
         versions: Vec<boetos_workflows::WorkflowVersionInfo>,
+        /// Cambio que propuso el agente y espera en una tarjeta del chat; todavía no se guardó.
+        proposed: Option<Box<WorkflowProposalView>>,
     },
     Catalog {
         components: Vec<boetos_workflows::ComponentSpec>,
@@ -1096,6 +1125,40 @@ pub struct RunView {
     pub started_at: Option<u64>,
     #[ts(type = "number | null")]
     pub finished_at: Option<u64>,
+    /// Proveedor y modelo; `null` si todavía no lo llamó o es anterior al registro.
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    #[ts(type = "number")]
+    pub input_tokens: u64,
+    #[ts(type = "number")]
+    pub output_tokens: u64,
+    /// Parte de los tokens se calculó porque el proveedor no los informó.
+    pub tokens_estimated: bool,
+}
+
+/// Topes de cada ejecución o respuesta, y días de historial que se conservan.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct LimitsView {
+    /// De 1 a 1440.
+    pub max_minutes: u32,
+    /// Entrada más salida, de 10 000 a 100 000 000.
+    #[ts(type = "number")]
+    pub max_tokens: u64,
+    /// De 7 a 3650; `null` conserva todo.
+    pub keep_days: Option<u32>,
+}
+
+/// Historial terminado que una retención borraría.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct HistoryCountView {
+    #[ts(type = "number")]
+    pub tasks: u64,
+    #[ts(type = "number")]
+    pub runs: u64,
+    #[ts(type = "number")]
+    pub tool_calls: u64,
+    #[ts(type = "number")]
+    pub workflow_runs: u64,
 }
 
 /// Paso del registro; `kind` ∈ model|action|result|note.
@@ -1119,6 +1182,8 @@ pub struct TriggerView {
     pub prompt: String,
     /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
     pub cron: Option<String>,
+    /// Con qué nivel de aprobación corre.
+    pub approval: ApprovalLevel,
     pub event: Option<String>,
     pub enabled: bool,
     pub approved: bool,
@@ -1141,32 +1206,21 @@ pub struct CronPreview {
     pub next: Vec<u64>,
 }
 
-/// Resumen del inicio de sesión OAuth: nunca incluye tokens ni el secreto del cliente.
+/// Sesión de ChatGPT, sin tokens.
 #[derive(Debug, Serialize, TS)]
-pub struct OAuthView {
-    /// Hay una app registrada (cliente y URLs) guardada.
-    pub configured: bool,
-    /// Hay una sesión iniciada (tokens guardados).
+pub struct ChatGptView {
+    /// Hay una sesión iniciada.
     pub connected: bool,
-    pub client_id: String,
-    /// Se guardó un secreto de cliente (no se devuelve).
-    pub has_client_secret: bool,
-    pub auth_url: String,
-    pub token_url: String,
-    pub scopes: Vec<String>,
-    /// Cuándo vence el token de acceso (segundos Unix); se renueva solo si hay token de renovación.
-    #[ts(type = "number | null")]
-    pub expires_at: Option<u64>,
-}
-
-/// App registrada en la plataforma; `client_secret` vacío o ausente conserva el guardado.
-#[derive(Debug, Deserialize, TS)]
-pub struct OAuthInput {
-    pub client_id: String,
-    pub client_secret: Option<String>,
-    pub auth_url: String,
-    pub token_url: String,
-    pub scopes: Vec<String>,
+    /// Se permitió usar el plan; sin esto no se envía ningún pedido.
+    pub plan_enabled: bool,
+    /// Hay una cuenta registrada en este equipo, con o sin sesión.
+    pub registered: bool,
+    /// Correo de esa cuenta.
+    pub email: Option<String>,
+    /// Falta avisar, por primera vez, que se usa el plan.
+    pub show_welcome: bool,
+    /// El último cierre de sesión no se pudo confirmar en OpenAI.
+    pub revocation_unconfirmed: bool,
 }
 
 /// Disparador a crear; `kind` ∈ schedule|hook. Sin `agent_id` despierta al principal.
@@ -1178,6 +1232,8 @@ pub struct TriggerInput {
     pub prompt: String,
     /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
     pub cron: Option<String>,
+    /// Con qué nivel de aprobación corre.
+    pub approval: ApprovalLevel,
     pub event: Option<String>,
 }
 
@@ -1187,33 +1243,6 @@ pub struct ProjectView {
     pub id: String,
     pub name: String,
     pub path: String,
-}
-
-/// Trabajo de terminal; `tool` ∈ codex|claude|opencode y `state` ∈
-/// pending|queued|running|completed|failed|cancelled.
-#[derive(Debug, Serialize, TS)]
-pub struct CliJobView {
-    pub id: String,
-    pub project_id: String,
-    pub project_name: String,
-    pub tool: String,
-    pub prompt: String,
-    pub state: String,
-    /// user|agent.
-    pub origin: String,
-    pub exit_code: Option<i32>,
-    /// Cola de la salida combinada.
-    pub output: String,
-    /// Sin salida durante el plazo de vigilancia.
-    pub stalled: bool,
-    #[ts(type = "number")]
-    pub created_at: u64,
-    #[ts(type = "number | null")]
-    pub started_at: Option<u64>,
-    #[ts(type = "number | null")]
-    pub last_output_at: Option<u64>,
-    #[ts(type = "number | null")]
-    pub finished_at: Option<u64>,
 }
 
 /// Operaciones de administración de la orquestación.
@@ -1252,23 +1281,18 @@ pub enum OrchestraAction {
     RemoveProject {
         id: String,
     },
-    /// La persona lanza una herramienta de terminal en un proyecto (sin aprobación previa).
-    StartCli {
-        project_id: String,
-        tool: String,
-        prompt: String,
+    /// Nivel de los chats nuevos; los que ya existen conservan el suyo.
+    SetDefaultApproval {
+        level: ApprovalLevel,
     },
-    /// Aprueba un trabajo propuesto por un agente.
-    ApproveCli {
+    /// Nivel con el que corre un disparador.
+    SetTriggerApproval {
         id: String,
+        level: ApprovalLevel,
     },
-    /// Detiene un trabajo en curso o rechaza uno pendiente.
-    CancelCli {
-        id: String,
-    },
-    /// Activa o desactiva que los agentes actúen sin pedir aprobación.
-    SetAutonomy {
-        enabled: bool,
+    /// Retira un permiso «siempre» de una acción.
+    RevokeActionGrant {
+        key: String,
     },
 }
 
@@ -1279,9 +1303,17 @@ pub struct OrchestraView {
     pub triggers: Vec<TriggerView>,
     pub runs: Vec<RunView>,
     pub projects: Vec<ProjectView>,
-    pub cli_jobs: Vec<CliJobView>,
-    /// Los agentes crean y lanzan sin pedir aprobación.
-    pub autonomous: bool,
+    /// Nivel de aprobación de los chats nuevos.
+    pub default_approval: ApprovalLevel,
+    /// Permisos «siempre» de acciones (los de herramientas MCP van aparte).
+    pub grants: Vec<ActionGrantView>,
+}
+
+/// Permiso «siempre» de una acción del agente.
+#[derive(Debug, Serialize, TS)]
+pub struct ActionGrantView {
+    pub key: String,
+    pub label: String,
 }
 
 /// Resultado de decidir una propuesta del agente. `text` es lo que el panel guarda en el
@@ -1297,21 +1329,30 @@ pub struct ProposalResult {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum McpGrantAction {
     List,
-    Revoke { item_id: String, tool: String },
+    Revoke {
+        item_id: String,
+        tool: String,
+        skill: bool,
+    },
 }
 
-/// Permiso «siempre» del agente para una herramienta MCP.
+/// Permiso «siempre» del agente para una herramienta MCP, o una skill aprobada de un servidor.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct McpGrantView {
     pub item_id: String,
     pub server: String,
+    /// Nombre de la herramienta o uri de la skill.
     pub tool: String,
-    /// `false` si el servidor cambió la herramienta desde que se concedió: ya no rige.
+    pub skill: bool,
+    /// `false` si el servidor cambió la herramienta desde que se concedió: ya no rige. De una
+    /// skill no se sabe sin preguntarle al servidor: es siempre `true`.
     pub valid: bool,
 }
 
 /// Evento (sin carga) a avatar y panel cuando cambia el tema activo o la lista de temas.
 pub const THEME_EVENT: &str = "theme_changed";
+/// El idioma cambió: la ventana de workflows vuelve a pedirlo. Sin datos.
+pub const LANGUAGE_EVENT: &str = "language_changed";
 
 /// Un efecto de presencia del tema (aparecer o desaparecer).
 #[derive(Debug, Clone, Serialize, TS)]
