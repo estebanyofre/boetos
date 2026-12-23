@@ -18,6 +18,9 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python -I` no agrega el directorio del script
+from native_flow import build_exe  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "target" / "debug" / "boetos.exe"
 user32 = ctypes.windll.user32
@@ -84,8 +87,7 @@ def find_page(browser, suffix, seconds=60):
 
 
 def main() -> int:
-    if not EXE.exists():
-        subprocess.run(["cargo", "build", "--locked", "-p", "boetos"], cwd=ROOT, check=True)
+    build_exe()
     subprocess.run(["taskkill", "/F", "/IM", "boetos.exe"], capture_output=True)
     data = Path(tempfile.mkdtemp(prefix="boetos-wf-native-"))
     port = free_port()

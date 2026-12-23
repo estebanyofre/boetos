@@ -4,6 +4,7 @@ Uso, desde la raíz del repo (requiere `npm run build` previo):  python -I tests
 Sirve `dist/` en un puerto efímero y simula el IPC del host (sin red ni ventana nativa).
 """
 import json
+import sys
 import tempfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +12,9 @@ from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `python -I` no agrega el directorio del script
+from ipc_guard import mock_host, rejected  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -97,6 +101,7 @@ window.__TAURI_INTERNALS__ = {
     switch (command) {
       case 'plugin:event|listen': listeners[args.event] = args.handler; return args.handler;
       case 'plugin:event|unlisten': return null;
+      case 'plugin:window|is_maximized': return false;
       case 'get_active_theme': return theme;
       case 'get_language': return b.language ?? 'es';
       case 'client_log': return null;
@@ -147,7 +152,7 @@ window.__TAURI_INTERNALS__ = {
         if (r.action === 'version') return {kind: 'version_definition', version: r.version, definition: clone(b.defs[r.id].__old ?? b.defs[r.id])};
         throw 'unsupported ' + r.action;
       }
-      default: throw 'comando sin simular: ' + command;
+      default: return '__sin_simular__';
     }
   },
 };
@@ -183,7 +188,7 @@ def calls(page, command):
 
 def open_window(browser, hash_=""):
     context = browser.new_context(viewport={"width": 1180, "height": 760})
-    context.add_init_script(MOCK.replace("__BACKEND__", json.dumps(BACKEND)))
+    mock_host(context, MOCK.replace("__BACKEND__", json.dumps(BACKEND)), "workflows")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -543,5 +548,7 @@ with sync_playwright() as playwright:
     assert not errors, errors
     page.close()
     browser.close()
+
+assert not rejected, sorted(set(rejected))
 
 print("ok; capturas en", shots)
