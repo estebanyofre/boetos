@@ -20,7 +20,7 @@ Boetos es tu asistente de escritorio: un avatar siempre a mano y un panel de con
 12. [Servidores MCP](#12-servidores-mcp)
 13. [Perfiles de modelo](#13-perfiles-de-modelo)
 14. [Revisión de cambios](#14-revisión-de-cambios)
-15. [Ajustes del sistema: inicio, tamaño y sonidos](#15-ajustes-del-sistema-inicio-tamaño-y-sonidos)
+15. [Ajustes generales: inicio, tamaño, límites y sonidos](#15-ajustes-generales-inicio-tamaño-límites-y-sonidos)
 16. [Privacidad y seguridad](#16-privacidad-y-seguridad)
 17. [Atajos y variables de entorno](#17-atajos-y-variables-de-entorno)
 18. [Solución de problemas](#18-solución-de-problemas)
@@ -29,11 +29,11 @@ Boetos es tu asistente de escritorio: un avatar siempre a mano y un panel de con
 
 ## 1. Instalación y primer arranque
 
-**Instalar.** Ejecutá el instalador `Boetos_<versión>_x64_es-ES.msi` (doble clic, o `msiexec /i Boetos_0.1.0_x64_es-ES.msi`). Para desinstalar usá «Aplicaciones» de Windows. Si sos quien compila la app, el instalador se genera con `pwsh -File scripts\build-installer.ps1`.
+**Instalar.** Ejecutá el instalador `Boetos_<versión>_x64_es-ES.msi` (doble clic). Para desinstalar usá «Aplicaciones» de Windows. Si sos quien compila la app, el instalador se genera con `pwsh -File scripts\build-installer.ps1`.
 
 **Primer arranque.** Aparece una pequeña pantalla de bienvenida y se cierra sola cuando el avatar y el panel están listos. Después ves al avatar sobre tu escritorio y un ícono de Boetos en la bandeja del sistema.
 
-**Antes de conversar** tenés que elegir con qué modelo habla Boetos: abrí el panel, entrá en **Ajustes** (el ícono de controles) y completá la pestaña **Proveedor** ([sección 5](#5-elegir-el-modelo-clave-o-cuenta-de-chatgpt)).
+**Antes de conversar** tenés que elegir con qué modelo habla Boetos: abrí el panel, entrá en **Ajustes** (el ícono de controles) y completá la pestaña **Proveedor de conversación** ([sección 5](#5-elegir-el-modelo-clave-o-cuenta-de-chatgpt)).
 
 La app es de **instancia única**: si ya está abierta, abrirla otra vez no crea una segunda.
 
@@ -44,7 +44,7 @@ El avatar es un robot 2D que vive sobre tus ventanas, sin molestar: no toma el f
 - **Clic corto** sobre el avatar: abre el panel (y el avatar reacciona con un salto de sorpresa).
 - **Mantener y arrastrar**: lo agarrás y lo movés; al soltarlo cae y aterriza.
 - **Clic derecho**: menú del avatar (*Abrir panel*, *Mover avatar* a una esquina o al centro y *Ocultar avatar*).
-- **Ícono de la bandeja**: *Abrir panel*, *Mostrar u ocultar avatar*, *Mover avatar* (a las esquinas o al centro), *Tamaño del avatar* y *Salir de Boetos*. También indica el estado de la tarea en curso y permite cancelarla.
+- **Ícono de la bandeja**: *Abrir panel*, *Mostrar u ocultar avatar*, *Workflows*, *Mover avatar* (a las esquinas o al centro), *Tamaño del avatar* y *Salir de Boetos*. También muestra la revisión de cambios en curso y permite cancelarla.
 - **Aparece y desaparece con efectos**: al abrir la app se «materializa» con un destello; al cerrarla se desvanece.
 
 ### Qué te dice el avatar
@@ -63,11 +63,11 @@ El avatar cambia de animación según lo que pasa:
 
 - **Insignia roja de micrófono** (abajo a la derecha): se ve a simple vista cuando el micrófono está activo. Un clic en ella lo apaga.
 - **Frase de activación oída**: el avatar hace una reacción corta, suena un aviso y dice «Te estoy escuchando».
-- **Sonidos y efectos**: hay sonidos al cambiar de animación y al aparecer o desaparecer. Se apagan o regulan en [Ajustes › Sistema](#15-ajustes-del-sistema-inicio-tamaño-y-sonidos).
+- **Sonidos y efectos**: hay sonidos al cambiar de animación y al aparecer o desaparecer. Se apagan o regulan en [Ajustes › General](#15-ajustes-generales-inicio-tamaño-límites-y-sonidos).
 
 ### Personajes y temas
 
-En **Ajustes › Avatar › Personajes y temas** elegís el asistente que preferís. Cada tema cambia el personaje, los colores de toda la app, el efecto con el que aparece al iniciar y el sonido. Tocá la tilde para dejarlo **por defecto**: el cambio se ve al instante. Los temas son carpetas: con *Abrir carpeta de temas* llegás a `themes` dentro de la carpeta de datos de Boetos; ahí podés copiar un tema nuevo, editar el `theme.json` de uno existente (colores, efecto, sonido) o borrar su carpeta, y después tocar *Recargar*. Los temas integrados no se pueden borrar; si un tema propio tiene un error, se omite y se avisa en la lista sin afectar al resto. El formato está explicado en el [catálogo de animaciones](../ANIMATION_CATALOG.md#temas-de-personaje).
+En **Ajustes › Avatar › Personajes y temas** elegís el asistente que preferís. Cada tema cambia el personaje, los colores de toda la app, el efecto con el que aparece al iniciar y el sonido. Tocá la tilde para dejarlo **por defecto**: el cambio se ve al instante. Los temas son carpetas: con *Abrir carpeta de temas* llegás a `themes` dentro de la carpeta de datos de Boetos; ahí podés copiar un tema nuevo, editar el `theme.json` de uno existente (colores, efecto, sonido) o borrar su carpeta, y después tocar *Recargar temas*. Los temas integrados no se pueden borrar; si un tema propio tiene un error, se omite y se avisa en la lista sin afectar al resto. El formato está explicado en el [catálogo de animaciones](../ANIMATION_CATALOG.md#temas-de-personaje).
 
 En **Ajustes › Avatar** hay también una galería con todas las animaciones y su descripción. Con «movimiento reducido» activado en tu sistema, las animaciones se simplifican.
 
@@ -78,10 +78,10 @@ El panel es la ventana de conversación. Está siempre listo (precreado), así q
 - **Abrir/ocultar**: `Ctrl+Mayús+Espacio` (en macOS `⌘+Mayús+Espacio`), un clic en el avatar o *Abrir panel* en la bandeja. Al abrir, el campo de texto queda listo para escribir.
 - **Mover el avatar al centro**: `Ctrl+Mayús+Alt+Espacio`.
 - **Dictar sin abrir nada (push-to-talk)**: mantené `Ctrl+Mayús+M`, hablá y soltá para enviar.
-- **Cambiar el tamaño**: arrastrá los bordes y las esquinas, o usá los botones *Chico / Normal / Grande* de Ajustes › Sistema. El tamaño se recuerda.
+- **Cambiar el tamaño**: arrastrá los bordes y las esquinas, o usá los botones *Chico / Normal / Grande* de Ajustes › General. El tamaño se recuerda.
 - **Cerrar**: la X de la cabecera (solo oculta el panel; no cierra la app).
 
-Arriba tenés: *Nueva conversación*, *Historial*, *Actividad de agentes* (con un contador de lo que está pasando) y *Ajustes*.
+Arriba tenés: *Nueva conversación*, *Historial de conversaciones*, *Actividad de agentes* (con un contador de lo que está pasando), *Workflows* y *Ajustes*.
 
 ## 4. Conversar con Boetos
 
@@ -91,15 +91,25 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 - **Varios chats a la vez**: mientras uno responde podés abrir otro y escribir ahí. En el Historial, el que está trabajando dice «Pensando…» y el que ya terminó, «Respuesta nueva»; un punto en el ícono te avisa.
 - **Leer hacia arriba**: si subís mientras Boetos escribe, la vista se queda donde estás. La flecha ↓ te lleva a lo último.
 - **Escuchar una respuesta**: debajo de cada respuesta hay un botón de reproducir ▶; vuelve a leerla en voz alta (con el motor de voz elegido).
+- **Texto con formato**: las respuestas muestran títulos, listas, tablas y código. Los enlaces y las imágenes se ven como texto con su dirección: nada se abre solo.
+- **Diagramas**: si la respuesta trae un diagrama Mermaid, se dibuja al terminar de llegar. Con *Ver código* y *Ver diagrama* cambiás de uno a otro; si no se puede dibujar, queda el código. Pedíselo así: «mostrámelo en un diagrama Mermaid».
 - **Notas de herramientas**: cuando Boetos usa una herramienta (delegar, buscar en la memoria, programar algo…) lo ves como una pastilla aparte, por ejemplo «Listar agentes». Es información sobre lo que hizo, no parte de lo que dice; **no se lee en voz alta**.
 - **Errores**: aparecen dentro del panel, nunca como ventanas emergentes.
 - **Tareas largas**: si el pedido es una tarea, la ves avanzar en la actividad y Boetos te avisa cuando termina. Podés cancelarla desde la bandeja o desde la actividad: se detiene también lo que haya encargado a otros agentes. Salir de Boetos detiene todo; un workflow que esperaba tu respuesta la sigue esperando al volver a abrir.
+
+### Cuando Boetos te pregunta
+
+Si le falta un dato para seguir, te muestra **de una a seis preguntas**, una por paso. Elegís una opción (o varias, si lo permite) o escribís la tuya en **Otra respuesta**. Podés usar el teclado: `1`–`9` elige, `Enter` sigue y `Alt+←/→` va y viene.
+
+Al final ves un **resumen**: tocá una respuesta para cambiarla y después **Enviar respuestas**, que manda todo junto. Lo que elegiste se conserva si cerrás el panel antes de enviar. Si en vez de contestar escribís otro mensaje, las preguntas se descartan y la conversación sigue.
+
+### Cuándo te pide permiso
 
 Debajo del campo de texto elegís **cuándo te pide permiso** en ese chat: **Manual** (siempre, también para leer), **Semiautomático** (lee sin preguntar y te pide permiso para lo que cambia algo; es el nivel inicial) o **Automático** (no te pide permiso). El cambio rige desde la próxima acción. En Ajustes › Agentes definís el nivel de los chats nuevos y retirás lo que hayas permitido siempre. Usá Automático con cuidado: un texto ajeno, como una web o un correo, podría hacerlo actuar sin que lo revises.
 
 ## 5. Elegir el modelo: clave o cuenta de ChatGPT
 
-En **Ajustes > Proveedor** elegís con qué modelo conversa Boetos. Hay dos formas de acceso.
+En **Ajustes › Proveedor de conversación** elegís con qué modelo conversa Boetos. Hay dos formas de acceso.
 
 ### Con tu cuenta de ChatGPT (sin clave)
 
@@ -118,10 +128,10 @@ Esta opción está en vista previa de OpenAI: no todas las cuentas o espacios de
 ### Con una clave de API
 
 1. **Familia**: OpenAI (API), Anthropic (API), Google Gemini, Ollama (local) o compatible con OpenAI.
-2. **Dirección (URL)**: viene la oficial de cada familia; podés cambiarla (por ejemplo, un servidor propio). Con *restablecer* volvés a la oficial.
+2. **URL base**: viene la oficial de cada familia; podés cambiarla (por ejemplo, un servidor propio). Con *Restaurar la URL por defecto* volvés a la oficial.
 3. **Clave**: pegala y guardá. Se guarda **cifrada en el almacén de credenciales de tu sistema** y nunca vuelve a mostrarse. Cada familia tiene su propia clave.
-4. **Modelo**: tocá *Cargar modelos* para traer la lista del proveedor y elegí uno. Si no responde, podés escribir el nombre a mano.
-5. **Guardar**.
+4. **Modelo**: tocá *Cargar modelos del proveedor* para traer la lista del proveedor y elegí uno. Si no responde, podés escribir el nombre a mano.
+5. **Guardar proveedor**.
 
 Claude solo se puede usar con clave de API: Anthropic no permite que otras aplicaciones usen el inicio de sesión de Claude.ai.
 
@@ -157,8 +167,8 @@ Mientras Boetos habla o responde, no te escucha (para no oírse a sí mismo).
 **Ajustes › Agentes.** *Boetos* es el agente con el que conversás: coordina a los demás, les encarga tareas y las supervisa. Podés:
 
 - Cambiar sus **instrucciones**, su **modelo** (se elige de la lista del proveedor) y su máximo de vueltas.
-- Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los pueden crear los agentes.
-- Elegir si lo que crean los agentes **rige de inmediato o espera tu aprobación**.
+- Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los puede crear Boetos.
+- Elegir la **aprobación en los chats nuevos** y retirar lo que hayas **permitido siempre** ([cuándo te pide permiso](#cuándo-te-pide-permiso)).
 
 **Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado, los **tokens** que consumió y el **registro paso a paso**. «≈» indica que el número es aproximado porque el proveedor no informó todo. Podés detener una ejecución.
 
@@ -187,7 +197,7 @@ Formato cron: 5 campos `minuto hora día mes díaSemana` o 6 con los **segundos 
 
 Acepta `*`, listas (`1,15`), rangos (`1-5`), pasos (`*/10`) y nombres (`mon`, `jan`). **No se aceptan disparos más seguidos que cada 60 segundos.**
 
-Cuando un schedule termina bien, Boetos te deja el resultado en un **chat nuevo** y una **notificación del sistema** (salvo que el propio agente ya haya avisado). Un tope por hora evita ráfagas. Lo que crea un agente puede quedar pendiente de tu aprobación.
+Cuando un schedule termina bien, Boetos te deja el resultado en un **chat nuevo** y una **notificación del sistema** (salvo que el propio agente ya haya avisado). Un tope por hora evita ráfagas. Cada automatización tiene su propio nivel de aprobación: si necesita tu permiso, te avisa y deja la tarjeta en un chat, sin frenar lo demás.
 
 Las automatizaciones solo corren **con Boetos abierto**: si el equipo estuvo apagado o suspendido, los horarios perdidos de un schedule se descartan.
 
@@ -200,11 +210,11 @@ Además de los schedules y hooks de agentes, Boetos puede ejecutar **workflows**
 - **Si algo cambió** (`trigger.poll`): mide un valor cada cierto tiempo y solo sigue cuando el resultado cambió (un valor distinto, un id nuevo, o un número o fecha mayor). La primera medición al activar solo guarda el valor, sin avisar. Podés pedir que el cambio se sostenga un tiempo antes de disparar (`for`): si vuelve atrás antes, no pasa nada. Si el workflow falla, el cambio se vuelve a detectar en la medición siguiente.
 - **Cuando pasa algo** (`trigger.hook`): los mismos eventos de los hooks, más `workflow_finished` y `workflow_failed`, para encadenar workflows o reaccionar a un fallo.
 
-Hay topes propios para los disparos automáticos de workflows (por hora y simultáneos) y un interruptor para **pausar todos los workflows**. Se ven en la ventana **Workflows**: el botón de grafo de la barra del panel, «Workflows» en el menú de la bandeja o «Ver en el editor» en la tarjeta que propone el agente. Ahí ves la lista (estado, quién lo creó, último resultado y próxima ejecución), el lienzo con cada paso y sus conexiones, la lista de pasos (para teclado y lector de pantalla) y el JSON. Elegí una ejecución para ver el camino que recorrió y, al tocar un paso, qué entró, qué salió y si falló. Desde ahí también aprobás, activás, pausás, ejecutás (con ensayo en seco), borrás o **importás** un workflow pegando su JSON: queda como borrador hasta que lo apruebes. Armar o editar el grafo a mano en el lienzo llega en la siguiente entrega.
+Hay topes propios para los disparos automáticos de workflows (por hora y simultáneos) y un interruptor para **pausar todos los workflows**. Se ven en la ventana **Workflows**: el botón de grafo de la barra del panel, «Workflows» en el menú de la bandeja o «Ver en el editor» en la tarjeta que propone el agente. Ahí ves la lista (estado, quién lo creó, último resultado y próxima ejecución), el lienzo con cada paso y sus conexiones, la lista de pasos (para teclado y lector de pantalla) y el JSON. Elegí una ejecución para ver el camino que recorrió y, al tocar un paso, qué entró, qué salió y si falló. Desde ahí también aprobás, activás, pausás, ejecutás (con ensayo en seco), borrás o **importás** un workflow pegando su JSON: queda como borrador hasta que lo apruebes. También podés crearlos y editarlos ahí mismo (ver más abajo).
 
 El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás, salvo en un chat en Automático. Si es un cambio sobre uno que ya corre, el actual sigue funcionando mientras decidís.
 
-**Permisos al aprobar.** Si un workflow usa herramientas de un servidor MCP, al aprobarlo se te pide darles permiso «siempre» (corre solo y no puede preguntarte cada vez). Ese permiso vale también para el agente y se revoca en Ajustes > MCP.
+**Permisos al aprobar.** Si un workflow usa herramientas de un servidor MCP, las ves antes de activarlo. Al hacerlo puede usarlas sin preguntarte cada vez, porque corre solo. Ese permiso vale **solo para ese workflow**, no para el agente; para cortarlo, pausá el workflow o deshabilitá la herramienta en Ajustes › Servidores MCP.
 
 **Un workflow que te pregunta.** Un paso puede pedirte que apruebes, completes datos, elijas una opción o corrijas un texto. Te llega un aviso y el run queda como **Te espera** en Ejecuciones: respondé desde la tarjeta que aparece en el chat del panel o desde la ventana de workflows; mientras tanto el avatar levanta la mano. Si no respondés en 24 horas (o el plazo del paso) vence sin aprobar nada.
 
@@ -214,7 +224,7 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 **Guías que traen los servidores.** Algunos servidores MCP publican *skills*: instrucciones de uso. La primera vez que Boetos quiera usar una, te muestra una tarjeta con el servidor y sus archivos; son texto de un tercero, así que aprobá solo las de servidores en los que confíes. Si el servidor la cambia, te vuelve a preguntar.
 
-**Correo, archivos y web en un workflow.** Pedile a Boetos que conecte tu Gmail: usa el servidor oficial de Google, solo con permiso de lectura. La tarjeta te pide el **Client ID** y el **Client Secret** de un cliente OAuth tuyo: creá uno de tipo **Desktop app** con el [alta en modo personal](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true) de Google Cloud, dejando marcada la opción de agente de IA. Al aprobar se abre el navegador y tenés 5 minutos para iniciar sesión; si la sesión vence, pedile que la inicie otra vez. Con la herramienta `search_threads` en «permitir siempre», la plantilla **Aviso de correo nuevo** revisa cada 30 minutos y avisa por notificación y voz solo si llegaron correos nuevos. Los pasos de archivos solo trabajan dentro de las carpetas que el workflow declara; los de web, solo con los dominios que declara; y nada de eso se amplía sin que lo apruebes de nuevo.
+**Correo, archivos y web en un workflow.** Pedile a Boetos que conecte tu Gmail: usa el servidor oficial de Google, solo con permiso de lectura. La tarjeta te pide el **Client ID** y el **Client Secret** de un cliente OAuth tuyo: creá uno de tipo **Desktop app** con el [alta en modo personal](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true) de Google Cloud, dejando marcada la opción de agente de IA. Al aprobar se abre el navegador y tenés 5 minutos para iniciar sesión; si la sesión vence, pedile que la inicie otra vez. Con la herramienta `search_threads` habilitada, la plantilla **Aviso de correo nuevo** revisa cada 30 minutos y avisa por notificación y voz solo si llegaron correos nuevos. Los pasos de archivos solo trabajan dentro de las carpetas que el workflow declara; los de web, solo con los dominios que declara; y nada de eso se amplía sin que lo apruebes de nuevo.
 
 **Para no repetirte.** Un workflow puede avisar como mucho una vez cada tanto, quedarse solo con lo que no había visto, comparar dos resultados o esperar a que algo termine. Hay plantillas para resumir lo que llega a una carpeta y para avisar lo que entra por el webhook local.
 
@@ -243,13 +253,15 @@ Podés agregar, relacionar y borrar. Boetos también puede guardar, buscar y olv
 
 ## 11. Skills
 
-**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes también pueden guardar skills nuevas, y te piden permiso según el nivel del chat.
+**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes también pueden guardar skills nuevas, y te piden permiso según el nivel del chat. Las aprobadas las usan todos los agentes. No ejecutan nada ni dan permisos.
 
 Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos intentos más. Cuando lo resuelve, guarda lo aprendido en una skill «Cómo usar …», y si vuelve a fallar mejora esa misma. El chat te avisa cuando lo hace; podés borrarla cuando quieras.
 
 ## 12. Servidores MCP
 
-**Ajustes › Servidores MCP.** Conectá servidores del protocolo MCP para darle herramientas adicionales a los agentes. Cada servidor se ejecuta aislado y solo con lo que le asignes; podés revocar el acceso cuando quieras.
+**Ajustes › Servidores MCP.** Conectá servidores del protocolo MCP para darle herramientas adicionales a los agentes. Vos decidís qué servidores usa el agente y qué herramientas están habilitadas, y podés revocarlo cuando quieras.
+
+> **Instalá solo servidores en los que confíes.** Un servidor local es un programa que corre **con tus permisos y sin aislamiento**: puede leer y modificar tus archivos y usar internet, aunque sus herramientas digan otra cosa. Boetos controla cuándo se usa cada herramienta, no lo que el programa hace por dentro. Uno remoto recibe lo que el agente le envía.
 
 ### Pedirle al agente que cambie ajustes o agregue servidores
 
@@ -259,19 +271,19 @@ Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» 
 - **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta, y te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
 - **usar una herramienta MCP**: «Permitir esta vez», «Permitir siempre» o «Rechazar».
 
-Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propio nivel de aprobación, el borrado del historial ni los perfiles. Una tarjeta sin responder vence a las 24 horas o al cerrar Boetos. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
+Los permisos «siempre» se ven y se revocan en **Ajustes › Servidores MCP › Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propio nivel de aprobación, el borrado del historial ni los perfiles. Una tarjeta sin responder vence a las 24 horas o al cerrar Boetos. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
 
 ## 13. Perfiles de modelo
 
-**Ajustes › Perfiles.** Un perfil agrupa proveedor, modelo y nivel de razonamiento para un tipo de trabajo. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales, y asignarlos a agentes.
+**Ajustes › Perfiles de modelo.** Un perfil agrupa proveedor, modelo y nivel de razonamiento, y le asignás servidores MCP y skills. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales; para eso hace falta un modelo evaluado. **Por ahora sirven para probar herramientas a mano: no cambian el modelo que usan el chat ni los agentes**, que se elige en Proveedor de conversación y en Agentes.
 
 ## 14. Revisión de cambios
 
 **Ajustes › Revisión de cambios** (opcional). Pegá un cambio de código (*diff*) y Boetos prepara un **resumen con riesgos y referencias** a las líneas. Podés valorar el resultado y exportar el caso. No hace falta para conversar.
 
-## 15. Ajustes del sistema: inicio, tamaño y sonidos
+## 15. Ajustes generales: inicio, tamaño, límites y sonidos
 
-**Ajustes › Sistema** (el ícono de encendido):
+**Ajustes › General** (el ícono de encendido):
 
 - **Iniciar Boetos con el sistema**: se abre al iniciar sesión, para tener el avatar y las automatizaciones a mano.
 - **Tamaño del panel**: *Chico*, *Normal* o *Grande*; también arrastrando los bordes.
@@ -283,12 +295,13 @@ Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Per
 
 - **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla.
 - **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
-- **Vos decidís cuánto**: cada chat tiene su nivel de aprobación, hay límites fijos y todo queda en el registro de actividad.
+- **Vos decidís cuánto**: cada chat tiene su [nivel de aprobación](#cuándo-te-pide-permiso), hay límites de tiempo y tokens, y todo queda en el registro de actividad.
+- **Qué puede tocar un agente**: solo lo que le dan sus acciones, tus workflows y los servidores MCP que agregues. Los servidores locales corren [con tus permisos](#12-servidores-mcp).
 - El registro de la app (`boetos.log`) no guarda secretos ni el contenido de tus conversaciones.
 
 ## 17. Atajos y variables de entorno
 
-| Acción | Windows/Linux | macOS |
+| Acción | Windows | macOS |
 |---|---|---|
 | Abrir/ocultar el panel | `Ctrl+Mayús+Espacio` | `⌘+Mayús+Espacio` |
 | Mover el avatar al centro | `Ctrl+Mayús+Alt+Espacio` | `⌘+Mayús+Alt+Espacio` |
@@ -300,9 +313,9 @@ Se pueden cambiar con `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_
 
 | Síntoma | Qué hacer |
 |---|---|
-| «Todavía no elegiste un proveedor» | Completá Ajustes › Proveedor (familia, clave y modelo) |
+| «Todavía no elegiste un proveedor» | Completá Ajustes › Proveedor de conversación (familia, clave y modelo) |
 | No se cargan los modelos | Revisá la clave y la dirección; si el proveedor no responde, escribí el modelo a mano |
-| La voz no suena | Revisá Ajustes › Voz (motor y clave) y que los sonidos estén activados en Ajustes › Sistema |
+| La voz no suena | Revisá Ajustes › Voz (motor y clave) y el volumen de tu equipo. Los sonidos del avatar se activan aparte, en Ajustes › General |
 | El micrófono no funciona | Concedé el permiso de micrófono al sistema; probá otro motor de reconocimiento |
 | La escucha activa no reacciona | Hablá cerca del micrófono, revisá la frase de activación y preferí un motor local |
 | Un schedule «no hizo nada» | Revisá el cron y los próximos disparos; el resultado llega como chat nuevo y notificación (el registro usa hora **UTC**) |

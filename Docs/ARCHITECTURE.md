@@ -1,13 +1,20 @@
 # Arquitectura
 
-**Decisión inicial:** monolito modular Rust, hexagonal ligero, Tauri 2 y Svelte/TypeScript. Validar Tauri con el prototipo visual antes de elegir definitivamente el renderer ([ADR-0001](adr/0001-shell-de-escritorio.md)). Slint es alternativa si el WebView impide cumplir los presupuestos medidos.
+**Decisión inicial:** monolito modular Rust, hexagonal ligero, Tauri 2 y Svelte/TypeScript. La elección del renderer sigue en propuesta ([ADR-0001](adr/0001-shell-de-escritorio.md)): Slint es alternativa si el WebView impide cumplir los presupuestos medidos.
 
 ```mermaid
 flowchart LR
   Avatar["Svelte: ventana avatar"] --> Shell["Tauri: IPC, bandeja, atajo y ventanas"]
   Panel["Svelte: ventana panel"] --> Shell
   Tray["Bandeja del SO"] --> Shell
+  Workflows["Svelte: ventana workflows"] --> Shell
   Shell --> App["Servicio de tareas (casos de uso Rust)"]
+  Shell --> Orq["Orquestador: agentes y acciones"]
+  Shell --> Motor["Motor de workflows"]
+  Orq --> Ports
+  Motor --> Ports
+  Orq --> Tools["ToolGateway: servidores MCP"]
+  Motor --> Tools
   App --> Domain["Dominio: tareas, intentos y etapas"]
   App --> Quality["Preparación de entrada y validación de salida"]
   App --> Ports["Puertos: repositorios, ejecución e infraestructura"]
@@ -16,6 +23,7 @@ flowchart LR
   Events --> Shell
   Shell --> Avatar
   Shell --> Panel
+  Shell --> Workflows
 ```
 
 ## Estructura
@@ -39,6 +47,7 @@ src/
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
   src/native/                       # Adaptadores por SO (windows.rs, macos.rs)
   src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
+  src/orchestrator.rs               # Motor de los agentes: vueltas, acciones, topes y disparadores
   src/agent_host.rs, desktop_host.rs, settings_registry.rs, ui_settings.rs  # Ajustes y MCP por pedido del agente: puerto, propuestas y registro de ajustes (ADR-0007)
   src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel
   themes/                           # Temas integrados (empaquetados en el binario)
@@ -47,7 +56,7 @@ crates/
   boetos-tasks/                     # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
     migrations/                     # Migraciones SQLite versionadas
     src/sqlite/                     # Adaptador SQLite (escritor único)
-    src/mcp/                        # Transportes de servidores MCP: stdio (con aislamiento) y HTTP remoto
+    src/mcp/                        # Transportes de servidores MCP: stdio (sin aislamiento) y HTTP remoto
     src/projects.rs, project_watch.rs   # Proyectos: carpetas registradas, solo lectura
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
@@ -61,7 +70,7 @@ Docs/                               # Especificación, ADR y registros de medici
 .agents/skills/, skills-lock.json   # Skills para agentes de código: no son código del producto
 ```
 
-Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. Los procesos que lanza la app son los servidores MCP locales que la persona registró, que corren con sus permisos y sin aislamiento ([Seguridad](SECURITY_MODEL.md)), y consultas o utilidades fijas, como `git status` en un proyecto o el motor de voz local; ninguno pasa por un intérprete de comandos. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
+Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. Los procesos que lanza la app son los servidores MCP locales que la persona registró, que corren con sus permisos y sin aislamiento ([Seguridad](SECURITY_MODEL.md#qué-puede-tocar-un-agente)), y consultas o utilidades fijas, como `git status` en un proyecto o el motor de voz local; ninguno pasa por un intérprete de comandos. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
 
 ## Piezas intercambiables
 
@@ -112,7 +121,7 @@ El estado del intento rige las transiciones; la **etapa** describe qué ocurre d
 ## Ejecución, cancelación y recuperación
 
 - El MVP ejecuta una tarea a la vez con un flujo fijo. `start_task(request_id, input)` registra tarea e intento atómicamente, devuelve sus IDs y ejecuta en segundo plano. Un mismo `request_id` con la misma entrada devuelve la tarea existente; con otra entrada se rechaza.
-- Comandos de tareas: `start_task`, `retry_task`, `cancel_task`, `get_task`, `get_activity`, `subscribe_stream`, `unsubscribe_stream`; la lista completa de comandos y eventos del host está en [src-tauri/README.md](../src-tauri/README.md). Cerrar ventanas no cancela el trabajo. Salir de la app inicia el apagado del runtime.
+- Comandos de tareas: `start_task`, `retry_task`, `cancel_task`, `get_task`, `get_activity`, `subscribe_stream`, `unsubscribe_stream`; los flujos del host y dónde está la lista de comandos, en [src-tauri/README.md](../src-tauri/README.md). Cerrar ventanas no cancela el trabajo. Salir de la app inicia el apagado del runtime.
 - Una transición o cambio de etapa persistido genera un evento con secuencia global, versión de contrato, `task_id`, `attempt_id`, estado y etapa. Estado y evento se escriben en una transacción; se publica después del commit. El flujo parcial de texto es efímero y no es un resultado final. Borrar o purgar una tarea publica `task_deleted`, una lápida por tarea.
 - El cliente se suscribe antes de pedir un snapshot. Guarda los eventos recibidos mientras carga; aplica los posteriores al cursor del snapshot en orden y solicita otro snapshot si detecta un salto. SQLite es la fuente de verdad.
 - Cancelar mueve el intento a `cancelling` y solicita detener la ejecución. Solo una confirmación permite `cancelled`; si no llega dentro del límite de cancelación, queda `interrupted`. Una actualización condicionada al estado vigente resuelve la carrera entre resultado y cancelación: gana la primera transición válida persistida; si ganó `cancelling`, no se admite `completed`.
@@ -164,7 +173,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
 - **Contrato tipado:** los comandos, eventos y DTO se definen en Rust, en `src-tauri/src/contract.rs`, y sus tipos TypeScript se generan con `ts-rs` a `src/shared/ipc.generated.ts` (cómo regenerarlo y verificar el drift: [AGENTS.md](../AGENTS.md)). Los cambios aditivos hasta hoy no incrementaron `schema_version`, que sigue en 1 tanto en el shell como en tareas; un cambio incompatible para un cliente viejo debe incrementarla en ambos.
 - **Streaming:** usar `tauri::ipc::Channel` por suscripción para el texto parcial, con fragmentos agrupados cada 16–50 ms. Los eventos de estado y etapa siguen el canal de actividad persistida.
-- **Ventanas:** cada ventana tiene su propio bundle (Vite multi-page). El avatar no carga chat, markdown ni ajustes; las secciones secundarias del panel se cargan de forma diferida, y Mermaid (`src/shared/mermaid.ts`) solo se importa al aparecer el primer diagrama. Medir panel precreado oculto frente a creación bajo demanda para la latencia del atajo. La ventana de **workflows** (`workflows_window.rs`) es una cuarta ventana creada bajo demanda, una sola instancia: se abre desde el panel (`open_workflows`), la bandeja y la tarjeta de propuesta; cerrarla la oculta y guarda su geometría en `<datos>\workflows-window.json`. Su capability solo da los comandos de workflows, el tema y el registro; los comandos de workflows aceptan `panel` y `workflows`. El host avisa `workflow_changed` a ambas.
+- **Ventanas:** cada ventana tiene su propio bundle (Vite multi-page). El avatar no carga chat, markdown ni ajustes; las secciones secundarias del panel se cargan de forma diferida, y Mermaid (`src/shared/mermaid.ts`) solo se importa al aparecer el primer diagrama. El panel se crea al arrancar, salvo con `BOETOS_LAZY_PANEL=1`. La ventana de **workflows** (`workflows_window.rs`) es una cuarta ventana creada bajo demanda, una sola instancia: se abre desde el panel (`open_workflows`), la bandeja y la tarjeta de propuesta; cerrarla la oculta y guarda su geometría en `<datos>\workflows-window.json`. Su capability solo da los comandos de workflows, el tema y el registro; los comandos de workflows aceptan `panel` y `workflows`. El host avisa `workflow_changed` a ambas.
 - **Foco y clics:** el avatar no se activa al mostrarse ni al pulsarlo (ventana no activable en Windows; `NSPanel` no activante en macOS, con una subclase propia en `src-tauri/src/native/macos.rs`). Las zonas transparentes dejan pasar los clics alternando `set_ignore_cursor_events` según una máscara de impacto: en Windows lo decide un sondeo del puntero a 30 Hz y en macOS se delega al compositor. La transparencia en macOS requiere `macOSPrivateApi`, lo que excluye la Mac App Store (ver [ADR-0001](adr/0001-shell-de-escritorio.md)).
 - **Controlador de gesto del avatar:** el avatar envía `begin_gesture(punto_de_agarre)` al pulsar sobre la silueta. Desde ese momento el host, en un adaptador nativo por SO:
   - desactiva el click-through;
@@ -185,7 +194,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
 Mantener dos modos explícitos: **API con clave propia** para proveedores de modelos, y **cuenta personal** de ChatGPT con su inicio de sesión oficial ([ADR-0010](adr/0010-cuenta-de-chatgpt.md)). Anthropic no permite lo mismo con Claude.ai, así que Claude se usa solo con API key.
 
-Boetos no lee tokens de otras aplicaciones ni los copia a SQLite, y no lanza agentes externos (Codex, Claude Code, OpenCode): esa función se retiró en el TK #93. La [investigación de sus interfaces](AGENT_CLI_INTERFACES.md) queda como referencia histórica.
+Boetos no lee tokens de otras aplicaciones ni los copia a SQLite, y no lanza agentes externos (Codex, Claude Code, OpenCode): esa función se retiró en el TK #93. La [investigación de sus interfaces](registros/2026-12-21-interfaces-cli.md) queda como referencia histórica.
 
 ### Incorporación de módulos
 
