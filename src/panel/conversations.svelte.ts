@@ -13,6 +13,9 @@ const GENERAL = '';
 /** Una respuesta que terminó: su mensaje o el código de por qué falló. */
 export interface Finished { conversationId: string; message?: Message; error?: string }
 
+/** Mensajes que se dibujan al abrir un chat, y cuántos se suman cada vez que se sube a leer. */
+export const PAGE = 30;
+
 /**
  * Conversaciones del panel: el oyente de `conversation_message` se registra antes de pedir
  * la lista y los mensajes; lo que llegue mientras cargan se incorpora sin duplicar (por id).
@@ -60,6 +63,22 @@ export class ConversationSync {
 
   isReplying(conversationId: string | undefined): boolean {
     return conversationId !== undefined && this.drafts[conversationId] !== undefined;
+  }
+
+  /**
+   * Cuántos mensajes viejos del chat elegido no se dibujan todavía. Dibujar cientos de golpe
+   * congela el panel; `messages` los tiene todos y quedan a un `showEarlier` de distancia.
+   */
+  earlier = $state(0);
+
+  /** Los mensajes que se dibujan: los últimos, y los anteriores que ya se pidieron ver. */
+  get shown(): Message[] {
+    return this.earlier ? this.messages.slice(this.earlier) : this.messages;
+  }
+
+  /** Suma a la vista la tanda anterior de mensajes. */
+  showEarlier() {
+    this.earlier = Math.max(0, this.earlier - PAGE);
   }
 
   /** Borrador de la respuesta en curso del chat elegido. */
@@ -113,6 +132,7 @@ export class ConversationSync {
     this.unread = unread;
     // Nunca quedan a la vista los mensajes de otro chat.
     this.messages = [];
+    this.earlier = 0;
     this.#pending = [];
     this.loading = true;
     this.loadFailed = false;
@@ -123,6 +143,7 @@ export class ConversationSync {
       const seen = new Set(loaded.map((message) => message.id));
       this.messages = [...loaded, ...this.#pending.filter((message) => !seen.has(message.id))]
         .sort((a, b) => a.ordinal - b.ordinal);
+      this.earlier = Math.max(0, this.messages.length - PAGE);
     } catch (failure) {
       if (!current()) return;
       if (errorCode(failure) === 'not_found') {
@@ -153,6 +174,7 @@ export class ConversationSync {
   #clear() {
     this.selected = undefined;
     this.messages = [];
+    this.earlier = 0;
     this.#pending = [];
     this.loading = false;
     this.loadFailed = false;

@@ -87,6 +87,8 @@ h1:focus { outline: none; }
   background-image: radial-gradient(ellipse at 10% 0, var(--field) 0, transparent 49%);
 }
 .messages-scroll::-webkit-scrollbar { display: none; }
+.earlier { align-self: center; flex: none; margin: 0 auto 12px; padding: 5px 14px; font-size: .82rem; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 999px; }
+.earlier:hover { color: var(--ink); }
 .to-latest { position: relative; flex: none; height: 0; display: flex; justify-content: center; z-index: 1; }
 .to-latest .icon-btn { position: absolute; bottom: 8px; background: var(--raised); border: 1px solid var(--outline); border-radius: 50%; }
 .load-failed { margin: auto; display: grid; justify-items: center; gap: 10px; color: var(--muted); text-align: center; }

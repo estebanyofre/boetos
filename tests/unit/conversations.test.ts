@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversationApi } from '../../src/panel/conversation-api.ts';
-import { ConversationSync } from '../../src/panel/conversations.svelte.ts';
+import { ConversationSync, PAGE } from '../../src/panel/conversations.svelte.ts';
 import type { Conversation, Message } from '../../src/shared/ipc.generated.ts';
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -157,4 +157,25 @@ test('el agente sigue recién cuando se decidieron todas las tarjetas del mensaj
   await decide('p2');
   await settled();
   assert.deepEqual(state.replies, ['a', 'a'], 'sigue aunque se esté mirando otro chat');
+});
+
+test('un chat largo dibuja lo último y suma lo anterior de a tandas', async () => {
+  const { api, add } = host(['a', 'b']);
+  for (let n = 1; n <= PAGE * 2 + 5; n += 1) add('a', 'user', `m${n}`);
+  add('b', 'user', 'corto');
+  const sync = new ConversationSync(api);
+  await sync.start();
+  assert.equal(sync.messages.length, PAGE * 2 + 5);
+  assert.deepEqual([sync.shown.length, sync.shown[0].content, sync.earlier], [PAGE, `m${PAGE + 6}`, PAGE + 5]);
+  // Un mensaje nuevo se agrega abajo sin sacar el de arriba.
+  await sync.send('nuevo');
+  await settled();
+  assert.equal(sync.shown[0].content, `m${PAGE + 6}`);
+  assert.ok(sync.shown.some((message) => message.content === 'nuevo'));
+  sync.showEarlier();
+  sync.showEarlier();
+  assert.deepEqual([sync.shown[0].content, sync.earlier], ['m1', 0]);
+  await sync.select('b');
+  assert.deepEqual([sync.shown.length, sync.earlier], [1, 0]);
+  sync.stop();
 });

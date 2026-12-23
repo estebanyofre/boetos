@@ -1893,6 +1893,27 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Deshecho").first).to_be_visible()
     assert args_of(page, "setting_undo")["changeId"] == "ch-1"
     page.close()
+    # Chat largo (TK #104): se dibuja lo último, y al subir se agrega lo anterior sin mover la lectura.
+    convs = [{"id": "c1", "title": "Largo", "created_at": "2026-12-17T10:00:00Z"}]
+    page = native_panel(browser, snapshot_of(1), conversations=convs, view=None, messages={"c1": [
+        {"id": f"m{n}", "conversation_id": "c1", "ordinal": n, "role": "user" if n % 2 else "assistant",
+         "content": f"Mensaje {n}" + "\n\notra línea" * (n % 4)} for n in range(1, 81)]})
+    rows = page.locator('[data-testid="panel:message-list"] > li')
+    expect(rows).to_have_count(30)
+    expect(rows.last).to_contain_text("Mensaje 80")
+    expect(rows.last).to_be_in_viewport()
+    reading = rows.filter(has_text=re.compile(r"^\s*Mensaje 51\b"))
+    page.evaluate("document.querySelector('.messages-scroll').scrollTop = 120")
+    top = reading.bounding_box()["y"]
+    expect(rows).to_have_count(60)
+    page.wait_for_timeout(100)
+    assert abs(reading.bounding_box()["y"] - top) < 3, (top, reading.bounding_box())
+    # También con el teclado, y al llegar al primero no queda nada por pedir.
+    page.get_by_test_id("panel:earlier").press("Enter")
+    expect(rows).to_have_count(80)
+    expect(rows.first).to_contain_text("Mensaje 1")
+    expect(page.get_by_test_id("panel:earlier")).to_have_count(0)
+    page.close()
     # Niveles de aprobación (TK #94): el selector es de cada chat y no se mezcla entre ellos.
     page = native_panel(browser, snapshot_of(1), view=None)
     page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}")

@@ -2,7 +2,7 @@
 
 Actualizado el 2026-12-23, versión 1.0.1. Qué existe, qué se verificó y qué falta, por área. Cómo funciona cada cosa está en su documento ([índice](README.md)); acá no se repite.
 
-**Cómo leerlo.** *Verificado* nombra la prueba que lo cubre: **Rust** (`cargo test --workspace --locked`), **unitarios** (`npm run test:unit`), **e2e** (`npm run test:e2e`, navegador con IPC simulado), **nativa** (`npm run test:native` y `test:native:workflows`, la app real en Windows con un proveedor simulado) o **a mano**. Lo que no figura como verificado, no lo está.
+**Cómo leerlo.** *Verificado* nombra la prueba que lo cubre: **Rust** (`cargo test --workspace --locked`), **unitarios** (`npm run test:unit`), **e2e** (`npm run test:e2e`, navegador con IPC simulado), **nativa** (`npm run test:native`, `test:native:workflows` y `test:native:chat`, la app real en Windows con un proveedor simulado) o **a mano**. Lo que no figura como verificado, no lo está.
 
 **Falta en todas las áreas:** macOS (no hay equipo), un proveedor de modelos real y un lector de pantalla (Narrador, VoiceOver).
 
@@ -12,10 +12,10 @@ Actualizado el 2026-12-23, versión 1.0.1. Qué existe, qué se verificó y qué
 |---|---|---|---|
 | Ventanas, bandeja y atajos | Avatar no activable, panel, workflows, bienvenida, bandeja, atajos globales, instancia única, inicio con el sistema, tamaño del panel | Nativa: arranque, también con la sesión de Windows bloqueada, y atajo global. A mano: gesto, tamaños y dos monitores ([registros](registros/2026-12-18-fase-0-windows-gesto.md)) | foco del panel, intermitente en corridas viejas; inicio con el sistema desde una instalación real; los menús en inglés, a mano y en macOS, igual que las tarjetas de aprobación |
 | Avatar y temas | Cinco personajes integrados, temas propios, efectos, sonidos y señales de escucha, herramienta y espera | Rust, e2e | Carpeta de temas y silueta de clic en la app real; firma y distribución de temas |
-| Chat | Streaming, varios chats en paralelo, fijados, Markdown, diagramas, audio por mensaje, errores claros | Unitarios, e2e; nativa: iniciar, cancelar, reiniciar | Diagramas en la app real; el prompt no le cuenta al modelo que puede dibujarlos |
+| Chat | Streaming, varios chats en paralelo, fijados, Markdown, diagramas, audio por mensaje, errores claros | Unitarios, e2e; nativa: respuesta extensa y chat de 200 mensajes, con tiempos ([registro](registros/2026-12-23-fluidez-chat-windows.md)) | Diagramas en la app real; el prompt no le cuenta al modelo que puede dibujarlos |
 | Proveedores | OpenAI y compatibles, Anthropic, Gemini, Ollama y cuenta de ChatGPT | Rust, con servidores falsos | Cuenta de ChatGPT real; ningún modelo certificado en el catálogo |
 | Agentes y acciones | Principal y subagentes, delegación, correcciones y skills aprendidas, preguntas a la persona, cancelación en cascada | Rust, con un modelo falso; e2e | Resultados con esquema; ver [Diseño pendiente](AGENT_PROTOCOL.md#diseño-pendiente). Que no queden procesos al cancelar o salir con un servidor MCP lento |
-| Aprobaciones | Tres niveles por chat y por automatización, varias tarjetas a la vez, permisos «siempre» revocables | Rust: tabla completa; e2e | Tarjetas en la app real; evaluación con proveedor real, porque cambiaron las indicaciones al agente |
+| Aprobaciones | Tres niveles por chat y por automatización, varias tarjetas a la vez, permisos «siempre» revocables | Rust: tabla completa; e2e; nativa: una tarjeta que sale bien y otra que falla, en inglés | Tarjetas de servidores MCP y de workflows en la app real; evaluación con proveedor real, porque cambiaron las indicaciones al agente |
 | Topes, consumo y retención | Tiempo y tokens por ejecución y respuesta, repeticiones, borrado con vista previa | Rust, e2e | Borrado sobre una copia de datos reales; costo en dinero, fuera de alcance |
 | Automatizaciones | Schedules con cron y hooks, con su nivel | Rust, e2e | Suspensión del equipo a mano |
 | Workflows | Motor, planificador, editor, trazas, pausas, webhook, carpeta vigilada, archivos, web, MCP, portapapeles y propuestas del agente ([Workflows](WORKFLOWS.md)) | Rust, unitarios, e2e; nativa: la ventana abre, carga, se oculta y recuerda su geometría | Un run en vivo, webhook, carpeta y portapapeles reales; escalas 100/150/200 %; teclado completo en el lienzo |
