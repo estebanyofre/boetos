@@ -47,4 +47,17 @@ La respuesta que termina conserva lo ya dibujado en vez de armarse de nuevo. Mis
 
 Otras dos corridas no terminaron: el atajo no abrió el panel. Había un Escritorio remoto al frente, que probablemente se quedó con las teclas; no se confirmó.
 
+### Equipo lento (TK #125)
+
+Edge sin ventana, host simulado del e2e y CPU limitada a un cuarto; no es la app real. Respuesta de unos 21.000 caracteres; dos corridas después del cambio:
+
+| Medida | Antes | Después |
+|---|---|---|
+| Chat de 200 mensajes: cuadros de más de 50 ms al responder | 128 de 135 | 0 de 304 y 1 de 315 |
+| La misma: cuadro más lento | 194 ms | 49 y 56 ms |
+| La misma: JavaScript total | 9,3 s | 0,8 s |
+| Subir hasta el primer mensaje: cuadro más lento | 326 ms | 153 y 194 ms |
+
+Solo se analiza y se dibuja lo que cambió de la respuesta, cada mensaje se acomoda por separado (`contain`) y al subir la tanda se ajusta a lo que tarda el equipo. Subir en un equipo así todavía se nota.
+
 **Lo que queda.** Algún cuadro largo ocasional en un chat de 200 mensajes. Sin medir: avatar despierto con la espera del protocolo, panel abierto con una tarea, macOS.
