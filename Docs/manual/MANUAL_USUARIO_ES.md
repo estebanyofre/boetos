@@ -88,6 +88,8 @@ Arriba tenés: *Nueva conversación*, *Historial*, *Actividad de agentes* (con u
 Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boetos responde en streaming (se ve cómo escribe).
 
 - **Historial**: ícono del reloj. Cada conversación guarda sus mensajes. Podés **fijar** las importantes (quedan arriba) y borrarlas.
+- **Varios chats a la vez**: mientras uno responde podés abrir otro y escribir ahí. En el Historial, el que está trabajando dice «Pensando…» y el que ya terminó, «Respuesta nueva»; un punto en el ícono te avisa.
+- **Leer hacia arriba**: si subís mientras Boetos escribe, la vista se queda donde estás. La flecha ↓ te lleva a lo último.
 - **Escuchar una respuesta**: debajo de cada respuesta hay un botón de reproducir ▶; vuelve a leerla en voz alta (con el motor de voz elegido).
 - **Notas de herramientas**: cuando Boetos usa una herramienta (delegar, buscar en la memoria, programar algo…) lo ves como una pastilla aparte, por ejemplo «Listar agentes». Es información sobre lo que hizo, no parte de lo que dice; **no se lee en voz alta**.
 - **Errores**: aparecen dentro del panel, nunca como ventanas emergentes.

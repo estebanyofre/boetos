@@ -1289,6 +1289,8 @@ pub struct McpGrantView {
 
 /// Evento (sin carga) a avatar y panel cuando cambia el tema activo o la lista de temas.
 pub const THEME_EVENT: &str = "theme_changed";
+/// El idioma cambió: la ventana de workflows vuelve a pedirlo. Sin datos.
+pub const LANGUAGE_EVENT: &str = "language_changed";
 
 /// Un efecto de presencia del tema (aparecer o desaparecer).
 #[derive(Debug, Clone, Serialize, TS)]

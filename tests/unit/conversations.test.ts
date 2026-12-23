@@ -1,0 +1,160 @@
+// Estado del chat del panel (TK #96): cada respuesta, borrador y error es de su conversación.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ConversationApi } from '../../src/panel/conversation-api.ts';
+import { ConversationSync } from '../../src/panel/conversations.svelte.ts';
+import type { Conversation, Message } from '../../src/shared/ipc.generated.ts';
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+/** Host de prueba: guarda mensajes por chat y deja cada respuesta abierta hasta que la prueba la cierra. */
+function host(ids: string[]) {
+  const stored: Record<string, Message[]> = Object.fromEntries(ids.map((id) => [id, []]));
+  const open: Record<string, { write(text: string): void; end(content: string): void; fail(code: string): void }> = {};
+  const state = { broken: false, cancelled: [] as string[], replies: [] as string[], gate: undefined as Promise<void> | undefined };
+  const add = (id: string, role: Message['role'], content: string): Message => {
+    const message = { id: `${id}-${stored[id].length + 1}`, conversation_id: id, ordinal: stored[id].length + 1, role, content } as Message;
+    stored[id].push(message);
+    return message;
+  };
+  const api: ConversationApi = {
+    list: async () => ids.map((id) => ({ id, title: id, created_at: '', pinned: false, approval: 'manual' }) as Conversation),
+    async messages(id) {
+      await state.gate;
+      if (state.broken) throw 'storage';
+      return [...stored[id]];
+    },
+    create: async () => { throw 'storage'; },
+    append: async (id, content) => add(id, 'user', content),
+    remove: async () => {},
+    attach: async () => {},
+    pin: async () => { throw 'storage'; },
+    approve: async () => { throw 'storage'; },
+    reply: (id, write) => new Promise((resolve, reject) => {
+      state.replies.push(id);
+      open[id] = { write, end: (content) => resolve(add(id, 'assistant', content)), fail: reject };
+    }),
+    cancelReply: async (id) => { state.cancelled.push(id); },
+    watchMessages: async () => () => {},
+  };
+  return { api, open, state, stored, add };
+}
+
+async function opened(ids = ['a', 'b']) {
+  const backend = host(ids);
+  const sync = new ConversationSync(backend.api);
+  await sync.start();
+  return { ...backend, sync };
+}
+
+test('una respuesta sigue en su chat aunque se pase a otro', async () => {
+  const { sync, open, state } = await opened();
+  await sync.send('hola');
+  open.a.write('Primera ');
+  await sync.select('b');
+  assert.equal(sync.replying, false);
+  assert.equal(sync.draft, '');
+  open.a.write('parte');
+  // El otro chat no está trabado: responde a la vez.
+  assert.equal(await sync.send('otra cosa'), true);
+  assert.deepEqual(state.replies, ['a', 'b']);
+  open.b.write('De b');
+  assert.equal(sync.draft, 'De b');
+  await sync.select('a');
+  assert.equal(sync.draft, 'Primera parte');
+  open.b.end('Listo b');
+  await settled();
+  assert.deepEqual(sync.messages.map((message) => message.content), ['hola']);
+  assert.equal(sync.unread.b, true);
+  await sync.select('b');
+  assert.equal(sync.unread.b, undefined);
+  assert.equal(sync.messages.at(-1)?.content, 'Listo b');
+});
+
+test('el error y la detención son del chat que respondía', async () => {
+  const { sync, open, state } = await opened();
+  await sync.send('hola');
+  await sync.select('b');
+  sync.cancelReply();
+  assert.deepEqual(state.cancelled, [], 'este chat no está respondiendo');
+  open.a.fail('timeout');
+  await settled();
+  assert.equal(sync.error, undefined);
+  await sync.select('a');
+  assert.equal(sync.error, 'timeout');
+  await sync.send('de nuevo');
+  assert.equal(sync.error, undefined);
+  sync.cancelReply();
+  assert.deepEqual(state.cancelled, ['a']);
+  open.a.fail('cancelled');
+  await settled();
+  assert.equal(sync.error, undefined, 'detenerla no es una falla');
+});
+
+test('si no carga un chat no quedan los mensajes del anterior y se puede reintentar', async () => {
+  const { sync, add, state } = await opened();
+  add('b', 'user', 'de b');
+  await sync.send('de a');
+  state.broken = true;
+  await sync.select('b');
+  assert.deepEqual([sync.messages.length, sync.loadFailed, sync.loading], [0, true, false]);
+  assert.equal(await sync.send('a ciegas'), false);
+  assert.deepEqual(state.replies, ['a']);
+  state.broken = false;
+  await sync.reload();
+  assert.equal(sync.loadFailed, false);
+  assert.deepEqual(sync.messages.map((message) => message.content), ['de b']);
+});
+
+test('un chat nuevo se crea al enviar y toma el título del mensaje', async () => {
+  const { sync, api, state } = await opened();
+  const titles: string[] = [];
+  api.create = async (title) => {
+    titles.push(title);
+    return { id: 'b', title, created_at: '', pinned: false, approval: 'manual' } as Conversation;
+  };
+  sync.startNew();
+  assert.deepEqual([sync.selected, sync.messages.length, titles.length], [undefined, 0, 0]);
+  assert.equal(await sync.send('Plan del viaje'), true);
+  assert.deepEqual([titles, state.replies], [['Plan del viaje'], ['b']]);
+});
+
+test('una carga lenta no pisa el chat que se abrió después', async () => {
+  const { sync, add, state } = await opened(['a', 'b', 'c']);
+  add('b', 'user', 'de b');
+  add('c', 'user', 'de c');
+  let release = () => {};
+  state.gate = new Promise((resolve) => { release = resolve; });
+  const slow = sync.select('b');
+  state.gate = undefined;
+  await sync.select('c');
+  release();
+  await slow;
+  assert.deepEqual([sync.selected, sync.loading, sync.messages[0].content], ['c', false, 'de c']);
+});
+
+test('el largo de un mensaje se mide en bytes y se avisa', async () => {
+  const { sync } = await opened();
+  // 40.000 caracteres, pero 80.000 bytes.
+  assert.equal(await sync.send('ñ'.repeat(40_000)), false);
+  assert.equal(sync.error, 'message_too_long');
+  assert.equal(await sync.send('n'.repeat(40_000)), true);
+  assert.equal(sync.error, undefined);
+});
+
+test('el agente sigue recién cuando se decidieron todas las tarjetas del mensaje', async () => {
+  const { sync, open, state } = await opened();
+  const card = (id: string) => `\`\`\`boetos-proposal\n${JSON.stringify({ id, kind: 'action', title: id, rows: [], warning: '', secrets: [], assign: null, buttons: ['once', 'reject'] })}\n\`\`\``;
+  const decide = (proposal: string) => sync.resolve('a', { proposal, decision: 'once', ok: true, text: 'Hecho' });
+  await sync.send('dos cosas');
+  // Una se decide mientras todavía escribe: espera su turno.
+  await decide('p1');
+  assert.equal(sync.messages.length, 1);
+  open.a.end(`${card('p1')}\n\n${card('p2')}`);
+  await settled();
+  assert.deepEqual(state.replies, ['a']);
+  await sync.select('b');
+  await decide('p2');
+  await settled();
+  assert.deepEqual(state.replies, ['a', 'a'], 'sigue aunque se esté mirando otro chat');
+});

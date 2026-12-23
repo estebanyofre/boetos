@@ -199,6 +199,7 @@ pub fn run() -> tauri::Result<()> {
             desktop_host::proposal_resolve,
             desktop_host::setting_undo,
             desktop_host::mcp_grants,
+            desktop_host::get_language,
             ui_settings::ui_settings_get,
             ui_settings::ui_settings_set,
             feedback_ipc::save_feedback,

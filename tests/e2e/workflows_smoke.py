@@ -98,6 +98,7 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|listen': listeners[args.event] = args.handler; return args.handler;
       case 'plugin:event|unlisten': return null;
       case 'get_active_theme': return theme;
+      case 'get_language': return b.language ?? 'es';
       case 'client_log': return null;
       case 'cron_preview': return {valid: true, too_frequent: false, next: []};
       case 'workflow_scheduler': return {config: b.config, triggers: b.triggers};
@@ -124,7 +125,7 @@ window.__TAURI_INTERNALS__ = {
           return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def),
             versions: r.id === 'correo_nuevo' ? [{version: 2, hash: 'h2', author: 'agent', created_at: 1766000000}, {version: 1, hash: 'h', author: 'user', created_at: 1766000000}] : []};
         }
-        if (r.action === 'approve') { if (b.needsGrant && !r.grant_mcp) throw 'needs_grants:correo:unread\\ncorreo:list'; b.lastApprove = r; b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
+        if (r.action === 'approve') { if (b.failApprove) throw b.failApprove; if (b.needsGrant && !r.grant_mcp) throw 'needs_grants:correo:unread\\ncorreo:list'; b.lastApprove = r; b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'activate') { b.list.find((w) => w.id === r.id).status = 'active'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'pause') { b.list.find((w) => w.id === r.id).status = 'paused'; return {kind: 'list', workflows: clone(b.list)}; }
         if (r.action === 'delete') { b.list = b.list.filter((w) => w.id !== r.id); return {kind: 'list', workflows: clone(b.list)}; }
@@ -488,6 +489,49 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("wf:row:limpieza")).to_contain_text("Aprobado")
     expect(dialog).to_have_count(0)
     assert page.evaluate("backend.lastApprove.grant_mcp") is True
+    assert not errors, errors
+    page.close()
+    # Diálogos con teclado (TK #96): foco adentro, Escape cierra, el foco vuelve y los atajos no actúan detrás.
+    page, errors = open_window(browser, "#correo_nuevo")
+    page.get_by_test_id("wf:edit").click()
+    page.get_by_test_id("wf:add-note").click()
+    expect(page.get_by_test_id("wf:undo")).to_be_enabled()
+    opener = page.get_by_test_id("wf:shortcuts")
+    opener.click()
+    box = page.get_by_test_id("wf:shortcuts-dialog")
+    expect(page.get_by_role("dialog", name="Atajos")).to_be_visible()
+    for _ in range(4):
+        page.keyboard.press("Tab")
+        assert page.evaluate("!document.activeElement || document.activeElement === document.body || !!document.activeElement.closest('dialog')")
+    page.keyboard.press("Control+z")
+    expect(page.get_by_test_id("wf:undo")).to_be_enabled()
+    page.screenshot(path=shots / "dialog.png")
+    page.keyboard.press("Escape")
+    expect(box).to_have_count(0)
+    expect(opener).to_be_focused()
+    page.keyboard.press("Control+z")
+    expect(page.get_by_test_id("wf:undo")).to_be_disabled()
+    # El idioma es el de Ajustes y cambia en vivo.
+    page.evaluate("backend.language = 'en'; mockEvent('language_changed', null)")
+    expect(page.get_by_test_id("wf:undo")).to_contain_text("Undo")
+    assert not errors, errors
+    page.close()
+    # Un error de una acción queda a la vista tras la relectura, hasta cerrarlo.
+    page, errors = open_window(browser, "#limpieza")
+    page.evaluate("backend.failApprove = 'la versión cambió desde la revisión'")
+    page.get_by_test_id("wf:approve").click()
+    expect(page.get_by_test_id("wf:error")).to_contain_text("la versión cambió")
+    page.evaluate("mockEvent('workflow_changed', null)")
+    page.wait_for_timeout(400)
+    expect(page.get_by_test_id("wf:error")).to_contain_text("la versión cambió")
+    page.get_by_test_id("wf:error-close").click()
+    expect(page.get_by_test_id("wf:error")).to_have_count(0)
+    # La confirmación de borrar no se pasa a otro workflow.
+    page.get_by_test_id("wf:delete").click()
+    expect(page.get_by_test_id("wf:delete-yes")).to_be_visible()
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    expect(page.get_by_role("heading", name="Aviso de correo nuevo")).to_be_visible()
+    expect(page.get_by_test_id("wf:delete-yes")).to_have_count(0)
     assert not errors, errors
     page.close()
     # Abrir desde la tarjeta: el fragmento de la URL elige el workflow.

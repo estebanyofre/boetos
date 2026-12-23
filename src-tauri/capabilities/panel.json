@@ -55,6 +55,7 @@
     "allow-get-autostart",
     "allow-set-autostart",
     "allow-get-active-theme",
+    "allow-get-language",
     "allow-theme-manage",
     "allow-memory-manage",
     "allow-voice-get-config",

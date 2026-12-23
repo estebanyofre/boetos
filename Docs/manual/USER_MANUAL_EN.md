@@ -88,6 +88,8 @@ At the top you have: *New conversation*, *History*, *Agent activity* (with a cou
 Type in the bottom field and send with Enter or the send button. Boetos streams its reply (you can watch it write).
 
 - **History**: the clock icon. Each conversation keeps its messages. You can **pin** important ones (they stay on top) and delete them.
+- **Several chats at once**: while one is replying you can open another and write there. In History, the one still working says “Thinking…” and the one that finished, “New reply”; a dot on the icon lets you know.
+- **Reading further up**: if you scroll up while Boetos writes, the view stays where you are. The ↓ arrow takes you to the latest.
 - **Listen to a reply**: under each reply there is a play ▶ button; it reads it aloud again (with the selected voice engine).
 - **Tool notes**: when Boetos uses a tool (delegate, search memory, schedule something…) you see it as a separate pill, for example "List agents". It is information about what it did, not part of what it says; **it is not read aloud**.
 - **Errors**: they appear inside the panel, never as pop-up windows.

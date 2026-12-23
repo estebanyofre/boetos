@@ -6,7 +6,11 @@
 //! La respuesta del modelo es texto no confiable: se guarda como mensaje del
 //! asistente y no concede ninguna herramienta ni permiso.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use boetos_provider::{
     CancellationToken, ChatDiagnostic, ChatMessage, ChatRole, ProviderError, ProviderKind,
@@ -46,21 +50,25 @@ const MAX_URL_CHARS: usize = 2048;
 
 type Reply<T> = Result<T, &'static str>;
 
-/// Estado del módulo: repositorio, almacén de claves y la respuesta en curso.
+/// Cada cuánto se entrega al panel lo que el modelo fue escribiendo: fluido a la vista y sin
+/// redibujar la respuesta entera por cada palabra.
+const FRAGMENTS_EVERY: Duration = Duration::from_millis(40);
+
+/// Estado del módulo: repositorio, almacén de claves y las respuestas en curso, por chat.
 pub struct ChatService {
     db: Arc<SqliteRepository>,
     credentials: Arc<CredentialStore>,
     account: Arc<ChatGpt>,
-    active: Mutex<Option<CancellationToken>>,
+    active: Mutex<HashMap<String, CancellationToken>>,
 }
 
 /// Libera la respuesta en curso aunque el runtime descarte el futuro.
-struct Lease<'a>(&'a Mutex<Option<CancellationToken>>);
+struct Lease<'a>(&'a Mutex<HashMap<String, CancellationToken>>, &'a str);
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         if let Ok(mut active) = self.0.lock() {
-            active.take();
+            active.remove(self.1);
         }
     }
 }
@@ -451,12 +459,16 @@ pub async fn workflow_output_cap(
         .is_none_or(|config| config.kind != ChatProviderKind::ChatGpt))
 }
 
-/// Cancela la respuesta en curso, si la hay.
+/// Cancela la respuesta en curso de ese chat, si la hay.
 #[tauri::command]
-pub fn chat_cancel(window: WebviewWindow, service: State<'_, ChatService>) -> Reply<()> {
+pub fn chat_cancel(
+    window: WebviewWindow,
+    service: State<'_, ChatService>,
+    conversation_id: String,
+) -> Reply<()> {
     panel(window.label())?;
     if let Ok(active) = service.active.lock()
-        && let Some(token) = active.as_ref()
+        && let Some(token) = active.get(&conversation_id)
     {
         token.cancel();
     }
@@ -466,7 +478,8 @@ pub fn chat_cancel(window: WebviewWindow, service: State<'_, ChatService>) -> Re
 /// Responde al último mensaje de la conversación con el agente principal y
 /// guarda la respuesta como mensaje del asistente; los fragmentos visibles
 /// llegan por `fragments` mientras tanto. El agente puede delegar, programar y
-/// guardar skills (ver `orchestrator`). Una sola respuesta a la vez (`busy`).
+/// guardar skills (ver `orchestrator`). Una sola respuesta a la vez por chat (`busy`);
+/// los fragmentos viajan agrupados cada [`FRAGMENTS_EVERY`].
 /// Un error no deja mensaje parcial.
 #[tauri::command]
 pub async fn chat_reply(
@@ -481,12 +494,12 @@ pub async fn chat_reply(
     let cancel = orchestrator.token();
     {
         let mut active = service.active.lock().map_err(|_| "unavailable")?;
-        if active.is_some() {
+        if active.contains_key(&conversation_id) {
             return Err("busy");
         }
-        *active = Some(cancel.clone());
+        active.insert(conversation_id.clone(), cancel.clone());
     }
-    let _lease = Lease(&service.active);
+    let _lease = Lease(&service.active, &conversation_id);
     let history = service
         .db
         .messages(&conversation_id)
@@ -515,20 +528,37 @@ pub async fn chat_reply(
     let agent = orchestrator.main_agent().await?;
     let notifier = orchestrator.inner().clone();
     tauri::async_runtime::spawn(async move { notifier.notify_message(&content).await });
-    let text = orchestrator
-        .converse_in(
-            &agent,
-            messages,
-            None,
-            Some(&conversation_id),
-            &cancel,
-            &mut |text: &str| {
-                shell::report(fragments.send(ChatFragment {
-                    text: text.to_owned(),
-                }));
-            },
-        )
-        .await?;
+    let buffer = Mutex::new(String::new());
+    let flush = || {
+        let text = buffer.lock().map(|mut b| std::mem::take(&mut *b));
+        if let Ok(text) = text
+            && !text.is_empty()
+        {
+            shell::report(fragments.send(ChatFragment { text }));
+        }
+    };
+    let mut sink = |text: &str| {
+        if let Ok(mut buffer) = buffer.lock() {
+            buffer.push_str(text);
+        }
+    };
+    let work = orchestrator.converse_in(
+        &agent,
+        messages,
+        None,
+        Some(&conversation_id),
+        &cancel,
+        &mut sink,
+    );
+    tokio::pin!(work);
+    let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
+    let text = loop {
+        tokio::select! {
+            done = &mut work => break done?,
+            _ = tick.tick() => flush(),
+        }
+    };
+    flush();
     log_info!("chat: respuesta de {} caracteres", text.chars().count());
     let message = service
         .db

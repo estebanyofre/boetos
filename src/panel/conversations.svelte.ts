@@ -7,21 +7,34 @@ import type { ConversationApi } from './conversation-api';
 
 const MAX_CONTENT_BYTES = 64 * 1024;
 const TITLE_FROM_MESSAGE = 48;
+/** Clave de los errores que no son de un chat en particular (la lista, crear uno). */
+const GENERAL = '';
+
+/** Una respuesta que terminó: su mensaje o el código de por qué falló. */
+export interface Finished { conversationId: string; message?: Message; error?: string }
 
 /**
  * Conversaciones del panel: el oyente de `conversation_message` se registra antes de pedir
  * la lista y los mensajes; lo que llegue mientras cargan se incorpora sin duplicar (por id).
+ * Cada respuesta, borrador y error es de su chat: se puede pasar a otro y escribir ahí mientras
+ * uno responde.
  */
 export class ConversationSync {
   items = $state<Conversation[]>([]);
   messages = $state<Message[]>([]);
   selected = $state<string>();
   ready = $state(false);
-  error = $state<string | undefined>();
   sending = $state(false);
-  /** Texto parcial de la respuesta en curso; se descarta al llegar el mensaje final. */
-  draft = $state('');
-  replying = $state(false);
+  /** Se están pidiendo los mensajes del chat elegido. */
+  loading = $state(false);
+  /** No se pudieron pedir: `reload` lo intenta de nuevo. */
+  loadFailed = $state(false);
+  /** Texto parcial de cada respuesta en curso, por chat; se descarta al llegar el mensaje final. */
+  drafts = $state<Record<string, string>>({});
+  /** Chats con una respuesta que la persona todavía no vio. */
+  unread = $state<Record<string, boolean>>({});
+  /** La última respuesta que terminó, en cualquier chat. */
+  finished = $state<Finished>();
   /** Nivel elegido sin un chat abierto: lo recibe el próximo que se cree. */
   nextApproval = $state<ApprovalLevel>();
   /** Decisiones ya aplicadas, para que la tarjeta cambie al instante. */
@@ -30,13 +43,39 @@ export class ConversationSync {
   #api: ConversationApi;
   #closed = false;
   #stops: (() => void)[] = [];
-  #loading = false;
+  #errors = $state<Record<string, string>>({});
+  /** Mensajes que llegan mientras se carga su chat. */
   #pending: Message[] = [];
-  /** Decisiones tomadas durante una respuesta; se cuentan al agente cuando termina. */
-  #waiting: { conversationId: string; resolution: Resolution }[] = [];
+  /** Decisiones tomadas durante una respuesta, por chat; se cuentan al agente cuando termina. */
+  #waiting = new Map<string, Resolution[]>();
 
   constructor(api: ConversationApi) {
     this.#api = api;
+  }
+
+  /** El chat elegido tiene una respuesta en curso. */
+  get replying(): boolean {
+    return this.isReplying(this.selected);
+  }
+
+  isReplying(conversationId: string | undefined): boolean {
+    return conversationId !== undefined && this.drafts[conversationId] !== undefined;
+  }
+
+  /** Borrador de la respuesta en curso del chat elegido. */
+  get draft(): string {
+    return this.drafts[this.selected ?? GENERAL] ?? '';
+  }
+
+  /** Error del chat elegido o, si no hay, el general. */
+  get error(): string | undefined {
+    return this.#errors[this.selected ?? GENERAL] ?? this.#errors[GENERAL];
+  }
+
+  /** Anota o borra (sin `code`) el error de un chat. */
+  #fail(conversationId: string | undefined, code?: string) {
+    const { [conversationId ?? GENERAL]: _gone, ...rest } = this.#errors;
+    this.#errors = code ? { ...rest, [conversationId ?? GENERAL]: code } : rest;
   }
 
   async start() {
@@ -45,10 +84,10 @@ export class ConversationSync {
       if (this.#closed) return;
       this.items = await this.#api.list();
       this.ready = true;
-      this.error = undefined;
+      this.#fail(undefined);
       if (this.items.length) await this.select(this.items[0].id);
     } catch {
-      this.error = 'storage';
+      this.#fail(undefined, 'storage');
     }
   }
 
@@ -68,26 +107,55 @@ export class ConversationSync {
   }
 
   async select(conversationId: string) {
-    if (this.selected === conversationId) return;
+    if (this.selected === conversationId && !this.loadFailed) return;
     this.selected = conversationId;
-    this.#loading = true;
+    const { [conversationId]: _seen, ...unread } = this.unread;
+    this.unread = unread;
+    // Nunca quedan a la vista los mensajes de otro chat.
+    this.messages = [];
+    this.#pending = [];
+    this.loading = true;
+    this.loadFailed = false;
+    const current = () => !this.#closed && this.selected === conversationId;
     try {
       const loaded = await this.#api.messages(conversationId);
-      if (this.#closed || this.selected !== conversationId) return;
+      if (!current()) return;
       const seen = new Set(loaded.map((message) => message.id));
-      this.messages = [...loaded, ...this.#pending.filter((message) => message.conversation_id === conversationId && !seen.has(message.id))]
+      this.messages = [...loaded, ...this.#pending.filter((message) => !seen.has(message.id))]
         .sort((a, b) => a.ordinal - b.ordinal);
-      this.#pending = this.#pending.filter((message) => message.conversation_id !== conversationId);
-      this.error = undefined;
     } catch (failure) {
+      if (!current()) return;
       if (errorCode(failure) === 'not_found') {
-        this.selected = undefined;
-        this.messages = [];
+        this.#clear();
         this.items = this.items.filter((item) => item.id !== conversationId);
-      } else this.error = errorCode(failure) ?? 'storage';
+      } else this.loadFailed = true;
     } finally {
-      this.#loading = false;
+      if (current()) {
+        this.loading = false;
+        this.#pending = [];
+      }
     }
+  }
+
+  /** Vuelve a pedir los mensajes del chat elegido tras una carga fallida. */
+  async reload() {
+    if (this.selected && this.loadFailed) await this.select(this.selected);
+  }
+
+  /** Abre un chat en blanco: se crea al enviar el primer mensaje, que le da el título. */
+  startNew() {
+    this.#clear();
+    this.nextApproval = undefined;
+    this.#fail(undefined);
+  }
+
+  /** Deja la vista sin ningún chat elegido. */
+  #clear() {
+    this.selected = undefined;
+    this.messages = [];
+    this.#pending = [];
+    this.loading = false;
+    this.loadFailed = false;
   }
 
   /** Crea una conversación; sin título usa uno derivado del primer mensaje. */
@@ -101,12 +169,12 @@ export class ConversationSync {
       const firstUnpinned = this.items.findIndex((item) => !item.pinned);
       const at = firstUnpinned < 0 ? this.items.length : firstUnpinned;
       this.items = [...this.items.slice(0, at), created, ...this.items.slice(at)];
+      this.#clear();
       this.selected = created.id;
-      this.messages = [];
-      this.error = undefined;
+      this.#fail(undefined);
       return created;
     } catch (failure) {
-      this.error = errorCode(failure) ?? 'storage';
+      this.#fail(undefined, errorCode(failure) ?? 'storage');
       return undefined;
     }
   }
@@ -126,9 +194,9 @@ export class ConversationSync {
     try {
       const updated = await this.#api.approve(conversationId, level);
       this.items = this.items.map((item) => item.id === conversationId ? updated : item);
-      this.error = undefined;
+      this.#fail(conversationId);
     } catch (failure) {
-      this.error = errorCode(failure) ?? 'storage';
+      this.#fail(conversationId, errorCode(failure) ?? 'storage');
       // Vuelve a dibujar el selector con el nivel que de verdad rige.
       this.items = [...this.items];
     }
@@ -140,24 +208,23 @@ export class ConversationSync {
    */
   async resolve(conversationId: string, resolution: Resolution): Promise<void> {
     this.decided = { ...this.decided, [resolution.proposal]: resolution };
-    this.#waiting.push({ conversationId, resolution });
-    if (!this.replying) await this.#settle();
+    this.#waiting.set(conversationId, [...this.#waiting.get(conversationId) ?? [], resolution]);
+    if (!this.isReplying(conversationId)) await this.#settle(conversationId);
   }
 
-  async #settle() {
-    let next: string | undefined;
-    while (!this.replying && this.#waiting.length) {
-      const { conversationId, resolution } = this.#waiting.shift()!;
+  async #settle(conversationId: string) {
+    const waiting = this.#waiting.get(conversationId) ?? [];
+    this.#waiting.delete(conversationId);
+    let next = false;
+    for (const resolution of waiting) {
       try {
-        const message = await this.#api.append(conversationId, resolutionMessage(resolution));
-        if (this.selected === conversationId) this.#receive(message);
-        const messages = this.selected === conversationId ? this.messages : await this.#api.messages(conversationId);
-        if (readyToContinue(messages, resolution.proposal)) next = conversationId;
+        this.#receive(await this.#api.append(conversationId, resolutionMessage(resolution)));
+        next = readyToContinue(await this.#api.messages(conversationId), resolution.proposal) || next;
       } catch (failure) {
-        this.error = errorCode(failure) ?? 'storage';
+        this.#fail(conversationId, errorCode(failure) ?? 'storage');
       }
     }
-    if (next) void this.#reply(next);
+    if (next) void this.#reply(conversationId);
   }
 
   /** Fija o desfija una conversación y reordena el listado: las fijadas van arriba. Devuelve el código de error, si falló. */
@@ -177,60 +244,68 @@ export class ConversationSync {
   /** Mensaje de usuario; crea la conversación si no hay ninguna elegida. Devuelve `false` si falló. */
   async send(content: string): Promise<boolean> {
     const text = content.trim();
-    if (!text || text.length > MAX_CONTENT_BYTES || this.sending) return false;
+    if (!text || this.sending) return false;
+    let conversationId = this.selected;
+    if (new TextEncoder().encode(text).length > MAX_CONTENT_BYTES) {
+      this.#fail(conversationId, 'message_too_long');
+      return false;
+    }
+    // Sin la conversación a la vista no se escribe en ella: primero se intenta abrirla de nuevo.
+    await this.reload();
+    if (this.loadFailed || this.selected !== conversationId) return false;
     this.sending = true;
-    this.error = undefined;
+    this.#fail(conversationId);
+    this.#fail(undefined);
     try {
-      let conversationId = this.selected;
       if (!conversationId) conversationId = (await this.create(text.slice(0, TITLE_FROM_MESSAGE)))?.id;
       if (!conversationId) return false;
-      const message = await this.#api.append(conversationId, text);
-      if (this.selected === conversationId) this.messages = [...this.messages, message];
+      this.#receive(await this.#api.append(conversationId, text));
       void this.#reply(conversationId);
       return true;
     } catch (failure) {
-      this.error = errorCode(failure) ?? 'storage';
+      this.#fail(conversationId, errorCode(failure) ?? 'storage');
       return false;
     } finally {
       this.sending = false;
     }
   }
 
-  /** Detiene la respuesta en curso, si la hay. */
-  cancelReply(): void {
-    void this.#api.cancelReply?.().catch(() => {});
+  /** Detiene la respuesta en curso de un chat (el elegido si no se indica), si la hay. */
+  cancelReply(conversationId = this.selected): void {
+    if (this.isReplying(conversationId)) void this.#api.cancelReply?.(conversationId!).catch(() => {});
   }
 
   /** Pide la respuesta al proveedor; un error deja el mensaje del usuario y se muestra sin texto parcial. */
   async #reply(conversationId: string) {
-    if (!this.#api.reply || this.replying) return;
-    this.replying = true;
-    this.draft = '';
+    if (!this.#api.reply || this.isReplying(conversationId)) return;
+    this.drafts = { ...this.drafts, [conversationId]: '' };
+    const done: Finished = { conversationId };
     try {
-      const message = await this.#api.reply(conversationId, (text) => {
-        if (this.selected === conversationId) this.draft += text;
+      done.message = await this.#api.reply(conversationId, (text) => {
+        if (this.isReplying(conversationId)) this.drafts[conversationId] += text;
       });
-      if (this.selected === conversationId) this.#receive(message);
+      this.#receive(done.message);
     } catch (failure) {
-      const code = errorCode(failure);
-      if (code !== 'cancelled') this.error = code ?? 'unavailable';
+      done.error = errorCode(failure) ?? 'unavailable';
+      // Detenerla o borrar el chat no es una falla.
+      if (done.error !== 'cancelled' && this.items.some((item) => item.id === conversationId)) this.#fail(conversationId, done.error);
     } finally {
-      this.replying = false;
-      this.draft = '';
-      void this.#settle();
+      const { [conversationId]: _done, ...rest } = this.drafts;
+      this.drafts = rest;
+      if (this.selected !== conversationId && done.error !== 'cancelled') this.unread = { ...this.unread, [conversationId]: true };
+      this.finished = done;
+      void this.#settle(conversationId);
     }
   }
 
   /** Borra la conversación; `deleteTasks` también borra sus tareas. Propaga el código de error. */
   async remove(conversationId: string, deleteTasks: boolean): Promise<string | undefined> {
+    this.cancelReply(conversationId);
     try {
       await this.#api.remove(conversationId, deleteTasks);
       this.items = this.items.filter((item) => item.id !== conversationId);
-      if (this.selected === conversationId) {
-        this.selected = undefined;
-        this.messages = [];
-      }
-      this.error = undefined;
+      if (this.selected === conversationId) this.#clear();
+      this.#fail(conversationId);
       return undefined;
     } catch (failure) {
       return errorCode(failure) ?? 'storage';
@@ -245,7 +320,9 @@ export class ConversationSync {
   }
 
   #receive(message: Message) {
-    if (message.conversation_id !== this.selected || this.#loading) {
+    // Los de otros chats se leen al abrirlos.
+    if (message.conversation_id !== this.selected) return;
+    if (this.loading) {
       this.#pending.push(message);
       return;
     }
