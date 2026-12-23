@@ -18,6 +18,7 @@ Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel 
 - [Estructura del repositorio](#estructura-del-repositorio)
 - [Privacidad y seguridad](#privacidad-y-seguridad)
 - [Contribuir](#contribuir)
+- [Licencia](#licencia)
 
 ## Para qué sirve y qué podés hacer
 
@@ -216,3 +217,7 @@ Docs/                                      # Especificación, manuales, ADR y re
 ## Contribuir
 
 Para reportar errores, aportar evidencia y abrir PR, leé [CONTRIBUTING.md](CONTRIBUTING.md). Para el desarrollo, leé [AGENTS.md](AGENTS.md) (flujo de TK y ramas, comandos, convenciones de documentación) y el [Plan de desarrollo](Docs/DEVELOPMENT_PLAN.md). Cada cambio que invalide un documento lo actualiza en el mismo commit.
+
+## Licencia
+
+[MIT](LICENSE): podés usar, modificar y redistribuir el código, también con fines comerciales, si conservás el aviso de copyright y el texto de la licencia. Lo que es de otros autores está en [Avisos de terceros](THIRD_PARTY_NOTICES.md).

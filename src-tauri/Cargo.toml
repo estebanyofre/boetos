@@ -3,6 +3,7 @@ name = "boetos"
 version = "1.0.2"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 default-run = "boetos"
 
 [features]
