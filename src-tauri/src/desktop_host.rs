@@ -523,6 +523,24 @@ impl DesktopHost {
         }
     }
 
+    /// Cambio propuesto y sin decidir sobre un workflow en uso, si parte de su versión `current`.
+    /// Con varios, el último.
+    pub(crate) fn proposed(&self, workflow: &str, current: u32) -> Option<Workflow> {
+        let map = self.pending.lock().ok()?;
+        map.values()
+            .filter(|entry| entry.at.elapsed() < CARD_TTL)
+            .filter_map(|entry| match &entry.pending {
+                Pending::Workflow {
+                    id,
+                    version,
+                    change: Some(change),
+                } if id == workflow && *version == current => Some((entry.at, change)),
+                _ => None,
+            })
+            .max_by_key(|(at, _)| *at)
+            .map(|(_, change)| (**change).clone())
+    }
+
     fn take(&self, id: &str) -> Option<Entry> {
         let mut map = self.pending.lock().ok()?;
         let entry = map.remove(id)?;
@@ -2013,7 +2031,7 @@ impl AgentHost for DesktopHost {
                 running,
             },
         );
-        Ok(self.proposal(
+        let outcome = self.proposal(
             Pending::Workflow {
                 id: def.id.clone(),
                 version,
@@ -2023,7 +2041,10 @@ impl AgentHost for DesktopHost {
             Vec::new(),
             None,
             &["apply", "reject"],
-        ))
+        );
+        // Si su ventana está abierta, ofrece ver el cambio.
+        crate::workflow_ipc::changed(&self.app);
+        Ok(outcome)
     }
 
     async fn list_workflows(&self) -> String {
@@ -2252,7 +2273,11 @@ pub async fn proposal_resolve(
     let Entry {
         pending, buttons, ..
     } = host.take(&id).ok_or("expired")?;
+    let workflow = matches!(pending, Pending::Workflow { .. });
     if decision == "reject" {
+        if workflow {
+            crate::workflow_ipc::changed(&host.app);
+        }
         return Ok(ProposalResult {
             ok: true,
             text: "La persona rechazó la propuesta; no se hizo ningún cambio. No la repitas salvo que ella lo pida.".into(),
@@ -2277,6 +2302,9 @@ pub async fn proposal_resolve(
     let result = host.execute(pending, &decision, &secrets, assign).await;
     if result.is_err() {
         log_warn!("agente: propuesta {id} no se pudo aplicar");
+    }
+    if workflow {
+        crate::workflow_ipc::changed(&host.app);
     }
     Ok(result.into())
 }
@@ -2314,24 +2342,44 @@ pub async fn mcp_grants(
     request: McpGrantAction,
 ) -> Reply<Vec<McpGrantView>> {
     panel(&window)?;
-    if let McpGrantAction::Revoke { item_id, tool } = request {
-        host.gateway
+    let gateway = &host.gateway;
+    match request {
+        McpGrantAction::List => {}
+        McpGrantAction::Revoke {
+            item_id,
+            tool,
+            skill: true,
+        } => gateway
+            .revoke_skill(item_id, tool)
+            .await
+            .map_err(|_| "storage")?,
+        McpGrantAction::Revoke { item_id, tool, .. } => gateway
             .revoke_grant(item_id, tool)
             .await
-            .map_err(|_| "storage")?;
+            .map_err(|_| "storage")?,
     }
-    Ok(host
-        .gateway
-        .grants()
-        .await
-        .map_err(|_| "storage")?
+    let tools = gateway.grants().await.map_err(|_| "storage")?;
+    let skills = gateway.approved_skills().await.map_err(|_| "storage")?;
+    Ok(tools
         .into_iter()
         .map(|g| McpGrantView {
             item_id: g.item_id,
             server: g.server,
             tool: g.tool,
+            skill: false,
             valid: g.valid,
         })
+        .chain(
+            skills
+                .into_iter()
+                .map(|(item_id, server, uri)| McpGrantView {
+                    item_id,
+                    server,
+                    tool: uri,
+                    skill: true,
+                    valid: true,
+                }),
+        )
         .collect())
 }
 

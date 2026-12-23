@@ -722,7 +722,12 @@ window.__TAURI_INTERNALS__ = {
       case 'setting_undo':
         return {ok: true, text: 'Deshecho.'};
       case 'mcp_grants':
-        return clone(window.backend.grants ??= []);
+        window.backend.grants ??= [
+          {item_id: 'srv', server: 'Docs', tool: 'buscar', skill: false, valid: true},
+          {item_id: 'srv', server: 'Docs', tool: 'skill://guia/SKILL.md', skill: true, valid: true}];
+        if (args.request.action === 'revoke') window.backend.grants = window.backend.grants
+          .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
+        return clone(window.backend.grants);
       case 'ui_settings_get':
         return {};
       case 'ui_settings_set':
@@ -2708,6 +2713,13 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("mcp-result")).to_contain_text("<b>prueba</b>")
     expect(page.get_by_test_id("mcp-result").locator("b")).to_have_count(0)
     assert args_of(page, "mcp_respond", 1)["token"] != args_of(page, "mcp_respond")["token"]
+    # Las skills aprobadas de un servidor también se ven y se revocan (TK #120).
+    grants = page.get_by_test_id("mcp-grants")
+    expect(grants).to_contain_text("Skill aprobada")
+    grants.get_by_test_id("mcp-grant-revoke").nth(1).click()
+    expect(grants).not_to_contain_text("Skill aprobada")
+    expect(grants).to_contain_text("Docs / buscar")
+    assert args_of(page, "mcp_grants", 1)["request"] == {"action": "revoke", "item_id": "srv", "tool": "skill://guia/SKILL.md", "skill": True}
     page.get_by_test_id("mcp-audit").locator("summary").click()
     expect(page.get_by_test_id("mcp-audit")).to_contain_text("Completada")
     expect(page.get_by_test_id("mcp-audit")).not_to_contain_text("prueba")

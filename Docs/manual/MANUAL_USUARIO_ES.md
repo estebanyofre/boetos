@@ -198,7 +198,7 @@ Formato cron: 5 campos `minuto hora día mes díaSemana` o 6 con los **segundos 
 
 Acepta `*`, listas (`1,15`), rangos (`1-5`), pasos (`*/10`) y nombres (`mon`, `jan`). **No se aceptan disparos más seguidos que cada 60 segundos.**
 
-Cuando un schedule termina bien, Boetos te deja el resultado en un **chat nuevo** y una **notificación del sistema** (salvo que el propio agente ya haya avisado). Un tope por hora evita ráfagas. Cada automatización tiene su propio nivel de aprobación: si necesita tu permiso, te avisa y deja la tarjeta en un chat, sin frenar lo demás.
+Cuando un schedule termina bien, Boetos te deja el resultado en un **chat nuevo** y una **notificación del sistema** (salvo que el propio agente ya haya avisado). Un tope por hora evita ráfagas. Cada automatización tiene su propio nivel de aprobación: si necesita tu permiso, te avisa y deja la tarjeta en un chat, sin frenar lo demás. Para cambiar ajustes, servidores MCP o workflows te la deja siempre, también en Automático.
 
 Las automatizaciones solo corren **con Boetos abierto**: si el equipo estuvo apagado o suspendido, los horarios perdidos de un schedule se descartan.
 
@@ -274,7 +274,7 @@ Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» 
 
 Si algo que aprobaste falla, la tarjeta dice «No se pudo aplicar» y el motivo, y el agente también se entera.
 
-Los permisos «siempre» se ven y se revocan en **Ajustes › Servidores MCP › Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propio nivel de aprobación, el borrado del historial ni los perfiles. Una tarjeta sin responder vence a las 24 horas o al cerrar Boetos. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
+Los permisos «siempre» y las skills de servidores que aprobaste se ven y se revocan en **Ajustes › Servidores MCP › Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propio nivel de aprobación, el borrado del historial ni los perfiles. Una tarjeta sin responder vence a las 24 horas o al cerrar Boetos. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
 
 ## 13. Perfiles de modelo
 

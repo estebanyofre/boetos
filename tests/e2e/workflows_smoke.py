@@ -129,7 +129,7 @@ window.__TAURI_INTERNALS__ = {
           const item = b.list.find((w) => w.id === r.id);
           if (!item) throw 'not_found';
           const def = b.defs[r.id];
-          return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def),
+          return {kind: 'detail', record: {...item, hash: 'h', definition: def}, issues: [], summary: summaryOf(def), proposed: b.proposed?.[r.id] ? {definition: clone(b.proposed[r.id]), summary: {...summaryOf(b.proposed[r.id]), sends: ['datos a api.ejemplo.com']}} : null,
             versions: r.id === 'correo_nuevo' ? [{version: 2, hash: 'h2', author: 'agent', created_at: 1766000000}, {version: 1, hash: 'h', author: 'user', created_at: 1766000000}] : []};
         }
         if (r.action === 'approve') { if (b.failApprove) throw b.failApprove; if (b.needsGrant && !r.grant_mcp) throw 'needs_grants:correo:unread\\ncorreo:list'; b.lastApprove = r; b.list.find((w) => w.id === r.id).status = 'approved'; return {kind: 'list', workflows: clone(b.list)}; }
@@ -417,6 +417,35 @@ with sync_playwright() as playwright:
     page.get_by_test_id("wf:compare:1").click()
     page.get_by_test_id("wf:cmp-approve").click()
     expect(page.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Aprobado")
+    assert not errors, errors
+    page.close()
+
+    # Un cambio propuesto sobre uno en uso se ve entero antes de aprobarlo (TK #120), y no se confunde con el actual.
+    page, errors = open_window(browser)
+    page.evaluate("""() => {
+      const now = backend.defs.correo_nuevo;
+      backend.proposed = {correo_nuevo: {...now, nodes: [...now.nodes, {...now.nodes[2], id: 'segundo_aviso'}]}};
+    }""")
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    expect(page.get_by_test_id("wf:proposal-banner")).to_contain_text("Sigue corriendo la versión actual")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_have_count(0)
+    page.get_by_test_id("wf:see-proposal").click()
+    expect(page.get_by_test_id("wf:diff")).to_contain_text("segundo_aviso")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_be_visible()
+    expect(page.get_by_test_id("wf:cmp-approve")).to_have_count(0)
+    # Los permisos a la vista son los de la propuesta: es lo que se va a aprobar.
+    expect(page.get_by_text("datos a api.ejemplo.com")).to_be_visible()
+    page.screenshot(path=shots / "wf-proposal.png")
+    page.get_by_test_id("wf:view:json").click()
+    expect(page.locator("#wf-view")).to_contain_text("segundo_aviso")
+    page.get_by_test_id("wf:view:canvas").click()
+    # Al decidirla en el chat, vuelve sola a la versión actual; la tarjeta la abre directamente.
+    page.evaluate("window.kept = backend.proposed; backend.proposed = null; mockEvent('workflow_changed', null)")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_have_count(0)
+    expect(page.get_by_test_id("wf:cmp")).to_have_count(0)
+    expect(page.get_by_text("datos a api.ejemplo.com")).to_have_count(0)
+    page.evaluate("backend.proposed = window.kept; mockEvent('workflows_open', {id: 'correo_nuevo'})")
+    expect(page.get_by_test_id("wf:node:segundo_aviso")).to_be_visible()
     assert not errors, errors
     page.close()
 

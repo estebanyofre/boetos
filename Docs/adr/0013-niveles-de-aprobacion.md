@@ -2,7 +2,7 @@
 
 - Estado: Aceptada
 - Se decide en: TK #94
-- Reemplazado en parte: el riesgo aceptado sobre la clave del chat, por [ADR-0014](0014-claves-atadas-a-su-destino.md).
+- Reemplazado en parte: el riesgo aceptado sobre la clave del chat, por [ADR-0014](0014-claves-atadas-a-su-destino.md); y Automático en subagentes y automatizaciones, por [ADR-0015](0015-cambios-sin-la-persona-delante.md).
 - Reemplaza: la regla «Aprobación siempre, aunque la autonomía esté activa» de [ADR-0007](0007-agente-ajustes-y-mcp.md) y la regla de autonomía de [ADR-0008](0008-workflows.md). El resto de ambos sigue vigente.
 
 ## Contexto

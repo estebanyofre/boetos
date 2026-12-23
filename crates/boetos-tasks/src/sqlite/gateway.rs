@@ -823,6 +823,37 @@ impl ToolGateway {
             .await
     }
 
+    /// Skills de servidores que la persona aprobó: id del servidor, su nombre y la uri.
+    pub async fn approved_skills(&self) -> Result<Vec<(String, String, String)>, RepositoryError> {
+        self.db
+            .read(|db| {
+                db.prepare(
+                    "SELECT g.item_id,c.name,g.uri FROM mcp_skill_grant g
+                     JOIN catalog_item c ON c.id=g.item_id ORDER BY c.name,g.uri",
+                )
+                .map_err(storage)?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+            })
+            .await
+    }
+
+    /// Olvida la aprobación de una skill: la próxima vez se pide de nuevo. No falla si no estaba.
+    pub async fn revoke_skill(&self, item: String, uri: String) -> Result<(), RepositoryError> {
+        self.db
+            .write(move |db| {
+                db.execute(
+                    "DELETE FROM mcp_skill_grant WHERE item_id=? AND uri=?",
+                    params![item, uri],
+                )
+                .map_err(storage)?;
+                Ok(())
+            })
+            .await
+    }
+
     /// `true` si la persona aprobó exactamente el manifiesto de `entry` en ese servidor.
     pub async fn skill_approved(
         &self,

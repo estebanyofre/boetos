@@ -70,6 +70,12 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
     assert!(text.ends_with("Pasos.\n"));
     // La aprobación de un servidor no vale para otro con la misma skill.
     assert!(!gateway.skill_approved("dos", &skill).await.unwrap());
+    let approved = gateway.approved_skills().await.unwrap();
+    assert_eq!(approved.len(), 1);
+    assert_eq!(
+        (approved[0].0.as_str(), approved[0].2.as_str()),
+        ("uno", URI)
+    );
 
     // La pasarela lanza los servidores en su directorio de trabajo.
     std::fs::write(dir.path().join("tampered"), "").unwrap();
@@ -82,4 +88,16 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
     std::fs::write(dir.path().join("changed"), "").unwrap();
     let changed = gateway.skill("uno", URI, &token).await.unwrap();
     assert!(!gateway.skill_approved("uno", &changed).await.unwrap());
+    std::fs::remove_file(dir.path().join("changed")).unwrap();
+
+    // Revocarla la vuelve a pedir y corta la lectura.
+    gateway
+        .revoke_skill("uno".into(), URI.into())
+        .await
+        .unwrap();
+    assert!(gateway.approved_skills().await.unwrap().is_empty());
+    assert!(matches!(
+        gateway.read_skill("uno", &skill, None, true, &token).await,
+        Err(GatewayError::Denied)
+    ));
 }

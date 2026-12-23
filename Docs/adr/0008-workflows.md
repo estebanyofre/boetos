@@ -45,7 +45,7 @@ Opción 3.
 
 ### El agente como autor (TK #56)
 
-El agente principal, solo dentro de un chat con la persona, descubre componentes por búsqueda (`find_components`; sin consulta, el núcleo de 6) y sigue el flujo buscar → describir → validar → ensayar en seco → proponer. Las acciones de workflow comparten la puerta de ajustes/MCP: fuera de un chat no llegan al anfitrión, así que ningún subagente ni automatización puede proponer ni activar workflows.
+El agente descubre componentes por búsqueda (`find_components`; sin consulta, el núcleo de 6) y sigue el flujo buscar → describir → validar → ensayar en seco → proponer. Las acciones de workflow comparten la puerta de ajustes/MCP: un subagente o una automatización puede proponer, pero siempre deja la tarjeta ([ADR-0015](0015-cambios-sin-la-persona-delante.md)); ensayar, correr y pausar piden un chat.
 
 Proponer guarda un borrador con origen `agent` y le pide aprobación a la persona con un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo máximo, costo y permisos). Aprobar desde la tarjeta aprueba **y activa** la versión propuesta: con el editor todavía sin construir (#57/#58), dejarlo solo aprobado lo dejaría inerte sin pantalla para activarlo. Cuándo se activa sin tarjeta lo decide el nivel del chat ([ADR-0013](0013-niveles-de-aprobacion.md)).
 

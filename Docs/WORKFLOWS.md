@@ -46,7 +46,7 @@ Solo el agente que responde en un chat puede proponer workflows. El catálogo no
 3. `dry_run_workflow` ensaya sin efectos; `mocks` fija salidas. Si el workflow ya existe usa una copia temporal.
 4. `propose_workflow` lo propone.
 
-La tarjeta sale de la definición, nunca del modelo: disparadores, lecturas, escrituras, envíos, riesgo máximo, costo y permisos, con los de sus sub-workflows. Aprobarla lo deja `active`. Si ya hay uno corriendo, sigue igual hasta que la persona decide. Cuándo hace falta la tarjeta: [Aprobaciones](SECURITY_MODEL.md#aprobaciones). Completan `list_workflows`, `run_workflow`, `workflow_runs` y `pause_workflow`.
+La tarjeta sale de la definición, nunca del modelo: disparadores, lecturas, escrituras, envíos, riesgo máximo, costo y permisos, con los de sus sub-workflows. Aprobarla lo deja `active`. Si ya hay uno corriendo, sigue igual hasta que la persona decide; mientras tanto, su ventana muestra entero el cambio propuesto y lo compara con la versión actual. Cuándo hace falta la tarjeta: [Aprobaciones](SECURITY_MODEL.md#aprobaciones). Completan `list_workflows`, `run_workflow`, `workflow_runs` y `pause_workflow`.
 
 Activar un workflow le permite usar las herramientas de `permissions.mcp`, suyas y de sus sub-workflows, **solo a él**: no le da «siempre» al agente. Si alguna no está habilitada, no se activa.
 

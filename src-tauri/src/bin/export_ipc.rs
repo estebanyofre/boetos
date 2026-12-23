@@ -87,6 +87,7 @@ fn main() -> io::Result<()> {
         contract::OrchestraView::decl(&config),
         contract::WorkflowAction::decl(&config),
         contract::WorkflowSummaryView::decl(&config),
+        contract::WorkflowProposalView::decl(&config),
         contract::WorkflowView::decl(&config),
         contract::WorkflowRunInput::decl(&config),
         contract::WorkflowStarted::decl(&config),

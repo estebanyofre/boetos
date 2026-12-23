@@ -198,7 +198,7 @@ Cron format: 5 fields `minute hour day month weekday`, or 6 with **seconds first
 
 It accepts `*`, lists (`1,15`), ranges (`1-5`), steps (`*/10`) and names (`mon`, `jan`). **Firings more frequent than every 60 seconds are not accepted.**
 
-When a schedule finishes successfully, Boetos leaves the result in a **new chat** and shows a **system notification** (unless the agent already notified you itself). An hourly cap prevents bursts. Each automation has its own approval level: if it needs your permission, it notifies you and leaves the card in a chat, without holding up the rest.
+When a schedule finishes successfully, Boetos leaves the result in a **new chat** and shows a **system notification** (unless the agent already notified you itself). An hourly cap prevents bursts. Each automation has its own approval level: if it needs your permission, it notifies you and leaves the card in a chat, without holding up the rest. To change settings, MCP servers or workflows it always leaves one, even in Automatic.
 
 Automations only run **while Boetos is open**: if the computer was off or suspended, a schedule's missed times are dropped.
 
@@ -274,7 +274,7 @@ You can tell it in the chat "lower the volume", "switch to Spanish" or "add the 
 
 If something you approved fails, the card says "Could not apply" and why, and the agent is told too.
 
-"Always" permissions are listed and revoked in **Settings › MCP servers › Agent permissions**; if the server changes the tool, the permission stops applying. The agent never touches your keys, its own approval level, history deletion or profiles. An unanswered card expires after 24 hours or when Boetos closes. You can also add a **remote** server (https address and optional token) from the same panel.
+"Always" permissions and the server skills you approved are listed and revoked in **Settings › MCP servers › Agent permissions**; if the server changes the tool, the permission stops applying. The agent never touches your keys, its own approval level, history deletion or profiles. An unanswered card expires after 24 hours or when Boetos closes. You can also add a **remote** server (https address and optional token) from the same panel.
 
 ## 13. Model profiles
 

@@ -75,7 +75,7 @@ Un ajuste inofensivo que se aplica deja un bloque `boetos-change` con «Deshacer
 
 ## Ajustes y MCP por pedido
 
-El agente del chat puede leer y cambiar ajustes y usar servidores MCP ([ADR-0007](adr/0007-agente-ajustes-y-mcp.md)). A un subagente o a una automatización solo se le ofrecen `get_settings`, `list_mcp_servers`, `list_mcp_tools` y `call_mcp_tool`.
+El agente del chat puede leer y cambiar ajustes y usar servidores MCP ([ADR-0007](adr/0007-agente-ajustes-y-mcp.md)). A un subagente o a una automatización no se le ofrecen `open_settings`, `dry_run_workflow`, `run_workflow` ni `pause_workflow`, y lo que cambia la app deja siempre una tarjeta ([ADR-0015](adr/0015-cambios-sin-la-persona-delante.md)). Un paso de un workflow solo tiene `get_settings`, `list_mcp_servers`, `list_mcp_tools` y `call_mcp_tool`.
 
 | Acción | Efecto |
 |---|---|
@@ -97,7 +97,7 @@ MCP es una fuente de herramientas, no un mecanismo de autorización. Instalar, h
 - **Remotos (HTTP).** `https`, o `http` hacia loopback; sin usuario, consulta ni fragmento en la URL. Streamable HTTP con JSON o SSE, sin redirecciones y con un tope de 1 MiB. El token y los secretos se guardan en el almacén del SO por referencia (`mcp-<id>-<n>`) y se leen justo antes de cada llamada.
 - **Inicio de sesión** ([ADR-0011](adr/0011-inicio-de-sesion-mcp.md)). Con `oauth_scopes`, los secretos son `CLIENT_ID`, `CLIENT_SECRET` y `SESSION`: la persona carga los dos primeros y la app guarda el tercero tras iniciar sesión en el navegador, con 5 minutos de plazo. El token de acceso se canjea antes de cada operación y no se guarda. Si la sesión venció o se revocó, el agente recibe la indicación de pedir `sign_in_mcp_server`; un workflow falla y avisa una sola vez, sin abrir el navegador.
 - **Revisiones del protocolo.** Se sondea `server/discover` (`2026-07-28`); si la respuesta no es de esa revisión, se negocia con `initialize` (`2025-06-18` y anteriores). Un resultado que pide datos a la persona (`input_required`) es un error.
-- **Permisos «siempre».** Atados a nombre y descriptor de la herramienta; se revocan en Ajustes › Servidores MCP › Permisos del agente.
+- **Permisos «siempre» y skills aprobadas.** Atados al descriptor de la herramienta o al manifiesto de la skill; se revocan en Ajustes › Servidores MCP › Permisos del agente.
 - **Llamada manual desde el panel.** `mcp_run` reserva una única llamada y muestra la configuración y los argumentos efectivos; `mcp_respond` la aprueba con el identificador de esa solicitud. Cerrar sin aprobar o esperar 90 segundos la rechaza. El historial muestra las últimas 50 decisiones, sin entradas ni respuestas.
 
 ### Aislamiento de servidores MCP

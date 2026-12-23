@@ -42,10 +42,10 @@
     };
   });
 
-  /** Lista los permisos «siempre» del agente; evoke quita uno y devuelve la lista nueva. */
+  /** Lista los permisos «siempre» del agente y las skills aprobadas; `revoke` quita uno y devuelve la lista nueva. */
   async function loadGrants(revoke?: McpGrantView) {
     try {
-      grants = (await invoke<McpGrantView[]>('mcp_grants', {request: revoke ? {action: 'revoke', item_id: revoke.item_id, tool: revoke.tool} : {action: 'list'}})) ?? [];
+      grants = (await invoke<McpGrantView[]>('mcp_grants', {request: revoke ? {action: 'revoke', item_id: revoke.item_id, tool: revoke.tool, skill: revoke.skill} : {action: 'list'}})) ?? [];
     } catch { error ||= t('profiles.error'); }
   }
 
@@ -254,9 +254,10 @@
   {#if !adding}
     <details class="audit" data-testid="mcp-grants" open={grants.length > 0}>
       <summary>{t('mcp.grantsTitle')} ({grants.length})</summary>
-      {#each grants as grant (grant.item_id + grant.tool)}
+      {#each grants as grant (`${grant.skill} ${grant.item_id} ${grant.tool}`)}
         <div class="entry">
           <strong>{grant.server} / {grant.tool}</strong>
+          {#if grant.skill}<span>{t('mcp.grantSkill')}</span>{/if}
           {#if !grant.valid}<span>{t('mcp.grantStale')}</span>{/if}
           <Btn icon="ban" label={t('mcp.grantRevoke')} variant="outline" data-testid="mcp-grant-revoke" onclick={() => loadGrants(grant)} />
         </div>

@@ -27,9 +27,9 @@ use crate::{
     chat_ipc::ChatService,
     contract::{
         AGENT_INBOX_EVENT, AVATAR_LABEL, PANEL_LABEL, WORKFLOW_CHANGED_EVENT,
-        WORKFLOW_WAITING_EVENT, WORKFLOWS_LABEL, WorkflowAction, WorkflowPause, WorkflowRunInput,
-        WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView, WorkflowStarted,
-        WorkflowSummaryView, WorkflowView,
+        WORKFLOW_WAITING_EVENT, WORKFLOWS_LABEL, WorkflowAction, WorkflowPause,
+        WorkflowProposalView, WorkflowRunInput, WorkflowRunsView, WorkflowSchedulerInput,
+        WorkflowSchedulerView, WorkflowStarted, WorkflowSummaryView, WorkflowView,
     },
     host_text::Text,
     orchestrator::Orchestrator,
@@ -438,7 +438,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
 }
 
 /// Invalida la vista autorizada al cambiar definiciones o historial.
-fn changed(app: &AppHandle) {
+pub(crate) fn changed(app: &AppHandle) {
     for label in [PANEL_LABEL, WORKFLOWS_LABEL] {
         shell::report(app.emit_to(label, WORKFLOW_CHANGED_EVENT, ()));
     }
@@ -450,6 +450,25 @@ fn authorize(window: &WebviewWindow) -> Result<(), String> {
         Ok(())
     } else {
         Err("forbidden".into())
+    }
+}
+
+/// Resumen legible de una definición, con lo que hacen sus sub-workflows.
+async fn summary_view(
+    db: &SqliteRepository,
+    catalog: &Catalog,
+    definition: &boetos_workflows::Workflow,
+) -> WorkflowSummaryView {
+    let all = workflow_grants::whole(db, definition).await;
+    let text = summarize(&all, catalog, crate::host_text::english());
+    WorkflowSummaryView {
+        triggers: text.triggers,
+        reads: text.reads,
+        writes: text.writes,
+        sends: text.sends,
+        risk: text.risk,
+        cost: text.cost,
+        permissions: text.permissions,
     }
 }
 
@@ -487,21 +506,24 @@ pub async fn workflow_manage(
                 .map_err(|error| error.to_string())?
                 .ok_or("not_found")?;
             let issues = validate(&record.definition, &service.catalog);
-            let all = workflow_grants::whole(db, &record.definition).await;
-            let text = summarize(&all, &service.catalog, crate::host_text::english());
+            let summary = summary_view(db, &service.catalog, &record.definition).await;
             let versions = db.versions(&id).await.map_err(|error| error.to_string())?;
+            let proposed = window
+                .app_handle()
+                .try_state::<Arc<crate::desktop_host::DesktopHost>>()
+                .and_then(|host| host.proposed(&id, record.summary.current_version));
+            let proposed = match proposed {
+                Some(definition) => Some(Box::new(WorkflowProposalView {
+                    summary: summary_view(db, &service.catalog, &definition).await,
+                    definition: Box::new(definition),
+                })),
+                None => None,
+            };
             return Ok(WorkflowView::Detail {
+                proposed,
                 record: Box::new(record),
                 issues,
-                summary: WorkflowSummaryView {
-                    triggers: text.triggers,
-                    reads: text.reads,
-                    writes: text.writes,
-                    sends: text.sends,
-                    risk: text.risk,
-                    cost: text.cost,
-                    permissions: text.permissions,
-                },
+                summary,
                 versions,
             });
         }
