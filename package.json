@@ -15,6 +15,7 @@
     "test:e2e": "python -I tests/e2e/frontend_smoke.py && python -I tests/e2e/workflows_smoke.py",
     "check:docs": "node --test tests/unit/docs.test.ts",
     "test:unit": "node --import ./tests/unit/svelte-loader.mjs --test tests/unit/*.test.ts",
+    "coverage:unit": "node --enable-source-maps --import ./tests/unit/svelte-loader.mjs --test --experimental-test-coverage \"--test-coverage-include=src/**\" --test-coverage-exclude=src/shared/ipc.generated.ts \"--test-coverage-exclude=src/shared/locales/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=frontend.lcov tests/unit/*.test.ts",
     "test:native": "python -I tests/e2e/native_flow.py",
     "test:native:workflows": "python -I tests/e2e/native_workflows.py",
     "test:native:chat": "python -I tests/e2e/native_chat.py",
