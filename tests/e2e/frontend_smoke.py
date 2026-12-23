@@ -2238,7 +2238,7 @@ with sync_playwright() as playwright:
     expect(page.locator(".detail ol")).to_contain_text("Voy a buscar la información.")
     expect(page.locator(".detail ol li[data-kind='action']")).to_contain_text("ListRuns")
     page.get_by_test_id("activity-recent").locator(".line").nth(1).click()
-    expect(page.locator(".detail .fail")).to_contain_text("timeout")
+    expect(page.locator(".detail .fail")).to_contain_text("tardó demasiado")
     page.get_by_test_id("activity-goal").fill("Resumí las novedades")
     page.get_by_test_id("activity-start").click()
     assert args_of(page, "orchestra_manage", 1)["request"] == {"action": "start_run", "agent_id": "a-main", "goal": "Resumí las novedades"}

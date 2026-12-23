@@ -4,6 +4,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 #[cfg(target_os = "windows")]
@@ -34,11 +35,13 @@ use crate::{
     review_executor::{PlanLimits, ReviewExecutor},
     review_ipc, skill_ipc, splash,
     task_ipc::{self, DesktopTasks},
-    theme_ipc, ui_settings, voice_ipc,
+    theme_ipc, ui_settings, voice_ipc, workflow_ipc,
 };
 
 pub const AVATAR_SIZE: f64 = 256.0;
 const TRAY_ID: &str = "boetos";
+/// Plazo de cada parte para detener lo suyo al cerrar la app.
+const STOP_LIMIT: Duration = Duration::from_secs(4);
 
 /// Permite sonar sin un gesto previo en la página: la ventana del avatar no recibe clics (es
 /// transparente a ellos), así que sin esto el navegador embebido le bloquearía sus sonidos.
@@ -219,14 +222,41 @@ pub fn run() -> tauri::Result<()> {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
                         log_info!("cierre solicitado");
-                        // El avatar se desvanece antes de cerrar (efecto visual y sonido).
-                        if app.emit_to(AVATAR_LABEL, AVATAR_VANISH_EVENT, ()).is_ok() {
-                            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-                        }
-                        report(app.state::<DesktopTasks>().shutdown().await);
-                        if let Some(voice) = app.try_state::<voice_ipc::VoiceService>() {
-                            voice.shutdown().await;
-                        }
+                        // El avatar se desvanece mientras se detiene el trabajo. Cada parte tiene
+                        // un plazo: algo que no responde no puede impedir el cierre.
+                        let vanish = async {
+                            if app.emit_to(AVATAR_LABEL, AVATAR_VANISH_EVENT, ()).is_ok() {
+                                tokio::time::sleep(Duration::from_millis(900)).await;
+                            }
+                        };
+                        let agents = async {
+                            if let Some(engine) = app.try_state::<orchestrator::Orchestrator>() {
+                                engine.shutdown(STOP_LIMIT).await;
+                            }
+                        };
+                        let workflows = async {
+                            if let Some(service) = app.try_state::<workflow_ipc::WorkflowService>()
+                            {
+                                service.engine().shutdown(STOP_LIMIT).await;
+                            }
+                        };
+                        let tasks = async {
+                            let tasks = app.state::<DesktopTasks>();
+                            match tokio::time::timeout(STOP_LIMIT, tasks.shutdown()).await {
+                                Ok(done) => report(done),
+                                Err(_) => log_warn!("las tareas no se detuvieron a tiempo"),
+                            }
+                        };
+                        let voice = async {
+                            if let Some(voice) = app.try_state::<voice_ipc::VoiceService>()
+                                && tokio::time::timeout(STOP_LIMIT, voice.shutdown())
+                                    .await
+                                    .is_err()
+                            {
+                                log_warn!("la voz no se detuvo a tiempo");
+                            }
+                        };
+                        tokio::join!(vanish, agents, workflows, tasks, voice);
                         log_info!("cierre completo");
                         app.state::<Shell>()
                             .shutdown_complete

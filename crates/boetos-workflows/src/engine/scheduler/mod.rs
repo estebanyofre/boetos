@@ -377,7 +377,8 @@ impl Scheduler {
     /// historial.
     pub async fn tick(&self, now: u64, recovering: bool) -> Result<(), StoreError> {
         let last = self.control.last_tick.swap(now, Ordering::Relaxed);
-        if self.paused() {
+        // Cerrando no se atiende nada: el cursor no avanza y no se pierde ningún vencimiento.
+        if self.paused() || self.engine.closing() {
             return Ok(());
         }
         let recovering = recovering || last == 0 || now.saturating_sub(last) > TICK_SECS * 2;

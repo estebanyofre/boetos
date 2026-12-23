@@ -771,6 +771,13 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
         }
     }
 
+    /// Token de lo que aprueba la persona: se cancela al cerrar la app.
+    fn stop_token(&self) -> CancellationToken {
+        self.app
+            .try_state::<Orchestrator>()
+            .map_or_else(CancellationToken::new, |engine| engine.token())
+    }
+
     fn secret_job<T: Send + 'static>(
         &self,
         job: impl FnOnce(&CredentialStore) -> T + Send + 'static,
@@ -821,7 +828,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                 manifest,
                 remember,
             } => {
-                let cancel = CancellationToken::new();
+                let cancel = self.stop_token();
                 let (item, _) = self.find(&server).await?;
                 let skill = self
                     .gateway
@@ -906,7 +913,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                         &tool,
                         arguments,
                         always,
-                        &CancellationToken::new(),
+                        &self.stop_token(),
                     )
                     .await)
             }
@@ -1010,7 +1017,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             client_id.expose(),
             client_secret.expose(),
             |address| crate::desktop_open::url(address).is_ok(),
-            &CancellationToken::new(),
+            &self.stop_token(),
         )
         .await
         .map_err(|error| error.to_string())?;
@@ -1027,11 +1034,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
     /// Descubre las herramientas del servidor, las asigna si la persona lo pidió y agrega el
     /// resumen a `text`.
     async fn discover(&self, id: String, assign: bool, mut text: String) -> String {
-        match self
-            .gateway
-            .refresh(id.clone(), &CancellationToken::new())
-            .await
-        {
+        match self.gateway.refresh(id.clone(), &self.stop_token()).await {
             Ok(tools) if tools.is_empty() => text.push_str(" No ofrece herramientas."),
             Ok(tools) => {
                 if assign {
@@ -1227,7 +1230,7 @@ impl AgentHost for DesktopHost {
     }
 
     async fn list_mcp_skills(&self, server: Option<&str>) -> String {
-        let cancel = CancellationToken::new();
+        let cancel = self.stop_token();
         let assigned = self.gateway.assigned_servers().await.unwrap_or_default();
         let servers = match server {
             Some(query) => match self.find(query).await {
@@ -1883,6 +1886,7 @@ impl AgentHost for DesktopHost {
         definition: Option<Value>,
         inputs: Option<Value>,
         mocks: BTreeMap<String, Value>,
+        cancel: &CancellationToken,
     ) -> String {
         let mut temporary = None;
         let id = match (id, definition) {
@@ -1951,6 +1955,7 @@ impl AgentHost for DesktopHost {
                 inputs: inputs.unwrap_or(Value::Null),
                 dry_run: true,
                 pinned: mocks,
+                cancel: cancel.clone(),
                 ..Default::default()
             })
             .await;
@@ -2135,7 +2140,12 @@ impl AgentHost for DesktopHost {
         }
     }
 
-    async fn run_workflow(&self, id: &str, inputs: Option<Value>) -> String {
+    async fn run_workflow(
+        &self,
+        id: &str,
+        inputs: Option<Value>,
+        cancel: &CancellationToken,
+    ) -> String {
         let Some(record) = self.db.get(id).await.ok().flatten() else {
             return format!("No existe el workflow «{id}».");
         };
@@ -2154,6 +2164,7 @@ impl AgentHost for DesktopHost {
                 workflow_id: id.to_owned(),
                 inputs: inputs.unwrap_or(Value::Null),
                 trigger: json!({"kind": "agent"}),
+                cancel: cancel.clone(),
                 ..Default::default()
             })
             .await

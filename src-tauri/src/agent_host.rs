@@ -125,6 +125,7 @@ pub trait AgentHost: Send + Sync {
         definition: Option<Value>,
         inputs: Option<Value>,
         mocks: BTreeMap<String, Value>,
+        cancel: &CancellationToken,
     ) -> String;
     /// Guarda y activa un workflow, o deja la tarjeta de aprobación, según `level`. Un cambio
     /// propuesto sobre uno que ya corre no lo detiene: se guarda recién al aprobarlo.
@@ -136,8 +137,13 @@ pub trait AgentHost: Send + Sync {
     ) -> Result<Outcome, String>;
     /// Workflows guardados con su estado, uno por línea.
     async fn list_workflows(&self) -> String;
-    /// Ejecuta un workflow activo ahora y espera a que termine.
-    async fn run_workflow(&self, id: &str, inputs: Option<Value>) -> String;
+    /// Ejecuta un workflow activo ahora y espera a que termine; `cancel` lo corta.
+    async fn run_workflow(
+        &self,
+        id: &str,
+        inputs: Option<Value>,
+        cancel: &CancellationToken,
+    ) -> String;
     /// Historial reciente de un workflow.
     async fn workflow_runs(&self, id: &str, limit: u32) -> String;
     /// Pausa un workflow activo o aprobado.

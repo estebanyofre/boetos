@@ -26,11 +26,11 @@ pub mod store;
 pub(crate) mod util;
 
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     panic::AssertUnwindSafe,
     sync::{
         Arc,
-        atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -107,6 +107,8 @@ pub struct StartRequest {
     /// Termina el run (con éxito) apenas corre este nodo del grafo principal:
     /// «ejecutar hasta aquí» del editor. Su salida es la del run.
     pub until: Option<String>,
+    /// De quién depende: si se cancela, el run también. Por defecto, de nadie.
+    pub cancel: CancellationToken,
 }
 
 /// Qué pasó con un pedido de ejecución.
@@ -147,6 +149,8 @@ pub enum EngineError {
     Invalid(String),
     #[error("entradas inválidas: {0}")]
     InvalidInputs(String),
+    #[error("la app se está cerrando")]
+    Closing,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -178,6 +182,8 @@ struct Prepared {
     first_seq: u32,
     /// El run ocupa un cupo simultáneo del planificador.
     holds_permit: bool,
+    /// Token del que depende el run ([`StartRequest::cancel`]).
+    parent: CancellationToken,
 }
 
 /// Un evento de la app (los que escucha `trigger.hook`).
@@ -217,7 +223,9 @@ pub(crate) struct Inner {
     /// Pausas abiertas, por (run, camino del paso).
     pub(crate) pending: std::sync::Mutex<HashMap<(String, String), human::Pending>>,
     /// Runs automáticos detenidos en una pausa: no ocupan cupo simultáneo.
-    pub(crate) parked: AtomicUsize,
+    pub(crate) parked: Arc<AtomicUsize>,
+    /// La app se está cerrando: no entra nada nuevo y lo cortado queda `interrupted`.
+    closing: AtomicBool,
     events: broadcast::Sender<EngineEvent>,
     /// Runs reales que terminaron. Es una cola sin pérdida: los avisos de
     /// `events` se pueden saltear, y encadenar workflows no puede perderse.
@@ -331,7 +339,8 @@ impl Engine {
                 state_gate: Mutex::new(()),
                 app_events: broadcast::channel(64).0,
                 pending: std::sync::Mutex::default(),
-                parked: AtomicUsize::new(0),
+                parked: Arc::default(),
+                closing: AtomicBool::new(false),
                 events,
                 finished,
                 finished_rx: std::sync::Mutex::new(Some(finished_rx)),
@@ -421,6 +430,7 @@ impl Engine {
             waiting_since,
             first_seq,
             holds_permit: false,
+            parent: CancellationToken::new(),
         };
         let mut slots = inner.slots.lock().await;
         let token = CancellationToken::new();
@@ -629,6 +639,43 @@ impl Engine {
         true
     }
 
+    /// La app se está cerrando ([`Engine::shutdown`]).
+    pub(crate) fn closing(&self) -> bool {
+        self.inner.closing.load(Ordering::Acquire)
+    }
+
+    /// Corta lo que esté corriendo y no admite nada nuevo; vuelve cuando terminó o al cumplirse
+    /// `limit`. Lo cortado y lo que estaba en cola queda `interrupted`, así se puede reintentar.
+    /// Los runs que esperan a la persona no se tocan: siguen esperando al volver a abrir.
+    pub async fn shutdown(&self, limit: Duration) {
+        self.inner.closing.store(true, Ordering::Release);
+        let waiting: HashSet<String> = self
+            .inner
+            .runs
+            .list_waiting()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|run| run.id)
+            .collect();
+        let deadline = Instant::now() + limit;
+        loop {
+            let mut live = false;
+            for slot in self.inner.slots.lock().await.values() {
+                for (id, token) in slot.active.iter().chain(&slot.previews) {
+                    if !waiting.contains(id) {
+                        token.cancel();
+                        live = true;
+                    }
+                }
+            }
+            if !live || Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     async fn start_inner(
         &self,
         request: StartRequest,
@@ -651,7 +698,11 @@ impl Engine {
         // Serializa la admisión y el relevo de la cola junto con el registro.
         // Ningún nodo corre con este lock tomado.
         let mut slots = inner.slots.lock().await;
-        let token = CancellationToken::new();
+        // Se mira con el lock tomado: así `shutdown` ve todo lo que alcanzó a entrar.
+        if self.closing() {
+            return Err(EngineError::Closing);
+        }
+        let token = prepared.parent.child_token();
         if prepared.run.dry_run {
             inner.runs.create_run(&prepared.run).await?;
             slots
@@ -883,6 +934,7 @@ impl Engine {
             waiting_since: HashMap::new(),
             first_seq: 0,
             holds_permit: false,
+            parent: request.cancel,
         })
     }
 
@@ -923,7 +975,7 @@ impl Engine {
         };
         slot.active.retain(|(id, _)| id != finished_run);
         slot.previews.retain(|(id, _)| id != finished_run);
-        while slot.active.is_empty() {
+        while slot.active.is_empty() && !self.closing() {
             let Some(mut queued) = slot.queue.pop_front() else {
                 break;
             };
@@ -941,7 +993,7 @@ impl Engine {
                 }
                 continue;
             }
-            let token = CancellationToken::new();
+            let token = queued.prepared.parent.child_token();
             slot.active.push((run.id.clone(), token.clone()));
             self.begin(queued.prepared, queued.done, token);
         }
@@ -1005,6 +1057,7 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         waiting_since,
         first_seq,
         holds_permit,
+        parent: _,
     } = prepared;
     let started = Instant::now();
     let shared = RunShared {
@@ -1013,7 +1066,7 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         clock: human::RunClock::new(started + inner.limits.run_timeout),
         state_lock: Mutex::new(()),
         waiting_since,
-        holds_permit,
+        parked: holds_permit.then(|| exec::Parked::new(Arc::clone(&inner.parked))),
         tokens: AtomicU64::new(run.tokens),
         workflow_id: def.id.clone(),
         token_budget: def.permissions.llm.max_tokens_per_run,
@@ -1057,6 +1110,10 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         Err(Abort::Failed(message) | Abort::Infrastructure(message)) => {
             run.state = RunState::Failed;
             run.error = Some(message);
+        }
+        Err(Abort::Cancelled) if inner.closing.load(Ordering::Acquire) => {
+            run.state = RunState::Interrupted;
+            run.error = Some("se cerró la app antes de que terminara".into());
         }
         Err(Abort::Cancelled) => {
             run.state = RunState::Cancelled;
