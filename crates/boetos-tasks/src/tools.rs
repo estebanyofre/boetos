@@ -467,9 +467,10 @@ pub fn describe_tool(tool: &ToolDescriptor) -> String {
 
 /// Revisa los argumentos de una llamada antes de molestar a la persona con el permiso.
 ///
-/// Mira solo el primer nivel del esquema (obligatorios, tipos, opciones y, si el servidor
-/// los prohíbe, los nombres desconocidos); lo demás lo valida el servidor. `args` debe ser
-/// un objeto.
+/// Mira solo el primer nivel del esquema (obligatorios, tipos, opciones y nombres desconocidos);
+/// lo demás lo valida el servidor. `args` debe ser un objeto. Un nombre que el esquema no declara
+/// se rechaza salvo que el servidor diga que acepta otros: casi todos lo ignoran en silencio y la
+/// persona aprobaría una llamada que no hace lo que dice.
 ///
 /// # Errores
 /// Todo lo que hay que corregir, en una frase para el modelo.
@@ -481,9 +482,19 @@ pub fn check_arguments(tool: &ToolDescriptor, args: &Value) -> Result<(), String
         .map(|name| format!("falta «{name}»"))
         .collect();
     let properties = schema["properties"].as_object();
+    let open = match schema.get("additionalProperties") {
+        Some(extra) => *extra != false,
+        // Sin parámetros declarados, o si otra parte del esquema puede declararlos, no se sabe.
+        None => {
+            properties.is_none_or(|p| p.is_empty())
+                || ["patternProperties", "allOf", "anyOf", "oneOf", "$ref"]
+                    .iter()
+                    .any(|key| schema.get(key).is_some())
+        }
+    };
     for (name, value) in args.as_object().into_iter().flatten() {
         let Some(expected) = properties.and_then(|p| p.get(name)) else {
-            if schema["additionalProperties"] == false {
+            if !open {
                 wrong.push(format!("«{}» no existe", cut(name, 60)));
             }
             continue;
@@ -813,6 +824,20 @@ mod tests {
         ] {
             assert!(error.contains(part), "{part} en {error}");
         }
+        // Sin decir nada, el servidor suele ignorar lo que no conoce: se avisa antes de pedir permiso.
+        let extra = serde_json::json!({"q": "x", "otro": 1});
+        let with = |key: &str, value: Option<Value>| {
+            let mut tool = search_tool();
+            let schema = tool.input_schema.as_object_mut().unwrap();
+            schema.remove("additionalProperties");
+            if let Some(value) = value {
+                schema.insert(key.into(), value);
+            }
+            check_arguments(&tool, &extra)
+        };
+        assert_eq!(with("", None), Err("«otro» no existe.".into()));
+        assert_eq!(with("additionalProperties", Some(true.into())), Ok(()));
+        assert_eq!(with("anyOf", Some(serde_json::json!([]))), Ok(()));
     }
 
     #[test]

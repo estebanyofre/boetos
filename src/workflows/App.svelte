@@ -464,15 +464,7 @@
               <button class="wf-btn" data-testid="wf:edit" onclick={() => void beginEdit()}><Icon name="edit" size={14} /> {t('wf.edit')}</button>
               <button class="wf-btn" data-testid="wf:duplicate" onclick={() => void duplicate()}>{t('wf.duplicate')}</button>
               <button class="wf-btn" data-testid="wf:rename" onclick={() => { newName = record.name; dialog = 'rename'; }}>{t('wf.rename')}</button>
-              {#if confirming === record.id}
-                <span class="wf-confirm" role="alertdialog" aria-label={t('wf.confirmDelete')}>
-                  {t('wf.confirmDelete')}
-                  <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = null; void remove(record.id); }}>{t('wf.yes')}</button>
-                  <button class="wf-btn" onclick={() => (confirming = null)}>{t('wf.no')}</button>
-                </span>
-              {:else}
-                <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = record.id)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
-              {/if}
+              <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = record.id)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
             </div>
           {/if}
         </header>
@@ -642,6 +634,18 @@
         <div class="wf-actions">
           <button class="wf-btn" onclick={() => (wf.grants = null)}>{t('wf.no')}</button>
           <button class="wf-btn danger" data-testid="wf:grants-yes" onclick={() => void approve(wf.grants!.id, wf.grants!.version, true)}>{t('wf.grants.confirm')}</button>
+        </div>
+      </div>
+    </Modal>
+  {/if}
+  {#if record && confirming === record.id}
+    <Modal alert label={t('wf.confirmDelete')} onclose={() => (confirming = null)}>
+      <div class="wf-dialog" data-testid="wf:delete-ask">
+        <h3>{t('wf.confirmDelete')}</h3>
+        <p>{record.name}</p>
+        <div class="wf-actions">
+          <button class="wf-btn" onclick={() => (confirming = null)}>{t('wf.no')}</button>
+          <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = null; void remove(record.id); }}>{t('wf.delete')}</button>
         </div>
       </div>
     </Modal>

@@ -87,7 +87,7 @@ El agente del chat puede leer y cambiar ajustes y usar servidores MCP ([ADR-0007
 | `sign_in_mcp_server` | Pide a la persona iniciar sesión en un servidor remoto. |
 | `list_mcp_skills` (`server` opcional) / `load_mcp_skill` (`server`, `uri`, `file` opcional) | Listan y cargan las skills que publican los servidores asignados ([ADR-0012](adr/0012-skills-de-servidores-mcp.md)). |
 | `remove_mcp_server`, `set_mcp_tool` | Quitan un servidor o cambian la habilitación de una herramienta. |
-| `call_mcp_tool` (`server`, `tool`, `arguments`) | Si faltan argumentos o no son del tipo esperado, se rechaza con la ficha antes de pedir permiso. Si un servidor local pide iniciar sesión en el navegador con vuelta a `localhost`, su proceso queda abierto hasta 5 min o hasta la próxima llamada. |
+| `call_mcp_tool` (`server`, `tool`, `arguments`) | Si faltan argumentos, no son del tipo esperado o tienen un nombre que la herramienta no declara (salvo que su esquema admita otros), se rechaza con la ficha antes de pedir permiso. Si un servidor local pide iniciar sesión en el navegador con vuelta a `localhost`, su proceso queda abierto hasta 5 min o hasta la próxima llamada. |
 
 ## Servidores MCP
 

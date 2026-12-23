@@ -76,6 +76,15 @@ export const PHRASES: readonly (readonly [string, string])[] = [
   ['«{}» está en {}: no hay nada que pausar (pausar vale para los activos).', '“{}” is {}: there is nothing to pause.'],
   ['«{}» quedó pausado: ya no se dispara solo.', '“{}” is paused and no longer runs on its own.'],
   ['No pude pausarlo: {}', 'Could not pause it: {}'],
+  // Consultas sin resultados
+  ['No hay ejecuciones.', 'There are no runs.'],
+  ['No existe esa ejecución.', 'That run does not exist.'],
+  ['No hay proyectos registrados.', 'There are no registered projects.'],
+  ['No existe el proyecto «{}»; usá list_projects.', 'There is no project “{}”.'],
+  ['No hay memorias que coincidan.', 'No matching memories.'],
+  ['No hay servidores MCP registrados.', 'There are no registered MCP servers.'],
+  ['No hay workflows guardados. Creá uno con propose_workflow (buscá componentes con find_components).', 'There are no saved workflows.'],
+  ['Los ajustes y MCP no están disponibles en este contexto.', 'Settings and MCP are not available here.'],
   // Agentes, tareas, memoria y avisos
   ['No tenés permiso para delegar.', 'This agent is not allowed to delegate.'],
   ['No existe el agente «{}»; usá list_agents.', 'There is no agent “{}”.'],

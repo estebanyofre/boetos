@@ -113,6 +113,8 @@ struct Inner {
     root: CancellationToken,
     /// Respuestas del modelo en curso, de chats y de ejecuciones.
     working: AtomicUsize,
+    /// Detalle técnico del último fallo del modelo por chat, hasta que lo retira quien responde.
+    failed: Mutex<HashMap<String, String>>,
 }
 
 /// Una ejecución que todavía no terminó.
@@ -443,6 +445,7 @@ impl Orchestrator {
             finished: Notify::new(),
             root: CancellationToken::new(),
             working: AtomicUsize::new(0),
+            failed: Mutex::default(),
             held: Mutex::default(),
             left: Mutex::default(),
         }))
@@ -1086,6 +1089,11 @@ impl Orchestrator {
         }
     }
 
+    /// Retira el detalle técnico del último fallo del modelo al responder en ese chat, si lo hubo.
+    pub fn take_failure(&self, conversation: &str) -> Option<String> {
+        self.0.failed.lock().ok()?.remove(conversation)
+    }
+
     /// Anota lo que gastó una llamada al modelo, en el total y en su ejecución. Si el proveedor
     /// no informó el uso (`None` o todo en cero), vale `estimate` (entrada, salida).
     async fn spend(
@@ -1268,6 +1276,12 @@ impl Orchestrator {
                         continue;
                     }
                     provider.rejected(error).await;
+                    // En el chat no hay un registro de pasos donde leerlo: se guarda para `chat_reply`.
+                    if let (None, Some(chat), Ok(mut failed)) =
+                        (run_id, conversation, self.0.failed.lock())
+                    {
+                        failed.insert(chat.to_owned(), detail);
+                    }
                     return Err(account_code(provider.kind, chat_failure(error, &diag)));
                 }
             };
@@ -3914,6 +3928,33 @@ mod tests {
             assert_eq!(seen.lock().unwrap().len(), 1, "{code}");
             assert!(db.skills().await.unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn a_failure_in_a_chat_leaves_its_detail_once_and_a_run_does_not() {
+        let blocked = "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n";
+        let (engine, db, _dir, ..) = gemini(vec![(200, blocked.to_owned()); 2]).await;
+        let main = engine.main_agent().await.unwrap();
+        let chat = db.create_conversation("Charla").await.unwrap();
+        let cancel = CancellationToken::new();
+        engine
+            .converse_in(
+                &main,
+                user("algo privado"),
+                None,
+                Some(&chat.id),
+                &cancel,
+                &mut |_| {},
+            )
+            .await
+            .unwrap_err();
+        let detail = engine.take_failure(&chat.id).unwrap();
+        assert!(detail.contains("finish=SAFETY"), "{detail}");
+        assert!(!detail.contains("privado"), "{detail}");
+        assert_eq!(engine.take_failure(&chat.id), None);
+        // Una ejecución ya lo deja en su registro de pasos.
+        ask(&engine, "hola").await.unwrap_err();
+        assert!(engine.0.failed.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

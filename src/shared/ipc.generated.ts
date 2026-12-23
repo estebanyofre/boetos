@@ -74,7 +74,11 @@ export type VoiceConfigView = { config: VoiceConfig, stt_engines: Array<VoiceEng
 credentials: Array<string>, };
 export type VoiceSpeech = { "kind": "audio", mime: string, data: string, } | { "kind": "native" };
 export type ChatModelView = { id: string, display_name: string | null, };
-export type ChatFragment = { text: string, };
+export type ChatFragment = { text: string,
+/**
+ * Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
+ */
+detail?: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
 export type ThemeEffectView = {
 /**

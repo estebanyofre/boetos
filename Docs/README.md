@@ -27,4 +27,4 @@ La investigación y visión original (`proyecto_brujula_investigacion_y_base_de_
 | [Estado de la implementación](IMPLEMENTATION_STATUS.md) | Qué existe, qué se verificó y qué falta por área y por fase, con las decisiones pendientes |
 | [Decisiones (ADR)](adr/README.md) | Shell de escritorio, motor de animación, acceso a SQLite, voz, temas de personaje, agente con ajustes y MCP, y workflows |
 
-`npm run check:docs` comprueba enlaces, anclas, que el DER tenga todas las tablas y que los dos manuales tengan las mismas secciones. El DER y los estados de UML describen lo implementado. Los valores de rendimiento, tiempos y umbrales de calidad son hipótesis iniciales que deben medirse y acordarse.
+`npm run check:docs` comprueba enlaces, anclas, que el DER tenga todas las tablas y columnas y que los dos manuales tengan las mismas secciones. El DER y los estados de UML describen lo implementado. Los valores de rendimiento, tiempos y umbrales de calidad son hipótesis iniciales que deben medirse y acordarse.

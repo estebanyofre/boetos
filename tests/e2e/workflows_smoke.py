@@ -561,9 +561,14 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("wf:error")).to_contain_text("la versión cambió")
     page.get_by_test_id("wf:error-close").click()
     expect(page.get_by_test_id("wf:error")).to_have_count(0)
-    # La confirmación de borrar no se pasa a otro workflow.
-    page.get_by_test_id("wf:delete").click()
-    expect(page.get_by_test_id("wf:delete-yes")).to_be_visible()
+    # Borrar solo con teclado: la confirmación toma el foco, Escape la cierra y el foco vuelve al botón.
+    page.get_by_test_id("wf:delete").focus()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("alertdialog")).to_be_visible()
+    assert page.evaluate("!!document.activeElement.closest('dialog')")
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id("wf:delete-yes")).to_have_count(0)
+    expect(page.get_by_test_id("wf:delete")).to_be_focused()
     page.get_by_test_id("wf:row:correo_nuevo").click()
     expect(page.get_by_role("heading", name="Aviso de correo nuevo")).to_be_visible()
     expect(page.get_by_test_id("wf:delete-yes")).to_have_count(0)

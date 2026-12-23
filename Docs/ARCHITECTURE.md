@@ -163,9 +163,9 @@ El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la
 | `repeated_action` | Pidió tres veces seguidas la misma acción, se le avisó e insistió. Esperar o consultar algo en curso no cuenta | Pedirlo de otra forma |
 | `chat_blocked` | Bloqueo de contenido informado por el proveedor (`SAFETY`, `blockReason`…) | Reformular o cambiar de modelo |
 | `chat_unreadable` | Evento que no es JSON, evento > 256 KiB o respuesta > 1 MiB | Detalle en el registro |
-| `chat_unavailable` / `chat_context` | Proveedor caído o error dentro del stream / contexto excedido | Reintentar / conversación nueva |
+| `chat_unavailable` / `chat_context` | Proveedor caído, saturado o con un error dentro del stream que no sea un límite de uso / contexto excedido | Reintentar / conversación nueva |
 
-El motivo exacto (p. ej. `finish=SAFETY`) **no** viaja a la UI: queda en el registro y como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+El motivo exacto (p. ej. `finish=SAFETY`) queda en el registro y, según dónde falló, como «Detalle técnico» bajo el error del chat (último fragmento de `chat_reply`, no se guarda) o como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
 
 ## IPC, ventanas y rendimiento
 

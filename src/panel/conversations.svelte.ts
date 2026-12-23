@@ -52,6 +52,7 @@ export class ConversationSync {
   #closed = false;
   #stops: (() => void)[] = [];
   #errors = $state<Record<string, string>>({});
+  #details = $state<Record<string, string>>({});
   /** Mensajes que llegan mientras se carga su chat. */
   #pending: Message[] = [];
   /** Decisiones tomadas durante una respuesta, por chat; se cuentan al agente cuando termina. */
@@ -111,9 +112,16 @@ export class ConversationSync {
     return this.#errors[this.selected ?? GENERAL] ?? this.#errors[GENERAL];
   }
 
+  /** Motivo técnico del error de la última respuesta del chat elegido, si es ese el que se muestra. */
+  get errorDetail(): string | undefined {
+    const id = this.selected ?? GENERAL;
+    return this.#errors[id] ? this.#details[id] : undefined;
+  }
+
   /** Anota o borra (sin `code`) el error de un chat. */
   #fail(conversationId: string | undefined, code?: string) {
     const { [conversationId ?? GENERAL]: _gone, ...rest } = this.#errors;
+    delete this.#details[conversationId ?? GENERAL];
     this.#errors = code ? { ...rest, [conversationId ?? GENERAL]: code } : rest;
   }
 
@@ -324,16 +332,24 @@ export class ConversationSync {
     this.#liveKeys.set(conversationId, key);
     this.drafts = { ...this.drafts, [conversationId]: '' };
     const done: Finished = { conversationId };
+    let detail: string | undefined;
     try {
       done.message = await this.#api.reply(conversationId, (text) => {
         if (this.isReplying(conversationId)) this.drafts[conversationId] += text;
+      }, (reason) => {
+        // Puede llegar antes o después del rechazo.
+        detail = reason;
+        if (done.error && this.#errors[conversationId] === done.error) this.#details[conversationId] = reason;
       });
       this.#rowKeys.set(done.message.id, key);
       this.#receive(done.message);
     } catch (failure) {
       done.error = errorCode(failure) ?? 'unavailable';
       // Detenerla o borrar el chat no es una falla.
-      if (done.error !== 'cancelled' && this.items.some((item) => item.id === conversationId)) this.#fail(conversationId, done.error);
+      if (done.error !== 'cancelled' && this.items.some((item) => item.id === conversationId)) {
+        this.#fail(conversationId, done.error);
+        if (detail) this.#details[conversationId] = detail;
+      }
     } finally {
       const { [conversationId]: _done, ...rest } = this.drafts;
       this.drafts = rest;

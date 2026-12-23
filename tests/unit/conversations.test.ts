@@ -10,7 +10,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 /** Host de prueba: guarda mensajes por chat y deja cada respuesta abierta hasta que la prueba la cierra. */
 function host(ids: string[]) {
   const stored: Record<string, Message[]> = Object.fromEntries(ids.map((id) => [id, []]));
-  const open: Record<string, { write(text: string): void; end(content: string): void; fail(code: string): void }> = {};
+  const open: Record<string, { write(text: string): void; end(content: string): void; fail(code: string): void; detail(text: string): void }> = {};
   const state = { broken: false, cancelled: [] as string[], replies: [] as string[], gate: undefined as Promise<void> | undefined,
     announce: undefined as ((message: Message) => void) | undefined, last: undefined as Message | undefined };
   const add = (id: string, role: Message['role'], content: string): Message => {
@@ -31,9 +31,9 @@ function host(ids: string[]) {
     attach: async () => {},
     pin: async () => { throw 'storage'; },
     approve: async () => { throw 'storage'; },
-    reply: (id, write) => new Promise((resolve, reject) => {
+    reply: (id, write, detail) => new Promise((resolve, reject) => {
       state.replies.push(id);
-      open[id] = { write, end: (content) => resolve(state.last = add(id, 'assistant', content)), fail: reject };
+      open[id] = { write, detail, end: (content) => resolve(state.last = add(id, 'assistant', content)), fail: reject };
     }),
     cancelReply: async (id) => { state.cancelled.push(id); },
     watchMessages: async (listen) => { state.announce = listen; return () => {}; },
@@ -202,4 +202,24 @@ test('la respuesta que termina conserva la fila de su borrador y nunca aparece d
   // Y no arrastra su clave a la respuesta siguiente.
   await sync.send('otra');
   assert.notEqual(sync.rows.at(-1)!.key, draft.key);
+});
+
+test('el motivo técnico de un fallo queda en su chat, llegue antes o después del rechazo', async () => {
+  const { sync, open } = await opened();
+  await sync.send('hola');
+  open.a.detail('causa=empty_reply');
+  open.a.fail('chat_empty_reply');
+  await settled();
+  assert.deepEqual([sync.error, sync.errorDetail], ['chat_empty_reply', 'causa=empty_reply']);
+  await sync.select('b');
+  assert.equal(sync.errorDetail, undefined);
+  await sync.send('otra');
+  open.b.fail('timeout');
+  await settled();
+  assert.equal(sync.errorDetail, undefined);
+  open.b.detail('http=-');
+  assert.equal(sync.errorDetail, 'http=-');
+  // Un intento nuevo empieza limpio.
+  await sync.send('de nuevo');
+  assert.equal(sync.errorDetail, undefined);
 });

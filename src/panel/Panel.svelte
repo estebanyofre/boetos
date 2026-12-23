@@ -662,6 +662,9 @@
 
         {#if conversations?.error}
           <p class="host-error inline" role="alert">{syncError(conversations.error)}</p>
+          {#if conversations.errorDetail}
+            <details class="error-detail" data-testid="panel:error-detail"><summary>{t('conv.errorDetail')}</summary><code>{conversations.errorDetail}</code></details>
+          {/if}
         {/if}
         {#if voice.error}
           <p class="host-error inline" role="alert" data-testid="panel:voice-error">{lookup(`voice.err.${voice.error}`, undefined, t('voice.err.unknown'))}</p>

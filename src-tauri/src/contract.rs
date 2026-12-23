@@ -321,6 +321,10 @@ pub struct ChatModelView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ChatFragment {
     pub text: String,
+    /// Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
