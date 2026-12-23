@@ -60,8 +60,9 @@ jobs:
           rustflags: ''
 
       # --locked: con un Cargo.lock desactualizado no se empaqueta.
+      # --no-fail-fast: una sola corrida muestra todas las pruebas que fallan.
       - name: Pruebas (cargo test)
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Empaquetar MSI y NSIS
         shell: pwsh
