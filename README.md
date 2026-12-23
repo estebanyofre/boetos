@@ -82,6 +82,7 @@ Instalador MSI (solo Windows): `pwsh -File scripts\build-installer.ps1` (`-SkipF
 | Un solo paquete | `cargo test -p boetos-tasks --test migrations --locked` |
 | E2E de frontend (Edge headless, IPC simulado; requiere `npm run build` y Python `playwright`) | `npm run test:e2e` |
 | E2E nativa (solo Windows, app real con proveedor stub local; cerrá otras instancias) | `npm run test:native` |
+| Chat y fluidez en la app real (solo Windows, proveedor stub local) | `npm run test:native:chat` |
 | Evaluaciones grabadas (sin red ni claves) | `cargo run --locked -p boetos-review --bin review-evals` y `cargo run --locked -p boetos-provider --bin real-evals -- --replay` |
 | Bundle por ventana | `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel,workflows` |
 

@@ -297,7 +297,20 @@
   let following = $state(true);
   const toBottom = () => scroller?.scrollTo({ top: scroller.scrollHeight });
   function scrolled() {
-    if (scroller) following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    if (!scroller) return;
+    following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    if (!following && scroller.scrollTop < 400) void showEarlier();
+  }
+  /** Agrega los mensajes anteriores sin mover lo que se está leyendo. */
+  let growing = false;
+  async function showEarlier() {
+    if (growing || !scroller || !conversations?.earlier) return;
+    growing = true;
+    const { scrollTop, scrollHeight } = scroller;
+    conversations.showEarlier();
+    await tick();
+    scroller.scrollTop = scrollTop + scroller.scrollHeight - scrollHeight;
+    growing = false;
   }
   $effect(() => {
     void conversations?.selected;
@@ -560,8 +573,11 @@
         <p class="sr-only" role="status" data-testid="panel:announce">{conversations?.replying ? t('conv.thinking') : announced}</p>
         <div class="messages-scroll" bind:this={scroller} onscroll={scrolled}>
           {#if conversations?.messages.length || conversations?.replying}
+            {#if conversations?.earlier}
+              <button type="button" class="earlier" data-testid="panel:earlier" onclick={showEarlier}>{t('conv.earlier')}</button>
+            {/if}
             <ul class="messages" data-testid="panel:message-list">
-              {#each conversations?.messages ?? [] as message (message.id)}
+              {#each conversations?.shown ?? [] as message (message.id)}
                 <li data-role={message.role}>
                   {#if message.role === 'assistant'}
                     <div class="content md"><RichContent source={message.content} statusOf={(id) => blockStatus.get(id)}

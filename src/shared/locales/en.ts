@@ -79,6 +79,7 @@ export const en: Record<MessageKey, string> = {
   'conv.unread': 'New reply',
   'conv.loadFailed': 'This conversation could not be opened.',
   'conv.retry': 'Try again',
+  'conv.earlier': 'Show earlier messages',
   'conv.latest': 'Go to latest',
   'error.message_too_long': 'The message is too long. Shorten it or send it in parts.',
   'wf.dismiss': 'Dismiss',

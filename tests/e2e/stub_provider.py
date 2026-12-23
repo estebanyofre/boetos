@@ -19,6 +19,7 @@ Modos:
   del host); la segunda, que llega cuando el pedido trae `repair`, es válida.
 - `refuse`: HTTP 401 con un cuerpo de error de OpenAI (`invalid_api_key`).
 - `slow`: demora los fragmentos (~1 s entre fragmentos) para dar tiempo a cancelar.
+- `chat`: contesta con `replies`, en orden, y repite la última; como un proveedor rápido.
 
 Registra cada pedido (cantidad, si traía `response_format`, si traía `repair`).
 Nunca registra ni expone la cabecera `Authorization`.
@@ -121,6 +122,7 @@ class StubProvider:
         self._mode = "ok"
         self._lock = threading.Lock()
         self.requests: list[dict] = []
+        self.replies: list[str] = ["ok"]
         self.server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -177,10 +179,14 @@ class StubProvider:
 
     @mode.setter
     def mode(self, value: str) -> None:
-        if value not in {"ok", "repair", "refuse", "slow"}:
+        if value not in {"ok", "repair", "refuse", "slow", "chat"}:
             raise ValueError(f"modo desconocido: {value}")
         with self._lock:
             self._mode = value
+
+    def next_reply(self) -> str:
+        with self._lock:
+            return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
 
     def count(self) -> int:
         return len(self.requests)
@@ -244,6 +250,9 @@ class StubHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.stub.mode == "chat":
+            self._respond_sse(self.stub.next_reply(), include_usage=True, delay=0.004, size=24)
+            return
         review_data = extract_review_data(payload)
         language = review_data.get("language") or "es"
         asked_repair = bool(review_data.get("repair"))
@@ -253,7 +262,7 @@ class StubHandler(BaseHTTPRequestHandler):
         )
         delay = 1.0 if self.stub.mode == "slow" else 0.0
         include_usage = bool((payload.get("stream_options") or {}).get("include_usage"))
-        self._respond_sse(review, include_usage=include_usage, delay=delay)
+        self._respond_sse(json.dumps(review, ensure_ascii=False), include_usage=include_usage, delay=delay)
 
     # --- respuestas ----------------------------------------------------------------------
     def _respond_json(self, status: int, body: dict) -> None:
@@ -267,16 +276,15 @@ class StubHandler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _respond_sse(self, review: dict, *, include_usage: bool, delay: float) -> None:
+    def _respond_sse(self, text: str, *, include_usage: bool, delay: float, size: int = 48) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.finish_headers()
         try:
-            text = json.dumps(review, ensure_ascii=False)
             # Fragmentos chicos: el borrador del panel crece de a poco.
-            fragments = [text[i : i + 48] for i in range(0, len(text), 48)] or [text]
+            fragments = [text[i : i + size] for i in range(0, len(text), size)] or [text]
             for fragment in fragments:
                 if delay:
                     time.sleep(delay)

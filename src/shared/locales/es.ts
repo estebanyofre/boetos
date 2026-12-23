@@ -77,6 +77,7 @@ export const es = {
   'conv.unread': 'Respuesta nueva',
   'conv.loadFailed': 'No se pudo abrir esta conversación.',
   'conv.retry': 'Reintentar',
+  'conv.earlier': 'Ver mensajes anteriores',
   'conv.latest': 'Ir a lo último',
   'error.message_too_long': 'El mensaje es demasiado largo. Acortalo o envialo en partes.',
   'wf.dismiss': 'Cerrar el aviso',
