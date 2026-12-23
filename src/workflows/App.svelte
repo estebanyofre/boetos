@@ -407,7 +407,7 @@
                   onclick={() => void approve(record.id, record.current_version)}><Icon name="check" size={14} /> {t('wf.approve')}</button>
               {/if}
               {#if record.status === 'approved' || record.status === 'paused'}
-                <button class="wf-btn primary" disabled={wf.busy} data-testid="wf:activate" onclick={() => void activate(record.id)}><Icon name="play" size={14} /> {t('wf.activate')}</button>
+                <button class="wf-btn primary" disabled={wf.busy || (detail?.issues.length ?? 0) > 0} data-testid="wf:activate" onclick={() => void activate(record.id)}><Icon name="play" size={14} /> {t('wf.activate')}</button>
               {/if}
               {#if record.status === 'active'}
                 <button class="wf-btn" disabled={wf.busy} data-testid="wf:pause" onclick={() => void pause(record.id)}><Icon name="pause" size={14} /> {t('wf.pause')}</button>

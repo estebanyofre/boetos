@@ -14,7 +14,7 @@ Boetos es tu asistente de escritorio: un avatar siempre a mano y un panel de con
 6. [Voz: dictar, escucha activa y respuestas habladas](#6-voz-dictar-escucha-activa-y-respuestas-habladas)
 7. [Agentes y actividad](#7-agentes-y-actividad)
 8. [Automatizaciones (cron y hooks)](#8-automatizaciones-cron-y-hooks)
-9. [Proyectos y herramientas de terminal](#9-proyectos-y-herramientas-de-terminal)
+9. [Proyectos](#9-proyectos)
 10. [Memoria](#10-memoria)
 11. [Skills](#11-skills)
 12. [Servidores MCP](#12-servidores-mcp)
@@ -158,7 +158,7 @@ Mientras Boetos habla o responde, no te escucha (para no oírse a sí mismo).
 - Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los pueden crear los agentes.
 - Elegir si lo que crean los agentes **rige de inmediato o espera tu aprobación**.
 
-**Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado y el **registro paso a paso**. Podés detener una ejecución. Un interruptor alterna entre la actividad de los agentes y la de las **herramientas de terminal**.
+**Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado y el **registro paso a paso**. Podés detener una ejecución.
 
 Los agentes pueden además **avisarte**: mostrar una notificación del sistema, abrir un **chat nuevo** con un mensaje y, si hace falta, **decirlo en voz alta**.
 
@@ -167,7 +167,7 @@ Los agentes pueden además **avisarte**: mostrar una notificación del sistema, 
 **Ajustes › Automatizaciones.** Hay dos tipos:
 
 - **Schedule**: despierta a un agente en horarios que vos definís.
-- **Hook**: lo despierta cuando pasa algo (`app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_stalled`…).
+- **Hook**: lo despierta cuando pasa algo (`app_started`, `run_completed`, `run_failed`, `conversation_message`).
 
 Al crear un schedule se usa el **escritor de cron**: elegís la frecuencia (cada N minutos, cada hora, todos los días, de lunes a viernes, un día de la semana, un día del mes) y la hora, o escribís la expresión a mano. Debajo ves **los próximos 3 disparos**. Es la hora **local** de tu equipo.
 
@@ -220,11 +220,11 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 **Cuando algo falla y topes.** En un run fallido, interrumpido o cancelado, **Reintentar desde el paso fallido** retoma sin repetir lo ya hecho (si no cambiaste el workflow). Debajo de la lista están los **topes globales** de disparos por hora y ejecuciones a la vez. Por seguridad, lo que escribe un modelo, una página o un archivo no puede elegir a qué ruta o dirección actúa un paso.
 
-## 9. Proyectos y herramientas de terminal
+## 9. Proyectos
 
-**Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas en las que querés que Boetos ayude.
+**Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas que querés que Boetos pueda mirar.
 
-Boetos puede **mirar un proyecto** (estado de git, archivos tocados hace poco, herramientas corriendo) y **lanzar herramientas de terminal** dentro de la carpeta: `codex`, `claude` y `opencode`. Están restringidas a esa lista, sin intérprete de comandos. Las ves en la actividad; si una herramienta pasa **5 minutos sin dar señales** se marca como *trabada* y te llega un aviso del sistema. Se pueden cancelar. Claude y OpenCode corren solo con tu configuración de usuario: no usan los hooks, MCP ni plugins de la carpeta, ni leen su `CLAUDE.md` o `AGENTS.md`.
+Preguntale por un proyecto y te cuenta su **estado de git** y qué **archivos cambiaron** en los últimos 15 minutos. Solo mira: no cambia nada en la carpeta ni ejecuta herramientas en ella.
 
 ## 10. Memoria
 
@@ -278,7 +278,6 @@ Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Per
 - **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla.
 - **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
 - **Autonomía acotada**: los agentes actúan solos pero dentro de límites fijos, y todo queda en el registro de actividad.
-- **Herramientas de terminal**: lista cerrada, dentro de la carpeta del proyecto, sin intérprete de comandos.
 - El registro de la app (`boetos.log`) no guarda secretos ni el contenido de tus conversaciones.
 
 ## 17. Atajos y variables de entorno

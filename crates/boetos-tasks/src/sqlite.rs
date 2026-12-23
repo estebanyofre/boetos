@@ -52,6 +52,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0016_workflow_scheduler.sql"),
     include_str!("../migrations/0017_workflow_human.sql"),
     include_str!("../migrations/0018_mcp_skills.sql"),
+    include_str!("../migrations/0019_remove_cli_jobs.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "

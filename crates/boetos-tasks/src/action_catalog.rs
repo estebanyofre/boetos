@@ -25,7 +25,7 @@ pub enum ActionGroup {
     Memory,
     /// Subagentes y sus ejecuciones.
     Agents,
-    /// Proyectos y trabajos de terminal.
+    /// Proyectos (solo lectura).
     Projects,
     /// Schedules, hooks y skills.
     Automation,
@@ -74,9 +74,7 @@ impl ActionGroup {
             Self::Core => "lo básico",
             Self::Memory => "borrar y relacionar recuerdos, y ver de qué chat salieron",
             Self::Agents => "encargar tareas a subagentes y seguir sus ejecuciones",
-            Self::Projects => {
-                "ver el estado de una carpeta de trabajo y lanzar Codex, Claude Code u OpenCode en ella"
-            }
+            Self::Projects => "ver el estado de las carpetas de trabajo registradas",
             Self::Automation => {
                 "repetir un pedido con un horario, reaccionar a un evento y guardar instrucciones reutilizables (skills)"
             }
@@ -96,7 +94,7 @@ impl ActionGroup {
             Self::Core => &[],
             Self::Memory => &["olvida", "forget", "recuerdos"],
             Self::Agents => &["subagente", "subagent", "delega", "agentes"],
-            Self::Projects => &["proyecto", "project", "codex", "claude code", "opencode"],
+            Self::Projects => &["proyecto", "project"],
             Self::Automation => &["schedule", "hook", "skill", "recordame", "todos los dias"],
             Self::Settings => &["ajuste", "setting", "configuracion", "volumen", "idioma"],
             Self::Mcp => &["mcp", "gmail", "mail", "correo", "calendar"],
@@ -466,49 +464,13 @@ static ACTIONS: &[Spec] = &[
         name: "project_status",
         group: ActionGroup::Projects,
         needs: Needs::Nothing,
-        help: "Mira la carpeta de un proyecto: git, archivos tocados hace poco, herramientas corriendo y trabajos de terminal. Solo lee.",
+        help: "Mira la carpeta de un proyecto: git y archivos tocados hace poco. Solo lee.",
         params: &[req(
             "project",
             Kind::Text,
             "Nombre del proyecto, tal como figura en list_projects.",
         )],
         example: r#"{"project":"Mi app"}"#,
-    },
-    Spec {
-        name: "run_cli",
-        group: ActionGroup::Projects,
-        needs: Needs::Nothing,
-        help: "Encarga trabajo de programación a una herramienta de terminal dentro de la carpeta de un proyecto. Puede necesitar la aprobación de la persona. Seguilo con cli_status.",
-        params: &[
-            req("project", Kind::Text, "Nombre del proyecto."),
-            req(
-                "tool",
-                Kind::Choice(&["codex", "claude", "opencode"]),
-                "Herramienta a usar.",
-            ),
-            req(
-                "prompt",
-                Kind::Text,
-                "Pedido completo: la herramienta no ve esta conversación.",
-            ),
-        ],
-        example: r#"{"project":"Mi app","tool":"claude","prompt":"Corré las pruebas y explicá las que fallan, sin cambiar código."}"#,
-    },
-    Spec {
-        name: "cli_status",
-        group: ActionGroup::Projects,
-        needs: Needs::Nothing,
-        help: "Muestra el estado y la salida reciente de un trabajo de terminal.",
-        params: &[req("id", Kind::Text, "Id que devolvió run_cli.")],
-        example: r#"{"id":"cli-1"}"#,
-    },
-    Spec {
-        name: "cancel_cli",
-        group: ActionGroup::Projects,
-        needs: Needs::Nothing,
-        help: "Detiene un trabajo de terminal.",
-        params: &[req("id", Kind::Text, "Id del trabajo.")],
-        example: r#"{"id":"cli-1"}"#,
     },
     // ---- Automatización ----
     Spec {
@@ -546,7 +508,7 @@ static ACTIONS: &[Spec] = &[
             req(
                 "event",
                 Kind::Choice(HOOK_EVENTS),
-                "Evento que lo dispara: arranque de la app, ejecución terminada o fallida, mensaje de la persona, o trabajo de terminal terminado, fallido o detenido.",
+                "Evento que lo dispara: arranque de la app, ejecución terminada o fallida, o mensaje de la persona.",
             ),
             req(
                 "prompt",
@@ -1369,6 +1331,28 @@ mod tests {
         let native = action_help(CHAT, &loaded, true);
         assert!(!native.contains("boetos-action") && !native.contains("###"));
         assert!(native.contains("load_actions"));
+    }
+
+    #[test]
+    fn retired_terminal_actions_are_unknown_and_not_offered() {
+        for name in ["run_cli", "cli_status", "cancel_cli"] {
+            let args = json!({"id": "x", "project": "p", "tool": "claude", "prompt": "x"});
+            assert_eq!(
+                decode_action(name, args).unwrap_err().action,
+                None,
+                "{name}"
+            );
+        }
+        let offered: Vec<_> = action_tools(CHAT, &BTreeSet::from([ActionGroup::Projects]))
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
+        assert!(offered.contains(&"project_status"));
+        assert!(
+            !offered.iter().any(|name| name.contains("cli")),
+            "{offered:?}"
+        );
+        assert!(!HOOK_EVENTS.iter().any(|event| event.starts_with("cli_")));
     }
 
     #[test]

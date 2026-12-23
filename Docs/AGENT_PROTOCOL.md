@@ -44,7 +44,7 @@ El catálogo (`crates/boetos-tasks/src/action_catalog.rs`) es la fuente única d
 
 El modelo recibe siempre el grupo básico y pide el resto con `load_actions` (`mcp`, `workflows`, `automation`, `settings`, `projects`, `agents`, `memory`); los que se deducen de los últimos mensajes de la persona ya vienen cargados. Cargar un grupo no gasta una vuelta. No se ofrecen las de delegación a quien no puede delegar ni las que necesitan a la persona fuera de un chat.
 
-La lista es cerrada: `load_actions`, `delegate`, `list_agents`, `list_runs`, `run_status`, `wait_run`, `cancel_run`, `create_agent`, `schedule`, `hook`, `save_skill`, `ask_user` ([preguntas a la persona](#preguntas-a-la-persona-ask_user)) y las de [proyectos y trabajos de terminal](#proyectos-y-trabajos-de-terminal). Se atienden hasta 4 acciones por respuesta.
+La lista es cerrada: `load_actions`, `delegate`, `list_agents`, `list_runs`, `run_status`, `wait_run`, `cancel_run`, `create_agent`, `schedule`, `hook`, `save_skill`, `ask_user` ([preguntas a la persona](#preguntas-a-la-persona-ask_user)) y las de [proyectos](#proyectos). Se atienden hasta 4 acciones por respuesta.
 
 ### Correcciones y skills aprendidas
 
@@ -101,7 +101,7 @@ El agente del chat puede leer y cambiar ajustes y usar servidores MCP. Las accio
 
 ## Disparadores
 
-Un schedule despierta a un agente cada cierto tiempo (mínimo 60 segundos); un hook, cuando ocurre un evento interno: `app_started`, `run_completed`, `run_failed` o `conversation_message`, a los que se suman `cli_finished`, `cli_failed` y `cli_stalled` con los trabajos de terminal. Los que crea la persona nacen aprobados; los que propone un agente no se disparan hasta que se aprueban. Solo corren con la app abierta y comparten un tope de 30 disparos automáticos por hora.
+Un schedule despierta a un agente cada cierto tiempo (mínimo 60 segundos); un hook, cuando ocurre un evento interno: `app_started`, `run_completed`, `run_failed` o `conversation_message`. Los que crea la persona nacen aprobados; los que propone un agente no se disparan hasta que se aprueban. Solo corren con la app abierta y comparten un tope de 30 disparos automáticos por hora.
 
 Los workflows tienen sus propios disparadores y su propio planificador (TK #55, [ADR-0008](adr/0008-workflows.md)), con topes separados: `trigger.schedule` con cron y `catchup` (`skip`, `once`, `all`) para los disparos perdidos con el equipo apagado o suspendido, `trigger.interval` relativo al último run, `trigger.hook` con los mismos eventos más `workflow_finished` y `workflow_failed` (encadenar workflows sin ciclos), y `trigger.poll`, que mide cada cierto tiempo sin gastar al agente y solo dispara si el resultado cambió (`changed`, `unique`, `greatest`, con `for` y cebado al activar). Solo corren workflows en estado `active` y solo con la app abierta.
 
@@ -130,29 +130,19 @@ La pasarela SQLite `ToolGateway` admite acciones manuales sobre servidores local
 | Perfiles de modelo | Editar los perfiles permanentes, incluyendo prompt, origen y asignaciones. | Editar perfiles permanentes y temporales (prompt y vencimiento solo en los temporales) y sus asignaciones. |
 | Agentes | Editar el Coordinador y ver la configuración efectiva de los subagentes temporales en el centro de actividad. | Editar el agente principal y los subagentes (nombre, prompt, modelo, vueltas máximas y si puede delegar); borrar subagentes con sus ejecuciones y automatizaciones. |
 | Automatizaciones | — | Crear, aprobar, pausar, reanudar y borrar schedules y hooks. |
-| Proyectos | — | Registrar y quitar carpetas de trabajo ([protocolo](#proyectos-y-trabajos-de-terminal)). |
+| Proyectos | — | Registrar y quitar carpetas de trabajo ([protocolo](#proyectos)). |
 
 Instalar, habilitar y asignar son acciones distintas. Incluso con una asignación vigente, cada llamada se valida contra las políticas de la app y los permisos del usuario. Los subagentes reciben solo las capacidades necesarias para la subtarea, dentro del alcance autorizado para la tarea principal y para la delegación. Los perfiles temporales no instalan conectores, no agregan permisos y no eligen herramientas ajenas al catálogo elegible. Si cambia la definición de una herramienta, revisar el cambio antes de volver a autorizarla. Revocar o desactivar bloquea nuevas llamadas, incluso en ejecuciones ya iniciadas.
 
-## Proyectos y trabajos de terminal
+## Proyectos
 
-La persona registra **proyectos**: carpetas de trabajo con nombre único (sin distinguir mayúsculas, de hasta 60 caracteres) y ruta absoluta canónica que debe existir. Quitar un proyecto borra sus trabajos; la carpeta no se toca. El orquestador recibe la lista de proyectos en su prompt.
+La persona registra **proyectos**: carpetas de trabajo con nombre único (sin distinguir mayúsculas, de hasta 60 caracteres) y ruta absoluta canónica que debe existir. Quitar un proyecto no toca la carpeta. El orquestador recibe la lista de proyectos en su prompt.
 
-Un **trabajo de terminal** lanza dentro de la carpeta de un proyecto una herramienta externa de una lista cerrada, en su modo no interactivo: Codex (`exec`), Claude Code (`-p`) u OpenCode (`run`). El ejecutable se busca en el `PATH` y se lanza directo, sin intérprete de comandos: el pedido viaja como un único argumento y nunca lo interpreta una shell. La salida combinada se guarda a medida que llega, pero solo la cola (20 000 caracteres). Claude se lanza con `--setting-sources user --strict-mcp-config` y el pedido detrás de `--`: no ejecuta hooks ni servidores MCP del repositorio, y tampoco lee su `CLAUDE.md` ni el resto de `.claude/` (ni los MCP propios de la persona). OpenCode (2.x) se lanza con `run --standalone --` y `OPENCODE_DISABLE_PROJECT_CONFIG=1`: no carga MCP, plugins ni `AGENTS.md` del repositorio. Codex ignora esa configuración en carpetas no confiadas.
+Boetos solo los mira. `list_projects` los enumera y `project_status` resume `git status` y los archivos modificados en los últimos 15 minutos (sin recorrer dependencias ni artefactos).
 
-| Quién lo inicia | Qué ocurre |
-|---|---|
-| La persona (`start_cli`) | Pasa a la cola y arranca sin aprobación previa. |
-| Un agente (`run_cli`) | Queda pendiente hasta que la persona lo aprueba (`approve_cli`); sin aprobar no arranca. |
+En **Ajustes → Proyectos** se registra una carpeta (ruta absoluta y nombre, que se sugiere a partir de la ruta) y se quita con confirmación, con las acciones `add_project` y `remove_project` del comando de orquestación.
 
-- Estados: `pending`, `queued`, `running`, `completed`, `failed` y `cancelled`. Termina en `completed` solo con código de salida 0; si el ejecutable no está en el `PATH` o no se puede lanzar, falla con una nota en la salida.
-- Límites: 6 trabajos vivos a la vez y pedidos de hasta 8 000 caracteres. Un trabajo en curso que lleva 300 segundos sin salida se marca una sola vez como detenido (`stalled`); la salida nueva levanta el aviso.
-- `cancel_cli` detiene un trabajo en curso y mata también a sus procesos hijos; sobre uno pendiente equivale a rechazarlo.
-- Al cerrar sin cancelarse dispara el hook `cli_finished` o `cli_failed`, con el pedido y la cola de la salida; el aviso de inactividad dispara `cli_stalled`.
-- `project_status` es de solo lectura: resume `git status`, los archivos modificados en los últimos 15 minutos (sin recorrer dependencias ni artefactos), los procesos de las herramientas que están corriendo y los trabajos vivos del proyecto.
-- Tras un cierre inesperado, los trabajos en cola o en curso pasan a `failed`; los pendientes siguen esperando a la persona.
-
-En **Ajustes → Proyectos** se registra una carpeta (ruta absoluta y nombre, que se sugiere a partir de la ruta) y se quita con confirmación. En la vista de **Actividad** se lanza un trabajo eligiendo proyecto y herramienta, y se aprueba, rechaza o cancela cada uno; el contador del panel suma los trabajos vivos a las ejecuciones vivas. Son las acciones `add_project`, `remove_project`, `start_cli`, `approve_cli` y `cancel_cli` del comando de orquestación, que devuelve los proyectos y los últimos 30 trabajos en la misma vista. Estas herramientas corren con los permisos de la persona y todavía sin aislamiento; ver [Seguridad](SECURITY_MODEL.md#estado-de-la-integracion-de-agentes-externos).
+Boetos no lanza herramientas de terminal: esa función (Codex, Claude Code y OpenCode) se retiró en el TK #93.
 
 ## Interfaces e implementación
 

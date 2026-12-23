@@ -95,6 +95,32 @@ fn params_are_checked_against_the_component_schema() {
     assert_eq!(find(&issues, "params.invalid").path, "/nodes/0/params");
 }
 
+/// Un workflow guardado puede nombrar un evento retirado: el motivo tiene que entenderse.
+#[test]
+fn a_retired_event_is_explained_in_triggers_and_nodes() {
+    let def = tweak(|v| {
+        v["triggers"] =
+            json!([{"id": "h", "type": "trigger.hook", "params": {"event": "cli_finished"}}]);
+        v["nodes"][1] = json!({"id": "subio", "type": "flow.wait_for_event",
+            "params": {"event": "cli_stalled", "timeout": "1m"}});
+    });
+    let issues = check(&def);
+    let retired: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.code == "event.retired")
+        .collect();
+    assert_eq!(retired.len(), 2, "{issues:#?}");
+    assert!(retired.iter().any(|i| i.path == "/triggers/0/params/event"));
+    assert!(retired.iter().any(|i| i.path == "/nodes/1/params/event"));
+    assert!(retired[0].message.contains("ya no existe"));
+
+    // Un evento que nunca existió sigue siendo un parámetro inválido.
+    let issues = check(&tweak(|v| {
+        v["triggers"] = json!([{"id": "h", "type": "trigger.hook", "params": {"event": "nada"}}]);
+    }));
+    find(&issues, "params.invalid");
+}
+
 #[test]
 fn a_while_without_a_cap_is_rejected() {
     let def = tweak(|v| {

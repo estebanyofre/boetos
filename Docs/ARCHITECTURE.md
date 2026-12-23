@@ -48,7 +48,7 @@ crates/
     migrations/                     # Migraciones SQLite versionadas
     src/sqlite/                     # Adaptador SQLite (escritor único)
     src/mcp/                        # Transportes de servidores MCP: stdio (con aislamiento) y HTTP remoto
-    src/projects.rs, cli_runner.rs, project_watch.rs   # Proyectos y herramientas externas en su carpeta
+    src/projects.rs, project_watch.rs   # Proyectos: carpetas registradas, solo lectura
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
   boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones
@@ -61,7 +61,7 @@ Docs/                               # Especificación, ADR y registros de medici
 .agents/skills/, skills-lock.json   # Skills para agentes de código: no son código del producto
 ```
 
-Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. La ejecución de procesos se limita a lanzar una herramienta externa de una lista cerrada dentro de la carpeta de un proyecto registrado, sin shell y con argumentos fijos ([protocolo](AGENT_PROTOCOL.md#proyectos-y-trabajos-de-terminal)); MCP corre sus servidores con su propio aislamiento. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
+Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. Los procesos que lanza la app son los servidores MCP locales que la persona registró, que corren con sus permisos y sin aislamiento ([Seguridad](SECURITY_MODEL.md)), y consultas o utilidades fijas, como `git status` en un proyecto o el motor de voz local; ninguno pasa por un intérprete de comandos. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
 
 ## Piezas intercambiables
 
@@ -181,10 +181,10 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
 ### Suscripciones personales y API
 
-Mantener dos modos explícitos: **API con clave propia** para proveedores de modelos, y **cuenta personal a través de un agente instalado** para Codex o Claude Code. La segunda opción aprovecha únicamente las capacidades que la herramienta oficial habilite para esa cuenta; no transforma la suscripción en un endpoint de chat genérico.
+Mantener dos modos explícitos: **API con clave propia** para proveedores de modelos, y **cuenta personal** de ChatGPT con su inicio de sesión oficial ([ADR-0010](adr/0010-cuenta-de-chatgpt.md)). Anthropic no permite lo mismo con Claude.ai, así que Claude se usa solo con API key.
 
-El adaptador inicia o comprueba el inicio de sesión usando la interfaz oficial de la herramienta; la herramienta mantiene su sesión. Boetos modela estados como `disconnected`, `connected`, `auth_required` y `usage_limited`, sin leer tokens de otras aplicaciones ni copiarlos a SQLite. Antes de habilitar cada adaptador, verificar que la versión, el plan y las condiciones vigentes permiten el flujo programático y su distribución desde una aplicación de terceros. Una integración por CLI o App Server puede tener condiciones distintas de un SDK embebido. Primer paso implementado: los [trabajos de terminal](AGENT_PROTOCOL.md#proyectos-y-trabajos-de-terminal) lanzan Codex, Claude Code u OpenCode por su CLI dentro de la carpeta de un proyecto, con el inicio de sesión de la propia herramienta; los estados de sesión del adaptador quedan pendientes.
+Boetos no lee tokens de otras aplicaciones ni los copia a SQLite, y no lanza agentes externos (Codex, Claude Code, OpenCode): esa función se retiró en el TK #93. La [investigación de sus interfaces](AGENT_CLI_INTERFACES.md) queda como referencia histórica.
 
 ### Incorporación de módulos
 
-Añadir otros proveedores cuando exista un segundo uso real y después de pasar la evaluación de calidad. Voz, agentes externos y modelos pesados se activan bajo demanda. El producto tiene un único Coordinador (agente), distinto del servicio de tareas (código), que puede reutilizar perfiles de subagentes o crear perfiles permanentes o temporales, con un catálogo compartido de herramientas y skills; ver [contratos de agentes](AGENT_PROTOCOL.md). MCP se reserva para herramientas; ACP o adaptadores específicos para sesiones de agentes. Evaluar Goose frente al flujo propio cuando existan necesidades de planificación y delegación comprobables; enriquecer el dominio antes de dividir el workspace en más crates.
+Añadir otros proveedores cuando exista un segundo uso real y después de pasar la evaluación de calidad. Voz y modelos pesados se activan bajo demanda. El producto tiene un único Coordinador (agente), distinto del servicio de tareas (código), que puede reutilizar perfiles de subagentes o crear perfiles permanentes o temporales, con un catálogo compartido de herramientas y skills; ver [contratos de agentes](AGENT_PROTOCOL.md). MCP se reserva para herramientas. Evaluar Goose frente al flujo propio cuando existan necesidades de planificación y delegación comprobables; enriquecer el dominio antes de dividir el workspace en más crates.

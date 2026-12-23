@@ -9,15 +9,15 @@ use std::{
 };
 
 use boetos_tasks::{
-    Agent, AgentDraft, CliJob, CliTool, Origin, Project, RepositoryError, Run, RunSource, RunStep,
-    SqliteRepository, Trigger, TriggerDraft, TriggerKind, display_path, project_path,
+    Agent, AgentDraft, Origin, Project, RepositoryError, Run, RunSource, RunStep, SqliteRepository,
+    Trigger, TriggerDraft, TriggerKind, display_path, project_path,
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::{
     contract::{
-        AgentInput, AgentView, CliJobView, OrchestraAction, OrchestraView, PANEL_LABEL,
-        ProjectView, RunStepView, RunView, TriggerInput, TriggerView,
+        AgentInput, AgentView, OrchestraAction, OrchestraView, PANEL_LABEL, ProjectView,
+        RunStepView, RunView, TriggerInput, TriggerView,
     },
     orchestrator::Orchestrator,
 };
@@ -26,8 +26,6 @@ type Reply<T> = Result<T, &'static str>;
 
 /// Ejecuciones que se envían al panel.
 const RUN_LIMIT: u32 = 60;
-/// Trabajos de terminal que se envían al panel.
-const CLI_LIMIT: u32 = 30;
 
 /// Estado del módulo: el repositorio compartido.
 pub struct OrchestraService {
@@ -125,25 +123,6 @@ fn project_view(p: Project) -> ProjectView {
     }
 }
 
-fn job_view(j: CliJob) -> CliJobView {
-    CliJobView {
-        id: j.id,
-        project_id: j.project_id,
-        project_name: j.project_name,
-        tool: j.tool.as_str().into(),
-        prompt: j.prompt,
-        state: j.state.as_str().into(),
-        origin: j.origin.as_str().into(),
-        exit_code: j.exit_code,
-        output: j.output,
-        stalled: j.stalled,
-        created_at: j.created_at,
-        started_at: j.started_at,
-        last_output_at: j.last_output_at,
-        finished_at: j.finished_at,
-    }
-}
-
 fn draft(input: &AgentInput) -> AgentDraft {
     AgentDraft {
         name: input.name.clone(),
@@ -205,14 +184,6 @@ impl OrchestraService {
                 .into_iter()
                 .map(project_view)
                 .collect(),
-            cli_jobs: self
-                .db
-                .cli_jobs(CLI_LIMIT)
-                .await
-                .map_err(storage)?
-                .into_iter()
-                .map(job_view)
-                .collect(),
             autonomous: false,
         })
     }
@@ -270,18 +241,6 @@ impl OrchestraService {
             OrchestraAction::RemoveProject { id } => {
                 self.db.delete_project(id).await.map_err(storage)?
             }
-            OrchestraAction::StartCli {
-                project_id,
-                tool,
-                prompt,
-            } => {
-                let tool = CliTool::parse(&tool).ok_or("invalid")?;
-                engine
-                    .start_cli(project_id, tool, prompt, Origin::User)
-                    .await?;
-            }
-            OrchestraAction::ApproveCli { id } => engine.approve_cli(&id).await?,
-            OrchestraAction::CancelCli { id } => engine.cancel_cli(&id).await?,
             OrchestraAction::SetAutonomy { enabled } => engine.set_autonomous(enabled),
         }
         let mut view = self.view().await?;

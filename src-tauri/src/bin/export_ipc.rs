@@ -77,7 +77,6 @@ fn main() -> io::Result<()> {
         contract::CronPreview::decl(&config),
         contract::ChatGptView::decl(&config),
         contract::ProjectView::decl(&config),
-        contract::CliJobView::decl(&config),
         contract::TriggerInput::decl(&config),
         contract::OrchestraAction::decl(&config),
         contract::OrchestraView::decl(&config),
