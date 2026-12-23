@@ -46,7 +46,7 @@ No son las skills del producto (ver [GLOSSARY.md](GLOSSARY.md)): son instruccion
 
 - Viven en `.agents/skills/` y se versionan con el repo; `skills-lock.json` fija fuente, commit y hash de cada una. Son copias de terceros: no editarlas a mano ni agregar dependencias por su causa.
 - Siempre a nivel proyecto: `npx skills add <owner/repo> --skill <nombre> -y --no-gitignore`, `npx skills update` o `npx skills remove <nombre>`; nunca `-g`.
-- Antes de agregar una: leer su contenido (tiene que funcionar como `SKILL.md` suelto, sin plugins, scripts ni subagentes de otro harness), licencia explícita, auditorías de skills.sh sin alertas críticas y que no repita una existente.
+- Antes de agregar una: leer su contenido (tiene que funcionar como `SKILL.md` suelto, sin plugins, scripts ni subagentes de otro harness), licencia explícita, auditorías de skills.sh sin alertas críticas y que no repita una existente. Al agregarla o quitarla, actualizar [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (lo comprueba `tests/unit/licenses.test.ts`).
 - Orientan, no mandan: si una skill propone valores o una librería (duraciones, curvas, un motor de animación), prevalecen los docs. `rive` es del proveedor y empuja hacia su motor, y [ADR-0002](Docs/adr/README.md) sigue en propuesta; `better-icons` se usa con `npx` y prefijo `lucide:`, el set de `src/shared/Icon.svelte`.
 
 ## Desarrollo local

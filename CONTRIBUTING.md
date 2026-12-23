@@ -63,5 +63,6 @@ Nunca publiques claves, tokens, rutas con nombres de personas ni contenido de pe
 5. Abrí el PR hacia `develop` con la plantilla completa: qué cambia, issue, cómo se probó y entorno de las pruebas manuales.
 6. Cambios de UI, foco o gestos: adjuntá evidencia según [Pruebas gráficas locales](Docs/LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
 7. Actualizá en el mismo PR los documentos que el cambio invalide.
-8. Un PR = un cambio. No mezcles refactors ajenos al issue.
-9. El mantenedor revisa y decide dónde integrarlo; puede pedir cambios o redirigirlo.
+8. Lo que aportás se publica con la licencia [MIT](LICENSE) del proyecto; no incluyas código de otros sin su licencia y su aviso en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+9. Un PR = un cambio. No mezcles refactors ajenos al issue.
+10. El mantenedor revisa y decide dónde integrarlo; puede pedir cambios o redirigirlo.
