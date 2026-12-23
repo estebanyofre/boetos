@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../shared/Icon.svelte';
-  import { t } from '../shared/i18n.svelte';
+  import { englishResult } from '../shared/host-results';
+  import { locale, t } from '../shared/i18n.svelte';
   import type { ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
 
   /**
@@ -58,7 +59,7 @@
       {#if busy && busy !== 'reject'}<span class="state" role="status">{t('proposal.working')}</span>{/if}
     </div>
   {:else}
-    <p class="state" class:fail={!resolved.ok} data-testid="proposal:state">{resolved.ok ? t(`proposal.done.${resolved.decision}`) : t('proposal.failed')} — {resolved.text}</p>
+    <p class="state" class:fail={!resolved.ok} data-testid="proposal:state">{resolved.ok ? t(`proposal.done.${resolved.decision}`) : t('proposal.failed')} — {locale.lang === 'en' ? englishResult(resolved.text) : resolved.text}</p>
   {/if}
 </section>
 

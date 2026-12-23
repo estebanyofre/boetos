@@ -45,7 +45,7 @@ El avatar es un robot 2D que vive sobre tus ventanas, sin molestar: no toma el f
 - **Mantener y arrastrar**: lo agarrás y lo movés; al soltarlo cae y aterriza.
 - **Clic derecho**: menú del avatar (*Abrir panel*, *Mover avatar* a una esquina o al centro y *Ocultar avatar*).
 - **Ícono de la bandeja**: *Abrir panel*, *Mostrar u ocultar avatar*, *Workflows*, *Mover avatar* (a las esquinas o al centro), *Tamaño del avatar* y *Salir de Boetos*. También muestra la revisión de cambios en curso y permite cancelarla.
-- **Idioma**: español o inglés, en **Ajustes › General**. Cambia en el momento las ventanas, los dos menús y los avisos del sistema. La primera vez, Boetos usa el idioma de tu equipo. Las tarjetas de aprobación, y lo que el agente escribe por su cuenta, pueden seguir en español.
+- **Idioma**: español o inglés, en **Ajustes › General**. Cambia en el momento las ventanas, los dos menús, los avisos del sistema y las tarjetas de aprobación nuevas; una tarjeta ya mostrada conserva el idioma con el que se creó. La primera vez, Boetos usa el idioma de tu equipo. El agente te contesta en el idioma en que le escribís.
 - **Aparece y desaparece con efectos**: al abrir la app se «materializa» con un destello; al cerrarla se desvanece.
 
 ### Qué te dice el avatar
