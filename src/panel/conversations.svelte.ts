@@ -18,7 +18,7 @@ export interface Row { key: string; message?: Message }
 
 /** Mensajes que se dibujan al abrir un chat. */
 export const PAGE = 30;
-/** Mensajes anteriores que se suman por vez: pocos, para que entren en un cuadro sin trabar. */
+/** Máximo de mensajes anteriores que se suman por vez, para que entren en un cuadro sin trabar. */
 export const STEP = 5;
 
 /**
@@ -69,8 +69,11 @@ export class ConversationSync {
 
   /** El chat elegido tiene una respuesta en curso. */
   get replying(): boolean {
-    return this.isReplying(this.selected);
+    return this.#replying;
   }
+
+  // Derivado: llegan muchos fragmentos por segundo y ninguno cambia esto ni las filas.
+  #replying = $derived.by(() => this.isReplying(this.selected));
 
   isReplying(conversationId: string | undefined): boolean {
     return conversationId !== undefined && this.drafts[conversationId] !== undefined;
@@ -91,15 +94,15 @@ export class ConversationSync {
    * Lo que se dibuja, con la respuesta en curso al final. Al terminar, el mensaje conserva la
    * clave de su borrador: lo ya dibujado queda y no se arma de nuevo toda la respuesta.
    */
-  get rows(): Row[] {
+  rows: Row[] = $derived.by(() => {
     const rows: Row[] = this.shown.map((message) => ({ key: this.#rowKeys.get(message.id) ?? message.id, message }));
     if (this.replying) rows.push({ key: this.#liveKeys.get(this.selected!) ?? 'draft' });
     return rows;
-  }
+  });
 
-  /** Suma a la vista la tanda anterior de mensajes. */
-  showEarlier() {
-    this.earlier = Math.max(0, this.earlier - STEP);
+  /** Suma a la vista los `count` mensajes anteriores. */
+  showEarlier(count = STEP) {
+    this.earlier = Math.max(0, this.earlier - count);
   }
 
   /** Borrador de la respuesta en curso del chat elegido. */

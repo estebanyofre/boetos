@@ -1,6 +1,6 @@
 // Markdown seguro: `marked` solo como lexer. Produce un árbol de datos, nunca HTML.
 // `Markdown.svelte` lo pinta con nodos de Svelte: no hay enlaces, imágenes ni HTML activo.
-import { lexer, type Token } from 'marked';
+import { lexer, type Token, type TokensList } from 'marked';
 
 export type { MarkedToken, Token, Tokens } from 'marked';
 
@@ -15,6 +15,56 @@ export function parseMarkdown(source: string): Token[] {
     return [{ type: 'paragraph', raw: source, text: source, tokens: [{ type: 'text', raw: source, text: source }] }];
   }
 }
+
+/**
+ * Analizador para un texto que crece, como una respuesta en curso. Devuelve lo mismo que
+ * `parseMarkdown`, pero si el texto continúa al anterior conserva los bloques ya cerrados —los
+ * mismos objetos, para que no se vuelvan a dibujar— y analiza solo desde el último. Cada
+ * mensaje necesita el suyo: recuerda el texto anterior.
+ */
+export function growingParser(): (source: string) => Token[] {
+  let before = '';
+  /** Bloques que ya no cambian y el texto que ocupan. */
+  let closed: Token[] = [];
+  let kept = '';
+  /** Lo anterior tenía una definición `[id]: url`, que puede cambiar cualquier otro bloque. */
+  let linked = false;
+  return (source) => {
+    const grew = !linked && before !== '' && source.startsWith(before);
+    if (!grew) {
+      closed = [];
+      kept = '';
+    }
+    before = source;
+    let tail = parseMarkdown(source.slice(kept.length));
+    linked = definesLinks(tail);
+    if (linked && closed.length) {
+      closed = [];
+      kept = '';
+      tail = parseMarkdown(source);
+    }
+    const tokens = [...closed, ...tail];
+    if (linked) return tokens;
+    // El último bloque puede seguir creciendo, y uno recién empezado puede terminar siendo parte del
+    // anterior: se corta solo tras una línea en blanco y con al menos una línea completa después.
+    let last = tail.length - 1;
+    let rest = tail[last]?.raw ?? '';
+    while (last > 0 && !(tail[last].type !== 'space' && rest.trimStart().includes('\n') && /\n[ \t]*\n$/.test(tail[last - 1].raw))) {
+      rest = tail[--last].raw + rest;
+    }
+    const ready = tail.slice(0, Math.max(0, last));
+    const text = ready.map((token) => token.raw).join('');
+    // Si el analizador normalizó algo (tabulaciones, saltos de Windows), no se sabe dónde cortar.
+    if (text && source.startsWith(text, kept.length)) {
+      closed = [...closed, ...ready];
+      kept += text;
+    }
+    return tokens;
+  };
+}
+
+/** `true` si el texto define enlaces por referencia, a cualquier profundidad. */
+const definesLinks = (tokens: Token[]) => Object.keys((tokens as Partial<TokensList>).links ?? {}).length > 0;
 
 const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
 

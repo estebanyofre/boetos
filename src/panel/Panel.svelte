@@ -21,7 +21,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { chatPhaseOf, hidePanel, idle, native, publishDemoFragment, setChatPhase, setListening, signalWake, watchReducedMotion, watchShell, watchStopListening } from '../shared/visual-host';
   import { nativeConversationApi, type ConversationApi } from './conversation-api';
-  import { ConversationSync } from './conversations.svelte';
+  import { ConversationSync, PAGE, STEP } from './conversations.svelte';
   import Activity from './Activity.svelte';
   import { orchestra, startOrchestra } from './orchestra.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
@@ -331,19 +331,26 @@
   }
   /** Agrega mensajes anteriores, una tanda chica por cuadro, sin mover lo que se está leyendo. */
   let growing = false;
+  /** Mensajes por tanda: empieza en uno y se ajusta a lo que este equipo dibuja en `BATCH_MS`. */
+  let batch = 1;
+  const BATCH_MS = 16;
   async function showEarlier() {
     if (growing || !scroller || !conversations?.earlier) return;
     growing = true;
     const chat = conversations.selected;
     try {
       // Volver arriba durante la carga no avisa de nuevo: se sigue mientras el borde esté cerca.
-      for (let step = 0; scroller && conversations.earlier && conversations.selected === chat
-        && (step < 6 || scroller.scrollTop < 400); step += 1) {
+      const from = conversations.earlier;
+      while (scroller && conversations.earlier && conversations.selected === chat
+        && (from - conversations.earlier < PAGE || scroller.scrollTop < 400)) {
         const { scrollTop, scrollHeight } = scroller;
-        conversations.showEarlier();
+        const start = performance.now();
+        conversations.showEarlier(batch);
         await tick();
         if (!scroller) break;
         scroller.scrollTop = scrollTop + scroller.scrollHeight - scrollHeight;
+        const each = (performance.now() - start) / batch;
+        batch = Math.max(1, Math.min(STEP, batch + 1, Math.floor(BATCH_MS / each)));
         await new Promise(requestAnimationFrame);
       }
     } finally { growing = false; }

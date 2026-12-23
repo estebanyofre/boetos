@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { decodeEntities, isClosedFence, parseMarkdown, type MarkedToken, type Token, type Tokens } from './markdown';
+  import { decodeEntities, growingParser, isClosedFence, type MarkedToken, type Token, type Tokens } from './markdown';
   import MermaidDiagram from './MermaidDiagram.svelte';
 
   let { source }: { source: string } = $props();
-  let blocks = $derived(parseMarkdown(source));
+  const parse = growingParser();
+  let blocks = $derived(parse(source));
 
   /** El enlace no se puede abrir (modelo de seguridad): se muestra su destino como texto. */
   function destination(token: Tokens.Link | Tokens.Image): string {
