@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversationApi } from '../../src/panel/conversation-api.ts';
-import { ConversationSync, PAGE } from '../../src/panel/conversations.svelte.ts';
+import { ConversationSync, PAGE, STEP } from '../../src/panel/conversations.svelte.ts';
 import type { Conversation, Message } from '../../src/shared/ipc.generated.ts';
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -173,8 +173,9 @@ test('un chat largo dibuja lo último y suma lo anterior de a tandas', async () 
   assert.equal(sync.shown[0].content, `m${PAGE + 6}`);
   assert.ok(sync.shown.some((message) => message.content === 'nuevo'));
   sync.showEarlier();
-  sync.showEarlier();
-  assert.deepEqual([sync.shown[0].content, sync.earlier], ['m1', 0]);
+  assert.equal(sync.earlier, PAGE + 5 - STEP);
+  while (sync.earlier) sync.showEarlier();
+  assert.equal(sync.shown[0].content, 'm1');
   await sync.select('b');
   assert.deepEqual([sync.shown.length, sync.earlier], [1, 0]);
   sync.stop();

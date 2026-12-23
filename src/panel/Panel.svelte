@@ -230,6 +230,7 @@
       sync = current;
       await current.start();
     })();
+    let reported = false;
     const stopShell = watchShell('panel', {
       activity() { /* el panel proyecta tareas persistidas; el avatar recibe su estado del host */ },
       visibility(value) {
@@ -237,7 +238,10 @@
         if (!value) panelHidden();
         else if (reopened) panelShown();
         visible = value;
-        if (reopened) {
+        // El primer aviso llega con el panel ya a la vista: no deshace lo que la persona abrió mientras cargaba.
+        const touched = !reported && (currentView !== 'chat' || historyOpen);
+        reported = true;
+        if (reopened && !touched) {
           currentView = 'chat';
           historyOpen = false;
           // UX-01: con el atajo, el campo de escritura queda listo.
@@ -301,16 +305,24 @@
     following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
     if (!following && scroller.scrollTop < 400) void showEarlier();
   }
-  /** Agrega los mensajes anteriores sin mover lo que se está leyendo. */
+  /** Agrega mensajes anteriores, una tanda chica por cuadro, sin mover lo que se está leyendo. */
   let growing = false;
   async function showEarlier() {
     if (growing || !scroller || !conversations?.earlier) return;
     growing = true;
-    const { scrollTop, scrollHeight } = scroller;
-    conversations.showEarlier();
-    await tick();
-    scroller.scrollTop = scrollTop + scroller.scrollHeight - scrollHeight;
-    growing = false;
+    const chat = conversations.selected;
+    try {
+      // Volver arriba durante la carga no avisa de nuevo: se sigue mientras el borde esté cerca.
+      for (let step = 0; scroller && conversations.earlier && conversations.selected === chat
+        && (step < 6 || scroller.scrollTop < 400); step += 1) {
+        const { scrollTop, scrollHeight } = scroller;
+        conversations.showEarlier();
+        await tick();
+        if (!scroller) break;
+        scroller.scrollTop = scrollTop + scroller.scrollHeight - scrollHeight;
+        await new Promise(requestAnimationFrame);
+      }
+    } finally { growing = false; }
   }
   $effect(() => {
     void conversations?.selected;

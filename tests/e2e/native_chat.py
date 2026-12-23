@@ -13,7 +13,8 @@ Deja los números en `%TEMP%/opencode/boetos-native-chat/mediciones.json`. Los t
 (ejecutable debug, equipo cualquiera): detectan trabas, no regresiones chicas. Requiere
 `npm run build` previo. No corre si hay otro Boetos abierto, y nunca usa el proveedor de la persona:
 comprueba que el destino guardado sea el local antes de enviar nada.
-Uso, desde la raíz:  npm run test:native:chat
+Uso, desde la raíz:  npm run test:native:chat   (con `-- --release` mide `target/release/boetos.exe`,
+ya compilado con `cargo build --release -p boetos --locked --features custom-protocol`)
 """
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ SESSION = native.TMP_BASE / "boetos-native-chat"
 SHORTCUT_SAMPLES = 10
 # Topes en milisegundos.
 LIMITS = {"arranque": 8_000, "atajo_p95": 500, "primer_texto": 1_500, "cuadro_max": 250, "cuadros_largos_pct": 5,
-          "largo_abrir": 300, "largo_subir_max": 300, "largo_tecla_max": 100, "largo_cuadro_max": 250, "largo_cuadros_largos_pct": 5}
+          "largo_abrir": 300, "largo_subir_max": 200, "largo_tecla_max": 100, "largo_cuadro_max": 250, "largo_cuadros_largos_pct": 5}
 LONG_CHAT = "Long chat"
 
 ACTIONS = (
@@ -186,16 +187,21 @@ def measure_long_chat(page: Page, stub: StubProvider) -> dict:
     watch_frames(page)
     page.locator("#chat-input").press_sequentially("typing in a long chat should feel light", delay=25)
     typing = seen_frames(page)["gaps"]
-    # Subir trae los mensajes anteriores hasta el primero.
+    # Subir trae los mensajes anteriores hasta el primero. Se sube desde la página: buscar un texto
+    # con Playwright recorre todo el chat en el mismo hilo y ensuciaría la medición.
     watch_frames(page)
-    first = page.get_by_text("Question 1", exact=True)
-    for _ in range(60):
-        if first.count():
-            break
-        page.evaluate("document.querySelector('.messages-scroll').scrollTop = 0")
-        page.wait_for_timeout(60)
-    expect(first).to_have_count(1)
+    page.evaluate("""() => new Promise((done) => {
+      const box = document.querySelector('.messages-scroll');
+      const limit = performance.now() + 10000;
+      const top = () => {
+        if (!document.querySelector('[data-testid="panel:earlier"]') || performance.now() > limit) return done();
+        box.scrollTop = 0;
+        setTimeout(top, 100);
+      };
+      top();
+    })""")
     climb = seen_frames(page)["gaps"]
+    expect(page.get_by_text("Question 1", exact=True)).to_have_count(1)
     page.evaluate("document.querySelector('.messages-scroll').scrollTop = 1e9")
     stream = measure_stream(page, stub)
     return {"largo_subir_max": round(max(climb)), "largo_abrir": round(opened), "largo_tecla_max": round(max(typing)),
@@ -246,7 +252,10 @@ def main() -> int:
     if native.boetos_running():
         print("Hay un Boetos abierto: cerralo antes de correr esta prueba (no lo cierro yo).")
         return 2
-    native.build_exe()
+    if "--release" in sys.argv:
+        native.EXE = native.ROOT / "target" / "release" / "boetos.exe"
+    else:
+        native.build_exe()
     shutil.rmtree(SESSION, ignore_errors=True)
     data = SESSION / "datos"
     data.mkdir(parents=True)
