@@ -62,10 +62,14 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'El frontend no compiló.' }
     }
 
+    Write-Host '== Avisos de licencias de terceros' -ForegroundColor Cyan
+    node scripts/third-party-licenses.mjs src-tauri/gen/THIRD_PARTY_LICENSES.txt
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudieron generar los avisos de licencias.' }
+
     $formats = $Bundles -join ','
     Write-Host "== Empaquetado (tauri build --bundles $formats)" -ForegroundColor Cyan
     $started = Get-Date
-    npm run tauri -- build --bundles $formats
+    npm run tauri -- build --bundles $formats --config src-tauri/tauri.bundle.conf.json
     if ($LASTEXITCODE -ne 0) { throw 'tauri build falló.' }
 
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
