@@ -93,7 +93,7 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 - **Errores**: aparecen dentro del panel, nunca como ventanas emergentes.
 - **Tareas largas**: si el pedido es una tarea, la ves avanzar en la actividad y Boetos te avisa cuando termina. Podés cancelarla desde la bandeja o desde la actividad.
 
-Boetos actúa **sin pedir aprobación** por defecto: delega, programa y guarda cosas por su cuenta, siempre dentro de límites (por ejemplo, un máximo de ejecuciones simultáneas y de disparos automáticos por hora). Si preferís aprobar lo que crean los agentes, apagá la autonomía en Ajustes › Agentes.
+Debajo del campo de texto elegís **cuándo te pide permiso** en ese chat: **Manual** (siempre, también para leer), **Semiautomático** (lee sin preguntar y te pide permiso para lo que cambia algo; es el nivel inicial) o **Automático** (no te pide permiso). El cambio rige desde la próxima acción. En Ajustes › Agentes definís el nivel de los chats nuevos y retirás lo que hayas permitido siempre. Usá Automático con cuidado: un texto ajeno, como una web o un correo, podría hacerlo actuar sin que lo revises.
 
 ## 5. Elegir el modelo: clave o cuenta de ChatGPT
 
@@ -198,7 +198,7 @@ Además de los schedules y hooks de agentes, Boetos puede ejecutar **workflows**
 
 Hay topes propios para los disparos automáticos de workflows (por hora y simultáneos) y un interruptor para **pausar todos los workflows**. Se ven en la ventana **Workflows**: el botón de grafo de la barra del panel, «Workflows» en el menú de la bandeja o «Ver en el editor» en la tarjeta que propone el agente. Ahí ves la lista (estado, quién lo creó, último resultado y próxima ejecución), el lienzo con cada paso y sus conexiones, la lista de pasos (para teclado y lector de pantalla) y el JSON. Elegí una ejecución para ver el camino que recorrió y, al tocar un paso, qué entró, qué salió y si falló. Desde ahí también aprobás, activás, pausás, ejecutás (con ensayo en seco), borrás o **importás** un workflow pegando su JSON: queda como borrador hasta que lo apruebes. Armar o editar el grafo a mano en el lienzo llega en la siguiente entrega.
 
-El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás; con la autonomía activa solo se aprueban solos los que nunca escriben ni envían nada fuera (los demás siempre te piden aprobación).
+El agente también puede **armar workflows por vos** en el chat: busca componentes, valida y ensaya el grafo sin efectos, y te lo propone en una tarjeta con qué lo dispara, qué lee, qué escribe, a dónde envía y qué permisos pide. Nada corre hasta que lo aprobás, salvo en un chat en Automático. Si es un cambio sobre uno que ya corre, el actual sigue funcionando mientras decidís.
 
 **Permisos al aprobar.** Si un workflow usa herramientas de un servidor MCP, al aprobarlo se te pide darles permiso «siempre» (corre solo y no puede preguntarte cada vez). Ese permiso vale también para el agente y se revoca en Ajustes > MCP.
 
@@ -239,7 +239,7 @@ Podés agregar, relacionar y borrar. Boetos también puede guardar, buscar y olv
 
 ## 11. Skills
 
-**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes pueden proponer skills nuevas, que **quedan pendientes hasta que las apruebes** (si la autonomía está apagada).
+**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes también pueden guardar skills nuevas, y te piden permiso según el nivel del chat.
 
 Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos intentos más. Cuando lo resuelve, guarda lo aprendido en una skill «Cómo usar …», y si vuelve a fallar mejora esa misma. El chat te avisa cuando lo hace; podés borrarla cuando quieras.
 
@@ -249,13 +249,13 @@ Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos 
 
 ### Pedirle al agente que cambie ajustes o agregue servidores
 
-Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» o «agregá el servidor de git». Lo inofensivo (idioma, personaje, sonidos, movimiento reducido, tamaño del panel, voz y escucha) lo aplica enseguida y te muestra un aviso con **Deshacer**. Lo demás **siempre te pregunta**, aunque la autonomía esté activa, con una tarjeta que dice exactamente qué va a pasar:
+Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» o «agregá el servidor de git». En Manual y Semiautomático te muestra una tarjeta que dice exactamente qué va a pasar; podés decidir varias en cualquier orden, incluso mientras sigue escribiendo. En Automático lo hace directo. Por ejemplo:
 
 - cambiar el proveedor, el modelo o la dirección del chat, o el inicio con el sistema;
 - **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta, y te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
 - **usar una herramienta MCP**: «Permitir esta vez», «Permitir siempre» o «Rechazar».
 
-Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propia autonomía, el borrado del historial ni los perfiles. Una propuesta sin responder vence a la hora. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
+Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propio nivel de aprobación, el borrado del historial ni los perfiles. Una tarjeta sin responder vence a las 24 horas o al cerrar Boetos. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
 
 ## 13. Perfiles de modelo
 
@@ -277,7 +277,7 @@ Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Per
 
 - **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla.
 - **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
-- **Autonomía acotada**: los agentes actúan solos pero dentro de límites fijos, y todo queda en el registro de actividad.
+- **Vos decidís cuánto**: cada chat tiene su nivel de aprobación, hay límites fijos y todo queda en el registro de actividad.
 - El registro de la app (`boetos.log`) no guarda secretos ni el contenido de tus conversaciones.
 
 ## 17. Atajos y variables de entorno

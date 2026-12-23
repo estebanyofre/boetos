@@ -6,7 +6,7 @@
 //! módulo es la parte pura: qué ajustes hay, de qué tipo y cuáles piden confirmación.
 //! Leer y aplicar contra los servicios reales es de `desktop_host`.
 //!
-//! Fuera del alcance del agente, siempre: claves y credenciales, su propia autonomía, la
+//! Fuera del alcance del agente, siempre: claves y credenciales, su propio nivel de aprobación, la
 //! retención y el borrado del historial, y los perfiles y asignaciones MCP. No están en
 //! la lista y [`refusal`] los rechaza por nombre con un motivo que el modelo puede repetir.
 
@@ -17,7 +17,7 @@ use serde_json::{Number, Value};
 pub enum Sensitivity {
     /// Se aplica ya; la persona ve un aviso con «Deshacer».
     Immediate,
-    /// Queda como propuesta hasta que la persona la apruebe, aunque haya autonomía.
+    /// Delicado: el agente lo cambia solo si la persona se lo pidió.
     Confirm,
 }
 
@@ -199,8 +199,8 @@ pub fn refusal(id: &str) -> Option<&'static str> {
         Some(
             "Las claves y credenciales las carga la persona; no podés leerlas ni cambiarlas. Usá open_settings para llevarla a la pestaña correspondiente.",
         )
-    } else if has(&["autonom"]) {
-        Some("La autonomía de los agentes solo la cambia la persona.")
+    } else if has(&["autonom", "approval", "aproba"]) {
+        Some("El nivel de aprobación solo lo cambia la persona.")
     } else if has(&[
         "retention",
         "retencion",

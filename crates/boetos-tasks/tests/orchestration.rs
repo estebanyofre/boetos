@@ -1,6 +1,6 @@
 use boetos_tasks::{
-    AgentDraft, AgentRole, Origin, RepositoryError, RunSource, RunState, SqliteRepository,
-    StepKind, TriggerDraft, TriggerKind,
+    AgentDraft, AgentRole, Origin, RepositoryError, RunAuthority, RunSource, RunState,
+    SqliteRepository, StepKind, TriggerDraft, TriggerKind,
 };
 
 async fn repo() -> (SqliteRepository, tempfile::TempDir) {
@@ -90,6 +90,7 @@ async fn sub_agents_have_unique_names_and_cascade_on_delete() {
             None,
             RunSource::Delegate,
             "buscar".into(),
+            RunAuthority::default(),
             5,
         )
         .await
@@ -110,7 +111,14 @@ async fn a_run_has_an_observable_lifecycle_and_the_first_close_wins() {
         .await
         .unwrap();
     let run = repo
-        .create_run(main.id, None, RunSource::Chat, "hola".into(), 10)
+        .create_run(
+            main.id,
+            None,
+            RunSource::Chat,
+            "hola".into(),
+            RunAuthority::default(),
+            10,
+        )
         .await
         .unwrap();
     assert_eq!(run.state, RunState::Queued);
@@ -176,14 +184,28 @@ async fn live_runs_are_failed_after_a_restart_and_listed_first() {
         .await
         .unwrap();
     let old = repo
-        .create_run(main.id.clone(), None, RunSource::Chat, "a".into(), 10)
+        .create_run(
+            main.id.clone(),
+            None,
+            RunSource::Chat,
+            "a".into(),
+            RunAuthority::default(),
+            10,
+        )
         .await
         .unwrap();
     repo.finish_run(old.id.clone(), RunState::Completed, None, None, 11)
         .await
         .unwrap();
     let live = repo
-        .create_run(main.id.clone(), None, RunSource::Hook, "b".into(), 12)
+        .create_run(
+            main.id.clone(),
+            None,
+            RunSource::Hook,
+            "b".into(),
+            RunAuthority::default(),
+            12,
+        )
         .await
         .unwrap();
     assert_eq!(repo.runs(10).await.unwrap()[0].id, live.id);
@@ -194,8 +216,15 @@ async fn live_runs_are_failed_after_a_restart_and_listed_first() {
         (RunState::Failed, Some("interrupted"))
     );
     assert!(matches!(
-        repo.create_run(main.id, None, RunSource::Chat, "  ".into(), 1)
-            .await,
+        repo.create_run(
+            main.id,
+            None,
+            RunSource::Chat,
+            "  ".into(),
+            RunAuthority::default(),
+            1
+        )
+        .await,
         Err(RepositoryError::InvalidInput)
     ));
 }
@@ -208,6 +237,7 @@ fn schedule(name: &str, cron: &str) -> TriggerDraft {
         prompt: "resumí".into(),
         cron: Some(cron.into()),
         event: None,
+        approval: Default::default(),
     }
 }
 
@@ -282,6 +312,7 @@ async fn hooks_only_fire_for_their_event_when_approved() {
         prompt: "analizá".into(),
         cron: None,
         event: Some(event.into()),
+        approval: Default::default(),
     };
     repo.create_trigger(hook("falla", "run_failed"), Origin::User, 1)
         .await

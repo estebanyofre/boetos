@@ -93,7 +93,7 @@ Type in the bottom field and send with Enter or the send button. Boetos streams 
 - **Errors**: they appear inside the panel, never as pop-up windows.
 - **Long tasks**: if the request is a task, you see it progress in the activity view and Boetos tells you when it ends. You can cancel it from the tray or the activity view.
 
-By default Boetos acts **without asking for approval**: it delegates, schedules and saves things on its own, always within limits (for example, a maximum number of simultaneous runs and of automatic firings per hour). If you prefer to approve what agents create, turn autonomy off in Settings › Agents.
+Below the text field you choose **when it asks for your permission** in that chat: **Manual** (always, even to read), **Semi-automatic** (reads without asking and asks before changing anything; the starting level) or **Automatic** (never asks). The change applies from the next action. In Settings › Agents you set the level for new chats and take back anything you always allowed. Use Automatic with care: outside text, such as a web page or an email, could make it act without your review.
 
 ## 5. Choosing the model: key or ChatGPT account
 
@@ -198,7 +198,7 @@ Besides agent schedules and hooks, Boetos can run **workflows** on their own, wi
 
 Automatic workflow firings have their own caps (per hour and simultaneous) and a switch to **pause all workflows**. They live in the **Workflows** window: the graph button in the panel bar, "Workflows" in the tray menu, or "View in the editor" on the card the agent proposes. It shows the list (status, who created it, last result and next run), the canvas with every step and its connections, the step list (for keyboard and screen reader use) and the JSON. Pick a run to see the path it took and, by selecting a step, what went in, what came out and whether it failed. You can also approve, activate, pause, run (with a dry run), delete or **import** a workflow by pasting its JSON: it stays a draft until you approve it. Building or editing the graph by hand on the canvas comes in the next delivery.
 
-The agent can also **build workflows for you** in the chat: it searches components, validates and dry-runs the graph, and proposes it in a card showing what triggers it, what it reads, what it writes, where it sends data, and which permissions it asks for. Nothing runs until you approve it; with autonomy on, only workflows that never write or send anything out are approved on their own (everything else always asks you).
+The agent can also **build workflows for you** in the chat: it searches components, validates and dry-runs the graph, and proposes it in a card showing what triggers it, what it reads, what it writes, where it sends data, and which permissions it asks for. Nothing runs until you approve it, except in an Automatic chat. If it changes one that is already running, the current one keeps working while you decide.
 
 **Permissions on approval.** If a workflow uses tools from an MCP server, approving it asks you to give them the “always” permission (it runs on its own and can't ask each time). That permission applies to the agent too and can be revoked under Settings > MCP.
 
@@ -239,7 +239,7 @@ You can add, relate and delete. Boetos can also save, search and forget memories
 
 ## 11. Skills
 
-**Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can propose new ones, which **stay pending until you approve them** (if autonomy is off).
+**Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can save new ones too, asking for permission according to the chat's level.
 
 If the model builds an action incorrectly, Boetos explains the failure and gives it up to two more attempts. Once it gets it right, what it learned is saved in a skill named “Cómo usar …”, and if it fails again that same skill is improved. The chat tells you when this happens; you can delete it at any time.
 
@@ -249,13 +249,13 @@ If the model builds an action incorrectly, Boetos explains the failure and gives
 
 ### Asking the agent to change settings or add servers
 
-You can tell it in the chat "lower the volume", "switch to Spanish" or "add the git server". Harmless things (language, character, sounds, reduced motion, panel size, voice and listening) are applied right away with a notice and an **Undo** button. Everything else **always asks you first**, even with autonomy on, with a card that says exactly what will happen:
+You can tell it in the chat "lower the volume", "switch to Spanish" or "add the git server". In Manual and Semi-automatic it shows a card that says exactly what will happen; you can decide several in any order, even while it is still writing. In Automatic it does it directly. For example:
 
 - changing the chat provider, model or address, or starting with the system;
 - **adding or removing an MCP server** (the card shows the command that will run or the domain it connects to, and asks for secret values: they never go through the model and are stored in the system keychain), with a "Let the agent use this server" checkbox;
 - **using an MCP tool**: "Allow this time", "Always allow" or "Reject".
 
-"Always" permissions are listed and revoked in **Settings > MCP servers > Agent permissions**; if the server changes the tool, the permission stops applying. The agent never touches your keys, its own autonomy, history deletion or profiles. An unanswered proposal expires after an hour. You can also add a **remote** server (https address and optional token) from the same panel.
+"Always" permissions are listed and revoked in **Settings > MCP servers > Agent permissions**; if the server changes the tool, the permission stops applying. The agent never touches your keys, its own approval level, history deletion or profiles. An unanswered card expires after 24 hours or when Boetos closes. You can also add a **remote** server (https address and optional token) from the same panel.
 
 ## 13. Model profiles
 
@@ -277,7 +277,7 @@ You can tell it in the chat "lower the volume", "switch to Spanish" or "add the 
 
 - **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen.
 - **Your data** (conversations, memory, settings) lives on your computer. With a cloud engine, what you dictate or say is sent to that provider; with local engines it never leaves your computer.
-- **Bounded autonomy**: agents act on their own but within fixed limits, and everything is recorded in the activity log.
+- **You decide how much**: each chat has its approval level, there are fixed limits, and everything is recorded in the activity log.
 - The app log (`boetos.log`) does not store secrets or the content of your conversations.
 
 ## 17. Shortcuts and environment variables

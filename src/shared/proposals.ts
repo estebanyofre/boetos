@@ -17,7 +17,7 @@ export type ProposalButton = 'apply' | 'once' | 'always' | 'reject';
 /** Propuesta que espera a la persona (ajuste sensible, servidor MCP, permiso de una herramienta). */
 export type ProposalBlock = {
   id: string;
-  /** `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call` o `mcp_skill`. */
+  /** `action`, `setting`, `workflow`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call` o `mcp_skill`. */
   kind: string;
   title: string;
   rows: ProposalRow[];
@@ -84,8 +84,7 @@ export function resolutionMessage(resolution: Resolution): string {
   return '```boetos-resolution\n' + JSON.stringify(resolution).replace(/`/g, '\\u0060') + '\n```';
 }
 
-/** Estado de una propuesta según los mensajes que la siguen. */
+/** Estado de una propuesta según los mensajes de la conversación. */
 export type ProposalStatus =
   | { status: 'pending' }
-  | { status: 'resolved'; resolution: Resolution }
-  | { status: 'dismissed' };
+  | { status: 'resolved'; resolution: Resolution };

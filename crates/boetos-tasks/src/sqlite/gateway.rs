@@ -840,7 +840,8 @@ impl ToolGateway {
             .await
     }
 
-    /// Lee un archivo de una skill aprobada y lo entrega solo si coincide con el manifiesto.
+    /// Lee un archivo de una skill y lo entrega solo si coincide con el manifiesto. Con
+    /// `require_approval` en `false` el llamador ya tiene el permiso de la persona para `entry`.
     /// `reference` es una ruta relativa a la skill; `None` es el `SKILL.md`.
     ///
     /// # Errores
@@ -851,9 +852,10 @@ impl ToolGateway {
         item: &str,
         entry: &SkillEntry,
         reference: Option<&str>,
+        require_approval: bool,
         cancel: &CancellationToken,
     ) -> Result<String, GatewayError> {
-        if !self.skill_approved(item, entry).await? {
+        if require_approval && !self.skill_approved(item, entry).await? {
             return Err(GatewayError::Denied);
         }
         let file = entry.file(reference).map_err(|_| GatewayError::Denied)?;

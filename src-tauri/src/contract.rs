@@ -73,6 +73,7 @@
 //! de inicio se almacena en claro y debe estar libre de credenciales.
 //! Agente (solo panel): `proposal_resolve({ id, decision, secrets, assign })` → ProposalResult
 //! (decide una propuesta: ajuste sensible, servidor MCP o permiso de herramienta),
+//! `set_conversation_approval({ conversationId, level })` → Conversation,
 //! `setting_undo({ changeId })` → ProposalResult, `mcp_grants({ request })` → McpGrantView[],
 //! `ui_settings_get()` → objeto, `ui_settings_set({ patch })` → objeto. Eventos al panel:
 //! `agent_setting` ({ id, value }) y `agent_open_settings` ({ tab }). Los secretos de una
@@ -84,6 +85,8 @@
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use boetos_tasks::ApprovalLevel;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const AVATAR_LABEL: &str = "avatar";
@@ -1124,6 +1127,8 @@ pub struct TriggerView {
     pub prompt: String,
     /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
     pub cron: Option<String>,
+    /// Con qué nivel de aprobación corre.
+    pub approval: ApprovalLevel,
     pub event: Option<String>,
     pub enabled: bool,
     pub approved: bool,
@@ -1172,6 +1177,8 @@ pub struct TriggerInput {
     pub prompt: String,
     /// Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
     pub cron: Option<String>,
+    /// Con qué nivel de aprobación corre.
+    pub approval: ApprovalLevel,
     pub event: Option<String>,
 }
 
@@ -1219,9 +1226,18 @@ pub enum OrchestraAction {
     RemoveProject {
         id: String,
     },
-    /// Activa o desactiva que los agentes actúen sin pedir aprobación.
-    SetAutonomy {
-        enabled: bool,
+    /// Nivel de los chats nuevos; los que ya existen conservan el suyo.
+    SetDefaultApproval {
+        level: ApprovalLevel,
+    },
+    /// Nivel con el que corre un disparador.
+    SetTriggerApproval {
+        id: String,
+        level: ApprovalLevel,
+    },
+    /// Retira un permiso «siempre» de una acción.
+    RevokeActionGrant {
+        key: String,
     },
 }
 
@@ -1232,8 +1248,17 @@ pub struct OrchestraView {
     pub triggers: Vec<TriggerView>,
     pub runs: Vec<RunView>,
     pub projects: Vec<ProjectView>,
-    /// Los agentes crean y lanzan sin pedir aprobación.
-    pub autonomous: bool,
+    /// Nivel de aprobación de los chats nuevos.
+    pub default_approval: ApprovalLevel,
+    /// Permisos «siempre» de acciones (los de herramientas MCP van aparte).
+    pub grants: Vec<ActionGrantView>,
+}
+
+/// Permiso «siempre» de una acción del agente.
+#[derive(Debug, Serialize, TS)]
+pub struct ActionGrantView {
+    pub key: String,
+    pub label: String,
 }
 
 /// Resultado de decidir una propuesta del agente. `text` es lo que el panel guarda en el

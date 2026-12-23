@@ -30,6 +30,7 @@ fn main() {
         "append_message",
         "delete_conversation",
         "set_conversation_pinned",
+        "set_conversation_approval",
         "attach_task",
         "list_profiles",
         "chat_get_config",

@@ -13,7 +13,7 @@
    * Mensaje del agente: su texto en Markdown, aparte las herramientas que usó y, si preguntó,
    * el bloque de preguntas interactivo. `statusOf` dice si un bloque ya se respondió o se
    * descartó; `onanswer` envía las respuestas (devuelve `true` si salieron); `running` marca
-   * el borrador en vivo, que no se puede contestar todavía.
+   * el borrador en vivo: sus preguntas esperan a que termine, sus tarjetas ya se pueden decidir.
    */
   let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo }: {
     source: string;
@@ -40,10 +40,10 @@
   {:else if segment.kind === 'questions'}
     <QuestionFlow block={segment.block} status={statusOf?.(segment.block.id)} disabled={running || !onanswer} onsubmit={onanswer} />
   {:else if segment.kind === 'proposal' && segment.block.kind === 'workflow'}
-    <WorkflowProposalCard block={segment.block} status={proposalOf?.(segment.block.id)} disabled={running}
+    <WorkflowProposalCard block={segment.block} status={proposalOf?.(segment.block.id)}
       onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />
   {:else if segment.kind === 'proposal'}
-    <ProposalCard block={segment.block} status={proposalOf?.(segment.block.id)} disabled={running}
+    <ProposalCard block={segment.block} status={proposalOf?.(segment.block.id)}
       onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />
   {:else if segment.kind === 'change'}
     <ChangeCard block={segment.block} onundo={running ? undefined : onundo} />

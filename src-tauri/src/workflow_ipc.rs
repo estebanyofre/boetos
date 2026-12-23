@@ -83,7 +83,7 @@ fn unix_now() -> u64 {
         .as_secs()
 }
 
-struct DesktopWorkflowHost(AppHandle);
+struct DesktopWorkflowHost(AppHandle, Arc<SqliteRepository>);
 
 #[async_trait]
 impl NodeHost for DesktopWorkflowHost {
@@ -181,10 +181,10 @@ impl NodeHost for DesktopWorkflowHost {
     }
 
     /// Llama a una herramienta MCP por la misma pasarela del agente: solo si
-    /// está habilitada, asignada y con el permiso «siempre» vigente.
+    /// está habilitada, asignada y permitida: al activar el workflow o con «siempre».
     async fn mcp_call(
         &self,
-        _key: &str,
+        key: &str,
         server: &str,
         tool: &str,
         arguments: serde_json::Value,
@@ -206,9 +206,17 @@ impl NodeHost for DesktopWorkflowHost {
             .ok_or_else(|| {
                 format!("no hay una herramienta habilitada «{server}:{tool}» (Ajustes › MCP)")
             })?;
-        if !found.granted {
+        // La clave empieza con el id de la ejecución raíz: manda el permiso de ese workflow.
+        let run = key.split(':').next().unwrap_or_default().to_owned();
+        if !found.granted
+            && !self
+                .1
+                .workflow_tool_granted(run, found.server.id.clone(), tool.to_owned())
+                .await
+                .map_err(|_| "error de almacenamiento al revisar el permiso".to_owned())?
+        {
             return Err(format!(
-                "«{server}:{tool}» no tiene el permiso «siempre»: dáselo en Ajustes › MCP antes de activar el workflow"
+                "este workflow no tiene permiso para usar «{server}:{tool}», o la herramienta cambió: volvé a aprobarlo"
             ));
         }
         if read_only && !found.descriptor.annotations.read_only {
@@ -222,7 +230,7 @@ impl NodeHost for DesktopWorkflowHost {
                 tool.to_owned(),
                 arguments,
                 &CancellationToken::new(),
-                true,
+                found.granted,
             )
             .await
             .map_err(|error| match error {
@@ -326,7 +334,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     let engine = Engine::new(
         db.clone(),
         db.clone(),
-        Arc::new(DesktopWorkflowHost(app.clone())),
+        Arc::new(DesktopWorkflowHost(app.clone(), db.clone())),
         catalog.clone(),
         EngineLimits::default(),
     );
@@ -442,7 +450,8 @@ pub async fn workflow_manage(
                 .map_err(|error| error.to_string())?
                 .ok_or("not_found")?;
             let issues = validate(&record.definition, &service.catalog);
-            let text = summarize(&record.definition, &service.catalog);
+            let all = workflow_grants::whole(db, &record.definition).await;
+            let text = summarize(&all, &service.catalog);
             let versions = db.versions(&id).await.map_err(|error| error.to_string())?;
             return Ok(WorkflowView::Detail {
                 record: Box::new(record),
@@ -547,19 +556,15 @@ pub async fn workflow_manage(
                         .app_handle()
                         .state::<crate::mcp_ipc::McpService>()
                         .gateway();
-                    let grants = workflow_grants::check(&gateway, &record.definition).await?;
+                    let all = workflow_grants::whole(db, &record.definition).await;
+                    let grants = workflow_grants::check(db, &gateway, &all).await?;
                     if !grants.unavailable.is_empty() {
                         return Err(workflow_grants::unavailable_message(&grants.unavailable));
                     }
-                    if !grants.missing.is_empty() {
-                        if grant_mcp != Some(true) {
-                            return Err(format!(
-                                "needs_grants:{}",
-                                grants.missing_labels().join("\n")
-                            ));
-                        }
-                        workflow_grants::grant(&gateway, &grants).await?;
+                    if !grants.missing.is_empty() && grant_mcp != Some(true) {
+                        return Err(format!("needs_grants:{}", grants.missing.join("\n")));
                     }
+                    workflow_grants::grant(db, &id, grants).await?;
                     (id, WorkflowStatus::Approved)
                 }
                 WorkflowAction::Activate { id } => {

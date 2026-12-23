@@ -1,10 +1,10 @@
 //! Persistencia de la orquestación: agentes, ejecuciones, disparadores y
 //! skills propuestas por agentes.
-use super::*;
+use super::{approval::read_level, *};
 use crate::CronSchedule;
 use crate::{
-    Agent, AgentDraft, AgentRole, MAX_GOAL_CHARS, Origin, Run, RunSource, RunState, RunStep,
-    SkillContext, StepKind, Trigger, TriggerDraft, TriggerKind,
+    Agent, AgentDraft, AgentRole, ApprovalLevel, MAX_GOAL_CHARS, Origin, Run, RunAuthority,
+    RunSource, RunState, RunStep, SkillContext, StepKind, Trigger, TriggerDraft, TriggerKind,
 };
 
 /// Próximo disparo de un cron después de `after`; `None` si no se puede leer o no hay ninguno.
@@ -17,9 +17,9 @@ const MAX_STEP_CHARS: usize = 6_000;
 
 const AGENT_COLUMNS: &str = "id,name,role,system_prompt,model,max_steps,can_delegate";
 const RUN_SELECT: &str = "SELECT r.id,r.agent_id,a.name,r.parent_run_id,r.source,r.goal,r.state,r.result,\
-    r.error,r.steps,r.created_at,r.started_at,r.finished_at FROM agent_run r JOIN agent a ON a.id=r.agent_id";
+    r.error,r.steps,r.created_at,r.started_at,r.finished_at,r.conversation_id FROM agent_run r JOIN agent a ON a.id=r.agent_id";
 const TRIGGER_SELECT: &str = "SELECT t.id,t.kind,t.name,t.agent_id,a.name,t.prompt,t.cron,t.event,\
-    t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
+    t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at,t.approval FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
 
 fn agent_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Agent> {
     Ok(Agent {
@@ -48,6 +48,7 @@ fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
         created_at: r.get(10)?,
         started_at: r.get(11)?,
         finished_at: r.get(12)?,
+        conversation_id: r.get(13)?,
     })
 }
 
@@ -70,6 +71,7 @@ fn trigger_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Trigger> {
         origin: Origin::parse(&r.get::<_, String>(10)?).unwrap_or(Origin::Agent),
         next_run_at: r.get(11)?,
         last_run_at: r.get(12)?,
+        approval: read_level(r, 13)?,
     })
 }
 
@@ -226,6 +228,7 @@ impl SqliteRepository {
         parent_run_id: Option<String>,
         source: RunSource,
         goal: String,
+        authority: RunAuthority,
         now: u64,
     ) -> Result<Run, RepositoryError> {
         if goal.trim().is_empty() || goal.chars().count() > MAX_GOAL_CHARS {
@@ -234,9 +237,10 @@ impl SqliteRepository {
         self.write(move |db| {
             let id = uuid::Uuid::new_v4().to_string();
             db.execute(
-                "INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
-                 VALUES(?,?,?,?,?,'queued',?)",
-                params![id, agent_id, parent_run_id, source.as_str(), goal, now],
+                "INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at,conversation_id,approval)
+                 VALUES(?,?,?,?,?,'queued',?,?,?)",
+                params![id, agent_id, parent_run_id, source.as_str(), goal, now,
+                    authority.conversation_id, authority.approval.as_str()],
             )
             .map_err(|_| RepositoryError::NotFound)?;
             db.query_row(&format!("{RUN_SELECT} WHERE r.id=?"), [&id], run_row)
@@ -412,10 +416,10 @@ impl SqliteRepository {
             let kind = if draft.kind == TriggerKind::Hook { "hook" } else { "schedule" };
             let next = next_run(draft.cron.as_deref(), now);
             db.execute(
-                "INSERT INTO agent_trigger(id,kind,name,agent_id,prompt,cron,event,enabled,approved,origin,next_run_at,created_at)
-                 VALUES(?,?,?,?,?,?,?,1,?,?,?,?)",
+                "INSERT INTO agent_trigger(id,kind,name,agent_id,prompt,cron,event,enabled,approved,origin,next_run_at,created_at,approval)
+                 VALUES(?,?,?,?,?,?,?,1,?,?,?,?,?)",
                 params![id, kind, draft.name.trim(), agent_id, draft.prompt, draft.cron, draft.event,
-                    origin == Origin::User, origin.as_str(), next, now],
+                    origin == Origin::User, origin.as_str(), next, now, draft.approval.as_str()],
             )
             .map_err(|_| RepositoryError::NotFound)?;
             db.query_row(&format!("{TRIGGER_SELECT} WHERE t.id=?"), [&id], trigger_row).map_err(storage)
@@ -457,6 +461,27 @@ impl SqliteRepository {
             )
             .map_err(storage)?;
             Ok(())
+        })
+        .await
+    }
+
+    /// Cambia el nivel con el que corre un disparador. Solo por decisión de la persona.
+    pub async fn set_trigger_approval(
+        &self,
+        id: String,
+        level: ApprovalLevel,
+    ) -> Result<(), RepositoryError> {
+        self.write(move |db| {
+            match db
+                .execute(
+                    "UPDATE agent_trigger SET approval=? WHERE id=?",
+                    params![level.as_str(), id],
+                )
+                .map_err(storage)?
+            {
+                0 => Err(RepositoryError::NotFound),
+                _ => Ok(()),
+            }
         })
         .await
     }

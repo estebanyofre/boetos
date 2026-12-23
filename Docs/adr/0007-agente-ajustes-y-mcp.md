@@ -1,6 +1,6 @@
 # ADR-0007: El agente cambia ajustes y usa MCP con aprobación de la persona
 
-- Estado: Aceptada
+- Estado: Aceptada; la regla de qué pide permiso y el vencimiento de una hora, reemplazados por [ADR-0013](0013-niveles-de-aprobacion.md)
 - Se decide en: TK #48, #49, #50 y #51
 
 ## Contexto

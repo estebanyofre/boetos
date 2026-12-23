@@ -56,7 +56,7 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
     assert_eq!(listed.len(), 1, "la entrada rota se omite");
     let skill = gateway.skill("uno", URI, &token).await.unwrap();
     assert!(matches!(
-        gateway.read_skill("uno", &skill, None, &token).await,
+        gateway.read_skill("uno", &skill, None, true, &token).await,
         Err(GatewayError::Denied)
     ));
     gateway
@@ -64,7 +64,7 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
         .await
         .unwrap();
     let text = gateway
-        .read_skill("uno", &skill, None, &token)
+        .read_skill("uno", &skill, None, true, &token)
         .await
         .unwrap();
     assert!(text.ends_with("Pasos.\n"));
@@ -74,7 +74,7 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
     // La pasarela lanza los servidores en su directorio de trabajo.
     std::fs::write(dir.path().join("tampered"), "").unwrap();
     assert!(matches!(
-        gateway.read_skill("uno", &skill, None, &token).await,
+        gateway.read_skill("uno", &skill, None, true, &token).await,
         Err(GatewayError::Transport)
     ));
     std::fs::remove_file(dir.path().join("tampered")).unwrap();

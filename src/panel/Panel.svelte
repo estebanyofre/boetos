@@ -5,8 +5,9 @@
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
   import AnswerCard from './AnswerCard.svelte';
+  import ApprovalSelect from './ApprovalSelect.svelte';
   import ResolutionCard from './ResolutionCard.svelte';
-  import { resolutionMessage, type ProposalBlock, type ProposalButton } from '../shared/proposals';
+  import type { ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import { invoke } from '@tauri-apps/api/core';
   import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, type AnswerBlock } from '../shared/questions';
   import Character from '../shared/avatar/Character.svelte';
@@ -290,6 +291,9 @@
     void conversations?.draft;
     void conversations?.selected;
     if (currentView !== 'chat') return;
+    // Tras decidir una tarjeta puede quedar otra arriba: no se mueve lo que se está leyendo.
+    const last = conversations?.messages.at(-1);
+    if (last && resolutionOf(last.content) && !conversations?.replying) return;
     void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
 
@@ -376,21 +380,30 @@
   const blockStatus = $derived(blockStatuses(conversations?.messages ?? []));
 
   const proposalStatus = $derived(proposalStatuses(conversations?.messages ?? []));
+  /** Lo que ya se decidió manda aunque el mensaje con la decisión todavía no esté guardado. */
+  const proposalOf = (id: string): ProposalStatus | undefined => {
+    const resolution = conversations?.decided[id];
+    return resolution ? { status: 'resolved', resolution } : proposalStatus.get(id);
+  };
+  const approval = $derived(conversations?.approval ?? orchestra.view?.default_approval ?? 'semi_automatic');
 
   /**
-   * La persona decide una propuesta del agente: el host la aplica y el resultado vuelve al agente
-   * como mensaje con su decisión. Si la propuesta venció, se informa igual para que el agente la repita.
+   * La persona decide una propuesta del agente, también mientras él sigue escribiendo: el host la
+   * aplica en el momento y el resultado vuelve al agente como mensaje. Si venció, se informa igual
+   * para que la repita. Devuelve `false` si la tarjeta sigue pendiente.
    */
   async function resolveProposal(block: ProposalBlock, decision: ProposalButton, secrets: Record<string, string>, assign: boolean): Promise<boolean> {
-    if (!conversations || conversations.sending || conversations.replying) return false;
+    const conversationId = conversations?.selected;
+    if (!conversations || !conversationId) return false;
     let result = { ok: false, text: t('proposal.failed') };
     try {
       result = await invoke<{ ok: boolean; text: string }>('proposal_resolve', { id: block.id, decision, secrets, assign });
     } catch (error) {
-      if (error === 'missing_secret') return false;
-      result = { ok: false, text: error === 'expired' ? 'La propuesta venció; pedila de nuevo.' : t('proposal.failed') };
+      if (error === 'missing_secret' || error === 'invalid') return false;
+      if (error === 'expired') result = { ok: false, text: t('proposal.expired') };
     }
-    return conversations.send(resolutionMessage({ proposal: block.id, decision, ok: result.ok, text: result.text }));
+    await conversations.resolve(conversationId, { proposal: block.id, decision, ok: result.ok, text: result.text });
+    return true;
   }
 
   /** Deshace un cambio de ajuste del agente. */
@@ -530,7 +543,7 @@
                   {#if message.role === 'assistant'}
                     <div class="content md"><RichContent source={message.content} statusOf={(id) => blockStatus.get(id)}
                       onanswer={conversations?.replying ? undefined : sendAnswers}
-                      proposalOf={(id) => proposalStatus.get(id)} onresolve={native && !conversations?.replying ? resolveProposal : undefined}
+                      {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onundo={native ? undoChange : undefined}/></div>
                     {#if native && voice.view}
                       <div class="bubble-tools">
@@ -555,7 +568,7 @@
               {#if conversations?.replying}
                 <li data-role="assistant" class="reply-draft" role="status" aria-live="polite" data-testid="panel:chat-draft">
                   {#if conversations.draft}
-                    <div class="content md"><RichContent source={conversations.draft} running/></div>
+                    <div class="content md"><RichContent source={conversations.draft} running {proposalOf} onresolve={native ? resolveProposal : undefined}/></div>
                   {:else}
                     <p class="content">{t('conv.thinking')}</p>
                   {/if}
@@ -610,6 +623,11 @@
               disabled={!chat.trim() || conversations?.sending}><Icon name="send" /></button>
           {/if}
         </form>
+        {#if native}
+          <div class="chat-approval">
+            <ApprovalSelect value={approval} hint testid="panel:approval" onchange={(level) => void conversations?.setApproval(level)} />
+          </div>
+        {/if}
       </section>
     {/if}
     {#if currentView === 'activity'}

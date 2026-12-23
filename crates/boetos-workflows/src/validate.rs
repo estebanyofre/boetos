@@ -113,7 +113,7 @@ enum SubError {
     Cycle(String),
 }
 
-fn sub_target(node: &crate::model::Node) -> Option<&str> {
+pub(crate) fn sub_target(node: &crate::model::Node) -> Option<&str> {
     let (name, _) = split_kind(&node.kind)?;
     (name == "flow.sub_workflow")
         .then(|| node.params.get("workflow").and_then(Value::as_str))

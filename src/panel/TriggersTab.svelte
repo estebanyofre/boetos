@@ -4,7 +4,8 @@
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
-  import type { TriggerInput, TriggerView } from '../shared/ipc.generated';
+  import type { ApprovalLevel, TriggerInput, TriggerView } from '../shared/ipc.generated';
+  import ApprovalSelect from './ApprovalSelect.svelte';
   import CronEditor from './CronEditor.svelte';
   import { act, clock, orchestra, startOrchestra } from './orchestra.svelte';
 
@@ -20,6 +21,9 @@
   let event = $state(EVENTS[2]);
   let agentId = $state('');
   let busy = $state(false);
+  /** Nivel elegido en el formulario; sin elegir, el de los chats nuevos. */
+  let picked = $state<ApprovalLevel>();
+  const level = $derived(picked ?? orchestra.view?.default_approval ?? 'semi_automatic');
 
   const triggers = $derived(orchestra.view?.triggers ?? []);
   const agents = $derived(orchestra.view?.agents ?? []);
@@ -35,9 +39,10 @@
       kind, name, prompt, agent_id: agentId || null,
       cron: kind === 'schedule' ? cron.trim() : null,
       event: kind === 'hook' ? event : null,
+      approval: level,
     };
     busy = true;
-    if (await act({ action: 'create_trigger', trigger: input })) { adding = false; name = prompt = ''; }
+    if (await act({ action: 'create_trigger', trigger: input })) { adding = false; name = prompt = ''; picked = undefined; }
     busy = false;
   }
 </script>
@@ -66,6 +71,8 @@
             {#if trigger.next_run_at && trigger.enabled && trigger.approved} · {t('triggers.next', { at: clock(trigger.next_run_at) })}{/if}</p>
           {#if !trigger.approved}<p class="pending" data-testid="trigger-pending">{t('triggers.pending')}</p>{/if}
           <p class="prompt">{trigger.prompt}</p>
+          <ApprovalSelect value={trigger.approval} hint testid="trigger-approval"
+            onchange={(next) => void act({ action: 'set_trigger_approval', id: trigger.id, level: next })} />
         </li>
       {/each}
     </ul>
@@ -98,6 +105,8 @@
         </select>
       </label>
       <label>{t('triggers.prompt')}<textarea required rows="5" maxlength="8000" bind:value={prompt} data-testid="trigger-prompt"></textarea></label>
+      <ApprovalSelect value={level} hint testid="trigger-approval-new" onchange={(next) => picked = next} />
+      <p class="help">{t('approval.unattended')}</p>
       <div class="row">
         <Btn icon="save" label={t('skills.save')} variant="solid" disabled={busy || !name.trim() || !prompt.trim() || (kind === 'schedule' && !cronOk)} data-testid="trigger-save" />
         <Btn icon="close" label={t('profiles.cancel')} variant="outline" type="button" onclick={() => adding = false} />

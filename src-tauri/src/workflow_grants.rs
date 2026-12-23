@@ -1,31 +1,67 @@
-//! Permisos «siempre» de las herramientas MCP de un workflow (TK #67).
+//! Permisos de las herramientas MCP de un workflow (TK #67 y #94).
 //!
-//! Un workflow corre solo, así que cada herramienta de `permissions.mcp`
-//! necesita el permiso «siempre». Se concede únicamente por una decisión de la
-//! persona (tarjeta del panel o confirmación en la ventana de workflows).
+//! Un workflow corre solo, así que cada herramienta de `permissions.mcp` se
+//! permite al activarlo, y solo para él: no le da «siempre» al agente. Cuenta
+//! también lo que usan sus sub-workflows, porque corren dentro de la misma
+//! ejecución.
 
-use boetos_tasks::{AgentTool, ToolGateway};
-use boetos_workflows::Workflow;
+use std::collections::HashMap;
+
+use boetos_tasks::{AgentTool, SqliteRepository, ToolGateway};
+use boetos_workflows::{Workflow, WorkflowLookup, WorkflowStore, split_kind, with_sub_workflows};
+
+/// Sub-workflows ya cargados (el análisis es síncrono).
+pub struct SubWorkflows(HashMap<String, Workflow>);
+
+impl WorkflowLookup for SubWorkflows {
+    fn find(&self, id: &str) -> Option<Workflow> {
+        self.0.get(id).cloned()
+    }
+}
+
+/// Carga los sub-workflows que `def` llama, a cualquier profundidad. Omite los que no existen.
+pub async fn sub_workflows(db: &SqliteRepository, def: &Workflow) -> SubWorkflows {
+    fn targets(def: &Workflow) -> impl Iterator<Item = String> {
+        def.nodes
+            .iter()
+            .filter(|node| {
+                split_kind(&node.kind).is_some_and(|(name, _)| name == "flow.sub_workflow")
+            })
+            .filter_map(|node| node.params["workflow"].as_str().map(str::to_owned))
+    }
+    let mut found = HashMap::new();
+    let mut pending: Vec<String> = targets(def).collect();
+    while let Some(id) = pending.pop() {
+        if !found.contains_key(&id)
+            && let Ok(Some(record)) = WorkflowStore::get(db, &id).await
+        {
+            pending.extend(targets(&record.definition));
+            found.insert(id, record.definition);
+        }
+    }
+    SubWorkflows(found)
+}
+
+/// `def` con todo lo que hacen sus sub-workflows: es lo que se aprueba al aprobarlo.
+pub async fn whole(db: &SqliteRepository, def: &Workflow) -> Workflow {
+    with_sub_workflows(def, &sub_workflows(db, def).await)
+}
 
 /// Estado de los permisos de las herramientas que declara un workflow.
 #[derive(Debug, Default, PartialEq)]
 pub struct Grants {
-    /// Habilitadas y sin permiso: `(id del servidor, herramienta, etiqueta)`.
-    pub missing: Vec<(String, String, String)>,
+    /// Las que puede usar al activarse: `(id del servidor, herramienta)`.
+    tools: Vec<(String, String)>,
+    /// Etiquetas de las que todavía no tenían permiso.
+    pub missing: Vec<String>,
     /// Declaradas que no existen o no están habilitadas para el agente.
     pub unavailable: Vec<String>,
 }
 
-impl Grants {
-    /// Las etiquetas `servidor:herramienta` sin permiso.
-    pub fn missing_labels(&self) -> Vec<&str> {
-        self.missing.iter().map(|(_, _, l)| l.as_str()).collect()
-    }
-}
-
 /// Empareja `servidor:herramienta` (servidor por id o por nombre, sin
 /// distinguir mayúsculas, igual que al ejecutar) con las herramientas del agente.
-fn classify(required: &[String], tools: &[AgentTool]) -> Grants {
+/// `allowed` son las que el workflow ya tenía permitidas.
+fn classify(required: &[String], tools: &[AgentTool], allowed: &[(String, String)]) -> Grants {
     let mut grants = Grants::default();
     for label in required {
         let found = label.rsplit_once(':').and_then(|(server, tool)| {
@@ -38,46 +74,48 @@ fn classify(required: &[String], tools: &[AgentTool]) -> Grants {
         });
         match found {
             None => grants.unavailable.push(label.clone()),
-            Some(tool) if !tool.granted => grants.missing.push((
-                tool.server.id.clone(),
-                tool.descriptor.name.clone(),
-                label.clone(),
-            )),
-            Some(_) => {}
+            Some(tool) => {
+                let key = (tool.server.id.clone(), tool.descriptor.name.clone());
+                if !tool.granted && !allowed.contains(&key) {
+                    grants.missing.push(label.clone());
+                }
+                if !grants.tools.contains(&key) {
+                    grants.tools.push(key);
+                }
+            }
         }
     }
     grants
 }
 
-/// Qué permisos le faltan a `def`.
+/// Qué herramientas necesita `def` y cuáles son nuevas para la persona. `def` incluye a sus
+/// sub-workflows ([`whole`]).
 ///
 /// # Errores
 /// Texto para la persona si no se puede leer el catálogo.
-pub async fn check(gateway: &ToolGateway, def: &Workflow) -> Result<Grants, String> {
+pub async fn check(
+    db: &SqliteRepository,
+    gateway: &ToolGateway,
+    def: &Workflow,
+) -> Result<Grants, String> {
     if def.permissions.mcp.is_empty() {
         return Ok(Grants::default());
     }
-    let tools = gateway
-        .agent_tools()
-        .await
-        .map_err(|_| "no se pudieron leer las herramientas MCP".to_owned())?;
-    Ok(classify(&def.permissions.mcp, &tools))
+    let failed = |_| "no se pudieron leer las herramientas MCP".to_owned();
+    let tools = gateway.agent_tools().await.map_err(failed)?;
+    let allowed = db.workflow_tools(def.id.clone()).await.map_err(failed)?;
+    Ok(classify(&def.permissions.mcp, &tools, &allowed))
 }
 
-/// Concede «siempre» a lo que falta. Solo tras una decisión de la persona.
+/// Permite a ese workflow usar sus herramientas, y ninguna otra. Solo tras una decisión de la
+/// persona o en un chat en Automático.
 ///
 /// # Errores
-/// Texto para la persona si la herramienta cambió o dejó de estar habilitada.
-pub async fn grant(gateway: &ToolGateway, grants: &Grants) -> Result<(), String> {
-    for (server, tool, label) in &grants.missing {
-        gateway
-            .grant_tool(server.clone(), tool.clone())
-            .await
-            .map_err(|_| {
-                format!("no se pudo dar el permiso de «{label}»: cambió la herramienta")
-            })?;
-    }
-    Ok(())
+/// Texto para la persona si no se pudo guardar.
+pub async fn grant(db: &SqliteRepository, id: &str, grants: Grants) -> Result<(), String> {
+    db.grant_workflow_tools(id.to_owned(), grants.tools)
+        .await
+        .map_err(|_| "no se pudo guardar el permiso de las herramientas".to_owned())
 }
 
 /// Mensaje para herramientas declaradas que no se pueden usar.
@@ -119,11 +157,12 @@ mod tests {
             tool("s1", "Correo", "send", true),
         ];
         let required = ["correo:unread", "s1:send", "correo:delete", "raro"].map(String::from);
-        let grants = classify(&required, &tools);
-        assert_eq!(
-            grants.missing,
-            [("s1".into(), "unread".into(), "correo:unread".into())]
-        );
+        let grants = classify(&required, &tools, &[]);
+        assert_eq!(grants.missing, ["correo:unread"]);
         assert_eq!(grants.unavailable, ["correo:delete", "raro"]);
+        // El workflow recibe todas, también la que hoy es «siempre» del agente.
+        assert_eq!(grants.tools.len(), 2);
+        let allowed = [("s1".into(), "unread".into())];
+        assert!(classify(&required, &tools, &allowed).missing.is_empty());
     }
 }

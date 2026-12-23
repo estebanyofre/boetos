@@ -25,14 +25,15 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Paso | Línea del registro observable de una ejecución: texto del modelo, acción pedida, resultado devuelto por el anfitrión o nota del sistema. |
 | Servicio de tareas | Conjunto de casos de uso Rust que inicia, cancela, recupera y proyecta tareas. Es código determinista, no un agente. |
 | Perfil | Par proveedor y modelo con un nivel de razonamiento, que recibe asignaciones del catálogo. Clases: predefinido (derivado al arrancar, no se guarda), permanente y temporal (con prompt propio y vencimiento). |
-| Skill | Texto de solo instrucciones que se suma al contexto de un perfil. No contiene código ni concede permisos. La que crea un agente queda pendiente de aprobación si la autonomía está apagada. |
+| Skill | Texto de solo instrucciones que se suma al contexto de un perfil. No contiene código ni concede permisos. La que crea un agente pide permiso según el nivel de aprobación. |
 | Skill aprendida | La que guarda la app cuando el modelo corrige una acción que había armado mal. Su texto sale del catálogo de acciones. |
 | Catálogo | Conjunto de servidores MCP y skills instalados (ítems del catálogo) y sus asignaciones por perfil. Las herramientas cuelgan de cada servidor y no son ítems. No confundir con catálogo evaluado: los modelos que Boetos probó y puede ofrecer como predeterminados. |
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
 | Servidor MCP | Programa local que Boetos lanza y al que habla por stdin y stdout. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
 | Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
-| Autonomía | Opción por la que lo que crean los agentes rige de inmediato, sin aprobación de la persona. |
+| Nivel de aprobación | Cuándo pide permiso el agente en un chat o automatización: Manual (siempre), Semiautomático (para lo que cambia algo) o Automático (nunca). |
+| Permiso «siempre» | Decisión de la persona de no volver a preguntar por una acción o herramienta en Semiautomático. Se revoca en Ajustes. |
 | Memoria | Dato persistente del agente con categoría, vida mínima de 30 días (después temporal o permanente), conversación de origen y relaciones con otras memorias. |
 | Herramienta | Operación que anuncia un servidor MCP y que un perfil puede llamar con asignación, habilitación y confirmación de la persona. Lo que el servidor declara sobre ella es una pista, no una garantía. No confundir con acción. |
 | Habilitación | Marca explícita por herramienta: descubrirla no la habilita, y un descriptor cambiado la deshabilita hasta que se revise. |

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{ActivityEvent, RepositoryError};
+use crate::{ActivityEvent, ApprovalLevel, RepositoryError};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Conversation {
@@ -12,6 +12,9 @@ pub struct Conversation {
     /// Fijada por la persona: el listado la muestra antes que las demás.
     #[serde(default)]
     pub pinned: bool,
+    /// Cuándo pide permiso el agente en este chat.
+    #[serde(default)]
+    pub approval: ApprovalLevel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -62,6 +65,13 @@ pub trait ConversationRepository: Send + Sync {
         &self,
         conversation_id: &str,
         pinned: bool,
+    ) -> Result<Conversation, RepositoryError>;
+    /// Cambia el nivel de aprobación de un chat; rige desde la próxima acción. `NotFound` si no
+    /// existe. Solo por una decisión de la persona.
+    async fn set_conversation_approval(
+        &self,
+        conversation_id: &str,
+        level: ApprovalLevel,
     ) -> Result<Conversation, RepositoryError>;
     /// Messages by ascending ordinal; `NotFound` if the conversation does not exist.
     async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError>;

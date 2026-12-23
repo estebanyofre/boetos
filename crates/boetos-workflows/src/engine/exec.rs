@@ -1882,9 +1882,14 @@ impl<'a> Walker<'a> {
             Ok(None) => return Ok(Outcome::Err(format!("el workflow `{id}` no existe"))),
             Err(error) => return Ok(Outcome::Err(error.to_string())),
         };
-        if !self.shared.dry && record.summary.status == WorkflowStatus::Draft {
+        if !self.shared.dry
+            && !matches!(
+                record.summary.status,
+                WorkflowStatus::Approved | WorkflowStatus::Active
+            )
+        {
             return Ok(Outcome::Err(format!(
-                "el workflow `{id}` sigue en borrador"
+                "el workflow `{id}` está en borrador o en pausa"
             )));
         }
         let definition = record.definition;

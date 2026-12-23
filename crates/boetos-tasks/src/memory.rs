@@ -467,6 +467,7 @@ impl ConversationRepository for MemoryRepository {
             title: validate_title(title)?,
             created_at: utc_now(),
             pinned: false,
+            approval: crate::ApprovalLevel::default(),
         };
         let mut data = self.data.lock().map_err(storage)?;
         data.conversations.push(conversation.clone());
@@ -492,6 +493,21 @@ impl ConversationRepository for MemoryRepository {
             .find(|c| c.id == conversation_id)
             .ok_or(RepositoryError::NotFound)?;
         found.pinned = pinned;
+        Ok(found.clone())
+    }
+
+    async fn set_conversation_approval(
+        &self,
+        conversation_id: &str,
+        level: crate::ApprovalLevel,
+    ) -> Result<Conversation, RepositoryError> {
+        let mut data = self.data.lock().map_err(storage)?;
+        let found = data
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == conversation_id)
+            .ok_or(RepositoryError::NotFound)?;
+        found.approval = level;
         Ok(found.clone())
     }
 
