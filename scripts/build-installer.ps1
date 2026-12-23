@@ -48,6 +48,8 @@ Require-Tool node 'Instalá Node (versión de .node-version).'
 Require-Tool npm 'Viene con Node.'
 Require-Tool cargo 'Instalá Rust con rustup (versión de rust-toolchain.toml).'
 
+$previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$previousCl = $env:CL
 Push-Location $root
 try {
     if (-not (Test-Path (Join-Path $root 'node_modules'))) {
@@ -62,13 +64,34 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'El frontend no compiló.' }
     }
 
+    Write-Host '== Avisos de licencias de terceros' -ForegroundColor Cyan
+    node scripts/third-party-licenses.mjs src-tauri/gen/THIRD_PARTY_LICENSES.txt
+    if ($LASTEXITCODE -ne 0) { throw 'No se pudieron generar los avisos de licencias.' }
+
     $formats = $Bundles -join ','
     Write-Host "== Empaquetado (tauri build --bundles $formats)" -ForegroundColor Cyan
     $started = Get-Date
-    npm run tauri -- build --bundles $formats
-    if ($LASTEXITCODE -ne 0) { throw 'tauri build falló.' }
-
+    # Rust graba en el ejecutable las rutas de compilación, con el nombre de usuario de quien compila.
     $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+    # Si coinciden varios prefijos vale el último: van del más general al más específico.
+    $flags = @("$env:RUSTFLAGS" -split ' ' | Where-Object { $_ }) + @(
+        "--remap-path-prefix=$HOME=home"
+        "--remap-path-prefix=$cargoHome=cargo"
+        "--remap-path-prefix=$root=boetos"
+        "--remap-path-prefix=$target=target"
+    )
+    $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
+    # Lo mismo para las dependencias en C: MSVC lee `CL` en cada llamada. Algunas usan la ruta corta (CARGO~1).
+    $fso = New-Object -ComObject Scripting.FileSystemObject
+    $prefixes = @($cargoHome, $HOME) | ForEach-Object { $_; $fso.GetFolder($_).ShortPath } | Select-Object -Unique
+    $trims = $prefixes | ForEach-Object { '/d1trimfile:"{0}"' -f $_ }
+    $env:CL = (@($previousCl) + $trims -join ' ').Trim()
+    npm run tauri -- build --bundles $formats --config src-tauri/tauri.bundle.conf.json
+    if ($LASTEXITCODE -ne 0) { throw 'tauri build falló.' }
+    $binary = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes((Join-Path $target 'release\boetos.exe')))
+    if ($binary.Contains($HOME)) { Write-Warning "El ejecutable contiene rutas de ${HOME}: no lo publiques." }
+
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
     foreach ($bundle in $Bundles) {
@@ -94,5 +117,7 @@ try {
     Write-Host 'Para instalar: doble clic al archivo; el .msi también con `msiexec /i "<ruta>"`.'
 }
 finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
+    $env:CL = $previousCl
     Pop-Location
 }

@@ -13,6 +13,9 @@ npm-debug.log*
 # Tauri: esquemas regenerados en cada build
 /src-tauri/gen/schemas/
 
+# Avisos de terceros que genera scripts/build-installer.ps1
+/src-tauri/gen/THIRD_PARTY_LICENSES.txt
+
 # Pruebas e2e en Python (bytecode)
 __pycache__/
 *.pyc
