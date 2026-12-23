@@ -216,6 +216,10 @@ jobs:
           tool: cargo-llvm-cov@0.9.4
 
       - name: Cobertura de Rust
+        env:
+          # La cobertura no usa la información de depuración; con ella y más procesos se agota la memoria.
+          CARGO_PROFILE_DEV_DEBUG: 0
+          CARGO_BUILD_JOBS: 2
         run: |
           rustup component add llvm-tools
           cargo llvm-cov --workspace --locked --lcov --output-path rust.lcov
