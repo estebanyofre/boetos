@@ -16,19 +16,19 @@ Boetos debe poder quedar abierto todo el día sin notarse, responder al instante
 | Arranque en frío hasta bandeja disponible | Registrar; fijar presupuesto | Build release, equipo identificado |
 | Bundle de la ventana del avatar | Mínimo posible; sin dependencias de chat/markdown | Informe de build por entrada |
 
-`npm run test:native:chat` mide en Windows atajo, primer texto, cuadros durante el streaming y chat largo, con topes holgados que detectan trabas; los primeros números están en el [registro del 2026-12-23](registros/2026-12-23-fluidez-chat-windows.md). Son de un ejecutable de depuración: no reemplazan el protocolo de abajo.
+`npm run test:native:chat` mide en Windows atajo, primer texto, cuadros durante el streaming y chat largo, con topes holgados que detectan trabas; los primeros números están en el [registro del 2026-12-23](registros/2026-12-23-fluidez-chat-windows.md). Son de un ejecutable de depuración; con `-- --release` mide el de release. `scripts/measure-idle.ps1` mide CPU y memoria en reposo ([registro](registros/2026-12-23-reposo-windows.md)). Ninguno reemplaza el protocolo de abajo.
 
 ## Técnicas obligatorias
 
 | Área | Técnica |
 |---|---|
 | Build Rust | Perfil release con `lto = true`, `codegen-units = 1`, `strip = true`; evaluar `opt-level = "s"` frente a `3` midiendo. |
-| Frontend | Svelte 5 compilado; una entrada Vite por ventana; secciones secundarias con import dinámico; un chat dibuja sus últimos 30 mensajes y suma los anteriores al subir; fuentes en subconjunto; sin frameworks de UI pesados. |
+| Frontend | Svelte 5 compilado; una entrada Vite por ventana; secciones secundarias con import dinámico; un chat dibuja sus últimos 30 mensajes y suma los anteriores al subir, de a 5 por cuadro; fuentes en subconjunto; sin frameworks de UI pesados. |
 | IPC | `tauri::ipc::Channel` para streaming, fragmentos agrupados cada 16–50 ms; eventos solo para cambios persistidos; tipos generados para evitar validaciones redundantes en JS. |
 | Ventanas | Avatar no activable y con click-through en zonas transparentes; arrastre mediante el controlador de gesto nativo, sin IPC desde el WebView por cada movimiento del puntero y sin hooks globales fuera del gesto. Durante el gesto, el host envía al avatar como máximo 60 muestras de velocidad por segundo. Panel: medir precreado oculto frente a creado bajo demanda y elegir según latencia y memoria. |
 | Animación | Ver [Movimiento](MOTION.md): pausa por señal del host, temporizadores en reposo, solo `transform`/`opacity`, lienzo acotado. |
 | SQLite | WAL, `synchronous=NORMAL`, statements cacheados, un único escritor y lecturas en conexiones separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)). |
-| Runtime | Actividad periódica acotada: sondeo de puntero del avatar en Windows (30 Hz, decide el click-through), tick de 30 s de schedules/hooks de `agent_trigger` y tick de 30 s del planificador de workflows (en reposo solo lista workflows activos; la medición solo ocurre al vencer). Inicialización diferida de proveedores, credenciales, voz y agentes; liberar recursos al desactivar funciones. Sin medición de CPU en reposo todavía (PERF-01). |
+| Runtime | Actividad periódica acotada: sondeo de puntero del avatar en Windows (30 Hz, decide el click-through), tick de 30 s de schedules/hooks de `agent_trigger` y tick de 30 s del planificador de workflows (en reposo solo lista workflows activos; la medición solo ocurre al vencer). Inicialización diferida de proveedores, credenciales, voz y agentes; liberar recursos al desactivar funciones. CPU en reposo en Windows: 0,2–0,3 % de un núcleo ([registro](registros/2026-12-23-reposo-windows.md)). El audio de los sonidos se suspende al terminar cada uno. |
 | Red | Cliente HTTP reutilizado con keep-alive; streaming desde el primer byte. |
 
 ## Protocolo de medición

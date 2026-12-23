@@ -78,6 +78,8 @@ export function setSfxTone(pitch: number, wave: string) {
 const GAP_MS = 350;
 
 let context: AudioContext | undefined;
+/** Notas que todavía no terminaron. */
+let sounding = 0;
 let lastAt = 0;
 
 /** `true` si esa animación tiene un sonido asociado. */
@@ -108,6 +110,7 @@ const MIN_HZ = 180;
 /**
  * Suena una melodía si los sonidos están encendidos y pasó al menos `GAP_MS` desde la anterior.
  * Cada frecuencia se multiplica por el `pitch` del tema y se sube a `MIN_HZ` si queda más grave.
+ * Al terminar la última nota suspende el audio: abierto y en silencio gasta CPU todo el día.
  * Nunca lanza: sin audio disponible no suena y no pasa nada.
  */
 function play(notes: Note[]) {
@@ -117,7 +120,8 @@ function play(notes: Note[]) {
   lastAt = nowMs;
   try {
     context ??= new AudioContext();
-    if (context.state === 'suspended') void context.resume();
+    // Siempre: una suspensión recién pedida todavía no se refleja en `state`.
+    void context.resume().catch(() => {});
     const base = context.currentTime;
     const peak = 0.22 * prefs.volume;
     for (const [hz, at, length, wave = 'sine'] of notes) {
@@ -129,6 +133,11 @@ function play(notes: Note[]) {
       gain.gain.setValueAtTime(0.0001, start);
       gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), start + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+      sounding += 1;
+      osc.onended = () => {
+        sounding -= 1;
+        if (!sounding) void context?.suspend().catch(() => {});
+      };
       osc.connect(gain).connect(context.destination);
       osc.start(start);
       osc.stop(start + length + 0.02);

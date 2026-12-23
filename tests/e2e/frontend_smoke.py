@@ -1258,7 +1258,7 @@ with sync_playwright() as playwright:
           return {frequency, connect() { return node(); }, start() {}, stop() {}};
         }
         createGain() { return {gain: {setValueAtTime() {}, exponentialRampToValueAtTime() {}}, connect() { return node(); }}; }
-        resume() {}
+        async resume() {}
       };
     })()""")
     # Micrófono abierto: aparece la insignia roja y se ve a simple vista; al cerrarlo, desaparece.
@@ -1908,11 +1908,40 @@ with sync_playwright() as playwright:
     expect(rows).to_have_count(60)
     page.wait_for_timeout(100)
     assert abs(reading.bounding_box()["y"] - top) < 3, (top, reading.bounding_box())
+    # Volver arriba en cada cuadro, también mientras se agrega una tanda, no la deja detenida.
+    page.reload(wait_until="networkidle")
+    expect(rows).to_have_count(30)
+    page.evaluate("""() => new Promise((done) => {
+      let left = 12;
+      const box = document.querySelector('.messages-scroll');
+      const top = () => { box.scrollTop = 0; if (left--) requestAnimationFrame(top); else done(); };
+      top();
+    })""")
+    expect(rows).to_have_count(80)
     # También con el teclado, y al llegar al primero no queda nada por pedir.
+    page.reload(wait_until="networkidle")
+    expect(rows).to_have_count(30)
+    page.get_by_test_id("panel:earlier").press("Enter")
+    expect(rows).to_have_count(60)
     page.get_by_test_id("panel:earlier").press("Enter")
     expect(rows).to_have_count(80)
     expect(rows.first).to_contain_text("Mensaje 1")
     expect(page.get_by_test_id("panel:earlier")).to_have_count(0)
+    # Abrir el historial antes de que el host avise que el panel está visible no lo cierra (TK #105).
+    page.add_init_script("""(() => {
+      const host = window.__TAURI_INTERNALS__, real = host.invoke;
+      host.invoke = (command, ...rest) => command !== 'get_shell_snapshot' ? real(command, ...rest)
+        : new Promise((done) => { window.releaseShell = () => done(real(command, ...rest)); });
+    })()""")
+    page.reload(wait_until="networkidle")
+    page.get_by_test_id("panel:history-toggle").click()
+    page.evaluate("window.releaseShell()")
+    page.wait_for_timeout(200)
+    expect(page.locator("#history-panel")).to_be_visible()
+    # Al volver a mostrarlo, en cambio, empieza en el chat y listo para escribir.
+    page.evaluate("mockEvent('window_visibility', {visible: false}); mockEvent('window_visibility', {visible: true})")
+    expect(page.locator("#history-panel")).to_have_count(0)
+    expect(page.locator("#chat-input")).to_be_focused()
     page.close()
     # Niveles de aprobación (TK #94): el selector es de cada chat y no se mezcla entre ellos.
     page = native_panel(browser, snapshot_of(1), view=None)

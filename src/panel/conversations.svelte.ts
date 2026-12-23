@@ -13,8 +13,10 @@ const GENERAL = '';
 /** Una respuesta que terminó: su mensaje o el código de por qué falló. */
 export interface Finished { conversationId: string; message?: Message; error?: string }
 
-/** Mensajes que se dibujan al abrir un chat, y cuántos se suman cada vez que se sube a leer. */
+/** Mensajes que se dibujan al abrir un chat. */
 export const PAGE = 30;
+/** Mensajes anteriores que se suman por vez: pocos, para que entren en un cuadro sin trabar. */
+export const STEP = 5;
 
 /**
  * Conversaciones del panel: el oyente de `conversation_message` se registra antes de pedir
@@ -78,7 +80,7 @@ export class ConversationSync {
 
   /** Suma a la vista la tanda anterior de mensajes. */
   showEarlier() {
-    this.earlier = Math.max(0, this.earlier - PAGE);
+    this.earlier = Math.max(0, this.earlier - STEP);
   }
 
   /** Borrador de la respuesta en curso del chat elegido. */
