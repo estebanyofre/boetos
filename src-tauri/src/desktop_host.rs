@@ -718,7 +718,8 @@ impl DesktopHost {
     }
 
     /// Resultado de una herramienta como texto para el modelo: acotado y marcado como externo.
-    fn render(outcome: &ToolOutcome, server: &str, tool: &str) -> String {
+    /// `Err` si la herramienta informó un error.
+    fn render(outcome: &ToolOutcome, server: &str, tool: &str) -> Result<String, String> {
         let mut text = outcome.text();
         let others = outcome.content.len()
             - outcome
@@ -745,9 +746,10 @@ impl DesktopHost {
 Pedile a la persona que lo complete y te avise; recién entonces repetí la misma llamada. No la repitas antes: cancelaría el inicio de sesión.",
             );
         }
-        out
+        if outcome.is_error { Err(out) } else { Ok(out) }
     }
 
+    /// Llama a la herramienta. El texto es para el modelo: `Err` si no respondió o informó un error.
     async fn run_call(
         &self,
         server: &str,
@@ -756,7 +758,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
         arguments: Value,
         require_grant: bool,
         cancel: &CancellationToken,
-    ) -> String {
+    ) -> Result<String, String> {
         match self
             .gateway
             .agent_call(
@@ -769,7 +771,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             .await
         {
             Ok(outcome) => Self::render(&outcome, server_name, tool),
-            Err(error) => Self::tool_failure(&error),
+            Err(error) => Err(Self::tool_failure(&error)),
         }
     }
 
@@ -908,16 +910,15 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                             "La herramienta cambió: pedí la llamada de nuevo.".to_owned()
                         })?;
                 }
-                Ok(self
-                    .run_call(
-                        &server,
-                        &server_name,
-                        &tool,
-                        arguments,
-                        always,
-                        &self.stop_token(),
-                    )
-                    .await)
+                self.run_call(
+                    &server,
+                    &server_name,
+                    &tool,
+                    arguments,
+                    always,
+                    &self.stop_token(),
+                )
+                .await
             }
             Pending::Workflow {
                 id,
@@ -1657,8 +1658,8 @@ impl AgentHost for DesktopHost {
             Effect::Write
         };
         let Verdict::Ask { can_remember } = approval_for(level, effect, found.granted) else {
-            return Ok(Outcome::Done(
-                self.run_call(
+            return self
+                .run_call(
                     &found.server.id,
                     &found.server.name,
                     tool,
@@ -1666,8 +1667,8 @@ impl AgentHost for DesktopHost {
                     false,
                     cancel,
                 )
-                .await,
-            ));
+                .await
+                .map(Outcome::Done);
         };
         let pretty = serde_json::to_string_pretty(&arguments).unwrap_or_default();
         let domain = if found.remote {
@@ -2049,20 +2050,17 @@ impl AgentHost for DesktopHost {
         id: &str,
         inputs: Option<Value>,
         cancel: &CancellationToken,
-    ) -> String {
+    ) -> Result<String, String> {
         let Some(record) = self.db.get(id).await.ok().flatten() else {
-            return format!("No existe el workflow «{id}».");
+            return Err(format!("No existe el workflow «{id}»."));
         };
         if record.summary.status != WorkflowStatus::Active {
-            return format!(
+            return Err(format!(
                 "«{id}» está en {}, no activo: solo puedo ejecutar workflows activos. La persona puede activarlo desde la ventana de workflows.",
                 record.summary.status.as_str(),
-            );
+            ));
         }
-        let engine = match self.engine() {
-            Ok(engine) => engine,
-            Err(error) => return error,
-        };
+        let engine = self.engine()?;
         match engine
             .run_until_blocked(StartRequest {
                 workflow_id: id.to_owned(),
@@ -2080,18 +2078,23 @@ impl AgentHost for DesktopHost {
                     other => clip(&other.to_string(), 500),
                 });
                 if run.state == boetos_workflows::engine::RunState::WaitingForHuman {
-                    return format!(
+                    return Ok(format!(
                         "Workflow «{id}» está esperando una respuesta de la persona en la ventana de workflows; va a seguir solo cuando responda."
-                    );
+                    ));
                 }
-                format!(
+                let text = format!(
                     "Workflow «{id}» terminó {} en {} ms ({} tokens). {detail}",
                     run.state.as_str(),
                     run.duration_ms,
                     run.tokens,
-                )
+                );
+                if run.state == boetos_workflows::engine::RunState::Completed {
+                    Ok(text)
+                } else {
+                    Err(text)
+                }
             }
-            Err(error) => format!("El workflow no arrancó: {error}"),
+            Err(error) => Err(format!("El workflow no arrancó: {error}")),
         }
     }
 
@@ -2119,31 +2122,40 @@ impl AgentHost for DesktopHost {
         }
     }
 
-    async fn pause_workflow(&self, id: &str) -> String {
+    async fn pause_workflow(&self, id: &str) -> Result<String, String> {
         let Some(record) = self.db.get(id).await.ok().flatten() else {
-            return format!("No existe el workflow «{id}».");
+            return Err(format!("No existe el workflow «{id}»."));
         };
         if !matches!(
             record.summary.status,
             WorkflowStatus::Active | WorkflowStatus::Approved
         ) {
-            return format!(
+            return Err(format!(
                 "«{id}» está en {}: no hay nada que pausar (pausar vale para los activos).",
                 record.summary.status.as_str(),
-            );
+            ));
         }
         match self
             .workflow_scheduler()
             .set_status(id, WorkflowStatus::Paused, now())
             .await
         {
-            Ok(_) => format!("«{id}» quedó pausado: ya no se dispara solo."),
-            Err(error) => format!("No pude pausarlo: {error}"),
+            Ok(_) => Ok(format!("«{id}» quedó pausado: ya no se dispara solo.")),
+            Err(error) => Err(format!("No pude pausarlo: {error}")),
         }
     }
 
     fn show_message(&self, message: &Message) {
         self.emit(CONVERSATION_MESSAGE_EVENT, json!(message));
+    }
+}
+
+impl From<Result<String, String>> for ProposalResult {
+    /// `Err` es algo que se aprobó y no se pudo hacer: la tarjeta lo muestra como fallo.
+    fn from(result: Result<String, String>) -> Self {
+        let ok = result.is_ok();
+        let text = result.unwrap_or_else(|why| why);
+        Self { ok, text }
     }
 }
 
@@ -2223,7 +2235,7 @@ pub async fn proposal_resolve(
         return Err("invalid");
     }
     if let Some(result) = engine.resolve_held(&id, &decision).await {
-        return result.map(|text| ProposalResult { ok: true, text });
+        return result.map(ProposalResult::from);
     }
     let offered = host
         .pending
@@ -2259,15 +2271,11 @@ pub async fn proposal_resolve(
         );
         return Err("missing_secret");
     }
-    Ok(
-        match host.execute(pending, &decision, &secrets, assign).await {
-            Ok(text) => ProposalResult { ok: true, text },
-            Err(text) => {
-                log_warn!("agente: propuesta {id} no se pudo aplicar");
-                ProposalResult { ok: false, text }
-            }
-        },
-    )
+    let result = host.execute(pending, &decision, &secrets, assign).await;
+    if result.is_err() {
+        log_warn!("agente: propuesta {id} no se pudo aplicar");
+    }
+    Ok(result.into())
 }
 
 /// Deshace un cambio de ajuste que el agente aplicó (solo panel). `Err("expired")` si ya no
@@ -2328,6 +2336,21 @@ pub async fn mcp_grants(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_tool_that_reports_an_error_is_a_failure_and_keeps_its_text() {
+        let outcome = |is_error| -> ToolOutcome {
+            serde_json::from_value(json!({
+                "content": [{"type": "text", "text": "detalle"}],
+                "is_error": is_error,
+            }))
+            .unwrap()
+        };
+        let good = ProposalResult::from(DesktopHost::render(&outcome(false), "srv", "t"));
+        assert!(good.ok && good.text.starts_with("Resultado de srv/t."));
+        let bad = ProposalResult::from(DesktopHost::render(&outcome(true), "srv", "t"));
+        assert!(!bad.ok && bad.text.contains("informó un error") && bad.text.ends_with("detalle"));
+    }
 
     #[test]
     fn plain_executables_are_used_directly() {

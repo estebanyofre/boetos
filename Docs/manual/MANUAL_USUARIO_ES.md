@@ -272,6 +272,8 @@ Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» 
 - **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta, y te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
 - **usar una herramienta MCP**: «Permitir esta vez», «Permitir siempre» o «Rechazar».
 
+Si algo que aprobaste falla, la tarjeta dice «No se pudo aplicar» y el motivo, y el agente también se entera.
+
 Los permisos «siempre» se ven y se revocan en **Ajustes › Servidores MCP › Permisos del agente**; si el servidor cambia la herramienta, el permiso deja de valer. El agente nunca toca tus claves, su propio nivel de aprobación, el borrado del historial ni los perfiles. Una tarjeta sin responder vence a las 24 horas o al cerrar Boetos. También podés agregar un servidor **remoto** (dirección https y token opcional) desde el mismo panel.
 
 ## 13. Perfiles de modelo
