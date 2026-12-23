@@ -17,6 +17,10 @@ registerHooks({
     if (!url.endsWith('.svelte.ts')) return next(url, context);
     const filename = fileURLToPath(url);
     const source = stripTypeScriptTypes(readFileSync(filename, 'utf8'));
-    return { format: 'module', shortCircuit: true, source: compileModule(source, { filename, generate: 'client' }).js.code };
+    const { code, map } = compileModule(source, { filename, generate: 'client' }).js;
+    // Con el mapa, la cobertura (--enable-source-maps) cae en las líneas del archivo y no en las del compilado.
+    map.sources = [url];
+    const inline = Buffer.from(JSON.stringify(map)).toString('base64');
+    return { format: 'module', shortCircuit: true, source: code + '\n//# sourceMappingURL=data:application/json;base64,' + inline };
   },
 });

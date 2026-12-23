@@ -178,3 +178,67 @@ jobs:
 
       - name: Build release (cargo build)
         run: cargo build --release --workspace --locked --features boetos/custom-protocol
+
+  # Informativa: no hay un mínimo (Docs/QUALITY_AND_EVALS.md). No corre en PR: recompila todo el workspace.
+  cobertura:
+    name: cobertura
+    needs: build
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 60
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write # Codecov identifica el repositorio por OIDC: no hay token guardado.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Instalar dependencias exactas (npm ci)
+        run: npm ci
+
+      - name: Cobertura del frontend
+        run: npm run coverage:unit
+
+      - name: Build del frontend (lo exige tauri-build)
+        run: npm run build
+
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-llvm-cov@0.9.4
+
+      - name: Cobertura de Rust
+        run: |
+          rustup component add llvm-tools
+          cargo llvm-cov --workspace --locked --lcov --output-path rust.lcov
+
+      # Codecov compara con las rutas de git: relativas y con «/».
+      - name: Rutas relativas en los reportes
+        run: |
+          root="$(cygpath -m "$GITHUB_WORKSPACE")/"
+          sed -i -e '/^SF:/s#\\#/#g' -e "s#^SF:$root#SF:#" rust.lcov frontend.lcov
+          grep -m 3 '^SF:' rust.lcov frontend.lcov
+
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          use_oidc: true
+          disable_search: true
+          files: rust.lcov
+          flags: rust
+          fail_ci_if_error: true
+
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          use_oidc: true
+          disable_search: true
+          files: frontend.lcov
+          flags: frontend
+          fail_ci_if_error: true

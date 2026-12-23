@@ -17,6 +17,9 @@ npm-debug.log*
 __pycache__/
 *.pyc
 
+# Reportes de cobertura
+*.lcov
+
 # Entornos (nunca commitear claves; el ejemplo sí)
 .env
 .env.*

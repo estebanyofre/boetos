@@ -1,5 +1,21 @@
 # Boetos
 
+[![versión](https://img.shields.io/github/v/release/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=versi%C3%B3n)](https://github.com/estebanyofre/boetos/releases/latest)
+[![descargas](https://img.shields.io/github/downloads/estebanyofre/boetos/total?color=63d68a&labelColor=12161c&label=descargas)](https://github.com/estebanyofre/boetos/releases)
+[![personajes](https://img.shields.io/badge/personajes-5-63d68a?labelColor=12161c)](Docs/ANIMATION_CATALOG.md#temas-de-personaje)
+[![licencia](https://img.shields.io/badge/licencia-MIT-63d68a?labelColor=12161c)](LICENSE)
+[![estrellas](https://img.shields.io/github/stars/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=estrellas)](https://github.com/estebanyofre/boetos/stargazers)
+
+[![CI](https://img.shields.io/github/actions/workflow/status/estebanyofre/boetos/ci.yml?branch=main&labelColor=12161c&label=CI)](https://github.com/estebanyofre/boetos/actions/workflows/ci.yml)
+[![instaladores](https://img.shields.io/github/actions/workflow/status/estebanyofre/boetos/release.yml?labelColor=12161c&label=instaladores)](https://github.com/estebanyofre/boetos/actions/workflows/release.yml)
+[![cobertura](https://img.shields.io/codecov/c/github/estebanyofre/boetos/main?labelColor=12161c&label=cobertura)](https://codecov.io/gh/estebanyofre/boetos)
+
+[![issues abiertos](https://img.shields.io/github/issues/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=issues%20abiertos)](https://github.com/estebanyofre/boetos/issues)
+[![issues cerrados](https://img.shields.io/github/issues-closed/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=issues%20cerrados)](https://github.com/estebanyofre/boetos/issues?q=is%3Aissue+is%3Aclosed)
+[![PR abiertos](https://img.shields.io/github/issues-pr/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=PR%20abiertos)](https://github.com/estebanyofre/boetos/pulls)
+[![colaboradores](https://img.shields.io/github/contributors/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=colaboradores)](https://github.com/estebanyofre/boetos/graphs/contributors)
+[![último commit](https://img.shields.io/github/last-commit/estebanyofre/boetos/develop?color=63d68a&labelColor=12161c&label=%C3%BAltimo%20commit)](https://github.com/estebanyofre/boetos/commits/develop)
+
 > **«Dejá, yo me encargo».**
 
 Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Está hecho para Windows y macOS, pero solo se probó en Windows ([Estado](Docs/IMPLEMENTATION_STATUS.md)).
@@ -81,6 +97,7 @@ Al subir un tag `vX.Y.Z` que coincida con la versión del código, [release.yml]
 | Qué | Comando |
 |---|---|
 | Unitarios del frontend, contrato de permisos y documentos | `npm run test:unit` |
+| Cobertura de los unitarios del frontend | `npm run coverage:unit` |
 | Solo enlaces, DER y manuales | `npm run check:docs` |
 | Un solo paquete | `cargo test -p boetos-tasks --test migrations --locked` |
 | E2E de frontend (Edge headless, IPC simulado; requiere `npm run build` y Python `playwright`) | `npm run test:e2e` |
