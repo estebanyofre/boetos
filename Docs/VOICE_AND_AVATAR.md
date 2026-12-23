@@ -10,7 +10,7 @@ Diseñar juntos la bandeja, el avatar y el panel: una paleta con buen contraste,
 
 ![Concepto de personajes](assets/personajes-concepto.png)
 
-[Arte conceptual](assets/personajes-concepto.png) con cinco personajes en estilo gel translúcido, con reflejos, brillo y burbujas. Es referencia de dirección visual, **no un asset de producción**: 1344×756 px con unos 250 px de alto por personaje, insuficiente para pantallas de alta densidad. Antes de distribuirlo, registrar su origen y licencia; si se generó con IA, anotar la herramienta y sus condiciones de uso.
+[Arte conceptual](assets/personajes-concepto.png) con cinco personajes en estilo gel translúcido, con reflejos, brillo y burbujas. Es referencia de dirección visual, **no un asset de producción**: 1344×756 px con unos 250 px de alto por personaje, insuficiente para pantallas de alta densidad. Se generó con IA; no quedó registrada la herramienta ni sus condiciones de uso ([Avisos de terceros](../THIRD_PARTY_NOTICES.md#arte)).
 
 | Decisión | Detalle |
 |---|---|

@@ -137,3 +137,14 @@ El juez LLM usa un modelo y prompt versionados distintos del evaluado, recibe la
 Los mismos principios se aplican a respuestas del Coordinador y subagentes: salida estructurada cuando el resultado alimenta otra etapa, referencias a fuentes verificables, validación antes de consolidar y un golden set propio por tipo de tarea antes de habilitarla. El Coordinador pide aclaración cuando el objetivo es ambiguo en vez de suponer; ese comportamiento también se evalúa con casos específicos.
 
 **Workflows pedidos al agente (TK #56).** El destino verificable es una definición que el validador acepta. Los casos grabados viven en `crates/boetos-workflows/evals/workflow-cases.json` (pedido en lenguaje llano → definición válida con su riesgo esperado) y se verifican sin red en `cargo test -p boetos-workflows --test workflow_cases`: no miden cuánto acierta un modelo. La evaluación con proveedor real del flujo completo (pedido → búsqueda → definición válida → propuesta) no tiene canal de juez todavía: es **manual y bloqueante por release** y ante cada cambio de la ayuda de acciones (`action_help`), siguiendo el procedimiento de la fila «Cambio de prompt» de la sección 7; se adjunta la evidencia fuera del repositorio. Hasta tener ese canal, ningún cambio de la ayuda de workflows llega sin esa corrida manual.
+
+## Cobertura del código
+
+No es la «Cobertura» de las evaluaciones, que cuenta archivos citados por el modelo. Mide qué líneas ejecutan las pruebas automáticas; se informa en Codecov y no bloquea, porque todavía no hay un mínimo acordado.
+
+| Marca | Qué incluye | Qué queda afuera |
+|---|---|---|
+| `rust` | `cargo test` de todo el workspace, en Windows | El código exclusivo de macOS |
+| `frontend` | Los módulos `.ts` y `.svelte.ts` que cargan los unitarios | Los componentes `.svelte`, los módulos que ningún unitario carga, el contrato IPC generado y los textos traducidos |
+
+Las pruebas e2e no suman a ninguna de las dos.
