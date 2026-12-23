@@ -33,4 +33,18 @@ La memoria varía decenas de MB entre corridas, casi todo en el proceso de GPU: 
 
 Los mensajes anteriores se suman de a 5 por cuadro. Con el mismo medidor y el ejecutable de depuración: de a 30, 118–139 ms; de a 10, 76–132; de a 5, 49–69.
 
-**Lo que queda.** Un cuadro largo por respuesta extensa. Sin medir: avatar despierto con la espera del protocolo, panel abierto con una tarea, macOS.
+### Después del TK #121
+
+La respuesta que termina conserva lo ya dibujado en vez de armarse de nuevo. Mismo equipo y comando, cuatro corridas en release sobre `9226cb3`:
+
+| Medida (ms) | Resultado | Hipótesis |
+|---|---|---|
+| Atajo → campo del chat con foco, p95 de 10 | 52–105 | < 150 |
+| Abrir un chat de 200 mensajes | 101–106 | — |
+| Subir hasta el primer mensaje: cuadro más lento | 56–70 | 50 |
+| Respuesta de 25.000 caracteres: cuadro más lento | 21–42 | 50 |
+| La misma, en el chat largo | 42, 48, 49 y 90 | 50 |
+
+Otras dos corridas no terminaron: el atajo no abrió el panel. Había un Escritorio remoto al frente, que probablemente se quedó con las teclas; no se confirmó.
+
+**Lo que queda.** Algún cuadro largo ocasional en un chat de 200 mensajes. Sin medir: avatar despierto con la espera del protocolo, panel abierto con una tarea, macOS.
