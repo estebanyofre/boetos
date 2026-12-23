@@ -29,11 +29,11 @@ use boetos_tasks::{
     Action, ActionGrant, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, ApprovalLevel,
     ConversationRepository, DAY_SECS, Effect, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
     MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, ModelUsage,
-    Origin, Project, ProposalBlock, ProposalRow, RepositoryError, Run, RunAuthority, RunSource,
-    RunState, SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict,
-    action_effect, action_help, action_tools, approval_for, decode_action, git_status, groups_for,
-    lesson, neutralize_reserved_fences, normalize_questions, parse_reply, proposal_fence,
-    questions_fence, recent_files,
+    Origin, Project, ProposalBlock, RepositoryError, Run, RunAuthority, RunSource, RunState,
+    SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect,
+    action_help, action_tools, approval_for, decode_action, git_status, groups_for, lesson,
+    neutralize_reserved_fences, normalize_questions, parse_reply, proposal_fence, questions_fence,
+    recent_files,
 };
 use boetos_workflows::WorkflowStore;
 use futures_util::FutureExt;
@@ -43,9 +43,10 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     agent_host::{AddServer, AgentHost, CARD_TTL, Outcome},
+    cards::{self, action_label},
     chat_ipc::{ChatService, Provider, account_code, chat_failure},
     contract::{AGENT_INBOX_EVENT, ORCHESTRA_EVENT, PANEL_LABEL},
-    host_text::Text,
+    host_text::{Text, english},
     shell,
 };
 
@@ -1409,7 +1410,10 @@ impl Orchestrator {
                     results.push(clip(&outcome, MAX_RESULT_CHARS));
                     continue;
                 }
-                let note = format!("\n\n> \u{2699} {}\n\n", clip(&action_label(&action), 120));
+                let note = format!(
+                    "\n\n> \u{2699} {}\n\n",
+                    clip(&action_label(english(), &action), 120)
+                );
                 sink(&note);
                 visible.push(note.trim().to_owned());
                 let from_host = is_host_action(&action);
@@ -1603,7 +1607,7 @@ impl Orchestrator {
             return (why, None);
         }
         let level = self.level(run_id, conversation).await;
-        let title = action_label(&action);
+        let title = action_label(english(), &action);
         let (text, block) = if host_decides(&action) {
             let seen = run_id
                 .filter(|_| conversation.is_none())
@@ -1732,13 +1736,13 @@ impl Orchestrator {
 
     /// Qué queda permitido si la persona elige «siempre». `None` si la acción no lo admite.
     async fn grant_for(&self, action: &Action) -> Option<ActionGrant> {
-        let name = action_name(action);
+        let (en, name) = (english(), action_name(action));
         let (key, label) = match action {
             Action::Delegate { agent, .. } => {
                 let agent = agent.trim();
                 (
                     format!("{name}:{}", agent.to_lowercase()),
-                    format!("Delegar en {agent}"),
+                    cards::grant_delegate(en, agent),
                 )
             }
             // Atado a la versión: si el workflow cambia, se vuelve a preguntar.
@@ -1746,28 +1750,14 @@ impl Orchestrator {
                 let found = WorkflowStore::get(&*self.0.db, id).await.ok().flatten()?;
                 (
                     format!("{name}:{id}@{}", found.summary.current_version),
-                    format!("Ejecutar el workflow «{}»", found.summary.name),
+                    cards::grant_run_workflow(en, &found.summary.name),
                 )
             }
             Action::PauseWorkflow { id } => {
-                (format!("{name}:{id}"), format!("Pausar el workflow {id}"))
+                (format!("{name}:{id}"), cards::grant_pause_workflow(en, id))
             }
             _ => {
-                let label = match name.as_str() {
-                    "remember" => "Guardar recuerdos",
-                    "link_memories" => "Relacionar recuerdos",
-                    "forget" => "Olvidar recuerdos",
-                    "notify" => "Mostrar avisos",
-                    "new_chat" => "Abrir chats",
-                    "speak" => "Hablar en voz alta",
-                    "cancel_run" => "Cancelar ejecuciones",
-                    "create_agent" => "Crear agentes",
-                    "schedule" => "Programar tareas",
-                    "hook" => "Reaccionar a eventos",
-                    "save_skill" => "Guardar skills",
-                    _ => return None,
-                }
-                .to_owned();
+                let label = cards::grant_action(en, &name)?;
                 (name, label)
             }
         };
@@ -1777,20 +1767,21 @@ impl Orchestrator {
     /// Guarda una acción a la espera de la persona y devuelve su tarjeta. En un chat reemplaza
     /// a la que hubiera por lo mismo; una ejecución no la repite y recibe `None`.
     fn hold(&self, held: Held) -> Option<String> {
-        let mut rows = action_rows(&held.action);
+        let en = english();
+        let mut rows = cards::action_rows(en, &held.action);
         if held.run_id.is_some() {
-            rows.insert(0, row("Lo pide", held.caller.name.clone()));
+            rows.insert(0, cards::asker_row(en, &held.caller.name));
         }
         let mut buttons = vec!["once"];
         if let Some(grant) = &held.grant {
             buttons.push("always");
-            rows.push(row("«Siempre» vale para", grant.label.clone()));
+            rows.push(cards::always_row(en, &grant.label));
         }
         buttons.push("reject");
         let block = ProposalBlock {
             id: format!("pa-{}", uuid::Uuid::new_v4().simple()),
             kind: "action".into(),
-            title: action_label(&held.action),
+            title: action_label(en, &held.action),
             rows,
             warning: String::new(),
             secrets: Vec::new(),
@@ -1846,10 +1837,8 @@ impl Orchestrator {
             }
         };
         let text = format!(
-            "**{}** necesita tu permiso.
-
-{fence}",
-            run.agent_name
+            "{}\n\n{fence}",
+            cards::needs_permission(english(), &run.agent_name)
         );
         if !self.post(&chat, &text).await {
             return NOBODY.into();
@@ -1886,7 +1875,7 @@ impl Orchestrator {
         if decision == "reject" {
             return Some(Ok(format!(
                 "La persona rechazó «{}»: no se hizo nada. No lo vuelvas a pedir salvo que ella lo diga.",
-                action_label(&held.action)
+                action_label(false, &held.action)
             )));
         }
         if decision == "always"
@@ -2445,65 +2434,6 @@ fn trigger_draft(
     }
 }
 
-fn row(label: &str, value: impl Into<String>) -> ProposalRow {
-    ProposalRow {
-        label: label.into(),
-        value: value.into(),
-    }
-}
-
-/// Todos los datos de una acción, completos: es exactamente lo que se va a ejecutar.
-fn action_rows(action: &Action) -> Vec<ProposalRow> {
-    use serde_json::Value;
-    let Ok(Value::Object(fields)) = serde_json::to_value(action) else {
-        return Vec::new();
-    };
-    fields
-        .into_iter()
-        .filter(|(key, _)| key != "action")
-        .filter_map(|(key, value)| {
-            let text = match value {
-                Value::Null => return None,
-                Value::Array(items) if items.is_empty() => return None,
-                Value::String(text) if text.is_empty() => return None,
-                Value::String(text) => text,
-                Value::Bool(on) => if on { "sí" } else { "no" }.to_owned(),
-                other => serde_json::to_string_pretty(&other).unwrap_or_default(),
-            };
-            let label = match key.as_str() {
-                "agent" => "Agente",
-                "goal" => "Encargo",
-                "title" => "Título",
-                "content" | "text" => "Texto",
-                "body" | "message" => "Mensaje",
-                "speak" => "En voz alta",
-                "name" => "Nombre",
-                "instructions" | "system_prompt" => "Instrucciones",
-                "prompt" => "Pedido",
-                "cron" => "Horario",
-                "event" => "Evento",
-                "category" => "Categoría",
-                "keep_days" => "Días que se guarda",
-                "related" => "Relacionado con",
-                "relation" => "Relación",
-                "from" => "Desde",
-                "to" => "Hacia",
-                "model" => "Modelo",
-                "query" => "Búsqueda",
-                "project" => "Proyecto",
-                "inputs" => "Entradas",
-                "limit" => "Máximo",
-                "server" => "Servidor",
-                "tool" => "Herramienta",
-                "ids" => "Ajustes",
-                "id" => "Id",
-                other => other,
-            };
-            Some(row(label, text))
-        })
-        .collect()
-}
-
 /// `true` para las acciones que arman su propia tarjeta en el anfitrión, con datos que el
 /// orquestador no conoce (el comando resuelto, el riesgo de un workflow, el dominio).
 fn host_decides(action: &Action) -> bool {
@@ -2559,93 +2489,6 @@ fn is_host_action(action: &Action) -> bool {
             | Action::WorkflowRuns { .. }
             | Action::PauseWorkflow { .. }
     )
-}
-
-/// Descripción corta y legible de una acción para mostrarla en el chat (no es parte de lo que
-/// dice el agente: el panel la dibuja como una nota de herramienta y no se lee en voz alta).
-fn action_label(action: &Action) -> String {
-    match action {
-        Action::Delegate { agent, goal } => format!("Delegar a {agent}: {}", clip(goal, 60)),
-        Action::LoadActions { group } => format!("Cargar acciones ({})", clip(group, 20)),
-        Action::ListAgents => "Listar agentes".into(),
-        Action::ListRuns => "Listar ejecuciones".into(),
-        Action::RunStatus { .. } => "Consultar una ejecución".into(),
-        Action::WaitRun { .. } => "Esperar una ejecución".into(),
-        Action::CancelRun { .. } => "Cancelar una ejecución".into(),
-        Action::CreateAgent { name, .. } => format!("Crear agente {name}"),
-        Action::Schedule { name, cron, .. } => format!("Programar «{name}» ({cron})"),
-        Action::Hook { name, event, .. } => format!("Crear hook «{name}» ({event})"),
-        Action::ListProjects => "Listar proyectos".into(),
-        Action::ProjectStatus { project } => format!("Estado del proyecto {project}"),
-        Action::SaveSkill { name, .. } => format!("Guardar skill {name}"),
-        Action::Remember { title, .. } => format!("Recordar: {}", clip(title, 60)),
-        Action::Recall { query, .. } => match query {
-            Some(q) if !q.trim().is_empty() => format!("Buscar en la memoria: {}", clip(q, 60)),
-            _ => "Buscar en la memoria".into(),
-        },
-        Action::Forget { .. } => "Olvidar un recuerdo".into(),
-        Action::Notify { title, .. } => format!("Avisar: {}", clip(title, 60)),
-        Action::NewChat { title, .. } => format!("Abrir chat: {}", clip(title, 60)),
-        Action::Speak { .. } => "Decir en voz alta".into(),
-        Action::GetSettings { .. } => "Leer los ajustes".into(),
-        Action::ChangeSetting { id, .. } => format!("Cambiar el ajuste {}", clip(id, 40)),
-        Action::OpenSettings { tab } => format!("Abrir Ajustes ({})", clip(tab, 20)),
-        Action::ListMcpServers => "Listar servidores MCP".into(),
-        Action::AddMcpServer { name, .. } => {
-            format!("Agregar el servidor MCP {}", clip(name, 60))
-        }
-        Action::RemoveMcpServer { .. } => "Quitar un servidor MCP".into(),
-        Action::SignInMcpServer { .. } => "Iniciar sesión en un servidor MCP".into(),
-        Action::ListMcpSkills { .. } => "Listar skills de servidores MCP".into(),
-        Action::LoadMcpSkill { uri, .. } => format!("Cargar la skill {}", clip(uri, 80)),
-        Action::SetMcpTool { tool, .. } => {
-            format!("Cambiar la herramienta {}", clip(tool, 60))
-        }
-        Action::ListMcpTools {
-            tool: Some(tool), ..
-        } => format!("Ver la herramienta MCP {}", clip(tool, 60)),
-        Action::ListMcpTools { .. } => "Listar herramientas MCP".into(),
-        Action::CallMcpTool { server, tool, .. } => {
-            format!("MCP: {}/{}", clip(server, 40), clip(tool, 60))
-        }
-        Action::FindComponents { query, .. } => {
-            if query.trim().is_empty() {
-                "Buscar componentes de workflow".into()
-            } else {
-                format!("Buscar componente: {}", clip(query, 60))
-            }
-        }
-        Action::DescribeComponent { type_id } => {
-            format!("Ver el componente {}", clip(type_id, 60))
-        }
-        Action::ValidateWorkflow { .. } => "Validar un workflow".into(),
-        Action::DryRunWorkflow { id, .. } => match id {
-            Some(id) => format!("Ensayar el workflow {}", clip(id, 60)),
-            None => "Ensayar un workflow (en seco)".into(),
-        },
-        Action::ProposeWorkflow { definition, .. } => format!(
-            "Preparar el workflow {}",
-            clip(
-                definition
-                    .get("name")
-                    .and_then(|name| name.as_str())
-                    .unwrap_or("sin nombre"),
-                60,
-            )
-        ),
-        Action::ListWorkflows => "Listar workflows".into(),
-        Action::RunWorkflow { id, .. } => format!("Ejecutar el workflow {}", clip(id, 60)),
-        Action::WorkflowRuns { id, .. } => {
-            format!("Historial del workflow {}", clip(id, 60))
-        }
-        Action::PauseWorkflow { id } => format!("Pausar el workflow {}", clip(id, 60)),
-        Action::LinkMemories { .. } => "Relacionar recuerdos".into(),
-        Action::MemorySource { .. } => "Ver el origen de un recuerdo".into(),
-        Action::AskUser { questions } => match questions.len() {
-            1 => "Preguntar a la persona".into(),
-            n => format!("Hacer {n} preguntas a la persona"),
-        },
-    }
 }
 
 #[cfg(test)]

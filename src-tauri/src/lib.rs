@@ -2,6 +2,7 @@
 mod log;
 mod agent_host;
 mod autostart_ipc;
+mod cards;
 mod chat_ipc;
 mod chatgpt_ipc;
 mod contract;

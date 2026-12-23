@@ -38,7 +38,7 @@ fn every_recorded_case_is_a_valid_workflow_with_the_expected_risk() {
             case.id,
             case.definition.id
         );
-        let summary = summarize(&case.definition, &catalog);
+        let summary = summarize(&case.definition, &catalog, false);
         assert_eq!(
             summary.risk, case.riesgo_esperado,
             "{}: riesgo {}",

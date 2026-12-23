@@ -45,7 +45,7 @@ The avatar is a 2D robot that lives above your windows without getting in the wa
 - **Press and drag**: you pick it up and move it; when released it falls and lands.
 - **Right click**: avatar menu (*Open panel*, *Move avatar* to a corner or the center, and *Hide avatar*).
 - **Tray icon**: *Open panel*, *Show or hide avatar*, *Workflows*, *Move avatar* (to the corners or the center), *Avatar size* and *Quit Boetos*. It also shows the change review in progress and lets you cancel it.
-- **Language**: Spanish or English, in **Settings › General**. It changes the windows, both menus and the system notifications right away. The first time, Boetos follows your computer's language. Approval cards, and what the agent writes on its own, may still be in Spanish.
+- **Language**: Spanish or English, in **Settings › General**. It changes the windows, both menus, the system notifications and new approval cards right away; a card already shown keeps the language it was created in. The first time, Boetos follows your computer's language. The agent replies in the language you write to it in.
 - **Appears and disappears with effects**: when the app opens it "materializes" with a flash; when it closes it fades away.
 
 ### What the avatar tells you

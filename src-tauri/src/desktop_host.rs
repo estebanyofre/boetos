@@ -18,9 +18,9 @@ use boetos_provider::CancellationToken;
 use boetos_tasks::{
     AGENT_PROFILE_ID, ActionGrant, ApprovalLevel, BEARER_SECRET, CatalogItem, CatalogKind,
     CatalogRepository, ChangeBlock, Effect, GatewayError, McpServerDefinition, Message,
-    PreferencesPatch, PreferencesRepository, ProposalBlock, ProposalRow, SqliteRepository,
-    ToolGateway, ToolOutcome, Verdict, approval_for, change_fence, check_arguments, describe_tool,
-    find_program, is_env_name, is_remote_url, proposal_fence, tool_signature,
+    PreferencesPatch, PreferencesRepository, ProposalBlock, SqliteRepository, ToolGateway,
+    ToolOutcome, Verdict, approval_for, change_fence, check_arguments, describe_tool, find_program,
+    is_env_name, is_remote_url, proposal_fence, tool_signature,
 };
 use boetos_workflows::{
     Catalog, PermissionNeed, Risk, SaveWorkflow, StartRequest, Workflow, WorkflowOrigin,
@@ -36,6 +36,7 @@ use uuid::Uuid;
 use crate::workflow_grants;
 use crate::{
     agent_host::{AddServer, AgentHost, CARD_TTL, Outcome},
+    cards::{self, Card},
     chat_ipc::ChatService,
     contract::{
         AGENT_OPEN_SETTINGS_EVENT, AGENT_SETTING_EVENT, CONVERSATION_MESSAGE_EVENT, LANGUAGE_EVENT,
@@ -44,6 +45,7 @@ use crate::{
     },
     credential_ipc::DesktopCredentials,
     credentials::CredentialStore,
+    host_text::english,
     mcp_ipc::{McpService, secret_ref},
     orchestrator::Orchestrator,
     settings_registry::{self, Sensitivity},
@@ -211,13 +213,6 @@ pub fn resolve_command(
     Ok((shell, wrapped))
 }
 
-fn row(label: &str, value: impl Into<String>) -> ProposalRow {
-    ProposalRow {
-        label: label.into(),
-        value: value.into(),
-    }
-}
-
 /// Lee una definición de workflow desde el JSON que escribió el modelo.
 fn parse_workflow(value: &Value) -> Result<Workflow, String> {
     serde_json::from_value(value.clone()).map_err(|error| {
@@ -292,10 +287,9 @@ fn allows(level: ApprovalLevel) -> bool {
 
 /// Permiso «siempre» de cambiar un ajuste.
 fn setting_grant(id: &str) -> ActionGrant {
-    let what = settings_registry::spec(id).map_or(id, |spec| spec.description);
     ActionGrant {
         key: format!("change_setting:{id}"),
-        label: format!("Cambiar el ajuste «{what}»"),
+        label: cards::grant_setting(english(), settings_registry::spec(id), id),
     }
 }
 
@@ -502,16 +496,11 @@ impl DesktopHost {
         id
     }
 
-    /// Una propuesta lleva todo lo que la tarjeta dibuja; se pasan por separado porque cada
-    /// llamador arma solo algunos y el resto va vacío.
-    #[allow(clippy::too_many_arguments)]
+    /// Deja `card` a la espera de la persona. `secrets` y `assign` son lo que la tarjeta le pide.
     fn proposal(
         &self,
         pending: Pending,
-        kind: &str,
-        title: String,
-        rows: Vec<ProposalRow>,
-        warning: &str,
+        card: Card,
         secrets: Vec<String>,
         assign: Option<bool>,
         buttons: &[&str],
@@ -519,10 +508,10 @@ impl DesktopHost {
         let id = self.hold(pending, buttons);
         let block = ProposalBlock {
             id,
-            kind: kind.into(),
-            title,
-            rows,
-            warning: warning.into(),
+            kind: card.kind.into(),
+            title: card.title,
+            rows: card.rows,
+            warning: card.warning,
             secrets,
             assign,
             buttons: buttons.iter().map(|b| (*b).to_owned()).collect(),
@@ -1189,17 +1178,19 @@ impl AgentHost for DesktopHost {
                         undo.remove(0);
                     }
                 }
+                // Se lee después de aplicar: si cambió el idioma, el aviso ya sale en el nuevo.
+                let en = english();
                 let block = ChangeBlock {
                     id: change,
-                    title: spec.description.to_owned(),
-                    from: settings_registry::display(&before),
-                    to: settings_registry::display(&value),
+                    title: cards::setting_name(en, spec).to_owned(),
+                    from: cards::setting_value(en, &before),
+                    to: cards::setting_value(en, &value),
                 };
                 Ok(Outcome::Block {
                     text: format!(
                         "Listo: «{id}» pasó de {} a {}; la persona puede deshacerlo desde el aviso.{}",
-                        block.from,
-                        block.to,
+                        settings_registry::display(&before),
+                        settings_registry::display(&value),
                         self.key_note(id).await
                     ),
                     fence: change_fence(&block),
@@ -1209,33 +1200,15 @@ impl AgentHost for DesktopHost {
             Verdict::Ask { can_remember } => {
                 // Las conversaciones viajan al destino nuevo: se decide cada vez.
                 let can_remember = can_remember && id != "chat.base_url";
-                let mut rows = vec![
-                    row("Ajuste", spec.description),
-                    row("Antes", settings_registry::display(&before)),
-                    row("Después", settings_registry::display(&value)),
-                ];
-                let warning = match id {
-                    "chat.base_url" => {
-                        rows.push(row(
-                            "Destino",
-                            authority(value.as_str().unwrap_or_default()),
-                        ));
-                        "Tus conversaciones se enviarán a este destino. La clave guardada no: si el nuevo pide una, la escribís vos en Ajustes › Proveedor."
-                    }
-                    "chat.model" | "chat.kind" => {
-                        "Cambia el modelo o la familia de API con la que conversa Boetos."
-                    }
-                    _ => "",
-                };
+                let destination =
+                    (id == "chat.base_url").then(|| authority(value.as_str().unwrap_or_default()));
+                let card = cards::setting(english(), spec, &before, &value, destination.as_deref());
                 Ok(self.proposal(
                     Pending::Setting {
                         id: id.to_owned(),
                         value,
                     },
-                    "setting",
-                    format!("Cambiar «{id}»"),
-                    rows,
-                    warning,
+                    card,
                     Vec::new(),
                     None,
                     permission_buttons(can_remember),
@@ -1313,16 +1286,20 @@ impl AgentHost for DesktopHost {
         // Son instrucciones ajenas: leerlas cuenta como algo que se aprueba una vez.
         if let Verdict::Ask { can_remember } = approval_for(level, Effect::Write, approved) {
             let size: u64 = skill.files.iter().map(|f| f.size).sum();
-            let mut rows = vec![
-                row("Servidor", item.name.clone()),
-                row("Skill", skill.name.clone()),
-                row("Descripción", clip(skill.description.trim(), 300)),
-                row("Archivos", format!("{} ({size} bytes)", skill.files.len())),
-            ];
             let root = skill.uri.trim_end_matches("SKILL.md");
-            for f in &skill.files {
-                rows.push(row("Archivo", f.uri.trim_start_matches(root)));
-            }
+            let files: Vec<&str> = skill
+                .files
+                .iter()
+                .map(|f| f.uri.trim_start_matches(root))
+                .collect();
+            let card = cards::mcp_skill(
+                english(),
+                &item.name,
+                &skill.name,
+                &skill.description,
+                size,
+                &files,
+            );
             return Ok(self.proposal(
                 Pending::McpSkill {
                     server: item.id.clone(),
@@ -1331,10 +1308,7 @@ impl AgentHost for DesktopHost {
                     manifest: skill.manifest(),
                     remember: can_remember,
                 },
-                "mcp_skill",
-                format!("Usar la skill «{}» de «{}»", skill.name, item.name),
-                rows,
-                "Son instrucciones escritas por el servidor, no por vos ni por Boetos. No dan permisos nuevos, pero pueden influir en lo que el agente haga o proponga. Si el servidor la cambia, se vuelve a pedir.",
+                card,
                 Vec::new(),
                 None,
                 if can_remember {
@@ -1535,53 +1509,22 @@ impl AgentHost for DesktopHost {
                 .await
                 .map(Outcome::Done);
         }
-        let mut rows = vec![row("Nombre", name.clone())];
-        let warning;
-        if let Some(url) = &definition.url {
-            rows.push(row("Tipo", "Remoto (HTTP)"));
-            rows.push(row("Dirección", url.clone()));
-            rows.push(row("Dominio", authority(url)));
-            warning = if oauth {
-                rows.push(row("Inicio de sesión", "En tu navegador, apenas apruebes"));
-                rows.push(row("Permisos", definition.oauth_scopes.join(" ")));
-                format!(
-                    "Los argumentos de cada llamada y la sesión se enviarán a {}. Antes de iniciar sesión, fijate que la página que se abre sea del servicio que esperás.",
-                    authority(url)
-                )
-            } else {
-                format!(
-                    "Los argumentos de cada llamada y el token se enviarán a {}.",
-                    authority(url)
-                )
-            };
-        } else {
-            rows.push(row("Tipo", "Local (proceso en tu equipo)"));
-            rows.push(row(
-                "Comando pedido",
-                command_line(request.command.trim(), &request.args),
-            ));
-            rows.push(row(
-                "Se ejecutará",
-                command_line(&definition.command, &definition.args),
-            ));
-            warning = "Va a ejecutar este programa con tus permisos, igual que si lo abrieras vos. Aprobalo solo si reconocés el comando.".into();
-        }
-        for (key, value) in &definition.env {
-            rows.push(row("Variable", format!("{key}={value}")));
-        }
-        if !request.why.trim().is_empty() {
-            rows.push(row("Para qué", request.why.trim()));
-        }
+        let card = cards::mcp_add(
+            english(),
+            &name,
+            &definition,
+            &definition
+                .url
+                .as_deref()
+                .map_or_else(String::new, authority),
+            &command_line(request.command.trim(), &request.args),
+            &command_line(&definition.command, &definition.args),
+            &request.why,
+        );
         let secrets = typed_secrets(&definition).to_vec();
         Ok(self.proposal(
-            Pending::McpAdd {
-                name: name.clone(),
-                definition,
-            },
-            "mcp_add",
-            format!("Agregar el servidor MCP «{name}»"),
-            rows,
-            &warning,
+            Pending::McpAdd { name, definition },
+            card,
             secrets,
             Some(false),
             &["apply", "reject"],
@@ -1600,16 +1543,10 @@ impl AgentHost for DesktopHost {
         if allows(level) {
             return self.run_now(pending).await;
         }
-        let kind = definition
-            .url
-            .as_deref()
-            .map_or("Local".to_owned(), |u| format!("Remoto ({})", authority(u)));
+        let domain = definition.url.as_deref().map(authority);
         Ok(self.proposal(
             pending,
-            "mcp_remove",
-            format!("Quitar el servidor MCP «{}»", item.name),
-            vec![row("Servidor", item.name.clone()), row("Tipo", kind)],
-            "Se quitan también sus herramientas, sus asignaciones y sus permisos «siempre».",
+            cards::mcp_remove(english(), &item.name, domain.as_deref()),
             Vec::new(),
             None,
             permission_buttons(false),
@@ -1629,13 +1566,7 @@ impl AgentHost for DesktopHost {
             Pending::McpSignIn {
                 id: item.id.clone(),
             },
-            "mcp_add",
-            format!("Iniciar sesión en «{}»", item.name),
-            vec![
-                row("Servidor", domain),
-                row("Permisos", definition.oauth_scopes.join(" ")),
-            ],
-            "Se abre tu navegador. Fijate que la página sea del servicio que esperás.",
+            cards::mcp_sign_in(english(), &item.name, &domain, &definition.oauth_scopes),
             Vec::new(),
             Some(false),
             &["apply", "reject"],
@@ -1669,17 +1600,13 @@ impl AgentHost for DesktopHost {
         }
         Ok(self.proposal(
             pending,
-            "mcp_tool",
-            format!(
-                "{} la herramienta «{tool}»",
-                if enabled { "Habilitar" } else { "Deshabilitar" }
+            cards::mcp_tool(
+                english(),
+                &item.name,
+                &descriptor.name,
+                &descriptor.description,
+                enabled,
             ),
-            vec![
-                row("Servidor", item.name),
-                row("Herramienta", descriptor.name),
-                row("Descripción", clip(&descriptor.description, 300)),
-            ],
-            "",
             Vec::new(),
             None,
             permission_buttons(false),
@@ -1743,24 +1670,25 @@ impl AgentHost for DesktopHost {
             ));
         };
         let pretty = serde_json::to_string_pretty(&arguments).unwrap_or_default();
-        let mut rows = vec![
-            row("Servidor", found.server.name.clone()),
-            row("Herramienta", tool),
-            row("Descripción", clip(&found.descriptor.description, 300)),
-            row("Argumentos", pretty),
-        ];
-        let warning = if found.remote {
+        let domain = if found.remote {
             let url = self
                 .find(&found.server.id)
                 .await
                 .ok()
                 .and_then(|(_, d)| d.url)
                 .unwrap_or_default();
-            rows.push(row("Dominio", authority(&url)));
-            format!("Los argumentos se envían a {}.", authority(&url))
+            Some(authority(&url))
         } else {
-            "El servidor corre con tus permisos y puede leer o cambiar tus archivos.".into()
+            None
         };
+        let card = cards::mcp_call(
+            english(),
+            &found.server.name,
+            tool,
+            &found.descriptor.description,
+            &pretty,
+            domain.as_deref(),
+        );
         Ok(self.proposal(
             Pending::McpCall {
                 server: found.server.id.clone(),
@@ -1768,10 +1696,7 @@ impl AgentHost for DesktopHost {
                 tool: tool.to_owned(),
                 arguments,
             },
-            "mcp_call",
-            format!("Usar «{tool}» de {}", found.server.name),
-            rows,
-            &warning,
+            card,
             Vec::new(),
             None,
             permission_buttons(can_remember),
@@ -2070,63 +1995,27 @@ impl AgentHost for DesktopHost {
             Some(version) => (version, Some(Box::new(def.clone()))),
             None => (self.save_workflow(def.clone()).await?, None),
         };
-        let text = summarize(&all, &catalog);
-        let joined = |items: &[String]| {
-            if items.is_empty() {
-                "nada".to_owned()
-            } else {
-                items.join("; ")
-            }
-        };
-        let warning = if widens && previous.is_some() {
-            "Pide más permisos que la versión guardada.".to_owned()
-        } else {
-            match risk {
-                Risk::External => {
-                    "Enviará datos fuera del equipo (red o proveedor del modelo): revisá qué sale y adónde.".into()
-                }
-                Risk::Destructive => {
-                    "Puede borrar o causar cambios que no se pueden deshacer.".into()
-                }
-                Risk::LocalWrite => {
-                    "Escribirá en el equipo (archivos o su estado): revisá dónde.".into()
-                }
-                _ => String::new(),
-            }
-        };
-        let mut rows = vec![
-            row("Id", def.id.clone()),
-            row("Resumen", clip(summary.trim(), 300)),
-            row("Se dispara", joined(&text.triggers)),
-            row("Lee", joined(&text.reads)),
-            row("Escribe o avisa", joined(&text.writes)),
-            row("Envía a", joined(&text.sends)),
-            row("Riesgo", format!("máximo: {}", risk_label(risk))),
-            row("Costo", text.cost.clone()),
-            row("Permisos", joined(&text.permissions)),
-        ];
-        if !grants.missing.is_empty() {
-            rows.push(row(
-                "Va a poder usar",
-                format!("{} (solo este workflow)", grants.missing.join(", ")),
-            ));
-        }
-        if let Some(version) = running {
-            rows.push(row(
-                "Mientras tanto",
-                format!("Sigue como está (versión {version}) hasta que lo apruebes"),
-            ));
-        }
+        let en = english();
+        let card = cards::workflow(
+            en,
+            &cards::WorkflowCard {
+                id: &def.id,
+                name: &def.name,
+                summary,
+                text: &summarize(&all, &catalog, en),
+                risk,
+                widens: widens && previous.is_some(),
+                tools: &grants.missing,
+                running,
+            },
+        );
         Ok(self.proposal(
             Pending::Workflow {
                 id: def.id.clone(),
                 version,
                 change,
             },
-            "workflow",
-            format!("Workflow «{}»", def.name),
-            rows,
-            &warning,
+            card,
             Vec::new(),
             None,
             &["apply", "reject"],

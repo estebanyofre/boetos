@@ -49,6 +49,8 @@ pub struct Spec {
     pub sensitivity: Sensitivity,
     /// Qué es, para el modelo.
     pub description: &'static str,
+    /// Lo mismo para la persona, en las tarjetas con la app en inglés. El modelo no lo lee.
+    pub english: &'static str,
 }
 
 /// Todos los ajustes que el agente puede tocar.
@@ -58,18 +60,21 @@ pub const SPECS: &[Spec] = &[
         kind: Kind::Choice(&["es", "en"]),
         sensitivity: Sensitivity::Immediate,
         description: "Idioma de la interfaz y de las respuestas de la revisión",
+        english: "Language of the interface and of review answers",
     },
     Spec {
         id: "theme.default",
         kind: Kind::Dynamic,
         sensitivity: Sensitivity::Immediate,
         description: "Personaje (tema) del avatar, por su id",
+        english: "Avatar character (theme), by its id",
     },
     Spec {
         id: "sounds.on",
         kind: Kind::Bool,
         sensitivity: Sensitivity::Immediate,
         description: "Sonidos del avatar encendidos",
+        english: "Avatar sounds on",
     },
     Spec {
         id: "sounds.volume",
@@ -80,24 +85,28 @@ pub const SPECS: &[Spec] = &[
         },
         sensitivity: Sensitivity::Immediate,
         description: "Volumen de los sonidos del avatar (0 a 1)",
+        english: "Volume of the avatar sounds (0 to 1)",
     },
     Spec {
         id: "motion.reduced",
         kind: Kind::Bool,
         sensitivity: Sensitivity::Immediate,
         description: "Movimiento reducido en las animaciones",
+        english: "Reduced motion in animations",
     },
     Spec {
         id: "panel.size",
         kind: Kind::Choice(&["compact", "normal", "large"]),
         sensitivity: Sensitivity::Immediate,
         description: "Tamaño de la ventana del panel",
+        english: "Size of the panel window",
     },
     Spec {
         id: "listen.live",
         kind: Kind::Bool,
         sensitivity: Sensitivity::Immediate,
         description: "Mostrar en el campo lo que se va entendiendo mientras se dicta",
+        english: "Show what is being understood in the field while dictating",
     },
     Spec {
         id: "listen.silence_seconds",
@@ -108,24 +117,28 @@ pub const SPECS: &[Spec] = &[
         },
         sensitivity: Sensitivity::Immediate,
         description: "Segundos de silencio que envían el mensaje dictado solo (0 lo desactiva)",
+        english: "Seconds of silence that send the dictated message on their own (0 turns it off)",
     },
     Spec {
         id: "listen.ack",
         kind: Kind::Bool,
         sensitivity: Sensitivity::Immediate,
         description: "Decir «te estoy escuchando» al oír la frase de activación",
+        english: "Say “I'm listening to you” on hearing the wake phrase",
     },
     Spec {
         id: "listen.wake_phrase",
         kind: Kind::Text { max: 60 },
         sensitivity: Sensitivity::Immediate,
         description: "Frase que abre un mensaje en la escucha activa (vacía la desactiva)",
+        english: "Phrase that opens a message in active listening (empty turns it off)",
     },
     Spec {
         id: "voice.speak_replies",
         kind: Kind::Bool,
         sensitivity: Sensitivity::Immediate,
         description: "Leer en voz alta las respuestas del agente",
+        english: "Read the agent's replies aloud",
     },
     Spec {
         id: "chat.kind",
@@ -139,24 +152,28 @@ pub const SPECS: &[Spec] = &[
         ]),
         sensitivity: Sensitivity::Confirm,
         description: "Familia de API del proveedor del chat",
+        english: "API family of the chat provider",
     },
     Spec {
         id: "chat.model",
         kind: Kind::Text { max: 200 },
         sensitivity: Sensitivity::Confirm,
         description: "Modelo del chat",
+        english: "Chat model",
     },
     Spec {
         id: "chat.base_url",
         kind: Kind::Text { max: 2048 },
         sensitivity: Sensitivity::Confirm,
         description: "URL base del proveedor del chat (vacía usa la de la familia)",
+        english: "Base URL of the chat provider (empty uses the family's)",
     },
     Spec {
         id: "autostart",
         kind: Kind::Bool,
         sensitivity: Sensitivity::Confirm,
         description: "Iniciar Boetos junto con el sistema",
+        english: "Start Boetos with the system",
     },
 ];
 

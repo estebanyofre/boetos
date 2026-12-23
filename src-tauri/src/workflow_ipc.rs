@@ -451,7 +451,7 @@ pub async fn workflow_manage(
                 .ok_or("not_found")?;
             let issues = validate(&record.definition, &service.catalog);
             let all = workflow_grants::whole(db, &record.definition).await;
-            let text = summarize(&all, &service.catalog);
+            let text = summarize(&all, &service.catalog, crate::host_text::english());
             let versions = db.versions(&id).await.map_err(|error| error.to_string())?;
             return Ok(WorkflowView::Detail {
                 record: Box::new(record),

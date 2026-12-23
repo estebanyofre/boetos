@@ -711,7 +711,7 @@ window.__TAURI_INTERNALS__ = {
       case 'proposal_resolve':
         if (args.id === 'pp-old') throw 'expired';
         if (args.decision === 'reject') return {ok: true, text: 'Rechazada.'};
-        return {ok: true, text: 'Servidor registrado.'};
+        return {ok: true, text: 'Servidor «x» registrado (id 7). No ofrece herramientas.'};
       case 'open_workflows':
         return null;
       case 'setting_undo':
@@ -1878,7 +1878,13 @@ with sync_playwright() as playwright:
     sent = [i["args"]["content"] for i in page.evaluate("invocations") if i["command"] == "append_message"]
     assert sent[-1].startswith("```boetos-resolution\n") and "tok-123" not in sent[-1], sent[-1]
     expect(page.get_by_test_id("proposal:resolution")).to_contain_text("Aprobaste")
-    expect(page.get_by_test_id("proposal:state")).to_contain_text("Servidor registrado.")
+    expect(page.get_by_test_id("proposal:state")).to_contain_text("Servidor «x» registrado (id 7).")
+    # El resultado se guarda en español para el modelo; con la app en inglés se lee en inglés.
+    assert "Servidor «x» registrado" in sent[-1], sent[-1]
+    page.evaluate("window.backend.language = 'en'; window.mockEvent('language_changed', null)")
+    expect(page.get_by_test_id("proposal:state")).to_contain_text("You approved — Server “x” registered (id 7). It offers no tools.")
+    page.evaluate("window.backend.language = 'es'; window.mockEvent('language_changed', null)")
+    expect(page.get_by_test_id("proposal:state")).to_contain_text("Aprobaste")
     expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hecho, gracias.")
     assert "boetos-resolution" not in page.get_by_test_id("panel:message-list").inner_text()
     # El cambio ya aplicado ofrece «Deshacer».

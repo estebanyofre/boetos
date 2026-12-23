@@ -70,6 +70,11 @@ fn is_english(language: &str) -> bool {
     language.split('-').next() == Some("en")
 }
 
+/// `true` si el host habla en inglés; es lo que esperan las funciones de `cards`.
+pub(crate) fn english() -> bool {
+    language() == "en"
+}
+
 /// Idioma vigente del host: `es` o `en`.
 pub(crate) fn language() -> &'static str {
     if ENGLISH.load(Ordering::Relaxed) {
