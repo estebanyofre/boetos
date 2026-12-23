@@ -467,7 +467,7 @@ pub async fn set_settings(
     settings: AppSettings,
 ) -> Result<AppSettingsView, ReviewIpcError> {
     let view = service.set_settings(settings).await?;
-    crate::desktop_host::language_changed(&app);
+    crate::desktop_host::language_changed(&app).await;
     Ok(view)
 }
 

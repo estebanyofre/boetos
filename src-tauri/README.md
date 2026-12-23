@@ -48,6 +48,7 @@ de errores; la ventana de workflows, lo suyo; el resto es del panel.
 | Chat | `chat_ipc.rs` | Proveedor, streaming y errores del chat |
 | Agentes | `orchestrator.rs`, `agent_host.rs`, `desktop_host.rs` | Vueltas, acciones, permisos, topes y tarjetas |
 | MCP y skills | `mcp_ipc.rs`, `skill_ipc.rs` | Servidores, llamadas manuales y skills |
+| Textos del sistema | `host_text.rs` | Menús de bandeja y avatar y avisos, en español e inglés |
 | Workflows | `workflow_ipc.rs`, `local_triggers.rs` | Motor, webhook y carpeta vigilada |
 | Límites | `limits_ipc.rs` | Topes y retención |
 | Voz y temas | `voice_ipc.rs`, `theme_ipc.rs` | Motores de voz y personajes |

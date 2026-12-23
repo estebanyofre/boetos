@@ -299,6 +299,9 @@ window.__TAURI_INTERNALS__ = {
         return window.backend.started;
       case 'get_settings':
         return clone(window.backend.settings);
+      case 'set_settings':
+        window.backend.settings.settings = args.settings;
+        return clone(window.backend.settings);
       case 'prepare_review':
         return clone(window.backend.plans.shift());
       case 'discard_review_plan':
@@ -312,6 +315,10 @@ window.__TAURI_INTERNALS__ = {
         return clone(window.backend.conversations);
       case 'get_feedback':
         return [];
+      case 'set_language':
+        if (window.backend.failLanguage) throw 'storage';
+        window.backend.language = args.language;
+        return null;
       case 'get_language':
         return window.backend.language ?? null;
       case 'get_messages':
@@ -1201,22 +1208,6 @@ with sync_playwright() as playwright:
     expect(panel.locator(".exhibit-robot svg")).to_have_attribute("data-motion", "false")
     panel.screenshot(path=shots / "gallery.png", full_page=True)
 
-    # Idioma: guardar en inglés cambia la interfaz y el atributo lang.
-    settings_tab(panel, "review")
-    panel.locator("#language").select_option("en")
-    panel.get_by_role("button", name="Guardar ajustes").click()
-    expect(panel.get_by_role("button", name="Settings", exact=True)).to_be_visible()
-    expect(panel.get_by_text("Settings saved.")).to_be_visible()
-    expect(panel.locator("html")).to_have_attribute("lang", "en")
-    expect(panel.get_by_role("tab", name="Avatar")).to_be_visible()
-    settings_tab(panel, "avatar")
-    expect(panel.get_by_label("Avatar preview")).to_be_visible()
-    expect(panel.get_by_role("button", name="Play")).to_be_visible()
-    expect(panel.get_by_label("Animation", exact=True)).to_be_visible()
-    settings_tab(panel, "review")
-    panel.locator("#language").select_option("es")
-    panel.get_by_role("button", name="Save settings").click()
-    expect(panel.get_by_text("Ajustes guardados.")).to_be_visible()
     # --- Máscara nativa del avatar: coordenadas lógicas y proporciones en 64/128/256 -------------
     context = browser.new_context(viewport={"width": 128, "height": 128})
     mock_host(context, AVATAR_MOCK, "avatar")
@@ -2466,6 +2457,30 @@ with sync_playwright() as playwright:
     assert resized, "debe pedir el cambio de tamaño al host"
     assert page.evaluate("JSON.parse(localStorage.getItem('boetos.panel-size'))") == {"width": 1120, "height": 860}
     expect(page.get_by_test_id("size-error")).to_have_count(0)
+    # Idioma: se elige en General, cambia todo en el momento y no pide configurar la revisión.
+    page.evaluate("window.backend.failLanguage = true")
+    page.get_by_test_id("language").select_option("en")
+    expect(page.get_by_test_id("language-error")).to_contain_text("No se pudo guardar el idioma")
+    expect(page.get_by_test_id("language")).to_have_value("es")
+    page.evaluate("window.backend.failLanguage = false")
+    page.get_by_test_id("language").select_option("en")
+    expect(page.get_by_role("button", name="Settings", exact=True)).to_be_visible()
+    expect(page.get_by_test_id("language-error")).to_have_count(0)
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    assert args_of(page, "set_language", 1) == {"language": "en"}
+    expect(page.get_by_role("tab", name="Avatar")).to_be_visible()
+    settings_tab(page, "avatar")
+    expect(page.get_by_role("button", name="Play")).to_be_visible()
+    expect(page.get_by_label("Animation", exact=True)).to_be_visible()
+    # Guardar la revisión conserva el idioma vigente.
+    settings_tab(page, "review")
+    page.get_by_role("button", name="Save settings").click()
+    expect(page.get_by_text("Settings saved.")).to_be_visible()
+    assert args_of(page, "set_settings", 0)["settings"]["language"] == "en"
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    settings_tab(page, "system")
+    page.get_by_test_id("language").select_option("es")
+    expect(page.locator("html")).to_have_attribute("lang", "es")
     page.get_by_test_id("resize-se").dispatch_event("pointerdown", {"button": 0})
     grips = [i for i in page.evaluate("invocations") if i["command"] == "plugin:window|start_resize_dragging"]
     assert grips and grips[-1]["args"]["value"] == "SouthEast", grips

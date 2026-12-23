@@ -43,8 +43,9 @@ The avatar is a 2D robot that lives above your windows without getting in the wa
 
 - **Short click** on the avatar: opens the panel (the avatar reacts with a little startled jump).
 - **Press and drag**: you pick it up and move it; when released it falls and lands.
-- **Right click**: avatar menu, to open the panel (*Abrir panel*), move the avatar to a corner or the center (*Mover avatar*) and hide it (*Ocultar avatar*).
-- **Tray icon**: *Abrir panel* (open the panel), *Mostrar u ocultar avatar* (show or hide it), *Workflows*, *Mover avatar* (move it), *Tamaño del avatar* (its size) and *Salir de Boetos* (quit). It also shows the change review in progress and lets you cancel it. These two menus are only in Spanish for now.
+- **Right click**: avatar menu (*Open panel*, *Move avatar* to a corner or the center, and *Hide avatar*).
+- **Tray icon**: *Open panel*, *Show or hide avatar*, *Workflows*, *Move avatar* (to the corners or the center), *Avatar size* and *Quit Boetos*. It also shows the change review in progress and lets you cancel it.
+- **Language**: Spanish or English, in **Settings › General**. It changes the windows, both menus and the system notifications right away. The first time, Boetos follows your computer's language. Approval cards, and what the agent writes on its own, may still be in Spanish.
 - **Appears and disappears with effects**: when the app opens it "materializes" with a flash; when it closes it fades away.
 
 ### What the avatar tells you
@@ -75,7 +76,7 @@ In **Settings › Avatar › Characters and themes** you pick the assistant you 
 
 The panel is the chat window. It is always ready (pre-created), so it opens instantly.
 
-- **Open/hide**: `Ctrl+Shift+Space` (on macOS `⌘+Shift+Space`), a click on the avatar, or *Abrir panel* in the tray. When it opens, the text field is ready to type.
+- **Open/hide**: `Ctrl+Shift+Space` (on macOS `⌘+Shift+Space`), a click on the avatar, or *Open panel* in the tray. When it opens, the text field is ready to type.
 - **Move the avatar to the center**: `Ctrl+Shift+Alt+Space`.
 - **Dictate without opening anything (push-to-talk)**: hold `Ctrl+Shift+M`, speak and release to send.
 - **Resize**: drag the edges and corners, or use the *Small / Normal / Large* buttons in Settings › General. The size is remembered.

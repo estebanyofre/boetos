@@ -151,17 +151,13 @@ pub fn show_context_menu(_window: &WebviewWindow) -> Result<(), String> {
     let view = panel()?
         .contentView()
         .ok_or("WebView del avatar no disponible")?;
-    let item = |id, title| muda::MenuItem::with_id(id, title, true, None);
-    let places = muda::Submenu::new("Mover avatar", true);
-    for (id, title) in crate::shell::PLACES {
-        places.append(&item(id, title)).map_err(|e| e.to_string())?;
+    let item = |id: &str| muda::MenuItem::with_id(id, crate::shell::title(id), true, None);
+    let places = muda::Submenu::new(crate::host_text::Text::MoveAvatar.get(), true);
+    for id in crate::shell::PLACES {
+        places.append(&item(id)).map_err(|e| e.to_string())?;
     }
-    let menu = muda::Menu::with_items(&[
-        &item("hide-avatar", "Ocultar avatar"),
-        &places,
-        &item("open-panel", "Abrir panel"),
-    ])
-    .map_err(|e| e.to_string())?;
+    let menu = muda::Menu::with_items(&[&item("hide-avatar"), &places, &item("open-panel")])
+        .map_err(|e| e.to_string())?;
     // SAFETY: The view belongs to the visible NSPanel and the call is on the
     // AppKit thread. The menu only uses it during its synchronous display.
     unsafe { menu.show_context_menu_for_nsview(Retained::as_ptr(&view).cast_mut().cast(), None) };

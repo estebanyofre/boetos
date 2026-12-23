@@ -530,6 +530,7 @@ export const en: Record<MessageKey, string> = {
 'projects.removeAsk': 'Remove this project? The folder is not touched.',
 'projects.empty': 'No projects yet.',
 'orchestra.invalid_path': 'The folder does not exist or the path is not absolute.','tab.system': 'General',
+'system.languageError': 'The language could not be saved. Try again.',
 'system.autostart': 'Start Boetos with the system',
 'system.autostartHelp': 'Boetos opens by itself when you sign in, so the avatar and automations are at hand.',
 'system.autostart_failed': 'The system did not allow changing automatic startup.',

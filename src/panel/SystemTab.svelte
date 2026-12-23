@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
-  import { lookup, t } from '../shared/i18n.svelte';
+  import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { locale, lookup, setLanguage, t } from '../shared/i18n.svelte';
+  import type { LanguageSetting } from '../shared/ipc.generated';
   import { loadSfx, playPoseSound, saveSfx } from '../shared/avatar/sfx';
   import LimitsSection from './LimitsSection.svelte';
   import { setPanelSize, sizePresets, type SizePreset } from './window-size';
@@ -17,6 +18,21 @@
       .catch((code) => { error = String(code); })
       .finally(() => { ready = true; });
   });
+
+  let languageError = $state(false);
+  /** Cambia el idioma en el momento; si no se pudo guardar, vuelve al que estaba. */
+  async function changeLanguage(want: LanguageSetting) {
+    const before = locale.lang;
+    languageError = false;
+    setLanguage(want);
+    if (!isTauri()) return;
+    try {
+      await invoke('set_language', { language: want });
+    } catch {
+      setLanguage(before);
+      languageError = true;
+    }
+  }
 
   let sizeError = $state(false);
   let sfx = $state(loadSfx());
@@ -51,6 +67,13 @@
 </script>
 
 <section class="system" aria-label={t('tab.system')}>
+  <label class="language" for="language">{t('settings.language')}
+    <select id="language" data-testid="language" bind:value={() => locale.lang, (want) => void changeLanguage(want)}>
+      <option value="es" lang="es">Español</option>
+      <option value="en" lang="en">English</option>
+    </select>
+  </label>
+  {#if languageError}<p role="alert" data-testid="language-error">{t('system.languageError')}</p>{/if}
   <label class="check-label" for="autostart">
     <input id="autostart" type="checkbox" data-testid="autostart" checked={enabled}
       disabled={!ready || busy} onchange={(event) => toggle(event.currentTarget.checked)} />
@@ -82,6 +105,7 @@
 <style>
   .system { display: grid; gap: 2px; max-width: 640px; }
   .size-title { margin: 18px 0 0; font-size: .95rem; }
+  .language { display: grid; gap: 4px; max-width: 320px; margin-bottom: 12px; font-size: .86rem; }
   .volume { display: grid; gap: 4px; margin-top: 8px; max-width: 320px; font-size: .86rem; }
   .sizes { display: flex; gap: 8px; margin-top: 8px; }
   .help { margin: 4px 0 0; color: var(--muted); font-size: .8rem; }

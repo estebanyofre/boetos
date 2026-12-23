@@ -45,6 +45,7 @@ use crate::{
     agent_host::{AddServer, AgentHost, CARD_TTL, Outcome},
     chat_ipc::{ChatService, Provider, account_code, chat_failure},
     contract::{AGENT_INBOX_EVENT, ORCHESTRA_EVENT, PANEL_LABEL},
+    host_text::Text,
     shell,
 };
 
@@ -793,7 +794,7 @@ impl Orchestrator {
             };
             if state == RunState::Failed {
                 (self.0.alert)(
-                    "Un agente falló",
+                    Text::AgentFailed.get(),
                     &format!("{}: {}", run.agent_name, clip(&run.goal, 80)),
                 );
             }
@@ -1854,7 +1855,7 @@ impl Orchestrator {
             return NOBODY.into();
         }
         (self.0.alert)(
-            "Un agente necesita tu permiso",
+            Text::AgentNeedsPermission.get(),
             &format!("{}: {}", run.agent_name, clip(title, 120)),
         );
         CARD_LEFT.into()
