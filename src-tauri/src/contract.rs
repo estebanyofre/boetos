@@ -1104,6 +1104,40 @@ pub struct RunView {
     pub started_at: Option<u64>,
     #[ts(type = "number | null")]
     pub finished_at: Option<u64>,
+    /// Proveedor y modelo; `null` si todavía no lo llamó o es anterior al registro.
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    #[ts(type = "number")]
+    pub input_tokens: u64,
+    #[ts(type = "number")]
+    pub output_tokens: u64,
+    /// Parte de los tokens se calculó porque el proveedor no los informó.
+    pub tokens_estimated: bool,
+}
+
+/// Topes de cada ejecución o respuesta, y días de historial que se conservan.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct LimitsView {
+    /// De 1 a 1440.
+    pub max_minutes: u32,
+    /// Entrada más salida, de 10 000 a 100 000 000.
+    #[ts(type = "number")]
+    pub max_tokens: u64,
+    /// De 7 a 3650; `null` conserva todo.
+    pub keep_days: Option<u32>,
+}
+
+/// Historial terminado que una retención borraría.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct HistoryCountView {
+    #[ts(type = "number")]
+    pub tasks: u64,
+    #[ts(type = "number")]
+    pub runs: u64,
+    #[ts(type = "number")]
+    pub tool_calls: u64,
+    #[ts(type = "number")]
+    pub workflow_runs: u64,
 }
 
 /// Paso del registro; `kind` ∈ model|action|result|note.

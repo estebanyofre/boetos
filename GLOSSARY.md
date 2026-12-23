@@ -32,6 +32,8 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
 | Servidor MCP | Programa local que Boetos lanza y al que habla por stdin y stdout. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
 | Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
+| Tope de ejecución | Tiempo y tokens máximos de cada ejecución de un agente o respuesta del chat. Al pasarse, se detiene con un error claro. |
+| Retención | Días de actividad terminada que se conservan. De fábrica, todo. No alcanza a mensajes, memorias ni chats fijados. |
 | Nivel de aprobación | Cuándo pide permiso el agente en un chat o automatización: Manual (siempre), Semiautomático (para lo que cambia algo) o Automático (nunca). |
 | Permiso «siempre» | Decisión de la persona de no volver a preguntar por una acción o herramienta en Semiautomático. Se revoca en Ajustes. |
 | Memoria | Dato persistente del agente con categoría, vida mínima de 30 días (después temporal o permanente), conversación de origen y relaciones con otras memorias. |

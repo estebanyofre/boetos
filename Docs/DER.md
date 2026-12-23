@@ -10,7 +10,7 @@ La migración 0006 vincula `mcp_server` a `catalog_item` y guarda en `mcp_tool` 
 
 La migración 0007 guarda skills de solo instrucciones: un ítem del catálogo de clase `skill` más su texto (`skill`). No contienen código ni conceden permisos. La baja del ítem elimina la skill y, por cascada, sus asignaciones.
 
-La migración 0008 agrega la orquestación. `agent` guarda agentes configurables: hay exactamente uno con rol `main` (índice único parcial) y los nombres no se repiten. `agent_run` registra una ejecución de un agente sobre un objetivo, con su origen (`chat`, `schedule`, `hook`, `delegate`) y una autorreferencia `parent_run_id` para las delegaciones; `agent_run_step` es su registro observable. `agent_trigger` guarda schedules (periódicos, con intervalo de 60 segundos o más) y hooks (ligados a un evento interno). Disparadores y skills llevan `origin` y `approved`: lo creado por un agente no se dispara ni se inyecta hasta que la persona lo aprueba. Las ejecuciones no se vinculan con tareas ni intentos y no guardan la configuración efectiva de un intento: esa información queda en `ATTEMPT`.
+La migración 0008 agrega la orquestación. `agent` guarda agentes configurables: hay exactamente uno con rol `main` (índice único parcial) y los nombres no se repiten. `agent_run` registra una ejecución de un agente sobre un objetivo, con su origen (`chat`, `schedule`, `hook`, `delegate`) y una autorreferencia `parent_run_id` para las delegaciones; `agent_run_step` es su registro observable. `agent_trigger` guarda schedules (periódicos, con intervalo de 60 segundos o más) y hooks (ligados a un evento interno). Disparadores y skills llevan `origin` y `approved`: lo creado por un agente no se dispara ni se inyecta hasta que la persona lo aprueba. Las ejecuciones no se vinculan con tareas ni intentos: la configuración efectiva de un intento queda en `ATTEMPT`.
 
 La migración 0014 agrega los workflows ([ADR-0008](adr/0008-workflows.md)). `workflow` guarda el estado (`draft`, `approved`, `active`, `paused`), el origen (`user` o `agent`) y la versión vigente; `workflow_version` guarda cada versión como JSON, inmutable, con el hash de su contenido (sin `ui`) y quién la escribió. Guardar contenido distinto agrega una versión y vuelve el workflow a `draft`; guardar el mismo contenido solo actualiza las posiciones del lienzo. La definición se valida en el dominio (`boetos-workflows`), no en la base: SQLite solo garantiza los estados permitidos y que no haya versiones huérfanas. Los workflows no se relacionan con `agent_trigger`: conviven.
 
@@ -20,10 +20,13 @@ La migración 0016 agrega el planificador: `workflow_trigger_state` guarda un cu
 
 La migración 0009 guarda proyectos (una carpeta de trabajo cada uno). También creaba `cli_job`, los trabajos de terminal; la migración 0019 (TK #93) la borra con su historial, elimina los disparadores que escuchaban `cli_finished`, `cli_failed` o `cli_stalled` y pone en `paused` los workflows aprobados o activos cuya versión vigente usa esos eventos.
 
+La migración 0021 (TK #98) registra el consumo y los topes. `agent_run` suma proveedor, modelo, tokens de entrada y salida, y `tokens_estimated` si el proveedor no informó alguna llamada y se calculó por el texto (cuatro caracteres por token). `message_usage` guarda lo mismo por respuesta del chat y se borra con su mensaje. `run_limit` tiene una sola fila con los topes por ejecución (30 minutos y un millón de tokens de fábrica). La retención sigue en la preferencia `retention` (`{"keep_days": n}`, sin esa clave se conserva todo).
+
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context
     CONVERSATION ||--o{ MESSAGE : contains
+    MESSAGE ||--o| MESSAGE_USAGE : costs
     TASK ||--|{ ATTEMPT : executes
     ATTEMPT ||--|{ TASK_EVENT : records
     ATTEMPT ||--o| TASK_RESULT : produces
@@ -108,7 +111,7 @@ erDiagram
 - `ATTEMPT.stage` es la proyección de la última etapa; solo tiene valor mientras el intento está `running`. `error_code` usa la clasificación de [Arquitectura](ARCHITECTURE.md#errores-clasificados). `prompt_version`, `params_json`, tokens y `first_token_ms` permiten reproducir y comparar respuestas (QUAL-05); `params_json` nunca contiene secretos. `first_token_ms` y `duration_ms` se miden desde el inicio de la ejecución (no incluyen la espera en cola); los metadatos se guardan también cuando el intento falla.
 - `TASK.retry_key` es opcional: un discriminante estable que permite reintentar con otro payload efímero si coinciden el objetivo y la clave; sin clave, el reintento exige la misma entrada. La columna no tiene restricción única en SQLite.
 - `MESSAGE.role` es `user`, `assistant` o `system`. `PREFERENCE` guarda un JSON por clave (`language`, `provider`, `shell`, `retention`, `chat`); un valor ausente o con forma inválida se lee como el predeterminado.
-- `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. La retención no borra eventos sueltos: elimina tareas sin intentos activos cuyo último intento terminó antes del corte, con todo su historial, y publica una lápida `task_deleted` por tarea.
+- `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. La retención no borra eventos sueltos: elimina tareas sin intentos activos cuyo último intento terminó antes del corte, con todo su historial, y publica una lápida `task_deleted` por tarea. También borra, por lotes, ejecuciones de agentes, llamadas de `tool_call` y ejecuciones de workflows terminadas. Nunca alcanza a mensajes, memorias, trabajo en curso ni a lo vinculado con un chat fijado.
 - `TASK_EVENT.event_type` distingue `state_changed`, `stage_changed` y `task_deleted` (lápida que se publica al borrar o purgar una tarea; la fila la retira la cascada). Los mensajes se guardan como clave localizable con argumentos, no como texto en un idioma fijo.
 - El resultado se escribe con la transición a `completed` en la misma transacción. Solo una transición terminal es válida por intento. `result_json` guarda la salida validada completa; `references_json` contiene IDs (`F1:H2`) ya resueltos a ruta y rango de líneas; `validation_json` registra comprobaciones, reparación usada y referencias descartadas; `omissions_json` lista archivos o hunks excluidos y el motivo.
 - `FEEDBACK` es opcional (QUAL-06) y no copia contenido. Exportar un caso al golden set es una operación aparte, fuera de esta base, con consentimiento explícito.
@@ -204,6 +207,24 @@ erDiagram
       TEXT result
       TEXT error
       INTEGER steps
+      TEXT provider
+      TEXT model
+      INTEGER input_tokens
+      INTEGER output_tokens
+      INTEGER tokens_estimated
+    }
+    MESSAGE_USAGE {
+      TEXT message_id PK, FK
+      TEXT provider
+      TEXT model
+      INTEGER input_tokens
+      INTEGER output_tokens
+      INTEGER tokens_estimated
+    }
+    RUN_LIMIT {
+      INTEGER id PK
+      INTEGER max_secs
+      INTEGER max_tokens
     }
     AGENT_RUN_STEP {
       TEXT run_id PK, FK
@@ -269,7 +290,7 @@ erDiagram
 - `catalog_item` es un servidor MCP o una skill, con versión y marca de solo lectura. `catalog_assignment` es el par (perfil, ítem): selecciona una capacidad, no autoriza una ejecución, y no tiene clave foránea al perfil porque también alcanza a los predefinidos. Revocar borra el par al instante.
 - Las herramientas (`mcp_tool`) cuelgan de su servidor y no son ítems del catálogo. No se versionan: al redescubrir, un descriptor cambiado reemplaza al anterior y deja la herramienta deshabilitada; la trazabilidad queda en `tool_call.version`. Las skills tampoco se versionan: son texto, con origen y aprobación.
 - `tool_call` no tiene claves foráneas: la auditoría sobrevive a la baja del servidor o del perfil. Los disparadores `revoke_mcp_assignment`, `revoke_mcp_profile`, `disable_mcp_tool` y `remove_mcp_tool` marcan como `revoked` las llamadas pendientes o en curso.
-- `agent_run` no guarda la configuración efectiva de un intento ni la versión del prompt de un perfil; lo que un intento sabe de proveedor, modelo y prompt vive en `ATTEMPT`.
+- `agent_run` guarda proveedor, modelo y consumo, pero no la versión del prompt.
 
 | Clave foránea | Al borrar el origen |
 |---|---|
@@ -278,6 +299,7 @@ erDiagram
 | `task_event.attempt_id`, `task_result.attempt_id` → `attempt` | `CASCADE` |
 | `feedback.task_id` → `task`, `feedback.attempt_id` → `attempt` | `CASCADE` |
 | `message.conversation_id` → `conversation` | `CASCADE` |
+| `message_usage.message_id` → `message` | `CASCADE` |
 | `catalog_assignment.item_id` → `catalog_item` | `CASCADE` (`profile_id` no tiene clave foránea) |
 | `mcp_server.item_id` → `catalog_item` | `CASCADE` |
 | `mcp_tool.item_id` → `mcp_server` | `CASCADE` |

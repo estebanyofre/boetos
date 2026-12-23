@@ -44,6 +44,7 @@ de workflows, que lo vuelve a pedir con el evento `language_changed`. El resto e
 - Chat: `chat_get_config`, `chat_set_config`, `chat_list_models`, `chat_reply`,
   `chat_cancel` (por conversación).
 - Orquestación: `orchestra_manage`, `orchestra_run_steps`.
+- Topes y retención: `get_limits`, `set_limits`, `preview_retention`.
 - MCP y skills: `mcp_manage`, `mcp_run`, `mcp_respond`, `skill_manage`.
 - Perfiles y catálogo: `list_profiles`, `create_profile`, `update_profile`,
   `delete_profile`, `list_catalog`, `effective_catalog_items`,

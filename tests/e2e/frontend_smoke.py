@@ -358,11 +358,14 @@ window.__TAURI_INTERNALS__ = {
           ],
           runs: [
             {id: 'r-1', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'delegate', goal: 'Buscar tres ideas para el avatar',
-             state: 'running', result: null, error: null, steps: 2, created_at: 1766000000, started_at: 1766000001, finished_at: null},
+             state: 'running', result: null, error: null, steps: 2, created_at: 1766000000, started_at: 1766000001, finished_at: null,
+             provider: 'gemini', model: 'modelo-x', input_tokens: 12000, output_tokens: 345, tokens_estimated: true},
             {id: 'r-2', agent_id: 'a-main', agent_name: 'Boetos', parent_run_id: null, source: 'schedule', goal: 'Resumen diario',
-             state: 'completed', result: 'Todo en orden.', error: null, steps: 1, created_at: 1765990000, started_at: 1765990001, finished_at: 1765990009},
+             state: 'completed', result: 'Todo en orden.', error: null, steps: 1, created_at: 1765990000, started_at: 1765990001, finished_at: 1765990009,
+             provider: 'openai', model: 'modelo-y', input_tokens: 800, output_tokens: 50, tokens_estimated: false},
             {id: 'r-3', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'hook', goal: 'Revisar la falla',
-             state: 'failed', result: null, error: 'timeout', steps: 1, created_at: 1765980000, started_at: 1765980001, finished_at: 1765980009},
+             state: 'failed', result: null, error: 'run_tokens', steps: 1, created_at: 1765980000, started_at: 1765980001, finished_at: 1765980009,
+             provider: null, model: null, input_tokens: 0, output_tokens: 0, tokens_estimated: false},
           ],
         });
         o.projects ??= [{id: 'p-1', name: 'Boetos', path: 'D:/PROYECTOS/Agente'}];
@@ -397,7 +400,8 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'start_run') {
           const ag = o.agents.find((x) => x.id === r.agent_id);
           o.runs.unshift({id: 'r-' + (o.runs.length + 1), agent_id: ag.id, agent_name: ag.name, parent_run_id: null, source: 'delegate', goal: r.goal,
-            state: 'running', result: null, error: null, steps: 0, created_at: 1766000100, started_at: 1766000101, finished_at: null});
+            state: 'running', result: null, error: null, steps: 0, created_at: 1766000100, started_at: 1766000101, finished_at: null,
+            provider: null, model: null, input_tokens: 0, output_tokens: 0, tokens_estimated: false});
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
@@ -486,6 +490,13 @@ window.__TAURI_INTERNALS__ = {
         }
         return clone({themes: b.list, default_id: b.default, warnings: b.warnings});
       }
+      case 'get_limits':
+        return {...(window.backend.limits ??= {max_minutes: 30, max_tokens: 1000000, keep_days: null})};
+      case 'set_limits':
+        if (window.backend.limitsFail) throw 'storage';
+        return {...(window.backend.limits = args.limits)};
+      case 'preview_retention':
+        return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0};
       case 'get_autostart':
         return !!window.backend.autostart;
       case 'set_autostart':
@@ -743,6 +754,45 @@ def count(page, command):
 
 def args_of(page, command, index=0):
     return page.evaluate("([c, n]) => invocations.filter((i) => i.command === c)[n].args", [command, index])
+
+
+def limits_and_retention(page, shots):
+    """Topes y retención en Ajustes › General: nada se borra sin ver cuánto y confirmarlo."""
+    saves = lambda: page.evaluate("invocations.filter((i) => i.command === 'set_limits').length")
+    keep = page.get_by_test_id("limit-keep")
+    expect(keep).to_have_value("0")
+    expect(page.get_by_test_id("limit-minutes")).to_have_value("30")
+    page.get_by_test_id("limit-minutes").select_option("60")
+    expect(page.get_by_test_id("limit-minutes")).to_be_enabled()
+    assert args_of(page, "set_limits", 0)["limits"] == {"max_minutes": 60, "max_tokens": 1000000, "keep_days": None}
+
+    # Cancelar no guarda nada y el selector vuelve a lo vigente.
+    keep.select_option("30")
+    expect(page.get_by_test_id("confirm-message")).to_contain_text("12 ejecuciones de agentes")
+    page.screenshot(path=shots / "retention-confirm.png")
+    page.get_by_test_id("confirm-no").click()
+    expect(keep).to_have_value("0")
+    assert saves() == 1
+
+    keep.select_option("30")
+    page.get_by_test_id("confirm-yes").click()
+    expect(page.get_by_test_id("limits-done")).to_contain_text("30")
+    expect(keep).to_have_value("30")
+    assert args_of(page, "set_limits", 1)["limits"]["keep_days"] == 30
+    page.get_by_test_id("limit-keep").scroll_into_view_if_needed()
+    page.screenshot(path=shots / "limits.png")
+
+    # Conservar más, o todo, no borra: no hace falta confirmar.
+    keep.select_option("90")
+    expect(page.get_by_test_id("limits-done")).to_contain_text("90")
+    page.evaluate("window.backend.limitsFail = true")
+    keep.select_option("0")
+    expect(page.get_by_test_id("limits-error")).to_be_visible()
+    expect(keep).to_have_value("90")
+    page.evaluate("window.backend.limitsFail = false")
+    keep.select_option("0")
+    expect(page.get_by_test_id("limits-error")).to_have_count(0)
+    expect(keep).to_have_value("0")
 
 
 def wait_command(page, command, minimum=1):
@@ -2323,11 +2373,17 @@ with sync_playwright() as playwright:
     page.get_by_test_id("panel:activity").click()
     expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
     expect(page.get_by_test_id("activity-live")).to_contain_text("Buscar tres ideas para el avatar")
+    expect(page.get_by_test_id("activity-live").get_by_test_id("run-tokens")).to_contain_text("≈12,3")
+    expect(page.get_by_test_id("activity-recent").get_by_test_id("run-tokens")).to_have_text("850 tokens")
     page.get_by_test_id("activity-live").locator(".line").first.click()
+    expect(page.get_by_test_id("run-usage")).to_contain_text("modelo-x")
+    expect(page.get_by_test_id("run-usage")).to_contain_text("Aproximado")
     expect(page.locator(".detail ol")).to_contain_text("Voy a buscar la información.")
     expect(page.locator(".detail ol li[data-kind='action']")).to_contain_text("ListRuns")
     page.get_by_test_id("activity-recent").locator(".line").nth(1).click()
-    expect(page.locator(".detail .fail")).to_contain_text("tardó demasiado")
+    expect(page.locator(".detail .fail")).to_contain_text("máximo de tokens")
+    expect(page.locator(".detail")).to_have_count(1)
+    expect(page.get_by_test_id("run-usage")).to_have_count(0)  # sin consumo registrado
     page.get_by_test_id("activity-goal").fill("Resumí las novedades")
     page.get_by_test_id("activity-start").click()
     assert args_of(page, "orchestra_manage", 1)["request"] == {"action": "start_run", "agent_id": "a-main", "goal": "Resumí las novedades"}
@@ -2377,6 +2433,7 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "system-tab.png")
     box.uncheck()
     expect(box).not_to_be_checked()
+    limits_and_retention(page, shots)
     # Tamaño del panel: tamaños predefinidos y asas en los bordes.
     page.get_by_test_id("panel-size-large").click()
     page.wait_for_timeout(200)

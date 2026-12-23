@@ -91,10 +91,11 @@ impl TaskRepository for MemoryRepository {
     async fn purge_history_before(
         &self,
         cutoff: &str,
+        limit: u32,
     ) -> Result<Vec<ActivityEvent>, RepositoryError> {
         let mut data = self.data.lock().map_err(storage)?;
         let mut events = Vec::new();
-        for task_id in data.purgable(cutoff) {
+        for task_id in data.purgable(cutoff).into_iter().take(limit as usize) {
             events.push(data.remove_task(&task_id)?);
         }
         Ok(events)
@@ -262,19 +263,29 @@ impl TaskRepository for MemoryRepository {
 }
 
 impl Data {
+    /// Whether the task belongs to a pinned conversation.
+    fn is_pinned(&self, task_id: &str) -> bool {
+        self.links.get(task_id).is_some_and(|linked| {
+            self.conversations
+                .iter()
+                .any(|c| c.pinned && c.id == *linked)
+        })
+    }
+
     /// Terminal tasks whose last attempt ended before `cutoff`, oldest first.
     fn purgable(&self, cutoff: &str) -> Vec<String> {
         let mut ids: Vec<(String, String)> = self
             .tasks
             .iter()
-            .filter(|(_, record)| {
-                record.task.attempts.last().is_some_and(|attempt| {
-                    attempt.state.is_terminal()
-                        && attempt
-                            .ended_at
-                            .as_deref()
-                            .is_some_and(|ended| ended < cutoff)
-                })
+            .filter(|(task_id, record)| {
+                !self.is_pinned(task_id)
+                    && record.task.attempts.last().is_some_and(|attempt| {
+                        attempt.state.is_terminal()
+                            && attempt
+                                .ended_at
+                                .as_deref()
+                                .is_some_and(|ended| ended < cutoff)
+                    })
             })
             .map(|(task_id, record)| (task_id.clone(), record.task.created_at.clone()))
             .collect();

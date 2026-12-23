@@ -23,17 +23,17 @@ use std::{
 
 use boetos_provider::{
     CancellationToken, ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, ProviderError,
-    ToolSpec, supports_tools,
+    ProviderKind, TokenUsage, ToolSpec, supports_tools,
 };
 use boetos_tasks::{
     Action, ActionGrant, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, ApprovalLevel,
     ConversationRepository, DAY_SECS, Effect, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
-    MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, Origin,
-    Project, ProposalBlock, ProposalRow, RepositoryError, Run, RunAuthority, RunSource, RunState,
-    SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect,
-    action_help, action_tools, approval_for, decode_action, git_status, groups_for, lesson,
-    neutralize_reserved_fences, normalize_questions, parse_reply, proposal_fence, questions_fence,
-    recent_files,
+    MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, ModelUsage,
+    Origin, Project, ProposalBlock, ProposalRow, RepositoryError, Run, RunAuthority, RunSource,
+    RunState, SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict,
+    action_effect, action_help, action_tools, approval_for, decode_action, git_status, groups_for,
+    lesson, neutralize_reserved_fences, normalize_questions, parse_reply, proposal_fence,
+    questions_fence, recent_files,
 };
 use boetos_workflows::WorkflowStore;
 use futures_util::FutureExt;
@@ -66,6 +66,8 @@ const MAX_HOST_RESULT_CHARS: usize = 12_000;
 const MAX_LEFT: usize = 200;
 /// Rondas extra seguidas que se le dan al modelo tras armar mal una acción o no contestar.
 const MAX_CORRECTIONS: u32 = 2;
+/// Veces seguidas que se admite la misma acción antes de avisarle al modelo que no avanza.
+const MAX_REPEATS: u32 = 3;
 /// Mensajes de la persona que se miran para adelantar grupos de acciones.
 const HINT_MESSAGES: usize = 3;
 const MAIN_NAME: &str = "Boetos";
@@ -229,6 +231,79 @@ Hacé de nuevo solo esa parte. No repitas las acciones cuyo resultado ya recibis
         }
         out
     }
+}
+
+/// Qué hacer con una acción según cuántas veces seguidas se pidió.
+#[derive(Debug, PartialEq, Eq)]
+enum Repeat {
+    Run,
+    /// No se corre: se le explica al modelo que se está repitiendo.
+    Warn,
+    /// Ya se le avisó en una respuesta anterior e insiste.
+    Cut,
+}
+
+/// Detecta a un modelo que da vueltas pidiendo siempre lo mismo.
+#[derive(Default)]
+struct Repeats {
+    last: Option<Action>,
+    count: u32,
+    /// Respuesta en la que se le avisó.
+    warned: Option<u32>,
+}
+
+impl Repeats {
+    /// Cuenta `action`, pedida en la respuesta número `reply`. Esperar o consultar algo que
+    /// sigue en curso es repetitivo por naturaleza y no cuenta.
+    fn check(&mut self, action: &Action, reply: u32) -> Repeat {
+        if matches!(
+            action,
+            Action::WaitRun { .. } | Action::RunStatus { .. } | Action::WorkflowRuns { .. }
+        ) {
+            *self = Self::default();
+            return Repeat::Run;
+        }
+        if self.last.as_ref() != Some(action) {
+            *self = Self {
+                last: Some(action.clone()),
+                count: 1,
+                warned: None,
+            };
+            return Repeat::Run;
+        }
+        self.count += 1;
+        if self.count < MAX_REPEATS {
+            return Repeat::Run;
+        }
+        // Las que llegan juntas en la misma respuesta todavía no vieron el aviso.
+        match self.warned {
+            Some(at) if at < reply => Repeat::Cut,
+            _ => {
+                self.warned = Some(reply);
+                Repeat::Warn
+            }
+        }
+    }
+}
+
+const REPEATED: &str = "Ya pediste esto mismo varias veces seguidas y no va a cambiar: no lo repetí. \
+Usá el resultado que ya tenés, probá otra cosa o terminá con lo que hay.";
+
+/// Nombre estable de la familia del proveedor, para el registro de consumo.
+fn provider_name(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::OpenAi => "openai",
+        ProviderKind::Gemini => "gemini",
+        ProviderKind::Ollama => "ollama",
+        ProviderKind::Anthropic => "anthropic",
+        ProviderKind::Compatible => "compatible",
+        ProviderKind::ChatGpt => "chatgpt",
+    }
+}
+
+/// Tokens aproximados de un texto: cuatro caracteres por token.
+fn estimate(chars: usize) -> u64 {
+    chars.div_ceil(4) as u64
 }
 
 /// Lo que respondió el modelo en texto, con las funciones que pidió escritas como bloques:
@@ -569,8 +644,8 @@ impl Orchestrator {
         if self.0.root.is_cancelled() {
             return Err("unavailable");
         }
-        let live = self.0.db.runs(200).await.map_err(|_| "storage")?;
-        if live.iter().filter(|r| !r.state.is_terminal()).count() >= MAX_LIVE_RUNS {
+        let live = self.0.db.live_runs().await.map_err(|_| "storage")?;
+        if live as usize >= MAX_LIVE_RUNS {
             return Err("busy");
         }
         let run = self
@@ -914,7 +989,9 @@ impl Orchestrator {
     ///
     /// # Errores
     /// Códigos estables: los del proveedor (`auth_required`, `timeout`, …),
-    /// `cancelled`, `not_configured` y `max_steps` si agota las vueltas. Una respuesta vacía o
+    /// `cancelled`, `not_configured`, `max_steps` si agota las vueltas, `run_timeout` o
+    /// `run_tokens` si pasa los topes de la persona ([`boetos_tasks::RunLimits`]) y
+    /// `repeated_action` si insiste con la misma acción tras avisarle. Una respuesta vacía o
     /// una acción mal armada (`chat_empty_reply`, `chat_tool_call`) solo llegan acá después de
     /// [`MAX_CORRECTIONS`] intentos más.
     pub async fn converse(
@@ -944,24 +1021,97 @@ impl Orchestrator {
         cancel: &CancellationToken,
         sink: &mut (dyn FnMut(&str) + Send),
     ) -> Result<String, &'static str> {
+        let mut spent = ModelUsage::default();
+        self.converse_counting(
+            agent,
+            messages,
+            run_id,
+            conversation,
+            cancel,
+            sink,
+            &mut spent,
+        )
+        .await
+    }
+
+    /// Igual que [`converse_in`](Self::converse_in) y deja en `spent` lo que consumió, también
+    /// si falla. Los topes de tiempo y tokens rigen acá, en cualquier nivel de aprobación; al
+    /// pasarse se detiene además lo que haya delegado.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn converse_counting(
+        &self,
+        agent: &Agent,
+        messages: Vec<ChatMessage>,
+        run_id: Option<&str>,
+        conversation: Option<&str>,
+        cancel: &CancellationToken,
+        sink: &mut (dyn FnMut(&str) + Send),
+        spent: &mut ModelUsage,
+    ) -> Result<String, &'static str> {
         if cancel.is_cancelled() {
             return Err("cancelled");
         }
+        let limits = self.0.db.run_limits().await.unwrap_or_default();
         self.0.working.fetch_add(1, Ordering::AcqRel);
         let _working = Working(&self.0.working);
-        let work = self.respond(agent, messages, run_id, conversation, cancel, sink);
+        let scope = cancel.child_token();
+        let work = self.respond(
+            agent,
+            messages,
+            run_id,
+            conversation,
+            &scope,
+            sink,
+            limits.max_tokens,
+            spent,
+        );
         tokio::pin!(work);
-        tokio::select! {
+        let code = tokio::select! {
             biased;
-            reply = &mut work => return reply,
-            () = cancel.cancelled() => {}
-        }
+            reply = &mut work => {
+                if reply == Err("run_tokens") {
+                    scope.cancel();
+                }
+                return reply;
+            }
+            () = cancel.cancelled() => "cancelled",
+            () = tokio::time::sleep(Duration::from_secs(limits.max_secs)) => "run_timeout",
+        };
+        scope.cancel();
         match tokio::time::timeout(CANCEL_GRACE, work).await {
             Ok(Ok(text)) => Ok(text),
-            _ => Err("cancelled"),
+            _ => Err(code),
         }
     }
 
+    /// Anota lo que gastó una llamada al modelo, en el total y en su ejecución. Si el proveedor
+    /// no informó el uso (`None` o todo en cero), vale `estimate` (entrada, salida).
+    async fn spend(
+        &self,
+        run_id: Option<&str>,
+        spent: &mut ModelUsage,
+        reported: Option<TokenUsage>,
+        estimate: (u64, u64),
+    ) {
+        let reported = reported.filter(|u| u.input_tokens + u.output_tokens > 0);
+        let (input_tokens, output_tokens) =
+            reported.map_or(estimate, |u| (u.input_tokens, u.output_tokens));
+        spent.input_tokens = spent.input_tokens.saturating_add(input_tokens);
+        spent.output_tokens = spent.output_tokens.saturating_add(output_tokens);
+        spent.estimated |= reported.is_none();
+        let Some(id) = run_id else { return };
+        let call = ModelUsage {
+            input_tokens,
+            output_tokens,
+            estimated: reported.is_none(),
+            ..spent.clone()
+        };
+        if let Err(error) = self.0.db.add_run_usage(id.to_owned(), call).await {
+            log_warn!("orquestación: no se guardó el consumo: {error}");
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn respond(
         &self,
         agent: &Agent,
@@ -970,6 +1120,8 @@ impl Orchestrator {
         conversation: Option<&str>,
         cancel: &CancellationToken,
         sink: &mut (dyn FnMut(&str) + Send),
+        max_tokens: u64,
+        spent: &mut ModelUsage,
     ) -> Result<String, &'static str> {
         let provider = (self.0.provider)().await?;
         let model = if agent.model.trim().is_empty() {
@@ -980,6 +1132,10 @@ impl Orchestrator {
         if model.is_empty() {
             return Err("not_configured");
         }
+        spent.provider = provider_name(provider.kind).into();
+        spent.model.clone_from(&model);
+        let mut repeats = Repeats::default();
+        let mut replies = 0;
         let mut toolbox = Toolbox {
             scope: ActionScope {
                 can_delegate: agent.can_delegate,
@@ -1008,6 +1164,10 @@ impl Orchestrator {
         let mut step = 0;
         // Cargar acciones y corregir un error no gastan vueltas: ambas cosas tienen su tope.
         while step < agent.max_steps {
+            if spent.total() >= max_tokens {
+                return Err("run_tokens");
+            }
+            replies += 1;
             if instructions.is_empty() {
                 instructions = self.system_prompt(agent, &toolbox).await;
             }
@@ -1018,13 +1178,25 @@ impl Orchestrator {
                 sink("\n\n");
             }
             let mut diag = ChatDiagnostic::default();
+            let specs = toolbox.specs();
+            let sent = estimate(
+                turns
+                    .iter()
+                    .map(|t| t.message.content.chars().count())
+                    .chain(
+                        specs
+                            .iter()
+                            .map(|s| s.description.len() + s.parameters.to_string().len()),
+                    )
+                    .sum(),
+            );
             let outcome = boetos_provider::chat_with_tools(
                 provider.kind,
                 provider.base.as_deref(),
                 provider.secret.as_ref().map(|s| s.as_str()),
                 &model,
                 &turns,
-                &toolbox.specs(),
+                &specs,
                 cancel,
                 &mut |text: &str| {
                     if let Some(out) = filter.push(text) {
@@ -1038,6 +1210,10 @@ impl Orchestrator {
             let reply = match outcome {
                 Ok(reply) => reply,
                 Err(error) => {
+                    // Una respuesta inservible igual se paga; un corte de red o de cuenta, no.
+                    if error == ProviderError::InvalidOutput && diag.http_status != Some(400) {
+                        self.spend(run_id, spent, None, (sent, 0)).await;
+                    }
                     // Qué falló y dónde, sin contenido de la conversación ni cuerpos remotos.
                     let detail = format!(
                         "{error:?} ({}) {:?}/{model} paso={step} correcciones={} mensajes={} entrada={} caracteres: {diag}",
@@ -1097,6 +1273,9 @@ impl Orchestrator {
                 sink(&rest);
             }
             let as_text = reply_as_text(&reply);
+            let received = estimate(as_text.chars().count());
+            self.spend(run_id, spent, reply.usage, (sent, received))
+                .await;
             self.record(run_id, StepKind::Model, &as_text).await;
             let parsed = parse_reply(&reply.text);
             if !parsed.text.is_empty() {
@@ -1123,6 +1302,10 @@ impl Orchestrator {
                 .collect();
             if requests.is_empty() {
                 return Ok(visible.join("\n\n"));
+            }
+            // La última respuesta vale aunque se haya pasado; empezar algo más, no.
+            if spent.total() >= max_tokens {
+                return Err("run_tokens");
             }
             let malformed = requests
                 .iter()
@@ -1178,6 +1361,23 @@ impl Orchestrator {
                 };
                 let label = format!("{action:?}");
                 self.record(run_id, StepKind::Action, &label).await;
+                match repeats.check(&action, replies) {
+                    Repeat::Run => {}
+                    Repeat::Warn => {
+                        self.record(run_id, StepKind::Result, REPEATED).await;
+                        results.push(REPEATED.into());
+                        only_loaded = false;
+                        continue;
+                    }
+                    Repeat::Cut => {
+                        log_warn!(
+                            "orquestación: {} insiste con {}; se corta",
+                            agent.name,
+                            action_name(&action)
+                        );
+                        return Err("repeated_action");
+                    }
+                }
                 if let Action::LoadActions { group } = &action {
                     let (outcome, changed) = toolbox.load(group);
                     if changed {
@@ -2450,8 +2650,7 @@ fn action_label(action: &Action) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boetos_provider::ProviderKind;
-    use boetos_tasks::AgentDraft;
+    use boetos_tasks::{AgentDraft, RunLimits};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -4061,5 +4260,144 @@ mod tests {
             )
             .await;
         assert_eq!(late.unwrap_err(), "unavailable");
+    }
+
+    /// Modelo que siempre pide lo mismo; `usage` va en cada respuesta si no está vacío.
+    async fn looping(
+        actions: &'static [&'static str],
+        usage: &'static str,
+    ) -> (Orchestrator, Arc<SqliteRepository>, TempDir, Arc<FakeHost>) {
+        let base = fake_http(move |_| {
+            let text: String = actions
+                .iter()
+                .map(|a| format!("```boetos-action\n{a}\n```\n"))
+                .collect();
+            let content = serde_json::to_string(&text).unwrap();
+            (
+                200,
+                format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{content}}}}}]}}\n\n{usage}data: [DONE]\n\n"),
+            )
+        })
+        .await;
+        let (engine, db, dir) = engine(base).await;
+        let host = Arc::new(FakeHost::default());
+        engine.set_host(host.clone());
+        (engine, db, dir, host)
+    }
+
+    const TOOL: &str = r#"{"action":"call_mcp_tool","server":"s","tool":"t","arguments":{}}"#;
+    const OTHER: &str = r#"{"action":"call_mcp_tool","server":"s","tool":"u","arguments":{}}"#;
+    const USAGE: &str =
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":700,\"completion_tokens\":300}}\n\n";
+
+    async fn only_run(engine: &Orchestrator, db: &SqliteRepository) -> Run {
+        launch(engine).await;
+        all_closed(db).await.remove(0)
+    }
+
+    #[tokio::test]
+    async fn repeating_the_same_action_is_warned_and_then_cut() {
+        let (engine, db, _dir, host) = looping(&[TOOL], "").await;
+        let run = only_run(&engine, &db).await;
+        assert_eq!(run.error.as_deref(), Some("repeated_action"));
+        assert_eq!(host.calls().len(), 2, "la tercera ya no se corre");
+        let steps = db.run_steps(run.id).await.unwrap();
+        assert_eq!(steps.iter().filter(|s| s.text == REPEATED).count(), 1);
+    }
+
+    #[test]
+    fn repeats_ignore_waits_changes_and_warn_once_per_reply() {
+        let act = |name: &str| Action::LoadActions { group: name.into() };
+        let wait = Action::RunStatus { id: "r".into() };
+        let mut repeats = Repeats::default();
+        for reply in 1..20 {
+            assert_eq!(repeats.check(&wait, reply), Repeat::Run);
+        }
+        // Cinco juntas en la misma respuesta: avisa, no corta.
+        let seen: Vec<Repeat> = (0..5).map(|_| repeats.check(&act("a"), 20)).collect();
+        assert_eq!(seen[..2], [Repeat::Run, Repeat::Run]);
+        assert!(seen[2..].iter().all(|r| *r == Repeat::Warn));
+        // Tras el aviso, otra cosa empieza de cero; insistir corta.
+        assert_eq!(repeats.check(&act("b"), 21), Repeat::Run);
+        assert_eq!(repeats.check(&act("b"), 22), Repeat::Run);
+        assert_eq!(repeats.check(&act("b"), 23), Repeat::Warn);
+        assert_eq!(repeats.check(&act("b"), 24), Repeat::Cut);
+    }
+
+    #[tokio::test]
+    async fn the_token_budget_stops_a_run_in_every_level() {
+        for level in [
+            ApprovalLevel::Manual,
+            ApprovalLevel::SemiAutomatic,
+            ApprovalLevel::Automatic,
+        ] {
+            let (engine, db, _dir, host) = looping(&[TOOL, OTHER], USAGE).await;
+            db.set_run_limits(RunLimits {
+                max_secs: 60,
+                max_tokens: 1_500,
+            })
+            .await
+            .unwrap();
+            let main = engine.main_agent().await.unwrap();
+            let authority = RunAuthority {
+                conversation_id: None,
+                approval: level,
+            };
+            engine
+                .start(
+                    main.id,
+                    None,
+                    RunSource::Delegate,
+                    "x".into(),
+                    authority,
+                    &engine.token(),
+                )
+                .await
+                .unwrap();
+            let run = all_closed(&db).await.remove(0);
+            assert_eq!(run.error.as_deref(), Some("run_tokens"), "{level:?}");
+            assert_eq!((run.input_tokens, run.output_tokens), (1_400, 600));
+            assert!(!run.tokens_estimated);
+            assert_eq!(run.provider.as_deref(), Some("compatible"));
+            assert_eq!(run.model.as_deref(), Some("modelo"));
+            assert!(
+                host.calls().len() <= 2,
+                "no arranca nada nuevo al pasarse: {:?}",
+                host.calls()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_over_the_budget_is_kept_and_missing_usage_is_estimated() {
+        let base = fake_model(|_| "Listo, terminé.".into()).await;
+        let (engine, db, _dir) = engine(base).await;
+        db.set_run_limits(RunLimits {
+            max_secs: 60,
+            max_tokens: 1,
+        })
+        .await
+        .unwrap();
+        let run = only_run(&engine, &db).await;
+        assert_eq!(run.state, RunState::Completed);
+        assert!(run.tokens_estimated);
+        assert!(run.input_tokens > 0 && run.output_tokens > 0);
+    }
+
+    #[tokio::test]
+    async fn the_deadline_stops_a_run_with_its_helpers() {
+        let (engine, db, _dir, host) = delegating(|| call("lenta")).await;
+        db.set_run_limits(RunLimits {
+            max_secs: 2,
+            max_tokens: 1_000_000,
+        })
+        .await
+        .unwrap();
+        launch(&engine).await;
+        let runs = all_closed(&db).await;
+        assert_eq!(runs.len(), 2);
+        let parent = runs.iter().find(|r| r.parent_run_id.is_none()).unwrap();
+        assert_eq!(parent.error.as_deref(), Some("run_timeout"));
+        assert_eq!(host.calls().last().unwrap(), "cortada");
     }
 }

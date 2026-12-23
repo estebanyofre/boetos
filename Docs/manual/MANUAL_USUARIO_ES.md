@@ -160,7 +160,9 @@ Mientras Boetos habla o responde, no te escucha (para no oírse a sí mismo).
 - Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los pueden crear los agentes.
 - Elegir si lo que crean los agentes **rige de inmediato o espera tu aprobación**.
 
-**Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado y el **registro paso a paso**. Podés detener una ejecución.
+**Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado, los **tokens** que consumió y el **registro paso a paso**. «≈» indica que el número es aproximado porque el proveedor no informó todo. Podés detener una ejecución.
+
+**Topes.** Cada ejecución y cada respuesta tiene un tiempo y una cantidad de tokens máximos (30 minutos y un millón, de fábrica). Si se pasa, se detiene y te lo dice. También se corta sola si repite la misma acción sin avanzar. Los topes se cambian en **Ajustes › General**.
 
 Los agentes pueden además **avisarte**: mostrar una notificación del sistema, abrir un **chat nuevo** con un mensaje y, si hace falta, **decirlo en voz alta**.
 
@@ -273,6 +275,8 @@ Los permisos «siempre» se ven y se revocan en **Ajustes > Servidores MCP > Per
 
 - **Iniciar Boetos con el sistema**: se abre al iniciar sesión, para tener el avatar y las automatizaciones a mano.
 - **Tamaño del panel**: *Chico*, *Normal* o *Grande*; también arrastrando los bordes.
+- **Límites de los agentes**: tiempo y tokens máximos por ejecución o respuesta.
+- **Historial**: cuánta actividad terminada se conserva. Viene en *Conservar todo*. Si elegís una cantidad de días, antes de borrar ves cuánto se va y lo confirmás; después se repite una vez por día. No borra los mensajes de tus chats, los recuerdos, lo que está en curso ni la actividad de los chats fijados.
 - **Sonidos**: interruptor general y **volumen**. Apagado, no suena nada (incluido el aviso de escucha). Se pueden desactivar si te molestan.
 
 ## 16. Privacidad y seguridad

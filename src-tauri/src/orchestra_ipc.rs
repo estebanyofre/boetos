@@ -89,6 +89,11 @@ fn run_view(r: Run) -> RunView {
         created_at: r.created_at,
         started_at: r.started_at,
         finished_at: r.finished_at,
+        provider: r.provider,
+        model: r.model,
+        input_tokens: r.input_tokens,
+        output_tokens: r.output_tokens,
+        tokens_estimated: r.tokens_estimated,
     }
 }
 
