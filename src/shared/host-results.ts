@@ -51,6 +51,7 @@ export const PHRASES: readonly (readonly [string, string])[] = [
   ['La herramienta ya no está habilitada o asignada, o se revocó el permiso.', 'The tool is no longer enabled or assigned, or its permission was revoked.'],
   ['La persona no aprobó la llamada.', 'The call was not approved.'],
   ['La llamada se canceló.', 'The call was cancelled.'],
+  ['Hay que iniciar sesión otra vez en este servidor: pedilo con sign_in_mcp_server.', 'You need to sign in to this server again: ask the agent to do it.'],
   ['Falló la comunicación con el servidor MCP (¿está instalado, accesible y con sus claves cargadas? Si pide iniciar sesión, puede haber vencido: sign_in_mcp_server).', 'Could not reach the MCP server. Check that it is installed, reachable and has its keys; if it needs you to sign in, the session may have expired.'],
   ['No pude leer esa skill de «{}».', 'Could not read that skill from “{}”.'],
   ['La skill cambió desde que se mostró: pedila de nuevo.', 'The skill changed since it was shown: ask for it again.'],

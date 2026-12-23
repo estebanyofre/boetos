@@ -273,6 +273,7 @@ export const en: Record<MessageKey, string> = {
   'mcp.blank': 'No calls yet.',
   'mcp.invalid': 'Check the path, version and argument format.',
   'mcp.transport': 'Communication failed. Check the executable and its arguments.',
+  'mcp.sign_in': 'You need to sign in to this server again: ask Boetos in the chat.',
   'mcp.wait': 'Waiting for a response…',
   'mcp.denied': 'Permission missing or expired',
   'mcp.declined': 'Declined',

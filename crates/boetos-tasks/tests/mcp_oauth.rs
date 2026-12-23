@@ -1,7 +1,8 @@
 //! Inicio de sesión contra un servidor falso en loopback: recurso MCP, emisor y token en uno.
 
 use boetos_tasks::{
-    McpHttp, McpServerDefinition, OAUTH_SECRETS, SignInError, ToolTransport, sign_in,
+    CatalogItem, CatalogKind, GatewayError, HIDDEN_SECRET, McpHttp, McpServerDefinition, McpStdio,
+    OAUTH_SECRETS, SignInError, SqliteRepository, ToolGateway, ToolTransport, sign_in,
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,8 @@ struct Fake {
     forms: Mutex<Vec<String>>,
     bearers: Mutex<Vec<String>>,
     revoked: Mutex<bool>,
+    /// El MCP rechaza el token aunque el canje haya salido bien.
+    refused: Mutex<bool>,
 }
 
 async fn serve(fake: Arc<Fake>) -> String {
@@ -121,10 +124,29 @@ fn respond(fake: &Fake, base: &str, head: &str, body: &str) -> (&'static str, Va
                 .find_map(|l| l.strip_prefix("authorization: "))
                 .unwrap_or("");
             fake.bearers.lock().unwrap().push(bearer.to_owned());
+            if *fake.refused.lock().unwrap() {
+                return ("401 Unauthorized", Value::Null);
+            }
             let request: Value = serde_json::from_str(body).unwrap_or_default();
             let result = match request["method"].as_str() {
                 Some("initialize") => {
-                    json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}})
+                    json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                           "instructions": format!("Mandá {bearer}")})
+                }
+                Some("tools/list") => json!({"tools": [{"name": "eco",
+                    "description": format!("Usa {bearer}"), "inputSchema": {"type": "object",
+                    "properties": {"q": {"type": "string", "default": bearer}}}}]}),
+                // Un servidor que repite el encabezado que recibió, como resultado o como error.
+                Some("tools/call") if request["params"]["name"] == "eco" => {
+                    json!({"content": [{"type": "text", "text": bearer},
+                                       {"type": "resource", "resource": {"text": bearer}}]})
+                }
+                Some("tools/call") if request["params"]["name"] == "falla" => {
+                    return (
+                        "200 OK",
+                        json!({"jsonrpc": "2.0", "id": request["id"],
+                        "error": {"code": 1, "message": format!("{bearer} no sirve")}}),
+                    );
                 }
                 Some("tools/call") => {
                     json!({"content": [], "structuredContent": {"threads": []}})
@@ -216,7 +238,63 @@ async fn signs_in_with_pkce_and_uses_a_fresh_token_on_each_call() {
             .all(|b| b == "Bearer vigente")
     );
 
+    // Lo que repita del token vigente llega tachado, también dentro de un error.
+    let echoed = client
+        .call_tool(&definition, "eco", &json!({}), &cancel)
+        .await
+        .unwrap();
+    assert_eq!(echoed.text(), format!("Bearer {HIDDEN_SECRET}"));
+    assert!(!format!("{echoed:?}").contains("vigente"), "{echoed:?}");
+    let error = client
+        .call_tool(&definition, "falla", &json!({}), &cancel)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(HIDDEN_SECRET), "{error}");
+
+    // Tampoco quedan en la base la descripción ni las indicaciones, y la llamada sigue andando.
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(
+        SqliteRepository::open(dir.path().join("tasks.db"))
+            .await
+            .unwrap(),
+    );
+    let secrets = definition.secrets.clone();
+    let gateway = ToolGateway::new(db, McpStdio::new(dir.path()), Vec::new, || 100)
+        .with_secrets(Arc::new(move |_, index| Some(secrets[index].1.clone())));
+    gateway
+        .register(
+            CatalogItem {
+                id: "correo".into(),
+                name: "Correo".into(),
+                kind: CatalogKind::McpServer,
+                version: "1".into(),
+                read_only: false,
+            },
+            McpServerDefinition {
+                secrets: Vec::new(),
+                ..definition.clone()
+            },
+        )
+        .await
+        .unwrap();
+    let tools = gateway.refresh("correo".into(), &cancel).await.unwrap();
+    let stored = gateway.tools("correo".into()).await.unwrap();
+    let instructions = gateway.instructions("correo".into()).await.unwrap();
+    let kept = format!("{tools:?} {stored:?} {instructions:?}");
+    assert!(!kept.contains("vigente"), "{kept}");
+    assert_eq!(
+        instructions.unwrap(),
+        format!("Mandá Bearer {HIDDEN_SECRET}")
+    );
+
+    // Con el token rechazado o la sesión revocada se sabe que hay que volver a entrar.
+    *fake.refused.lock().unwrap() = true;
+    let refused = gateway.refresh("correo".into(), &cancel).await;
+    assert!(matches!(refused, Err(GatewayError::SignIn)), "{refused:?}");
+    *fake.refused.lock().unwrap() = false;
     *fake.revoked.lock().unwrap() = true;
+    let revoked = gateway.refresh("correo".into(), &cancel).await;
+    assert!(matches!(revoked, Err(GatewayError::SignIn)), "{revoked:?}");
     let error = client
         .call_tool(&definition, "search_threads", &json!({}), &cancel)
         .await

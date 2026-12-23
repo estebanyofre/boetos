@@ -21,6 +21,8 @@ pub enum GatewayError {
     Declined,
     #[error("operación cancelada")]
     Cancelled,
+    #[error("hay que iniciar sesión en el servidor MCP")]
+    SignIn,
     #[error("falló la comunicación MCP")]
     Transport,
 }
@@ -184,7 +186,7 @@ impl ToolGateway {
         cancel: &CancellationToken,
         authorize: impl AsyncFnOnce(bool) -> bool,
     ) -> Result<ToolOutcome, TransportError> {
-        let mut outcome = if definition.is_remote() {
+        if definition.is_remote() {
             self.http
                 .checked_call(definition, descriptor, args, cancel, authorize)
                 .await
@@ -192,9 +194,7 @@ impl ToolGateway {
             self.client
                 .checked_call(definition, descriptor, args, cancel, authorize)
                 .await
-        }?;
-        definition.hide_in(&mut outcome);
-        Ok(outcome)
+        }
     }
 
     /// Registra en una transacción un ejecutable de confianza sin secretos. No lo lanza.
@@ -673,7 +673,7 @@ impl ToolGateway {
                 .unwrap_or(false)
         };
         let operation = async {
-            let mut outcome = if definition.is_remote() {
+            if definition.is_remote() {
                 self.http
                     .checked_read(&definition, &uri, cancel, still_allowed)
                     .await
@@ -681,9 +681,7 @@ impl ToolGateway {
                 self.client
                     .checked_read(&definition, &uri, cancel, still_allowed)
                     .await
-            }?;
-            definition.hide_in(&mut outcome);
-            Ok(outcome)
+            }
         };
         tokio::pin!(operation);
         let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -742,7 +740,7 @@ impl ToolGateway {
         let key = item.to_owned();
         let (_, _, definition) = self.db.read(move |db| server(db, &key)).await?;
         let definition = self.resolved(item, &definition);
-        let mut reply = if definition.is_remote() {
+        if definition.is_remote() {
             self.http
                 .skill_request(&definition, method, params, cancel)
                 .await
@@ -751,9 +749,7 @@ impl ToolGateway {
                 .skill_request(&definition, method, params, cancel)
                 .await
         }
-        .map_err(transport)?;
-        definition.hide_secrets(&mut reply);
-        Ok(reply)
+        .map_err(transport)
     }
 
     /// Skills que el servidor anuncia, sin descargar ningún archivo. Las entradas que no
@@ -1020,6 +1016,7 @@ impl ToolGateway {
 fn transport(error: TransportError) -> GatewayError {
     match error {
         TransportError::Cancelled => GatewayError::Cancelled,
+        TransportError::SignIn(_) => GatewayError::SignIn,
         _ => GatewayError::Transport,
     }
 }

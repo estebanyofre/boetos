@@ -10,11 +10,11 @@
 
 use super::{
     DISCOVER_ID, MODERN, MODERN_ERRORS, Rpc, ServerInfo, call_tool, complete, initialize_session,
-    list_tools, protocol_error, with_meta,
+    list_tools, oauth::SESSION_ENDED, protocol_error, with_meta,
 };
 use crate::{
     BEARER_SECRET, McpServerDefinition, ToolDescriptor, ToolOutcome, ToolTransport,
-    TransportError as Error, is_remote_url, is_tool_name,
+    TransportError as Error, is_remote_url, is_tool_name, tools::Hidden,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::{Client, Response, header};
@@ -46,6 +46,9 @@ struct Session<'a> {
     client: &'a Client,
     url: &'a str,
     token: Option<&'a str>,
+    /// El token salió de una sesión OAuth: un `401` significa que hay que volver a entrar.
+    signed_in: bool,
+    hidden: Hidden,
     session: Option<String>,
     modern: bool,
     info: ServerInfo,
@@ -96,7 +99,7 @@ impl McpHttp {
                 _ = cancel.cancelled() => return Err(Error::Cancelled),
                 token = super::oauth::access_token(server) => token,
             };
-            Some(token.map_err(|reason| Error::Protocol(reason.into()))?)
+            Some(token?)
         };
         let token = fresh.as_deref().or_else(|| {
             server
@@ -109,6 +112,8 @@ impl McpHttp {
             client: &self.client,
             url,
             token,
+            signed_in: fresh.is_some(),
+            hidden: Hidden::new(server, fresh.as_deref()),
             session: None,
             modern: false,
             info: ServerInfo::default(),
@@ -198,14 +203,20 @@ impl McpHttp {
 }
 
 impl Session<'_> {
+    /// El error de un estado HTTP que no es de éxito.
+    fn refused(&self, status: u16) -> Error {
+        if status == 401 && self.signed_in {
+            Error::SignIn(SESSION_ENDED)
+        } else {
+            Error::Protocol(format!("el servidor remoto respondió {status}"))
+        }
+    }
+
     /// Envía un mensaje JSON y devuelve la respuesta HTTP si el estado es de éxito.
     async fn post(&mut self, body: &Value) -> Result<Response, Error> {
         let response = self.send(body).await?;
         if !response.status().is_success() {
-            return Err(Error::Protocol(format!(
-                "el servidor remoto respondió {}",
-                response.status().as_u16()
-            )));
+            return Err(self.refused(response.status().as_u16()));
         }
         Ok(response)
     }
@@ -288,7 +299,7 @@ impl Rpc for Session<'_> {
         let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
         let response = self.post(&body).await?;
         let modern = self.modern;
-        let result = read_reply(response, id).await?;
+        let result = self.hidden.reply(read_reply(response, id).await)?;
         if modern { complete(result) } else { Ok(result) }
     }
 
@@ -304,11 +315,9 @@ impl Rpc for Session<'_> {
         let response = self.send(&body).await?;
         let status = response.status().as_u16();
         if status == 401 || status == 403 || status >= 500 {
-            return Err(Error::Protocol(format!(
-                "el servidor remoto respondió {status}"
-            )));
+            return Err(self.refused(status));
         }
-        match read_reply(response, DISCOVER_ID).await {
+        match self.hidden.reply(read_reply(response, DISCOVER_ID).await) {
             Ok(result) if status == 200 => {
                 self.modern = true;
                 Ok(Some(result))

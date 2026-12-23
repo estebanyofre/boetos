@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
-use boetos_tasks::SqliteRepository;
+use boetos_tasks::{CatalogItem, GatewayError, SqliteRepository};
 use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
     WorkflowStatus, WorkflowStore,
@@ -31,6 +31,7 @@ use crate::{
         WorkflowRunsView, WorkflowSchedulerInput, WorkflowSchedulerView, WorkflowStarted,
         WorkflowSummaryView, WorkflowView,
     },
+    host_text::Text,
     orchestrator::Orchestrator,
     shell, workflow_grants,
 };
@@ -76,6 +77,10 @@ pub(crate) fn forward_hook(event: &str, detail: &str) {
     });
 }
 
+/// Lo que muestra la traza de un paso cuyo servidor pide iniciar sesión.
+const SIGN_IN_AGAIN: &str =
+    "venció la sesión del servidor MCP: pedile a Boetos en el chat que vuelva a iniciar sesión";
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -84,6 +89,34 @@ fn unix_now() -> u64 {
 }
 
 struct DesktopWorkflowHost(AppHandle, Arc<SqliteRepository>);
+
+impl DesktopWorkflowHost {
+    /// Avisa, una sola vez hasta que vuelva a andar, que `server` pide iniciar sesión. Un
+    /// workflow corre sin la persona: no abre el navegador.
+    fn track_sign_in<T>(&self, server: &CatalogItem, result: &Result<T, GatewayError>) {
+        let expired = match result {
+            Ok(_) => false,
+            Err(GatewayError::SignIn) => true,
+            // Una falla de red no dice nada de la sesión.
+            Err(_) => return,
+        };
+        let service = self.0.state::<crate::mcp_ipc::McpService>();
+        if !service.signed_out().note(&server.id, expired) {
+            return;
+        }
+        let body = format!("{} «{}».", Text::SignInAgainHow.get(), server.name);
+        if let Err(error) = self
+            .0
+            .notification()
+            .builder()
+            .title(Text::SignInAgain.get())
+            .body(body)
+            .show()
+        {
+            log_warn!("workflows: no se pudo avisar que venció una sesión MCP: {error}");
+        }
+    }
+}
 
 #[async_trait]
 impl NodeHost for DesktopWorkflowHost {
@@ -190,7 +223,6 @@ impl NodeHost for DesktopWorkflowHost {
         arguments: serde_json::Value,
         read_only: bool,
     ) -> Result<McpReply, String> {
-        use boetos_tasks::GatewayError;
         let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
         let wanted = server.trim().to_lowercase();
         let found = gateway
@@ -232,16 +264,18 @@ impl NodeHost for DesktopWorkflowHost {
                 &CancellationToken::new(),
                 found.granted,
             )
-            .await
-            .map_err(|error| match error {
-                GatewayError::Denied => {
-                    "la herramienta ya no está habilitada o se revocó el permiso".to_owned()
-                }
-                GatewayError::Declined => "la llamada no fue aprobada".to_owned(),
-                GatewayError::Cancelled => "la llamada se canceló".to_owned(),
-                GatewayError::Transport => "falló la comunicación con el servidor MCP".to_owned(),
-                GatewayError::Store(_) => "error de almacenamiento".to_owned(),
-            })?;
+            .await;
+        self.track_sign_in(&found.server, &outcome);
+        let outcome = outcome.map_err(|error| match error {
+            GatewayError::Denied => {
+                "la herramienta ya no está habilitada o se revocó el permiso".to_owned()
+            }
+            GatewayError::Declined => "la llamada no fue aprobada".to_owned(),
+            GatewayError::Cancelled => "la llamada se canceló".to_owned(),
+            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
+            GatewayError::Transport => "falló la comunicación con el servidor MCP".to_owned(),
+            GatewayError::Store(_) => "error de almacenamiento".to_owned(),
+        })?;
         Ok(McpReply {
             text: outcome.text(),
             is_error: outcome.is_error,
@@ -255,7 +289,6 @@ impl NodeHost for DesktopWorkflowHost {
         server: &str,
         uri: &str,
     ) -> Result<McpReply, String> {
-        use boetos_tasks::GatewayError;
         let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
         let storage = |_| "error de almacenamiento al buscar el servidor".to_owned();
         let assigned = gateway.assigned_servers().await.map_err(storage)?;
@@ -273,16 +306,20 @@ impl NodeHost for DesktopWorkflowHost {
                 format!("el servidor MCP «{server}» no está asignado al agente (Ajustes > MCP)")
             })?;
         let outcome = gateway
-            .read_resource(found.0.id, uri.to_owned(), &CancellationToken::new())
-            .await
-            .map_err(|error| match error {
-                GatewayError::Denied => "se revocó el acceso a ese servidor".to_owned(),
-                GatewayError::Cancelled => "la lectura se canceló".to_owned(),
-                GatewayError::Store(_) => {
-                    "la URI no es válida o falló el almacenamiento".to_owned()
-                }
-                _ => "el servidor MCP no pudo leer ese recurso".to_owned(),
-            })?;
+            .read_resource(
+                found.0.id.clone(),
+                uri.to_owned(),
+                &CancellationToken::new(),
+            )
+            .await;
+        self.track_sign_in(&found.0, &outcome);
+        let outcome = outcome.map_err(|error| match error {
+            GatewayError::Denied => "se revocó el acceso a ese servidor".to_owned(),
+            GatewayError::Cancelled => "la lectura se canceló".to_owned(),
+            GatewayError::Store(_) => "la URI no es válida o falló el almacenamiento".to_owned(),
+            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
+            _ => "el servidor MCP no pudo leer ese recurso".to_owned(),
+        })?;
         Ok(McpReply {
             text: outcome.text(),
             is_error: outcome.is_error,

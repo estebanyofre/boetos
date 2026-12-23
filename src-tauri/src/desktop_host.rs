@@ -710,6 +710,9 @@ impl DesktopHost {
             }
             GatewayError::Declined => "La persona no aprobó la llamada.".into(),
             GatewayError::Cancelled => "La llamada se canceló.".into(),
+            GatewayError::SignIn => {
+                "Hay que iniciar sesión otra vez en este servidor: pedilo con sign_in_mcp_server.".into()
+            }
             GatewayError::Transport => {
                 "Falló la comunicación con el servidor MCP (¿está instalado, accesible y con sus claves cargadas? Si pide iniciar sesión, puede haber vencido: sign_in_mcp_server).".into()
             }

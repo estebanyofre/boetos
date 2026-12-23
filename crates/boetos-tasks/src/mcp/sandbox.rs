@@ -447,6 +447,7 @@ pub(super) fn launch(
     }
     Ok((
         Channel {
+            hidden: Default::default(),
             modern: false,
             probe: std::time::Duration::from_secs(10),
             info: Default::default(),

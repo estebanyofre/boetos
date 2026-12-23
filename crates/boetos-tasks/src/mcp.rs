@@ -6,7 +6,7 @@ mod sandbox;
 pub mod skills;
 use crate::{
     McpServerDefinition, ToolContent, ToolDescriptor, ToolOutcome, ToolTransport,
-    TransportError as Error, is_tool_name,
+    TransportError as Error, is_tool_name, tools::Hidden,
 };
 pub use http::McpHttp;
 pub use oauth::{SIGN_IN_TIMEOUT, SignInError, sign_in};
@@ -108,6 +108,8 @@ pub(crate) fn complete(result: Value) -> Result<Value, Error> {
 }
 
 struct Channel {
+    /// Lo que se tacha de cada respuesta. El lanzador aislado lo deja vacío y [`McpStdio::run`] lo completa.
+    hidden: Hidden,
     modern: bool,
     /// Cuánto se espera la sonda antes de tratar al servidor como anterior.
     probe: Duration,
@@ -133,9 +135,15 @@ impl Channel {
         self.input.flush().await.map_err(|_| invalid())
     }
 
-    /// Espera el ID exacto sin aceptar solicitudes de capacidades del servidor.
-    /// Devuelve el resultado JSON o un error de protocolo/remoto.
+    /// Pide y devuelve el resultado JSON, o un error de protocolo o remoto, ya sin las claves
+    /// del servidor.
     async fn rpc(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
+        let reply = self.exchange(id, method, params).await;
+        self.hidden.reply(reply)
+    }
+
+    /// Espera el ID exacto sin aceptar solicitudes de capacidades del servidor.
+    async fn exchange(&mut self, id: u64, method: &str, params: Value) -> Result<Value, Error> {
         let params = if self.modern {
             with_meta(params)
         } else {
@@ -587,6 +595,7 @@ impl McpStdio {
                         .map_err(|e|Error::Spawn(e.to_string()))?,
                 };
                 channel.probe = self.init * 2 / 3;
+                channel.hidden = Hidden::new(server, None);
                 return self.exchange(&mut channel, cancel, op).await;
             }
         }
@@ -629,6 +638,7 @@ impl McpStdio {
             .spawn()
             .map_err(|e| Error::Spawn(e.to_string()))?;
         let mut channel = Channel {
+            hidden: Hidden::new(server, None),
             modern: false,
             probe: self.init * 2 / 3,
             info: ServerInfo::default(),

@@ -24,7 +24,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::{McpServerDefinition, OAUTH_SECRETS, is_remote_url};
+use crate::{McpServerDefinition, OAUTH_SECRETS, TransportError as Error, is_remote_url};
 
 /// Cuánto se espera a que la persona termine de iniciar sesión en el navegador.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -284,12 +284,17 @@ pub async fn sign_in(
     .map_err(|_| SignInError::Exchange)
 }
 
+/// La sesión guardada ya no sirve.
+pub(crate) const SESSION_ENDED: &str =
+    "la sesión venció o se revocó: hay que iniciar sesión otra vez";
+
 /// Canjea la sesión guardada por un token de acceso para una operación.
 ///
 /// # Errores
-/// Un texto apto para el registro: falta iniciar sesión, la sesión venció o no hubo conexión.
-/// Nunca abre el navegador.
-pub(crate) async fn access_token(definition: &McpServerDefinition) -> Result<String, &'static str> {
+/// Textos aptos para el registro. `SignIn` si la persona tiene que iniciar sesión; `Protocol`
+/// si falló la conexión y puede andar más tarde. Nunca abre el navegador.
+pub(crate) async fn access_token(definition: &McpServerDefinition) -> Result<String, Error> {
+    let failed = |reason: &str| Error::Protocol(reason.into());
     let secret = |name: &str| {
         definition
             .secrets
@@ -300,14 +305,14 @@ pub(crate) async fn access_token(definition: &McpServerDefinition) -> Result<Str
     let [id, secret_name, session] = OAUTH_SECRETS;
     let stored: Stored = secret(session)
         .and_then(|text| serde_json::from_str(text).ok())
-        .ok_or("falta iniciar sesión en el servidor")?;
+        .ok_or(Error::SignIn("falta iniciar sesión en el servidor"))?;
     let (Some(client_id), Some(client_secret)) = (secret(id), secret(secret_name)) else {
-        return Err("faltan las claves del cliente OAuth");
+        return Err(failed("faltan las claves del cliente OAuth"));
     };
     if !is_remote_url(&stored.token_endpoint) {
-        return Err("la sesión guardada no es válida");
+        return Err(Error::SignIn("la sesión guardada no es válida"));
     }
-    let http = client().map_err(|_| "no se pudo preparar la conexión")?;
+    let http = client().map_err(|_| failed("no se pudo preparar la conexión"))?;
     let (status, reply) = post_form(
         &http,
         &stored.token_endpoint,
@@ -319,13 +324,13 @@ pub(crate) async fn access_token(definition: &McpServerDefinition) -> Result<Str
         ],
     )
     .await
-    .ok_or("no se pudo renovar la sesión")?;
+    .ok_or_else(|| failed("no se pudo renovar la sesión"))?;
     if reply["error"] == "invalid_grant" {
-        return Err("la sesión venció o se revocó: hay que iniciar sesión otra vez");
+        return Err(Error::SignIn(SESSION_ENDED));
     }
     reply["access_token"]
         .as_str()
         .filter(|_| status == 200)
         .map(str::to_owned)
-        .ok_or("no se pudo renovar la sesión")
+        .ok_or_else(|| failed("no se pudo renovar la sesión"))
 }

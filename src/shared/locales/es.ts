@@ -271,6 +271,7 @@ export const es = {
   'mcp.blank': 'Todavía no hay llamadas.',
   'mcp.invalid': 'Revisá la ruta, la versión y el formato de los argumentos.',
   'mcp.transport': 'No se pudo completar la comunicación. Verificá el ejecutable y sus argumentos.',
+  'mcp.sign_in': 'Hay que iniciar sesión otra vez en este servidor: pedíselo a Boetos en el chat.',
   'mcp.wait': 'Esperando respuesta…',
   'mcp.denied': 'Sin permiso vigente',
   'mcp.declined': 'Rechazada',
