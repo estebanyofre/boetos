@@ -3,14 +3,15 @@
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import Icon from '../shared/Icon.svelte';
-  import { setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
+  import { lookup, setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
+  import { watchLanguage } from '../shared/language';
   import {
-    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, setLimit, compare, clearCompare, restore, open as openWorkflow,
+    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, setLimit, compare, clearCompare, restore, refresh, open as openWorkflow,
     type ViewMode,
   } from './store.svelte';
   import {
     ed, blank, startEdit, stopEdit, undo, redo, insert, link, unlink, move, removeSelection, copySelection, pasteClipboard,
-    addStickyNote, replaceFromJson, save, saveAndClose, extractSelection, rehearse, validateNow,
+    addStickyNote, replaceFromJson, save, saveAll, saveAndClose, extractSelection, rehearse, validateNow,
   } from './editor.svelte';
   import WorkflowList from './WorkflowList.svelte';
   import WorkflowCanvas from './WorkflowCanvas.svelte';
@@ -19,6 +20,7 @@
   import PermissionsPanel from './PermissionsPanel.svelte';
   import RunDialog from './RunDialog.svelte';
   import ImportDialog from './ImportDialog.svelte';
+  import Modal from './Modal.svelte';
   import Palette from './Palette.svelte';
   import Inspector from './Inspector.svelte';
   import MetaPanel from './MetaPanel.svelte';
@@ -33,7 +35,15 @@
 
   type Dialog = 'run' | 'import' | 'new' | 'rename' | 'shortcuts' | 'guard' | 'extract' | null;
   let dialog = $state<Dialog>(null);
-  let confirming = $state(false);
+  const dialogLabel = $derived(dialog === 'run' ? t('wf.inputsTitle') : dialog === 'import' ? t('wf.importTitle')
+    : dialog === 'rename' ? t('wf.rename') : dialog === 'extract' ? t('wf.extract')
+    : dialog === 'shortcuts' ? t('wf.shortcuts') : dialog === 'guard' ? t('wf.guard.title') : t('wf.new'));
+  function closeDialog() {
+    dialog = null;
+    pendingGuard = null;
+  }
+  /** Workflow cuyo borrado espera confirmación. */
+  let confirming = $state<string | null>(null);
   let sideTab = $state<'inspector' | 'meta' | 'problems' | 'runs'>('inspector');
   let pendingGuard = $state<(() => void) | null>(null);
   let jsonText = $state('');
@@ -121,7 +131,8 @@
   }
 
   onMount(() => {
-    setLanguage(navigator.language.toLowerCase().startsWith('en') ? 'en' : 'es');
+    if (!isTauri()) setLanguage(navigator.language.toLowerCase().startsWith('en') ? 'en' : 'es');
+    const stopLanguage = watchLanguage();
     let stop = () => {};
     void init().then((off) => (stop = off));
     let unlisten: (() => void) | undefined;
@@ -133,6 +144,7 @@
     }
     return () => {
       stop();
+      stopLanguage();
       unlisten?.();
     };
   });
@@ -237,7 +249,7 @@
     dialog = null;
     if (!name || name === record.name) return;
     await startEdit({ ...record.definition, name } as Workflow, record.id);
-    if (await save()) {
+    if (await saveAll()) {
       stopEdit();
       await openWorkflow(record.id);
     }
@@ -293,7 +305,8 @@
 
   /** Atajos del editor; no actúan mientras se escribe en un campo. */
   function keydown(event: KeyboardEvent) {
-    if (!editing) return;
+    // Detrás de un diálogo los atajos no actúan.
+    if (!editing || document.querySelector('dialog:modal')) return;
     const target = event.target as HTMLElement;
     const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
     const mod = event.ctrlKey || event.metaKey;
@@ -350,7 +363,12 @@
     </div>
   </header>
   {#if wf.config?.paused}<p class="wf-banner" role="status">{t('wf.pausedAll')}</p>{/if}
-  {#if wf.error}<p class="wf-banner err" role="alert" data-testid="wf:error">{wf.error}</p>{/if}
+  {#if wf.error}
+    <p class="wf-banner err" role="alert" data-testid="wf:error">{lookup(`wf.err.${wf.error}`, {}, wf.error)}
+      <button class="wf-btn" aria-label={t('wf.dismiss')} title={t('wf.dismiss')} data-testid="wf:error-close" onclick={() => (wf.error = null)}><Icon name="close" size={12} /></button></p>
+  {/if}
+  {#if wf.loadError}<p class="wf-banner err" role="alert" data-testid="wf:load-error">{lookup(`wf.err.${wf.loadError}`, {}, wf.loadError)}
+    <button class="wf-btn" data-testid="wf:reload" onclick={() => void refresh()}>{t('conv.retry')}</button></p>{/if}
   {#if ed.message}<p class="wf-banner err" role="alert" data-testid="wf:edit-error">{ed.message.startsWith('wf.') ? t(ed.message as MessageKey) : ed.message}</p>{/if}
 
   <div class="wf-body" style="--wf-left:{leftW}px;--wf-right:{rightW}px">
@@ -417,14 +435,14 @@
               <button class="wf-btn" data-testid="wf:edit" onclick={() => void beginEdit()}><Icon name="edit" size={14} /> {t('wf.edit')}</button>
               <button class="wf-btn" data-testid="wf:duplicate" onclick={() => void duplicate()}>{t('wf.duplicate')}</button>
               <button class="wf-btn" data-testid="wf:rename" onclick={() => { newName = record.name; dialog = 'rename'; }}>{t('wf.rename')}</button>
-              {#if confirming}
+              {#if confirming === record.id}
                 <span class="wf-confirm" role="alertdialog" aria-label={t('wf.confirmDelete')}>
                   {t('wf.confirmDelete')}
-                  <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = false; void remove(record.id); }}>{t('wf.yes')}</button>
-                  <button class="wf-btn" onclick={() => (confirming = false)}>{t('wf.no')}</button>
+                  <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = null; void remove(record.id); }}>{t('wf.yes')}</button>
+                  <button class="wf-btn" onclick={() => (confirming = null)}>{t('wf.no')}</button>
                 </span>
               {:else}
-                <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = true)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
+                <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = record.id)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
               {/if}
             </div>
           {/if}
@@ -522,7 +540,7 @@
           </p>
         {/if}
       {:else}
-        <div class="wf-placeholder" data-testid="wf:placeholder"><p class="muted">{wf.ready ? t('wf.pick') : t('wf.loading')}</p></div>
+        <div class="wf-placeholder" data-testid="wf:placeholder"><p class="muted">{wf.ready && !wf.stack.length ? t('wf.pick') : t('wf.loading')}</p></div>
       {/if}
     </main>
 
@@ -575,11 +593,11 @@
   </div>
 
   {#if ed.palette}
-    <div class="wf-modal" role="presentation"><Palette from={ed.palette.from} oninsert={insertSpec} onclose={() => (ed.palette = null)} /></div>
+    <Modal label={t('wf.palette')} onclose={() => (ed.palette = null)}><Palette from={ed.palette.from} oninsert={insertSpec} onclose={() => (ed.palette = null)} /></Modal>
   {/if}
   {#if wf.grants}
-    <div class="wf-modal" role="presentation">
-      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.grants.title')} data-testid="wf:grants">
+    <Modal alert label={t('wf.grants.title')} onclose={() => (wf.grants = null)}>
+      <div class="wf-dialog" data-testid="wf:grants">
         <h3>{t('wf.grants.title')}</h3>
         <p>{t('wf.grants.body')}</p>
         <ul>{#each wf.grants.tools as tool (tool)}<li><code>{tool}</code></li>{/each}</ul>
@@ -588,11 +606,11 @@
           <button class="wf-btn danger" data-testid="wf:grants-yes" onclick={() => void approve(wf.grants!.id, wf.grants!.version, true)}>{t('wf.grants.confirm')}</button>
         </div>
       </div>
-    </div>
+    </Modal>
   {/if}
   {#if wf.widenRestore !== null}
-    <div class="wf-modal" role="presentation">
-      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.widening.title')} data-testid="wf:widening-restore">
+    <Modal alert label={t('wf.widening.title')} onclose={() => (wf.widenRestore = null)}>
+      <div class="wf-dialog" data-testid="wf:widening-restore">
         <h3>{t('wf.widening.title')}</h3>
         <p>{t('wf.widening.body')}</p>
         <div class="wf-actions">
@@ -600,12 +618,12 @@
           <button class="wf-btn danger" data-testid="wf:widening-restore-yes" onclick={() => void restore(wf.widenRestore!, true)}>{t('wf.widening.confirm')}</button>
         </div>
       </div>
-    </div>
+    </Modal>
   {/if}
 
   {#if ed.widening}
-    <div class="wf-modal" role="presentation">
-      <div class="wf-dialog" role="alertdialog" aria-label={t('wf.widening.title')} data-testid="wf:widening">
+    <Modal alert label={t('wf.widening.title')} onclose={() => (ed.widening = false)}>
+      <div class="wf-dialog" data-testid="wf:widening">
         <h3>{t('wf.widening.title')}</h3>
         <p>{t('wf.widening.body')}</p>
         <div class="wf-actions">
@@ -613,10 +631,10 @@
           <button class="wf-btn danger" data-testid="wf:widening-yes" onclick={() => void save(true)}>{t('wf.widening.confirm')}</button>
         </div>
       </div>
-    </div>
+    </Modal>
   {/if}
   {#if dialog}
-    <div class="wf-modal" role="presentation">
+    <Modal alert={dialog === 'guard'} label={dialogLabel} onclose={closeDialog}>
       {#if dialog === 'run' && record}
         <RunDialog definition={record.definition} oncancel={() => (dialog = null)}
           onrun={(inputs, dry) => { dialog = null; void runNow(record.id, inputs, dry); }} />
@@ -656,7 +674,7 @@
           </div>
         </form>
       {:else if dialog === 'shortcuts'}
-        <div class="wf-dialog" role="dialog" aria-label={t('wf.shortcuts')} data-testid="wf:shortcuts-dialog">
+        <div class="wf-dialog" data-testid="wf:shortcuts-dialog">
           <h3>{t('wf.shortcuts')}</h3>
           <dl class="wf-keys">
             <dt>Ctrl + S</dt><dd>{t('wf.save')}</dd>
@@ -670,16 +688,16 @@
           <div class="wf-actions"><button class="wf-btn primary" onclick={() => (dialog = null)}>{t('wf.close')}</button></div>
         </div>
       {:else if dialog === 'guard'}
-        <div class="wf-dialog" role="alertdialog" aria-label={t('wf.guard.title')} data-testid="wf:guard">
+        <div class="wf-dialog" data-testid="wf:guard">
           <h3>{t('wf.guard.title')}</h3>
           <p>{t('wf.guard.body')}</p>
           <div class="wf-actions">
             <button class="wf-btn" onclick={() => { dialog = null; pendingGuard = null; }}>{t('wf.guard.cancel')}</button>
             <button class="wf-btn danger" data-testid="wf:guard-discard" onclick={() => { const go = pendingGuard; dialog = null; pendingGuard = null; stopEdit(); go?.(); }}>{t('wf.guard.discard')}</button>
-            <button class="wf-btn primary" data-testid="wf:guard-save" onclick={async () => { const go = pendingGuard; dialog = null; pendingGuard = null; if (await save()) { stopEdit(); go?.(); } }}>{t('wf.save')}</button>
+            <button class="wf-btn primary" data-testid="wf:guard-save" onclick={async () => { const go = pendingGuard; dialog = null; pendingGuard = null; if (await saveAll()) { stopEdit(); go?.(); } }}>{t('wf.save')}</button>
           </div>
         </div>
       {/if}
-    </div>
+    </Modal>
   {/if}
 </div>

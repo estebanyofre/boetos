@@ -462,10 +462,13 @@ pub async fn get_settings(
 
 #[tauri::command]
 pub async fn set_settings(
+    app: AppHandle,
     service: State<'_, ReviewService>,
     settings: AppSettings,
 ) -> Result<AppSettingsView, ReviewIpcError> {
-    service.set_settings(settings).await
+    let view = service.set_settings(settings).await?;
+    crate::desktop_host::language_changed(&app);
+    Ok(view)
 }
 
 #[tauri::command]

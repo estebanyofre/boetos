@@ -12,6 +12,7 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-is-maximized",
     "allow-get-active-theme",
+    "allow-get-language",
     "allow-workflow-list-models",
     "allow-workflow-output-cap",
     "allow-workflow-answer",

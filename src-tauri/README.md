@@ -29,7 +29,8 @@ contenido de personas ni secretos. `BOETOS_DATA_DIR` también redirige el regist
 El host registra 51 comandos (contrato en `src/contract.rs`, tipos en
 `src/shared/ipc.generated.ts`). Solo el avatar: `set_avatar_hit_mask`,
 `begin_gesture`, `show_avatar_menu`. Compartidos por ambas ventanas:
-`get_shell_snapshot` y `client_log`. El resto es solo del panel:
+`get_shell_snapshot` y `client_log`. `get_language` es del panel y de la ventana
+de workflows, que lo vuelve a pedir con el evento `language_changed`. El resto es solo del panel:
 
 - Shell y tareas: `set_demo_activity`, `hide_panel`, `start_task`, `retry_task`,
   `cancel_task`, `get_task`, `get_activity`, `subscribe_stream`,
@@ -41,7 +42,7 @@ El host registra 51 comandos (contrato en `src/contract.rs`, tipos en
   `create_conversation`, `append_message`, `delete_conversation`, `attach_task`,
   `save_feedback`, `get_feedback`, `preview_export_case`, `export_case`.
 - Chat: `chat_get_config`, `chat_set_config`, `chat_list_models`, `chat_reply`,
-  `chat_cancel`.
+  `chat_cancel` (por conversación).
 - Orquestación: `orchestra_manage`, `orchestra_run_steps`.
 - MCP y skills: `mcp_manage`, `mcp_run`, `mcp_respond`, `skill_manage`.
 - Perfiles y catálogo: `list_profiles`, `create_profile`, `update_profile`,

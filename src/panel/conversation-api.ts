@@ -16,8 +16,8 @@ export interface ConversationApi {
   approve(conversationId: string, level: ApprovalLevel): Promise<Conversation>;
   /** Pide la respuesta del proveedor; los fragmentos son efímeros y el host guarda el mensaje final. Ausente en la demo. */
   reply?(conversationId: string, onFragment: (text: string) => void): Promise<Message>;
-  /** Cancela la respuesta en curso. */
-  cancelReply?(): Promise<void>;
+  /** Cancela la respuesta en curso de ese chat. */
+  cancelReply?(conversationId: string): Promise<void>;
   /** Resuelve cuando el oyente de `conversation_message` ya está registrado. */
   watchMessages(onMessage: (message: Message) => void): Promise<() => void>;
 }
@@ -38,7 +38,7 @@ export const nativeConversationApi: ConversationApi = {
     fragments.onmessage = ({ text }) => onFragment(text);
     return invoke('chat_reply', { conversationId, fragments });
   },
-  cancelReply: () => invoke('chat_cancel'),
+  cancelReply: (conversationId) => invoke('chat_cancel', { conversationId }),
   async watchMessages(onMessage) {
     const stop = await listen<Message>(CONVERSATION_MESSAGE_EVENT, ({ payload }) => onMessage(payload), target);
     return () => stop();

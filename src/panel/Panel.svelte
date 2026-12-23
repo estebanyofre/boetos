@@ -1,7 +1,8 @@
 <script lang="ts">
   import ChatGptStrip from './ChatGptStrip.svelte';
   import WorkflowPauses from './WorkflowPauses.svelte';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
+  import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
   import AnswerCard from './AnswerCard.svelte';
@@ -9,11 +10,12 @@
   import ResolutionCard from './ResolutionCard.svelte';
   import type { ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import { invoke } from '@tauri-apps/api/core';
-  import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, type AnswerBlock } from '../shared/questions';
+  import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, splitBlocks, type AnswerBlock } from '../shared/questions';
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
   import type { AppSettingsView } from '../shared/ipc.generated';
+  import { watchLanguage } from '../shared/language';
   import { duration, ease } from '../shared/motion';
   import { playChime } from './chime';
   import { listen } from '@tauri-apps/api/event';
@@ -58,28 +60,30 @@
   let historyButton: HTMLButtonElement | undefined = $state();
   let convFailure = $state('');
   const voice = new VoiceController();
-  let wasReplying = false;
+  /** Lo que se anuncia al lector de pantalla: que está respondiendo y, una vez, la respuesta completa. */
+  let announced = $state('');
 
   /**
    * Dice en voz alta la respuesta recién terminada si la persona lo activó o si conversa con la
    * escucha activa y el panel oculto: ahí la voz es la única forma de enterarse, también de un fallo.
    */
   $effect(() => {
-    const replying = conversations?.replying ?? false;
-    const unseen = !visible && listener.handsFree;
-    if (wasReplying && !replying && (unseen || voice.view?.config.speak_replies)) {
-      void tick().then(() => {
-        if (unseen && conversations?.error) {
-          void voice.speak(t('voice.replyFailed', { reason: syncError(conversations.error) }));
-          return;
-        }
-        const last = conversations?.messages.at(-1);
-        if (last?.role !== 'assistant') return;
-        const pending = unseen && proposalsOf(last.content).length > 0;
-        void voice.speak(pending ? `${last.content}\n\n${t('voice.needsPanel')}` : last.content, last.id);
-      });
-    }
-    wasReplying = replying;
+    const done = conversations?.finished;
+    if (!done) return;
+    untrack(() => {
+      // Una respuesta de otro chat espera a que se lo abra: no se lee encima de este.
+      if (!conversations || done.conversationId !== conversations.selected) return;
+      const { message, error } = done;
+      announced = message ? splitBlocks(message.content).filter((part) => typeof part === 'string').join(' ') : '';
+      const unseen = !visible && listener.handsFree;
+      if (!unseen && !voice.view?.config.speak_replies) return;
+      if (message) {
+        const pending = unseen && proposalsOf(message.content).length > 0;
+        void voice.speak(pending ? `${message.content}\n\n${t('voice.needsPanel')}` : message.content, message.id);
+      } else if (unseen && error && error !== 'cancelled') {
+        void voice.speak(t('voice.replyFailed', { reason: syncError(error) }));
+      }
+    });
   });
 
   /** Identificador de la confirmación hablada de la escucha activa. */
@@ -190,6 +194,7 @@
   onMount(() => {
     let stopSize = () => {};
     let stopAgent = () => {};
+    const stopLanguage = watchLanguage();
     if (native) {
       void voice.load();
       void restorePanelSize();
@@ -265,6 +270,7 @@
       closed = true;
       listener.stop();
       stopSize();
+      stopLanguage();
       stopAgent();
       current?.stop();
       currentChats?.stop();
@@ -274,27 +280,39 @@
     };
   });
 
+  /** Borrador del chat a la vista o, si ese no responde, el de otro que sí. */
+  const working = $derived(conversations?.replying ? conversations.draft : Object.values(conversations?.drafts ?? {})[0]);
   /** El avatar refleja la respuesta: razonando, escribiendo o usando una herramienta. */
   $effect(() => {
     if (!native) return;
-    setChatPhase(conversations?.replying ? chatPhaseOf(conversations.draft) : 'idle');
+    setChatPhase(working === undefined ? 'idle' : chatPhaseOf(working));
   });
   /** Cada fragmento nuevo hace «teclear» al avatar mientras escribe. */
-  $effect(() => { if (native && conversations?.draft) publishDemoFragment(); });
+  $effect(() => { if (native && working) publishDemoFragment(); });
 
   /** El avatar cambia a «escuchando» mientras el micrófono esté abierto. */
   $effect(() => { if (native) setListening(listener.active); });
 
+  /** La vista sigue lo último. Subir a leer la suelta; volver abajo, enviar o cambiar de chat la retoma. */
+  let following = $state(true);
+  const toBottom = () => scroller?.scrollTo({ top: scroller.scrollHeight });
+  function scrolled() {
+    if (scroller) following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+  }
+  $effect(() => {
+    void conversations?.selected;
+    following = true;
+  });
   /** Mantiene visible lo último de la conversación al llegar mensajes o fragmentos. */
   $effect(() => {
     void conversations?.messages.length;
     void conversations?.draft;
     void conversations?.selected;
-    if (currentView !== 'chat') return;
+    if (currentView !== 'chat' || !untrack(() => following)) return;
     // Tras decidir una tarjeta puede quedar otra arriba: no se mueve lo que se está leyendo.
     const last = conversations?.messages.at(-1);
     if (last && resolutionOf(last.content) && !conversations?.replying) return;
-    void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
+    void tick().then(toBottom);
   });
 
   if (native) startOrchestra();
@@ -347,7 +365,7 @@
   async function startConversation() {
     historyOpen = false;
     convFailure = '';
-    await conversations?.create();
+    conversations?.startNew();
     await navigate('chat');
     chatField?.focus();
   }
@@ -426,6 +444,7 @@
     event?.preventDefault();
     const text = chat;
     if (!text.trim() || !conversations || conversations.sending || conversations.replying) return;
+    following = true;
     if (await conversations.send(text)) {
       chat = '';
       await tick();
@@ -482,9 +501,10 @@
     <div class="tools">
       <button class="icon-btn" title={t('conv.new')} aria-label={t('conv.new')} data-testid="panel:new-conversation"
         onclick={startConversation}><Icon name="plus" /></button>
-      <button class="icon-btn" title={t('panel.history')} aria-label={t('panel.history')} data-testid="panel:history-toggle"
+      <button class="icon-btn activity-btn" title={t('panel.history')} aria-label={t('panel.history')} data-testid="panel:history-toggle"
         data-history-toggle aria-expanded={historyOpen} aria-controls="history-panel" bind:this={historyButton}
-        onclick={toggleHistory}><Icon name="history" /></button>
+        onclick={toggleHistory}><Icon name="history" />{#if Object.keys(conversations?.unread ?? {}).length}<span class="live-dot" data-testid="panel:unread"
+          role="img" aria-label={t('conv.unread')}></span>{/if}</button>
       {#if native}
         <button class="icon-btn activity-btn" title={t('panel.activity')} aria-label={t('panel.activity')} data-testid="panel:activity"
           aria-pressed={currentView === 'activity'} onclick={toggleActivity}>
@@ -515,6 +535,8 @@
                               <button type="button" class="conv-open" aria-current={conversation.id === conversations?.selected ? 'true' : undefined}
                   aria-label={t('conv.open', { title: conversation.title })} onclick={() => pickConversation(conversation.id)}>
                   <span class="history-title">{conversation.title}</span>
+                  {#if conversations.isReplying(conversation.id)}<small data-testid="panel:conversation-replying">{t('conv.thinking')}</small>
+                  {:else if conversations.unread[conversation.id]}<small class="new" data-testid="panel:conversation-unread">{t('conv.unread')}</small>{/if}
                 </button>
                 <button type="button" class="icon-btn pin" title={conversation.pinned ? t('conv.unpin') : t('conv.pin')}
                   aria-label={conversation.pinned ? t('conv.unpin') : t('conv.pin')} aria-pressed={conversation.pinned}
@@ -535,7 +557,8 @@
     {#if currentView === 'chat'}
       <section class="chat" aria-label={t('panel.chat')}>
         <WorkflowPauses />
-        <div class="messages-scroll" bind:this={scroller}>
+        <p class="sr-only" role="status" data-testid="panel:announce">{conversations?.replying ? t('conv.thinking') : announced}</p>
+        <div class="messages-scroll" bind:this={scroller} onscroll={scrolled}>
           {#if conversations?.messages.length || conversations?.replying}
             <ul class="messages" data-testid="panel:message-list">
               {#each conversations?.messages ?? [] as message (message.id)}
@@ -566,7 +589,7 @@
                 </li>
               {/each}
               {#if conversations?.replying}
-                <li data-role="assistant" class="reply-draft" role="status" aria-live="polite" data-testid="panel:chat-draft">
+                <li data-role="assistant" class="reply-draft" aria-busy="true" data-testid="panel:chat-draft">
                   {#if conversations.draft}
                     <div class="content md"><RichContent source={conversations.draft} running {proposalOf} onresolve={native ? resolveProposal : undefined}/></div>
                   {:else}
@@ -575,10 +598,19 @@
                 </li>
               {/if}
             </ul>
-          {:else}
+          {:else if conversations?.loadFailed}
+            <div class="load-failed" role="alert" data-testid="panel:load-failed">
+              <p>{t('conv.loadFailed')}</p>
+              <Btn icon="refresh" label={t('conv.retry')} variant="outline" data-testid="panel:load-retry" onclick={() => conversations?.reload()} />
+            </div>
+          {:else if !conversations?.loading}
             <div class="empty-chat" aria-hidden="true"><Character pose={animationFor(idle)} visible={false} reduced/></div>
           {/if}
         </div>
+        {#if !following && conversations?.messages.length}
+          <div class="to-latest"><button type="button" class="icon-btn" title={t('conv.latest')} aria-label={t('conv.latest')}
+            data-testid="panel:to-latest" onclick={() => { following = true; toBottom(); }}><Icon name="down" size={16} /></button></div>
+        {/if}
 
         {#if conversations?.error}
           <p class="host-error inline" role="alert">{syncError(conversations.error)}</p>

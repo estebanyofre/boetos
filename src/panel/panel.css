@@ -87,6 +87,11 @@ h1:focus { outline: none; }
   background-image: radial-gradient(ellipse at 10% 0, var(--field) 0, transparent 49%);
 }
 .messages-scroll::-webkit-scrollbar { display: none; }
+.to-latest { position: relative; flex: none; height: 0; display: flex; justify-content: center; z-index: 1; }
+.to-latest .icon-btn { position: absolute; bottom: 8px; background: var(--raised); border: 1px solid var(--outline); border-radius: 50%; }
+.load-failed { margin: auto; display: grid; justify-items: center; gap: 10px; color: var(--muted); text-align: center; }
+.conv-open small { display: block; color: var(--muted); font-size: .74rem; }
+.conv-open small.new { color: var(--aqua); }
 .messages { list-style: none; margin: 0 auto; padding: 0; display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
 .messages > li { display: flex; max-width: 100%; }
 .messages > li[data-role='user'] { justify-content: flex-end; }
@@ -194,4 +199,5 @@ select {
 .settings-host[hidden] { display: none; }
 
 .activity-btn { position: relative; }
+.live-dot:empty { min-width: 8px; width: 8px; height: 8px; padding: 0; }
 .live-dot { position: absolute; top: 2px; right: 2px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 99px; background: var(--aqua); color: var(--accent-ink); font-size: .66rem; font-weight: 700; line-height: 15px; text-align: center; }

@@ -38,8 +38,8 @@ use crate::{
     agent_host::{AddServer, AgentHost, CARD_TTL, Outcome},
     chat_ipc::ChatService,
     contract::{
-        AGENT_OPEN_SETTINGS_EVENT, AGENT_SETTING_EVENT, CONVERSATION_MESSAGE_EVENT, McpGrantAction,
-        McpGrantView, PANEL_LABEL, ProposalResult,
+        AGENT_OPEN_SETTINGS_EVENT, AGENT_SETTING_EVENT, CONVERSATION_MESSAGE_EVENT, LANGUAGE_EVENT,
+        McpGrantAction, McpGrantView, PANEL_LABEL, ProposalResult, WORKFLOWS_LABEL,
     },
     credential_ipc::DesktopCredentials,
     credentials::CredentialStore,
@@ -403,6 +403,7 @@ impl DesktopHost {
                     })
                     .await
                     .map_err(|_| msg.clone())?;
+                language_changed(&self.app);
             }
             "theme.default" => self
                 .app
@@ -2249,6 +2250,23 @@ fn panel(window: &WebviewWindow) -> Reply<()> {
     } else {
         Err("denied")
     }
+}
+
+/// Avisa a la ventana de workflows que vuelva a pedir el idioma.
+pub(crate) fn language_changed(app: &AppHandle) {
+    crate::shell::report(app.emit_to(WORKFLOWS_LABEL, LANGUAGE_EVENT, ()));
+}
+
+/// Idioma de la interfaz (`es` o `en`), para que todas las ventanas usen el mismo.
+#[tauri::command]
+pub async fn get_language(
+    window: WebviewWindow,
+    host: State<'_, Arc<DesktopHost>>,
+) -> Result<Value, String> {
+    if ![PANEL_LABEL, WORKFLOWS_LABEL].contains(&window.label()) {
+        return Err("denied".into());
+    }
+    host.read("language").await
 }
 
 /// La persona decide una propuesta del agente (solo panel).

@@ -134,7 +134,7 @@ code, pre { font: 12px/1.45 ui-monospace, Consolas, monospace; }
 .wf-node-detail h5 { color: var(--muted); font-size: 11px; }
 
 /* Diálogos */
-.wf-modal { position: fixed; inset: 0; background: color-mix(in srgb, #000 55%, transparent); display: grid; place-items: center; z-index: 20; }
+.wf-modal { box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: inherit; position: fixed; inset: 0; background: color-mix(in srgb, #000 55%, transparent); display: grid; place-items: center; z-index: 20; }
 .wf-dialog { width: min(560px, 92vw); max-height: 86vh; overflow: auto; background: var(--surface); border: 1px solid var(--outline); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .wf-dialog label { display: flex; flex-direction: column; gap: 3px; }
 .wf-dialog label.inline { flex-direction: row; align-items: center; gap: 8px; }

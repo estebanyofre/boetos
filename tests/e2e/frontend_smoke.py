@@ -299,7 +299,10 @@ window.__TAURI_INTERNALS__ = {
         return clone(window.backend.conversations);
       case 'get_feedback':
         return [];
+      case 'get_language':
+        return window.backend.language ?? null;
       case 'get_messages':
+        if (window.backend.brokenMessages) throw 'storage';
         return clone(window.backend.messages[args.conversationId] ?? []);
       case 'create_conversation': {
         const conversation = {id: 'c' + ++window.backend.convSeq, title: args.title, created_at: '2026-12-17T10:00:00Z',
@@ -1076,7 +1079,7 @@ with sync_playwright() as playwright:
 
     # Historial: se abre con su icono, lista la conversación y se cierra con Escape.
     panel.get_by_test_id("panel:history-toggle").click()
-    expect(panel.get_by_test_id("panel:conversation-list")).to_contain_text("Nueva conversación")
+    expect(panel.get_by_test_id("panel:conversation-list")).to_contain_text("Mirá este cambio")
     panel.keyboard.press("Escape")
     expect(panel.get_by_test_id("panel:conversation-list")).to_have_count(0)
     # Borrar con confirmación: la conversación desaparece y las tareas quedan en el historial.
@@ -1819,6 +1822,11 @@ with sync_playwright() as playwright:
     page.get_by_role("button", name="Nueva conversación").click()
     expect(level).to_have_value("semi_automatic")
     level.select_option("manual")
+    # El chat se crea al enviar, ya con el nivel elegido.
+    page.locator("#chat-input").fill("Con cuidado")
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_test_id("panel:message-list")).to_contain_text("Listo.")
+    expect(level).to_have_value("manual")
     assert args_of(page, "set_conversation_approval", 1) == {"conversationId": "c2", "level": "manual"}
     page.get_by_test_id("panel:history-toggle").click()
     page.get_by_role("button", name="Abrir la conversación Hola").click()
@@ -1831,7 +1839,7 @@ with sync_playwright() as playwright:
         warning: '', secrets: [], assign: null, buttons});
       window.backend.chat.proposal = [card('pa-1', 'Recordar: Uno', ['once', 'always', 'reject']),
         card('pa-2', 'Leer memorias', ['once', 'reject']), card('pp-old', 'Avisar', ['once', 'reject'])];""")
-    replies = count(page, "chat_reply")
+    replies, sent = count(page, "chat_reply"), count(page, "append_message")
     page.locator("#chat-input").fill("Guardá esto")
     page.get_by_role("button", name="Enviar").click()
     cards = page.get_by_test_id("proposal:card")
@@ -1841,7 +1849,7 @@ with sync_playwright() as playwright:
     expect(cards.nth(0).get_by_test_id("proposal:state")).to_contain_text("Permitiste siempre")
     assert args_of(page, "proposal_resolve")["decision"] == "always"
     # El agente todavía escribe: la decisión ya rige y el mensaje espera su turno.
-    assert count(page, "append_message") == 2
+    assert count(page, "append_message") == sent + 1
     page.screenshot(path=shots / "approval-cards.png")
     page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
     expect(page.get_by_test_id("proposal:resolution")).to_have_count(1)
@@ -1872,6 +1880,70 @@ with sync_playwright() as playwright:
     expect(cards.nth(3).get_by_test_id("proposal:once")).to_be_enabled()
     cards.nth(3).get_by_test_id("proposal:once").click()
     expect(cards.nth(3).get_by_test_id("proposal:state")).to_contain_text("Permitiste esta vez")
+    page.close()
+    # Cada chat por su lado (TK #96): mientras uno responde se puede usar otro.
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}; window.backend.chat.hold = true")
+    draft, listed = page.get_by_test_id("panel:chat-draft"), page.get_by_test_id("panel:message-list").locator("li")
+    page.locator("#chat-input").fill("Primero")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_contain_text("soy Boetos.")
+    # El lector de pantalla oye que responde; el borrador no se relee con cada fragmento.
+    expect(page.get_by_test_id("panel:announce")).to_have_text("Pensando…")
+    assert draft.get_attribute("aria-live") is None
+    page.evaluate("window.firstReply = window.backend.chat.release; window.backend.chat.hold = false")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(draft).to_have_count(0)
+    page.locator("#chat-input").fill("Segundo")
+    page.get_by_role("button", name="Enviar").click()
+    expect(listed).to_have_count(2)
+    expect(listed.last).to_contain_text("Listo.")
+    page.get_by_test_id("panel:history-toggle").click()
+    expect(page.get_by_test_id("panel:conversation-replying")).to_have_count(1)
+    page.wait_for_timeout(300)
+    page.screenshot(path=shots / "chat-parallel.png")
+    page.get_by_role("button", name="Abrir la conversación Primero").click()
+    expect(draft).to_contain_text("soy Boetos.")
+    page.get_by_test_id("panel:chat-stop").click()
+    assert args_of(page, "chat_cancel") == {"conversationId": "c1"}
+    page.get_by_test_id("panel:history-toggle").click()
+    page.get_by_role("button", name="Abrir la conversación Segundo").click()
+    page.evaluate("window.firstReply()")
+    expect(page.get_by_test_id("panel:unread")).to_be_visible()
+    expect(listed).to_have_count(2)
+    # Si un chat no carga, no se ven los mensajes del otro y se reintenta ahí mismo.
+    page.evaluate("window.backend.brokenMessages = true")
+    page.get_by_test_id("panel:history-toggle").click()
+    expect(page.get_by_test_id("panel:conversation-unread")).to_have_count(1)
+    page.get_by_role("button", name="Abrir la conversación Primero").click()
+    expect(page.get_by_test_id("panel:load-failed")).to_be_visible()
+    expect(listed).to_have_count(0)
+    page.screenshot(path=shots / "chat-load-failed.png")
+    page.evaluate("window.backend.brokenMessages = false")
+    page.get_by_test_id("panel:load-retry").click()
+    expect(listed).to_have_count(2)
+    expect(page.get_by_test_id("panel:unread")).to_have_count(0)
+    # Quien subió a leer no pierde el lugar cuando llega texto; un botón lo lleva a lo último.
+    page.locator("#chat-input").fill("renglón\n" * 120)
+    page.evaluate("window.backend.chat.hold = true")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_be_visible()
+    page.evaluate("document.querySelector('.messages-scroll').scrollTop = 0")
+    latest = page.get_by_test_id("panel:to-latest")
+    expect(latest).to_be_visible()
+    page.evaluate("window.backend.chat.release()")
+    expect(draft).to_have_count(0)
+    page.wait_for_timeout(200)
+    assert page.evaluate("document.querySelector('.messages-scroll').scrollTop") == 0
+    page.screenshot(path=shots / "chat-latest.png")
+    latest.click()
+    expect(latest).to_have_count(0)
+    # Demasiado largo en bytes: lo dice y no pierde el texto.
+    page.evaluate("window.backend.chat.hold = false")
+    page.locator("#chat-input").fill("ñ" * 40000)
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_role("alert").filter(has_text="demasiado largo")).to_be_visible()
+    assert len(page.locator("#chat-input").input_value()) == 40000
     page.close()
     # El panel tiene la entrada «Workflows» que abre su ventana (TK #57).
     page = native_panel(browser, snapshot_of(1), view=None)
@@ -2546,14 +2618,15 @@ with sync_playwright() as playwright:
     # La conversación más nueva queda seleccionada y sus mensajes cargados.
     expect(page.locator(".messages li[data-role='user']")).to_contain_text("Prepará la revisión")
     assert args_of(page, "get_messages") == {"conversationId": "c1"}
-    # Crear conversación nueva.
+    # Una conversación nueva empieza en blanco: se crea al enviar y toma el título del mensaje.
     page.get_by_test_id("panel:new-conversation").click()
-    assert args_of(page, "create_conversation") == {"title": "Nueva conversación"}
     expect(page.locator(".messages")).to_have_count(0)
+    assert count(page, "create_conversation") == 0
     # Enviar un mensaje de usuario.
     page.locator("#chat-input").fill("Hola Boetos")
     page.get_by_test_id("panel:chat-send").click()
     assert args_of(page, "append_message") == {"conversationId": "c2", "content": "Hola Boetos"}
+    assert args_of(page, "create_conversation") == {"title": "Hola Boetos"}
     expect(page.locator(".messages li[data-role='user']")).to_contain_text("Hola Boetos")
     # El mensaje del asistente llega por el evento, no por un comando.
     messages_before = count(page, "get_messages")
