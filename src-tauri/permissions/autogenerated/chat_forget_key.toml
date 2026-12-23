@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-forget-key"
+description = "Enables the chat_forget_key command without any pre-configured scope."
+commands.allow = ["chat_forget_key"]
+
+[[permission]]
+identifier = "deny-chat-forget-key"
+description = "Denies the chat_forget_key command without any pre-configured scope."
+commands.deny = ["chat_forget_key"]

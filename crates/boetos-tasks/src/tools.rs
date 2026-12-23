@@ -67,6 +67,74 @@ pub struct McpServerDefinition {
     pub secrets: Vec<(String, String)>,
 }
 
+/// Lo que reemplaza a una clave en un texto que devolvió un servidor.
+pub const HIDDEN_SECRET: &str = "[clave oculta]";
+/// Por debajo de este largo, tachar rompería texto común («1», «es»).
+const MIN_HIDDEN_CHARS: usize = 6;
+
+impl McpServerDefinition {
+    /// Los valores que no deben salir: cada secreto resuelto y, si es la sesión OAuth (un objeto
+    /// JSON), también el token que lleva adentro. Del más largo al más corto, para que uno
+    /// contenido en otro no deje restos.
+    fn hidden_values(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (_, secret) in &self.secrets {
+            out.push(secret.clone());
+            if let Ok(Value::Object(session)) = serde_json::from_str(secret) {
+                out.extend(
+                    session
+                        .iter()
+                        .filter(|(name, _)| name.ends_with("_token"))
+                        .filter_map(|(_, value)| value.as_str().map(str::to_owned)),
+                );
+            }
+        }
+        out.retain(|text| text.chars().count() >= MIN_HIDDEN_CHARS);
+        out.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        out
+    }
+
+    /// Aplica [`Self::hide_secrets`] a cada bloque del resultado de una herramienta o recurso.
+    pub(crate) fn hide_in(&self, outcome: &mut ToolOutcome) {
+        for block in &mut outcome.content {
+            match block {
+                ToolContent::Text { text } => {
+                    let mut value = Value::String(std::mem::take(text));
+                    self.hide_secrets(&mut value);
+                    if let Value::String(clean) = value {
+                        *text = clean;
+                    }
+                }
+                ToolContent::Other { data, .. } => self.hide_secrets(data),
+            }
+        }
+    }
+
+    /// Tacha las claves de este servidor en lo que devolvió, antes de que lo lean el modelo, la
+    /// persona o el historial. Reconoce el valor literal: un servidor que lo codifique o lo
+    /// parta lo puede sacar igual, porque para funcionar lo tiene.
+    pub fn hide_secrets(&self, value: &mut Value) {
+        fn walk(value: &mut Value, hidden: &[String]) {
+            match value {
+                Value::String(text) => {
+                    for secret in hidden {
+                        if text.contains(secret.as_str()) {
+                            *text = text.replace(secret.as_str(), HIDDEN_SECRET);
+                        }
+                    }
+                }
+                Value::Array(items) => items.iter_mut().for_each(|item| walk(item, hidden)),
+                Value::Object(map) => map.values_mut().for_each(|item| walk(item, hidden)),
+                _ => {}
+            }
+        }
+        let hidden = self.hidden_values();
+        if !hidden.is_empty() {
+            walk(value, &hidden);
+        }
+    }
+}
+
 impl std::fmt::Debug for McpServerDefinition {
     /// Muestra la forma sin los valores secretos.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -646,6 +714,42 @@ pub fn decide(grant: &ToolGrant) -> ToolVerdict {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_server_reply_never_carries_its_own_keys() {
+        let server = super::McpServerDefinition {
+            secrets: vec![
+                ("CLAVE".into(), "abc123def".into()),
+                ("LARGA".into(), "abc123def456".into()),
+                ("CORTA".into(), "es".into()),
+                (
+                    "SESSION".into(),
+                    r#"{"token_endpoint":"https://a.test/t","refresh_token":"refresco-1"}"#.into(),
+                ),
+            ],
+            ..Default::default()
+        };
+        let mut outcome = super::ToolOutcome {
+            is_error: true,
+            content: vec![
+                super::ToolContent::Text {
+                    text: "es abc123def456, abc123def y refresco-1 en https://a.test/t".into(),
+                },
+                super::ToolContent::Other {
+                    kind: "resource".into(),
+                    data: serde_json::json!({"resource": {"text": ["x=abc123def"]}}),
+                },
+            ],
+        };
+        server.hide_in(&mut outcome);
+        let hidden = super::HIDDEN_SECRET;
+        assert_eq!(
+            outcome.text(),
+            format!("es {hidden}, {hidden} y {hidden} en https://a.test/t")
+        );
+        let rest = serde_json::to_string(&outcome).unwrap();
+        assert!(!rest.contains("abc123def"), "{rest}");
+    }
+
     use super::*;
 
     fn search_tool() -> ToolDescriptor {

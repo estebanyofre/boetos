@@ -25,15 +25,20 @@ export type ChatConfig = { kind: ChatProviderKind,
  * Vacío usa la URL por defecto de la familia.
  */
 base_url: string, model: string, };
+export type SavedKeyView = { kind: ChatProviderKind,
+/**
+ * Esquema, host y puerto del único destino que la recibe; `null` si hay que reescribirla.
+ */
+destination: string | null, };
 export type ChatConfigView = { config: ChatConfig | null,
 /**
- * La familia de la configuración vigente tiene clave.
+ * La configuración vigente tiene una clave que se puede enviar a su dirección.
  */
 credential_saved: boolean,
 /**
- * Familias con clave guardada; cada clave se usa solo con la suya.
+ * Claves guardadas; cada una se usa solo con su familia y su destino.
  */
-saved_keys: Array<ChatProviderKind>, };
+saved_keys: Array<SavedKeyView>, };
 export type VoiceEngineView = { id: string, label: string, needs_credential: boolean, default_model: string, default_voice: string, };
 export type VoiceSideConfig = { engine: string,
 /**

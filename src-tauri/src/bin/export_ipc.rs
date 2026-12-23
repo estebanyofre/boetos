@@ -48,6 +48,7 @@ fn main() -> io::Result<()> {
     let declarations = [
         contract::ChatProviderKind::decl(&config),
         contract::ChatConfig::decl(&config),
+        contract::SavedKeyView::decl(&config),
         contract::ChatConfigView::decl(&config),
         contract::VoiceEngineView::decl(&config),
         contract::VoiceSideConfig::decl(&config),

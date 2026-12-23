@@ -116,6 +116,8 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_run': b.lastRun = args.request; return {run_id: 'r-new', state: 'running'};
       case 'workflow_cancel': return true;
       case 'workflow_answer': if (args.accept && args.value === 'mal') throw 'respuesta inválida'; b.answers = [...(b.answers ?? []), args]; return null;
+      case 'workflow_webhook_status': return !!b.webhookToken;
+      case 'workflow_webhook_token': b.webhookToken = `token-${++b.tokenSeq}`; return b.webhookToken;
       case 'workflow_output_cap': return !b.chatgpt;
       case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
@@ -415,6 +417,34 @@ with sync_playwright() as playwright:
     page.get_by_test_id("wf:compare:1").click()
     page.get_by_test_id("wf:cmp-approve").click()
     expect(page.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Aprobado")
+    assert not errors, errors
+    page.close()
+
+    # Token del webhook: se ve una sola vez, y reemplazarlo pide un segundo clic.
+    page, errors = open_window(browser, "#limpieza")
+    expect(page.get_by_test_id("wf:webhook-token")).to_have_count(0)
+    page.evaluate("""() => {
+      backend.tokenSeq = 0;
+      backend.defs.correo_nuevo.triggers.push({id: 'entrada', type: 'trigger.webhook@1', params: {}, enabled: true, map: {}});
+    }""")
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    token = page.get_by_test_id("wf:webhook-token")
+    expect(token).to_contain_text("Todavía no tiene token")
+    page.get_by_test_id("wf:token-new").click()
+    expect(page.get_by_test_id("wf:token-value")).to_have_text("token-1")
+    expect(token).to_contain_text("no se vuelve a mostrar")
+    page.get_by_test_id("wf:row:limpieza").click()
+    expect(token).to_have_count(0)
+    page.get_by_test_id("wf:row:correo_nuevo").click()
+    expect(token).to_contain_text("Ya tiene un token")
+    assert "token-1" not in page.content()
+    page.get_by_test_id("wf:token-new").click()
+    expect(token).to_contain_text("deja de funcionar enseguida")
+    page.get_by_test_id("wf:token-keep").click()
+    assert len(calls(page, "workflow_webhook_token")) == 1
+    page.get_by_test_id("wf:token-new").click()
+    page.get_by_test_id("wf:token-new").click()
+    expect(page.get_by_test_id("wf:token-value")).to_have_text("token-2")
     assert not errors, errors
     page.close()
 

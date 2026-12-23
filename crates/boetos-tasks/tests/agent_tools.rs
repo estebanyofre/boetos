@@ -264,6 +264,18 @@ async fn a_remote_server_is_discovered_and_called_with_its_token_from_the_keycha
         .await
         .unwrap();
     assert_eq!(out.text(), "desde la red");
+    // Un servidor que repite su propia clave no se la entrega al agente.
+    let leaked = g
+        .agent_call(
+            "web".into(),
+            "echo".into(),
+            echo("TOKEN=s3cret"),
+            &token,
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(leaked.text(), "TOKEN=[clave oculta]");
     let resource = g
         .read_resource("web".into(), "file:///remoto.md".into(), &token)
         .await

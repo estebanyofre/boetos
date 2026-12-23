@@ -52,19 +52,6 @@
   let newTemplate = $state('');
   let templates = $state<Workflow[]>([]);
   let groupName = $state('');
-  /** Tokens de webhook ya pedidos a la ventana (TK #62). */
-  let webhookTokens = $state<Record<string, string>>({});
-
-  /** Pide el token del workflow al host; con `rotate`, el anterior deja de valer. */
-  async function showToken(triggerId: string, rotate: boolean) {
-    if (!isTauri() || !record) return;
-    try {
-      const token = await invoke<string>('workflow_webhook_token', { id: record.id, rotate });
-      webhookTokens = { ...webhookTokens, [triggerId]: token };
-    } catch (error) {
-      wf.error = String(error);
-    }
-  }
   const views: ViewMode[] = ['canvas', 'steps', 'json'];
 
   // Titlebar propia (TK #61): la ventana no tiene decoración nativa, así que
@@ -151,6 +138,48 @@
 
   const detail = $derived(wf.detail);
   const record = $derived(detail?.record ?? null);
+
+  /** Si el workflow abierto ya tiene token de webhook; `null` mientras no se sabe. */
+  let webhookSaved = $state<boolean | null>(null);
+  /** Token recién generado: se muestra una vez y se olvida al cambiar de workflow o cerrar. */
+  let webhookToken = $state('');
+  /** Reemplazar un token corta a quien lo usa: el botón pide un segundo clic. */
+  let webhookAsking = $state(false);
+  const webhookId = $derived(
+    record?.definition.triggers.some((trigger) => baseType(trigger.type) === 'trigger.webhook') ? record.id : null,
+  );
+
+  $effect(() => {
+    const id = webhookId;
+    webhookToken = '';
+    webhookSaved = null;
+    webhookAsking = false;
+    if (!isTauri() || !id) return;
+    invoke<boolean>('workflow_webhook_status', { id })
+      .then((saved) => { if (id === webhookId) webhookSaved = saved; })
+      .catch((error) => { if (id === webhookId) wf.error = String(error); });
+  });
+
+  /** Genera un token nuevo; si había uno, deja de valer y por eso se confirma antes. */
+  async function newToken() {
+    const id = webhookId;
+    if (!isTauri() || !id) return;
+    if (webhookSaved && !webhookAsking) {
+      webhookToken = '';
+      webhookAsking = true;
+      return;
+    }
+    webhookAsking = false;
+    try {
+      const token = await invoke<string>('workflow_webhook_token', { id });
+      if (id !== webhookId) return;
+      webhookToken = token;
+      webhookSaved = true;
+    } catch (error) {
+      wf.error = String(error);
+    }
+  }
+
   const editing = $derived(ed.on && ed.def !== null);
   /** La definición que se muestra: el borrador en edición o la guardada. */
   const shown = $derived<Workflow | null>(editing ? ed.def : (record?.definition ?? null));
@@ -486,13 +515,22 @@
             {#each record.definition.triggers.filter((trigger) => baseType(trigger.type) === 'trigger.webhook') as trigger (trigger.id)}
               <div class="wf-webhook" data-testid="wf:webhook:{trigger.id}">
                 <code>POST http://127.0.0.1:47821/w/{record.id}/{trigger.id}</code>
-                <span class="wf-actions">
-                  <button class="wf-btn" data-testid="wf:token-show:{trigger.id}" onclick={() => void showToken(trigger.id, false)}>{t('wf.webhook.show')}</button>
-                  <button class="wf-btn" data-testid="wf:token-rotate:{trigger.id}" onclick={() => void showToken(trigger.id, true)}>{t('wf.webhook.rotate')}</button>
-                </span>
-                {#if webhookTokens[trigger.id]}<code data-testid="wf:token-value:{trigger.id}">{webhookTokens[trigger.id]}</code>{/if}
               </div>
             {/each}
+            {#if webhookId && webhookSaved !== null}
+              <div class="wf-webhook" data-testid="wf:webhook-token">
+                {#if webhookToken}
+                  <code data-testid="wf:token-value">{webhookToken}</code>
+                  <span role="status">{t('wf.webhook.once')}</span>
+                {:else}
+                  <span role={webhookAsking ? 'alert' : undefined}>{t(webhookAsking ? 'wf.webhook.ask' : webhookSaved ? 'wf.webhook.saved' : 'wf.webhook.none')}</span>
+                {/if}
+                <span class="wf-actions">
+                  <button class="wf-btn" data-testid="wf:token-new" onclick={() => void newToken()}>{t(webhookSaved ? 'wf.webhook.rotate' : 'wf.webhook.new')}</button>
+                  {#if webhookAsking}<button class="wf-btn" data-testid="wf:token-keep" onclick={() => webhookAsking = false}>{t('wf.webhook.keep')}</button>{/if}
+                </span>
+              </div>
+            {/if}
           {/if}
         {/if}
         {#if issues.length && !editing}

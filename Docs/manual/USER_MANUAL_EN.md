@@ -129,7 +129,7 @@ This option is an OpenAI preview: not every account or workspace allows it, and 
 
 1. **Family**: OpenAI (API), Anthropic (API), Google Gemini, Ollama (local) or OpenAI-compatible.
 2. **Base URL**: each family comes with its official one; you can change it (for example, your own server). *Restore the default URL* brings the official one back.
-3. **Key**: paste it and save. It is stored **encrypted in your system's credential store** and is never shown again. Each family has its own key.
+3. **Key**: paste it and save. It is stored **encrypted in your system's credential store** and is never shown again, not to you and not to the agent: you can replace it or delete it. Each family has its own key, and it is only sent to the address you saved it for. If you change the address, type the key for the new one; if you go back to the previous one without having replaced it, it keeps working.
 4. **Model**: tap *Load provider models* to fetch the provider's list and pick one. If the provider does not answer, you can type the name by hand.
 5. **Save provider**.
 
@@ -220,7 +220,7 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 **Choosing the model.** In a step that asks the model, the **Model** list shows what your configured provider offers; "The configured one" keeps your usual model.
 
-**A workflow that wakes up on its own.** Besides polling, a workflow can start with a **local webhook** (a program on your machine POSTs to `127.0.0.1:47821` with the workflow's token, which you can view and rotate in the window) or a **watched folder** (it notices when a file appears, changes or is deleted inside the declared folders).
+**A workflow that wakes up on its own.** Besides polling, a workflow can start with a **local webhook** (a program on your machine POSTs to `127.0.0.1:47821` with the workflow's token, which you generate in the window and is shown only once: copy it then) or a **watched folder** (it notices when a file appears, changes or is deleted inside the declared folders).
 
 **Guides that servers ship.** Some MCP servers publish *skills*: usage instructions. The first time Boetos wants to use one, it shows a card with the server and its files; it is third-party text, so only approve skills from servers you trust. If the server changes it, you are asked again.
 
@@ -293,7 +293,7 @@ You can tell it in the chat "lower the volume", "switch to Spanish" or "add the 
 
 ## 16. Privacy and security
 
-- **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen.
+- **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen. The agent cannot read them. Keep in mind that a local MCP server is a program running with your permissions: install only those you trust.
 - **Your data** (conversations, memory, settings) lives on your computer. With a cloud engine, what you dictate or say is sent to that provider; with local engines it never leaves your computer.
 - **You decide how much**: each chat has its [approval level](#when-it-asks-for-permission), there are time and token limits, and everything is recorded in the activity log.
 - **What an agent can touch**: only what its actions, your workflows and the MCP servers you add give it. Local servers run [with your permissions](#12-mcp-servers).
@@ -315,6 +315,7 @@ They can be changed with `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BO
 |---|---|
 | "You have not chosen a provider yet" | Complete Settings › Conversation provider (family, key and model) |
 | Models do not load | Check the key and address; if the provider does not answer, type the model by hand |
+| "The saved key belongs to another address" | The provider's address changed. Go back to the previous one or type the key for the new one in Settings › Conversation provider |
 | No voice | Check Settings › Voice (engine and key) and your computer's volume. Avatar sounds are switched separately, in Settings › General |
 | Microphone does not work | Grant the system microphone permission; try another recognition engine |
 | Active listening does not react | Speak close to the microphone, check the wake phrase and prefer a local engine |

@@ -130,6 +130,13 @@ const listeners = {};
 let chunkIndex = 0;
 let streamId = null;
 const clone = (v) => JSON.parse(JSON.stringify(v));
+/** Configuración del chat como la arma el host: la clave vale solo para su familia y su destino. */
+const chatView = () => {
+  const {config} = window.backend.chat;
+  const target = config?.base_url ? new URL(config.base_url).origin : null;
+  return clone({config, saved_keys: window.backend.savedKeys,
+    credential_saved: window.backend.savedKeys.some((key) => key.kind === config?.kind && key.destination === target)});
+};
 window.invocations = [];
 window.backend = {
   snapshot: {schema_version: 1, cursor: 0, tasks: []},
@@ -505,7 +512,11 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_pauses': return window.backend.pauses ?? [];
       case 'workflow_answer': window.backend.pauses = []; window.mockEvent('workflow_changed', null); return null;
       case 'chat_get_config':
-        return clone({config: window.backend.chat.config, credential_saved: window.backend.chat.saved, saved_keys: window.backend.savedKeys});
+        return chatView();
+      case 'chat_forget_key':
+        window.backend.savedKeys = window.backend.savedKeys.filter((key) => key.kind !== args.kind);
+        window.backend.chat.saved = false;
+        return chatView();
       case 'pick_path':
         // El explorador del sistema: devuelve una carpeta o un archivo según el modo pedido.
         return args.mode === 'folder' ? 'D:\\\\trabajo\\\\elegida' : (args.extensions.includes('exe') ? 'C:\\\\whisper\\\\elegido.exe' : 'C:\\\\whisper\\\\elegido.bin');
@@ -532,9 +543,11 @@ window.__TAURI_INTERNALS__ = {
         window.backend.chat.config = args.config;
         if (args.secret) {
           window.backend.chat.saved = true;
-          if (!window.backend.savedKeys.includes(args.config.kind)) window.backend.savedKeys.push(args.config.kind);
+          // Como el host: la clave queda atada al destino con el que se guardó.
+          window.backend.savedKeys = window.backend.savedKeys.filter((key) => key.kind !== args.config.kind);
+          window.backend.savedKeys.push({kind: args.config.kind, destination: new URL(args.config.base_url).origin});
         }
-        return clone({config: window.backend.chat.config, credential_saved: window.backend.savedKeys.includes(args.config.kind), saved_keys: window.backend.savedKeys});
+        return chatView();
       case 'chat_list_models':
         if (args.config.kind === 'chat_gpt') {
           if (!window.backend.chatgpt.connected) throw 'chatgpt_signed_out';
@@ -1665,6 +1678,18 @@ with sync_playwright() as playwright:
     page.get_by_test_id("chat-model").fill("gemini-2.5-flash")
     page.get_by_test_id("chat-save").click()
     assert "clave-de-prueba" not in page.content()
+    # La clave es de su dirección: con otra se avisa que no se envía, y volver la recupera.
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("para https://generativelanguage.googleapis.com")
+    page.get_by_test_id("chat-url").fill("https://otro.example.test/v1")
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("no se envía a esta dirección")
+    page.get_by_test_id("chat-url-reset").click()
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Hay una clave guardada para")
+    # Borrarla pide confirmación y no toca lo que se está escribiendo.
+    page.get_by_test_id("chat-key-forget").click()
+    page.get_by_test_id("confirm-yes").click()
+    expect(page.get_by_test_id("chat-key-state")).to_contain_text("Sin clave guardada")
+    expect(page.get_by_test_id("chat-key-forget")).to_have_count(0)
+    expect(page.get_by_test_id("chat-model")).to_have_value("gemini-2.5-flash")
     saved_args = args_of(page, "chat_set_config", 1)
     assert saved_args["config"] == {"kind": "gemini", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model": "gemini-2.5-flash"}, saved_args
     page.evaluate("window.backend.chat.hold = true")

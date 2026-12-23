@@ -238,14 +238,22 @@ pub struct ChatConfig {
     pub model: String,
 }
 
+/// Una clave guardada: de qué familia es y adónde se puede enviar. Nunca lleva el valor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct SavedKeyView {
+    pub kind: ChatProviderKind,
+    /// Esquema, host y puerto del único destino que la recibe; `null` si hay que reescribirla.
+    pub destination: Option<String>,
+}
+
 /// Configuración vigente y qué familias tienen clave guardada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ChatConfigView {
     pub config: Option<ChatConfig>,
-    /// La familia de la configuración vigente tiene clave.
+    /// La configuración vigente tiene una clave que se puede enviar a su dirección.
     pub credential_saved: bool,
-    /// Familias con clave guardada; cada clave se usa solo con la suya.
-    pub saved_keys: Vec<ChatProviderKind>,
+    /// Claves guardadas; cada una se usa solo con su familia y su destino.
+    pub saved_keys: Vec<SavedKeyView>,
 }
 
 /// Motor de voz que se puede elegir.

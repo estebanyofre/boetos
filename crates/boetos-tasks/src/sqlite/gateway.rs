@@ -184,7 +184,7 @@ impl ToolGateway {
         cancel: &CancellationToken,
         authorize: impl AsyncFnOnce(bool) -> bool,
     ) -> Result<ToolOutcome, TransportError> {
-        if definition.is_remote() {
+        let mut outcome = if definition.is_remote() {
             self.http
                 .checked_call(definition, descriptor, args, cancel, authorize)
                 .await
@@ -192,7 +192,9 @@ impl ToolGateway {
             self.client
                 .checked_call(definition, descriptor, args, cancel, authorize)
                 .await
-        }
+        }?;
+        definition.hide_in(&mut outcome);
+        Ok(outcome)
     }
 
     /// Registra en una transacción un ejecutable de confianza sin secretos. No lo lanza.
@@ -671,7 +673,7 @@ impl ToolGateway {
                 .unwrap_or(false)
         };
         let operation = async {
-            if definition.is_remote() {
+            let mut outcome = if definition.is_remote() {
                 self.http
                     .checked_read(&definition, &uri, cancel, still_allowed)
                     .await
@@ -679,7 +681,9 @@ impl ToolGateway {
                 self.client
                     .checked_read(&definition, &uri, cancel, still_allowed)
                     .await
-            }
+            }?;
+            definition.hide_in(&mut outcome);
+            Ok(outcome)
         };
         tokio::pin!(operation);
         let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -738,7 +742,7 @@ impl ToolGateway {
         let key = item.to_owned();
         let (_, _, definition) = self.db.read(move |db| server(db, &key)).await?;
         let definition = self.resolved(item, &definition);
-        if definition.is_remote() {
+        let mut reply = if definition.is_remote() {
             self.http
                 .skill_request(&definition, method, params, cancel)
                 .await
@@ -747,7 +751,9 @@ impl ToolGateway {
                 .skill_request(&definition, method, params, cancel)
                 .await
         }
-        .map_err(transport)
+        .map_err(transport)?;
+        definition.hide_secrets(&mut reply);
+        Ok(reply)
     }
 
     /// Skills que el servidor anuncia, sin descargar ningún archivo. Las entradas que no

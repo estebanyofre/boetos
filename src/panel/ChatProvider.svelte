@@ -2,8 +2,9 @@
   import Btn from '../shared/Btn.svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
-  import type { ChatConfig, ChatConfigView, ChatModelView, ChatProviderKind } from '../shared/ipc.generated';
+  import type { ChatConfig, ChatConfigView, ChatModelView, ChatProviderKind, SavedKeyView } from '../shared/ipc.generated';
   import { lookup, t } from '../shared/i18n.svelte';
+  import { confirmAction } from './confirm.svelte';
   import { errorCode } from './task-api';
   import ChatGptAccount from './ChatGptAccount.svelte';
   import { chatgpt } from './chatgpt.svelte';
@@ -25,11 +26,22 @@
   let previousKind: ChatProviderKind = 'open_ai';
   let model = $state('');
   let secret = $state('');
-  let savedKeys = $state<ChatProviderKind[]>([]);
+  let savedKeys = $state<SavedKeyView[]>([]);
   let models = $state<ChatModelView[]>([]);
   let message = $state('');
   let error = $state('');
   let busy = $state(false);
+
+  /** Esquema, host y puerto de la dirección escrita: lo que el host compara antes de enviar la clave. */
+  const target = $derived.by(() => {
+    try { return new URL(baseUrl.trim() || defaults[kind]).origin; } catch { return ''; }
+  });
+  const savedKey = $derived(savedKeys.find((key) => key.kind === kind));
+  const keyState = $derived(
+    !savedKey ? t('chat.keyNone')
+      : !savedKey.destination ? t('chat.keyNowhere')
+        : t(savedKey.destination === target ? 'chat.keySaved' : 'chat.keyElsewhere', { where: savedKey.destination }),
+  );
 
   const config = (): ChatConfig => ({ kind, base_url: baseUrl, model });
 
@@ -101,6 +113,21 @@
     if (announce) message = t('chat.saved');
   }
 
+  async function forget() {
+    if (busy || !(await confirmAction(t('chat.keyForgetAsk')))) return;
+    busy = true;
+    error = message = '';
+    try {
+      // Solo las claves: lo que la persona esté escribiendo en el formulario queda como está.
+      savedKeys = (await invoke<ChatConfigView>('chat_forget_key', { kind })).saved_keys;
+      message = t('chat.keyForgotten');
+    } catch (failure) {
+      fail(failure);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     if (busy) return;
@@ -137,7 +164,10 @@
     <label>{t('chat.key')}
       <input data-testid="chat-key" type="password" autocomplete="off" spellcheck="false" bind:value={secret} />
     </label>
-    <p class="note" data-testid="chat-key-state">{savedKeys.includes(kind) ? t('chat.keySaved') : t('chat.keyNone')}</p>
+    <p class="note" data-testid="chat-key-state">{keyState}</p>
+    {#if savedKey}
+      <div><Btn icon="trash" label={t('chat.keyForget')} variant="danger" type="button" data-testid="chat-key-forget" disabled={busy} onclick={forget} /></div>
+    {/if}
     {/if}
     <label>{t('chat.model')}
       {#if models.length}

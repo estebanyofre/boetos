@@ -129,7 +129,7 @@ Esta opción está en vista previa de OpenAI: no todas las cuentas o espacios de
 
 1. **Familia**: OpenAI (API), Anthropic (API), Google Gemini, Ollama (local) o compatible con OpenAI.
 2. **URL base**: viene la oficial de cada familia; podés cambiarla (por ejemplo, un servidor propio). Con *Restaurar la URL por defecto* volvés a la oficial.
-3. **Clave**: pegala y guardá. Se guarda **cifrada en el almacén de credenciales de tu sistema** y nunca vuelve a mostrarse. Cada familia tiene su propia clave.
+3. **Clave**: pegala y guardá. Se guarda **cifrada en el almacén de credenciales de tu sistema** y nunca vuelve a mostrarse, ni a vos ni al agente: podés reemplazarla o borrarla. Cada familia tiene su propia clave, y solo se envía a la dirección para la que la guardaste. Si cambiás la dirección, escribí la clave de la nueva; si volvés a la anterior sin haberla reemplazado, sigue funcionando.
 4. **Modelo**: tocá *Cargar modelos del proveedor* para traer la lista del proveedor y elegí uno. Si no responde, podés escribir el nombre a mano.
 5. **Guardar proveedor**.
 
@@ -220,7 +220,7 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 **Elegir el modelo.** En un paso que consulta al modelo, la lista **Modelo** muestra lo que ofrece tu proveedor configurado; «El configurado» usa el de siempre.
 
-**Un workflow que despierta solo.** Además del sondeo, un workflow puede empezar con un **webhook local** (un programa de tu máquina hace un POST a `127.0.0.1:47821` con el token del workflow, que ves y rotás en la ventana) o con una **carpeta vigilada** (avisa cuando un archivo aparece, cambia o se borra dentro de las carpetas declaradas).
+**Un workflow que despierta solo.** Además del sondeo, un workflow puede empezar con un **webhook local** (un programa de tu máquina hace un POST a `127.0.0.1:47821` con el token del workflow, que generás en la ventana y se muestra una sola vez: copialo en ese momento) o con una **carpeta vigilada** (avisa cuando un archivo aparece, cambia o se borra dentro de las carpetas declaradas).
 
 **Guías que traen los servidores.** Algunos servidores MCP publican *skills*: instrucciones de uso. La primera vez que Boetos quiera usar una, te muestra una tarjeta con el servidor y sus archivos; son texto de un tercero, así que aprobá solo las de servidores en los que confíes. Si el servidor la cambia, te vuelve a preguntar.
 
@@ -293,7 +293,7 @@ Los permisos «siempre» se ven y se revocan en **Ajustes › Servidores MCP ›
 
 ## 16. Privacidad y seguridad
 
-- **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla.
+- **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla. El agente no puede leerlos. Tené en cuenta que un servidor MCP local es un programa que corre con tus permisos: instalá solo los que sean de confianza.
 - **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
 - **Vos decidís cuánto**: cada chat tiene su [nivel de aprobación](#cuándo-te-pide-permiso), hay límites de tiempo y tokens, y todo queda en el registro de actividad.
 - **Qué puede tocar un agente**: solo lo que le dan sus acciones, tus workflows y los servidores MCP que agregues. Los servidores locales corren [con tus permisos](#12-servidores-mcp).
@@ -315,6 +315,7 @@ Se pueden cambiar con `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_
 |---|---|
 | «Todavía no elegiste un proveedor» | Completá Ajustes › Proveedor de conversación (familia, clave y modelo) |
 | No se cargan los modelos | Revisá la clave y la dirección; si el proveedor no responde, escribí el modelo a mano |
+| «La clave guardada es de otra dirección» | Cambió la dirección del proveedor. Volvé a la anterior o escribí la clave de la nueva en Ajustes › Proveedor de conversación |
 | La voz no suena | Revisá Ajustes › Voz (motor y clave) y el volumen de tu equipo. Los sonidos del avatar se activan aparte, en Ajustes › General |
 | El micrófono no funciona | Concedé el permiso de micrófono al sistema; probá otro motor de reconocimiento |
 | La escucha activa no reacciona | Hablá cerca del micrófono, revisá la frase de activación y preferí un motor local |
