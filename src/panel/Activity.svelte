@@ -2,9 +2,9 @@
   import { onMount } from 'svelte';
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
-  import { lookup, t } from '../shared/i18n.svelte';
+  import { locale, lookup, t } from '../shared/i18n.svelte';
   import type { RunStepView, RunView } from '../shared/ipc.generated';
-  import { act, clock, orchestra, runSteps, startOrchestra } from './orchestra.svelte';
+  import { act, clock, orchestra, runSteps, startOrchestra, tokens } from './orchestra.svelte';
 
   let open = $state<string>();
   let steps = $state<RunStepView[]>([]);
@@ -59,7 +59,7 @@
               <span class="state" title={lookup(`run.${run.state}`, {}, run.state)}><Icon name={icon(run)} size={16} /></span>
               <span class="who">{run.agent_name}</span>
               <span class="goal">{run.goal}</span>
-              <span class="meta">{lookup(`run.source.${run.source}`, {}, run.source)} · {clock(run.started_at ?? run.created_at)} · {run.steps}</span>
+              <span class="meta">{lookup(`run.source.${run.source}`, {}, run.source)} · {clock(run.started_at ?? run.created_at)} · <span title={t('activity.steps')}>{run.steps}</span>{#if tokens(run)}{' · '}<span data-testid="run-tokens">{tokens(run)}</span>{/if}</span>
             </button>
             {#if run.state === 'queued' || run.state === 'running'}
               <Btn icon="stop" label={t('activity.cancel')} variant="outline" data-testid="activity-cancel" onclick={() => act({ action: 'cancel_run', id: run.id })} />
@@ -67,6 +67,11 @@
             {#if open === run.id}
               <div class="detail">
                 <p class="full">{run.goal}</p>
+                {#if tokens(run)}
+                  <p class="usage" data-testid="run-usage">{t('activity.usage', {
+                    model: run.model ?? '', input: run.input_tokens.toLocaleString(locale.lang), output: run.output_tokens.toLocaleString(locale.lang),
+                  })}{#if run.tokens_estimated} {t('activity.estimated')}{/if}</p>
+                {/if}
                 <ol>
                   {#each steps as step (step.ordinal)}
                     <li data-kind={step.kind}><b>{lookup(`step.${step.kind}`, {}, step.kind)}</b> <span>{step.text}</span></li>
@@ -108,7 +113,8 @@
   .meta { color: var(--muted); font-size: .74rem; white-space: nowrap; }
   .detail { grid-column: 1 / -1; display: grid; gap: 6px; padding: 4px 8px 8px; font-size: .84rem; }
   .detail p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-  .full { color: var(--muted); }
+  .full, .usage { color: var(--muted); }
+  .usage { font-size: .78rem; }
   ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 34vh; overflow: auto; }
   ol li { display: grid; grid-template-columns: 64px 1fr; gap: 8px; font: .8rem/1.45 Consolas, monospace; border-left: 2px solid var(--line); padding-left: 8px; }
   ol li b { color: var(--muted); font-weight: 600; }

@@ -142,7 +142,13 @@ async fn upgrading_leaves_everything_in_semi_automatic_and_keeps_the_mcp_permiss
     let path = dir.path().join("t.sqlite");
     let db = Connection::open(&path).unwrap();
     db.execute_batch(
-        "DROP INDEX agent_run_conversation; DROP TABLE workflow_tool_grant; DROP TABLE action_grant;
+        "DROP TABLE message_usage; DROP TABLE run_limit;
+         DROP INDEX agent_run_recent; DROP INDEX agent_run_parent;
+         DROP INDEX tool_call_started; DROP INDEX workflow_run_started;
+         ALTER TABLE agent_run DROP COLUMN provider; ALTER TABLE agent_run DROP COLUMN model;
+         ALTER TABLE agent_run DROP COLUMN input_tokens; ALTER TABLE agent_run DROP COLUMN output_tokens;
+         ALTER TABLE agent_run DROP COLUMN tokens_estimated;
+         DROP INDEX agent_run_conversation; DROP TABLE workflow_tool_grant; DROP TABLE action_grant;
          DROP TABLE approval_default;
          ALTER TABLE agent_run DROP COLUMN conversation_id; ALTER TABLE agent_run DROP COLUMN approval;
          ALTER TABLE agent_trigger DROP COLUMN approval; ALTER TABLE conversation DROP COLUMN approval;

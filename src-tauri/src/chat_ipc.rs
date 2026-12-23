@@ -16,7 +16,8 @@ use boetos_provider::{
     CancellationToken, ChatDiagnostic, ChatMessage, ChatRole, ProviderError, ProviderKind,
 };
 use boetos_tasks::{
-    ConversationRepository, MessageRole, PreferencesPatch, PreferencesRepository, SqliteRepository,
+    ConversationRepository, MessageRole, ModelUsage, PreferencesPatch, PreferencesRepository,
+    SqliteRepository,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
 use zeroize::Zeroizing;
@@ -542,20 +543,24 @@ pub async fn chat_reply(
             buffer.push_str(text);
         }
     };
-    let work = orchestrator.converse_in(
-        &agent,
-        messages,
-        None,
-        Some(&conversation_id),
-        &cancel,
-        &mut sink,
-    );
-    tokio::pin!(work);
-    let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
-    let text = loop {
-        tokio::select! {
-            done = &mut work => break done?,
-            _ = tick.tick() => flush(),
+    let mut spent = ModelUsage::default();
+    let text = {
+        let work = orchestrator.converse_counting(
+            &agent,
+            messages,
+            None,
+            Some(&conversation_id),
+            &cancel,
+            &mut sink,
+            &mut spent,
+        );
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
+        loop {
+            tokio::select! {
+                done = &mut work => break done?,
+                _ = tick.tick() => flush(),
+            }
         }
     };
     flush();
@@ -565,6 +570,14 @@ pub async fn chat_reply(
         .append_message(&conversation_id, MessageRole::Assistant, &text)
         .await
         .map_err(|_| "storage")?;
+    // La respuesta ya está a salvo: sin el registro del consumo igual vale.
+    if let Err(error) = service
+        .db
+        .save_message_usage(message.id.clone(), spent)
+        .await
+    {
+        log_warn!("chat: no se guardó el consumo: {error}");
+    }
     shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()));
     Ok(message)
 }

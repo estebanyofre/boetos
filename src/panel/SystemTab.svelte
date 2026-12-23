@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { lookup, t } from '../shared/i18n.svelte';
   import { loadSfx, playPoseSound, saveSfx } from '../shared/avatar/sfx';
+  import LimitsSection from './LimitsSection.svelte';
   import { setPanelSize, sizePresets, type SizePreset } from './window-size';
 
   let enabled = $state(false);
@@ -56,6 +57,7 @@
     {t('system.autostart')}
   </label>
   <p class="help">{t('system.autostartHelp')}</p>
+  <LimitsSection />
   <h3 class="size-title">{t('system.sounds')}</h3>
   <label class="check-label" for="sfx-on">
     <input id="sfx-on" type="checkbox" data-testid="sfx-on" bind:checked={sfx.on} onchange={() => changeSfx(true)} />

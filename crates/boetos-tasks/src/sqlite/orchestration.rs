@@ -17,7 +17,8 @@ const MAX_STEP_CHARS: usize = 6_000;
 
 const AGENT_COLUMNS: &str = "id,name,role,system_prompt,model,max_steps,can_delegate";
 const RUN_SELECT: &str = "SELECT r.id,r.agent_id,a.name,r.parent_run_id,r.source,r.goal,r.state,r.result,\
-    r.error,r.steps,r.created_at,r.started_at,r.finished_at,r.conversation_id FROM agent_run r JOIN agent a ON a.id=r.agent_id";
+    r.error,r.steps,r.created_at,r.started_at,r.finished_at,r.conversation_id,\
+    r.provider,r.model,r.input_tokens,r.output_tokens,r.tokens_estimated FROM agent_run r JOIN agent a ON a.id=r.agent_id";
 const TRIGGER_SELECT: &str = "SELECT t.id,t.kind,t.name,t.agent_id,a.name,t.prompt,t.cron,t.event,\
     t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at,t.approval FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
 
@@ -49,6 +50,11 @@ fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
         started_at: r.get(11)?,
         finished_at: r.get(12)?,
         conversation_id: r.get(13)?,
+        provider: r.get(14)?,
+        model: r.get(15)?,
+        input_tokens: r.get(16)?,
+        output_tokens: r.get(17)?,
+        tokens_estimated: r.get(18)?,
     })
 }
 
@@ -360,12 +366,28 @@ impl SqliteRepository {
     pub async fn runs(&self, limit: u32) -> Result<Vec<Run>, RepositoryError> {
         self.read(move |db| {
             db.prepare(&format!(
-                "{RUN_SELECT} ORDER BY r.state IN('queued','running') DESC, r.created_at DESC, r.rowid DESC LIMIT ?"
+                "{RUN_SELECT} WHERE r.rowid IN(
+                    SELECT rowid FROM agent_run WHERE state IN('queued','running')
+                    UNION SELECT * FROM(SELECT rowid FROM agent_run ORDER BY created_at DESC, rowid DESC LIMIT ?1))
+                 ORDER BY r.state IN('queued','running') DESC, r.created_at DESC, r.rowid DESC LIMIT ?1"
             ))
             .map_err(storage)?
             .query_map([limit.min(200)], run_row)
             .map_err(storage)?
             .collect::<rusqlite::Result<_>>()
+            .map_err(storage)
+        })
+        .await
+    }
+
+    /// Cuántas ejecuciones hay en cola o corriendo.
+    pub async fn live_runs(&self) -> Result<u32, RepositoryError> {
+        self.read(|db| {
+            db.query_row(
+                "SELECT COUNT(*) FROM agent_run WHERE state IN('queued','running')",
+                [],
+                |r| r.get(0),
+            )
             .map_err(storage)
         })
         .await

@@ -170,6 +170,9 @@ pub fn run() -> tauri::Result<()> {
             voice_ipc::voice_speak,
             voice_ipc::voice_speaking,
             voice_ipc::voice_stop,
+            crate::limits_ipc::get_limits,
+            crate::limits_ipc::set_limits,
+            crate::limits_ipc::preview_retention,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
             orchestra_ipc::cron_preview,
@@ -309,6 +312,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     voice_ipc::setup(app.handle())?;
     memory_ipc::setup(app.handle(), Arc::clone(&repository))?;
     skill_ipc::setup(app.handle(), Arc::clone(&repository))?;
+    crate::limits_ipc::setup(app.handle(), Arc::clone(&repository));
     theme_ipc::setup(app.handle())?;
     ui_settings::setup(app.handle())?;
     log::stage("orquestaci�n", || {

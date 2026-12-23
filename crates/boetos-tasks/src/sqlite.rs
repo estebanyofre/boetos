@@ -27,6 +27,7 @@ use crate::{
 
 pub mod approval;
 pub mod gateway;
+pub mod limits;
 pub mod memories;
 pub mod orchestration;
 pub mod projects;
@@ -34,6 +35,7 @@ pub mod skills;
 pub mod workflow_runs;
 pub mod workflow_scheduler;
 pub mod workflows;
+use limits::STALE_TASKS;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_tasks.sql"),
     include_str!("../migrations/0002_metadata_preferences_messages.sql"),
@@ -55,6 +57,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0018_mcp_skills.sql"),
     include_str!("../migrations/0019_remove_cli_jobs.sql"),
     include_str!("../migrations/0020_approval_levels.sql"),
+    include_str!("../migrations/0021_usage_and_limits.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -603,25 +606,15 @@ impl TaskRepository for SqliteRepository {
     async fn purge_history_before(
         &self,
         cutoff: &str,
+        limit: u32,
     ) -> Result<Vec<ActivityEvent>, RepositoryError> {
         let cutoff = cutoff.to_owned();
-        // One write() call: the whole purge is a single transaction.
+        // One write() call: each batch is a single transaction.
         self.write(move |connection| {
             let stale: Vec<String> = connection
-                .prepare_cached(
-                    "SELECT t.id FROM task t
-                     WHERE NOT EXISTS (
-                         SELECT 1 FROM attempt a
-                         WHERE a.task_id = t.id AND a.state IN ('queued','running','cancelling')
-                     )
-                     AND COALESCE(
-                         (SELECT MAX(a2.ended_at) FROM attempt a2 WHERE a2.task_id = t.id),
-                         t.created_at
-                     ) < ?
-                     ORDER BY t.id",
-                )
+                .prepare_cached(&format!("SELECT t.id {STALE_TASKS} ORDER BY t.id LIMIT ?2"))
                 .map_err(storage)?
-                .query_map([&cutoff], |row| row.get(0))
+                .query_map(params![cutoff, limit], |row| row.get(0))
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)?;

@@ -188,6 +188,13 @@ pub struct Run {
     pub created_at: u64,
     pub started_at: Option<u64>,
     pub finished_at: Option<u64>,
+    /// Familia del proveedor y modelo; `None` si todavía no lo llamó o es anterior al registro.
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Parte de los tokens se calculó porque el proveedor no los informó.
+    pub tokens_estimated: bool,
 }
 
 /// Línea del registro observable de una ejecución.

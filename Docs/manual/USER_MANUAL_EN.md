@@ -160,7 +160,9 @@ While Boetos is speaking or replying it does not listen (so it does not hear its
 - Create specialized **sub-agents** (for example an "Investigator") with their own instructions and model. Agents can create them too.
 - Choose whether what agents create **takes effect immediately or waits for your approval**.
 
-**Agent activity** (icon with a counter, at the top). It shows live runs: who started them, the goal, the state and the **step-by-step log**. You can stop a run.
+**Agent activity** (icon with a counter, at the top). It shows live runs: who started them, the goal, the state, the **tokens** used and the **step-by-step log**. “≈” means the number is approximate because the provider did not report everything. You can stop a run.
+
+**Limits.** Each run and each reply has a maximum time and number of tokens (30 minutes and one million by default). If it goes over, it stops and tells you. It also stops by itself if it repeats the same action without progress. Change the limits in **Settings › General**.
 
 Agents can also **notify you**: show a system notification, open a **new chat** with a message and, if needed, **say it aloud**.
 
@@ -273,6 +275,8 @@ You can tell it in the chat "lower the volume", "switch to Spanish" or "add the 
 
 - **Start Boetos with the system**: it opens when you sign in, so the avatar and automations are at hand.
 - **Panel size**: *Small*, *Normal* or *Large*; or drag the edges.
+- **Agent limits**: maximum time and tokens per run or reply.
+- **History**: how much finished activity is kept. The default is *Keep everything*. If you choose a number of days, you see how much will be deleted and confirm it first; after that it repeats once a day. It never deletes the messages in your chats, memories, work in progress or the activity of pinned chats.
 - **Sounds**: master switch and **volume**. When off, nothing makes a sound (including the listening chime). Turn them off if they bother you.
 
 ## 16. Privacy and security

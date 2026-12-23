@@ -141,7 +141,29 @@ export type RunView = { id: string, agent_id: string, agent_name: string, parent
 /**
  * chat|schedule|hook|delegate.
  */
-source: string, goal: string, state: string, result: string | null, error: string | null, steps: number, created_at: number, started_at: number | null, finished_at: number | null, };
+source: string, goal: string, state: string, result: string | null, error: string | null, steps: number, created_at: number, started_at: number | null, finished_at: number | null,
+/**
+ * Proveedor y modelo; `null` si todavía no lo llamó o es anterior al registro.
+ */
+provider: string | null, model: string | null, input_tokens: number, output_tokens: number,
+/**
+ * Parte de los tokens se calculó porque el proveedor no los informó.
+ */
+tokens_estimated: boolean, };
+export type LimitsView = {
+/**
+ * De 1 a 1440.
+ */
+max_minutes: number,
+/**
+ * Entrada más salida, de 10 000 a 100 000 000.
+ */
+max_tokens: number,
+/**
+ * De 7 a 3650; `null` conserva todo.
+ */
+keep_days: number | null, };
+export type HistoryCountView = { tasks: number, runs: number, tool_calls: number, workflow_runs: number, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**

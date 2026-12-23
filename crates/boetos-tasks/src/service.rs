@@ -37,6 +37,9 @@ impl Default for TimeLimits {
     }
 }
 
+/// Tasks removed per transaction when purging history.
+const PURGE_BATCH: u32 = 100;
+
 #[derive(Clone)]
 pub struct TaskService(Arc<Service>);
 
@@ -251,7 +254,7 @@ impl TaskService {
 
     /// Purges terminal history whose last attempt ended before `cutoff` (RFC 3339 UTC) and
     /// publishes one tombstone per removed task on the activity channel, like `delete_task`.
-    /// Active attempts are never removed.
+    /// Active attempts are never removed. It works in batches so other writes get their turn.
     pub async fn purge_history_before(
         &self,
         cutoff: &str,
@@ -259,9 +262,19 @@ impl TaskService {
         let service = self.clone();
         let cutoff = cutoff.to_owned();
         tokio::spawn(async move {
-            let events = service.0.store.purge_history_before(&cutoff).await?;
-            service.publish_events(events.iter().cloned());
-            Ok(events)
+            let mut purged = Vec::new();
+            loop {
+                let events = service
+                    .0
+                    .store
+                    .purge_history_before(&cutoff, PURGE_BATCH)
+                    .await?;
+                if events.is_empty() {
+                    return Ok(purged);
+                }
+                service.publish_events(events.iter().cloned());
+                purged.extend(events);
+            }
         })
         .await
         .map_err(storage)?
