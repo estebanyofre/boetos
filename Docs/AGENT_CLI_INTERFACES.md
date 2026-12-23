@@ -1,5 +1,7 @@
 # Interfaces programáticas de Claude Code, Codex y OpenCode
 
+> **Histórico.** Boetos dejó de lanzar estas herramientas (TK #93, 2026-12-22). Se conserva como registro; su recomendación ya no está vigente.
+
 Investigación del TK #65. Probado el 2026-12-21 en **Windows 11**. **macOS: no verificado.** No se cambió código de producto ni se instaló nada.
 
 ## Resumen

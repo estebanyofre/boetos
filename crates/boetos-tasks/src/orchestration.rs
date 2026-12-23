@@ -26,9 +26,6 @@ pub const HOOK_EVENTS: &[&str] = &[
     "run_completed",
     "run_failed",
     "conversation_message",
-    "cli_finished",
-    "cli_failed",
-    "cli_stalled",
 ];
 
 /// Rol de un agente: hay exactamente uno principal.
@@ -381,18 +378,8 @@ pub enum Action {
     },
     /// Lista los proyectos registrados.
     ListProjects,
-    /// Estado de un proyecto: git, archivos tocados hace poco, procesos de herramientas y trabajos.
+    /// Estado de un proyecto: git y archivos tocados hace poco.
     ProjectStatus { project: String },
-    /// Propone lanzar una herramienta (codex, claude u opencode) en la carpeta de un proyecto; espera aprobación.
-    RunCli {
-        project: String,
-        tool: String,
-        prompt: String,
-    },
-    /// Estado y salida reciente de un trabajo de terminal.
-    CliStatus { id: String },
-    /// Cancela un trabajo de terminal.
-    CancelCli { id: String },
     /// Guarda una skill (instrucciones reutilizables) o reemplaza la de un agente con ese
     /// nombre; sin autonomía espera aprobación.
     SaveSkill { name: String, instructions: String },

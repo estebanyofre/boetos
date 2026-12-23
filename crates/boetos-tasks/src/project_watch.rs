@@ -1,9 +1,7 @@
-//! Observación de solo lectura de la carpeta de un proyecto y de los
-//! procesos de las herramientas externas.
+//! Observación de solo lectura de la carpeta de un proyecto.
 //!
 //! Nada de esto modifica archivos ni lanza programas arbitrarios: recorre la
-//! carpeta registrada, ejecuta `git status` con argumentos fijos y consulta la
-//! lista de procesos del sistema.
+//! carpeta registrada y ejecuta `git status` con argumentos fijos.
 
 use std::{
     path::Path,
@@ -106,63 +104,6 @@ pub async fn git_status(root: &Path, max_lines: usize) -> Option<String> {
     Some(summary)
 }
 
-/// Procesos cuyo nombre empieza con alguno de `names` (sin `.exe`): `(nombre, pid)`.
-pub async fn running_tools(names: &[&str]) -> Vec<(String, u32)> {
-    let mut command = if cfg!(windows) {
-        let mut c = Command::new("tasklist");
-        c.args(["/FO", "CSV", "/NH"]);
-        c
-    } else {
-        let mut c = Command::new("ps");
-        c.args(["-A", "-o", "pid=,comm="]);
-        c
-    };
-    command
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
-    let Ok(Ok(output)) = timeout(QUERY_TIMEOUT, command.output()).await else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    let rows = if cfg!(windows) {
-        parse_tasklist(&text)
-    } else {
-        parse_ps(&text)
-    };
-    rows.into_iter()
-        .filter(|(name, _)| {
-            let lower = name.to_lowercase();
-            names.iter().any(|n| lower.starts_with(n))
-        })
-        .collect()
-}
-
-/// `"claude.exe","1234","Console",…` → `("claude", 1234)`.
-fn parse_tasklist(text: &str) -> Vec<(String, u32)> {
-    text.lines()
-        .filter_map(|line| {
-            let mut fields = line.trim().trim_matches('"').split("\",\"");
-            let name = fields.next()?;
-            let pid = fields.next()?.parse().ok()?;
-            Some((name.trim_end_matches(".exe").to_owned(), pid))
-        })
-        .collect()
-}
-
-/// `  1234 claude` → `("claude", 1234)`.
-fn parse_ps(text: &str) -> Vec<(String, u32)> {
-    text.lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let pid = parts.next()?.parse().ok()?;
-            let name = parts.next()?;
-            Some((name.rsplit('/').next()?.to_owned(), pid))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,20 +122,8 @@ mod tests {
         assert!(recent_files(&dir.path().join("nada"), 60, 10).is_empty());
     }
 
-    #[test]
-    fn process_lists_are_parsed_on_both_platforms() {
-        let win = "\"claude.exe\",\"1234\",\"Console\",\"1\",\"50,000 K\"\n\"node.exe\",\"9\",\"Console\",\"1\",\"1 K\"\n";
-        assert_eq!(parse_tasklist(win)[0], ("claude".to_owned(), 1234));
-        let unix = "  1234 claude\n   77 /usr/bin/node\n";
-        assert_eq!(
-            parse_ps(unix),
-            [("claude".to_owned(), 1234), ("node".to_owned(), 77)]
-        );
-    }
-
     #[tokio::test]
-    async fn querying_processes_never_panics() {
-        let _ = running_tools(&["codex", "claude", "opencode"]).await;
+    async fn a_missing_folder_has_no_git_status() {
         assert!(
             git_status(&std::env::temp_dir().join("boetos-no-existe-xyz"), 5)
                 .await

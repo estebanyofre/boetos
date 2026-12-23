@@ -14,7 +14,7 @@ Boetos is your desktop assistant: an always-at-hand avatar and a chat panel. You
 6. [Voice: dictation, active listening and spoken replies](#6-voice-dictation-active-listening-and-spoken-replies)
 7. [Agents and activity](#7-agents-and-activity)
 8. [Automations (cron and hooks)](#8-automations-cron-and-hooks)
-9. [Projects and terminal tools](#9-projects-and-terminal-tools)
+9. [Projects](#9-projects)
 10. [Memory](#10-memory)
 11. [Skills](#11-skills)
 12. [MCP servers](#12-mcp-servers)
@@ -158,7 +158,7 @@ While Boetos is speaking or replying it does not listen (so it does not hear its
 - Create specialized **sub-agents** (for example an "Investigator") with their own instructions and model. Agents can create them too.
 - Choose whether what agents create **takes effect immediately or waits for your approval**.
 
-**Agent activity** (icon with a counter, at the top). It shows live runs: who started them, the goal, the state and the **step-by-step log**. You can stop a run. A switch toggles between agent activity and **terminal tool** activity.
+**Agent activity** (icon with a counter, at the top). It shows live runs: who started them, the goal, the state and the **step-by-step log**. You can stop a run.
 
 Agents can also **notify you**: show a system notification, open a **new chat** with a message and, if needed, **say it aloud**.
 
@@ -167,7 +167,7 @@ Agents can also **notify you**: show a system notification, open a **new chat** 
 **Settings › Automations.** There are two kinds:
 
 - **Schedule**: wakes an agent at times you define.
-- **Hook**: wakes it when something happens (`app_started`, `run_completed`, `run_failed`, `conversation_message`, `cli_stalled`…).
+- **Hook**: wakes it when something happens (`app_started`, `run_completed`, `run_failed`, `conversation_message`).
 
 When creating a schedule you use the **cron writer**: choose the frequency (every N minutes, every hour, every day, Monday to Friday, one day of the week, one day of the month) and the time, or type the expression by hand. Below it you see **the next 3 firings**. Times are your computer's **local** time.
 
@@ -220,11 +220,11 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 **When something fails, and limits.** On a failed, interrupted or cancelled run, **Retry from the failed step** resumes without repeating what was done (as long as the workflow didn't change). Below the list are the **global limits** for runs per hour and runs at once. For safety, text written by a model, a page or a file can't choose which path or address a step acts on.
 
-## 9. Projects and terminal tools
+## 9. Projects
 
-**Settings › Projects.** A project is a working folder. Register the folders you want Boetos to help with.
+**Settings › Projects.** A project is a working folder. Register the folders you want Boetos to be able to look at.
 
-Boetos can **inspect a project** (git status, recently touched files, running tools) and **launch terminal tools** inside the folder: `codex`, `claude` and `opencode`. They are restricted to that list, with no command shell. You see them in the activity view; if a tool goes **5 minutes without any sign of life** it is marked as *stalled* and you get a system notification. They can be cancelled. Claude and OpenCode run with your user settings only: they ignore the folder's hooks, MCP servers and plugins, and do not read its `CLAUDE.md` or `AGENTS.md`.
+Ask about a project and Boetos tells you its **git status** and which **files changed** in the last 15 minutes. It only looks: it changes nothing in the folder and runs no tools in it.
 
 ## 10. Memory
 
@@ -278,7 +278,6 @@ You can tell it in the chat "lower the volume", "switch to Spanish" or "add the 
 - **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen.
 - **Your data** (conversations, memory, settings) lives on your computer. With a cloud engine, what you dictate or say is sent to that provider; with local engines it never leaves your computer.
 - **Bounded autonomy**: agents act on their own but within fixed limits, and everything is recorded in the activity log.
-- **Terminal tools**: closed list, inside the project folder, no command shell.
 - The app log (`boetos.log`) does not store secrets or the content of your conversations.
 
 ## 17. Shortcuts and environment variables

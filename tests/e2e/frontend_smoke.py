@@ -356,14 +356,6 @@ window.__TAURI_INTERNALS__ = {
           ],
         });
         o.projects ??= [{id: 'p-1', name: 'Boetos', path: 'D:/PROYECTOS/Agente'}];
-        o.cli_jobs ??= [
-          {id: 'j-1', project_id: 'p-1', project_name: 'Boetos', tool: 'claude', prompt: 'Arreglá el test que falla', state: 'running', origin: 'user',
-           exit_code: null, output: 'Leyendo el proyecto…\\nEditando src/lib.rs\\n', stalled: true, created_at: 1766000000, started_at: 1766000001, last_output_at: 1766000010, finished_at: null},
-          {id: 'j-2', project_id: 'p-1', project_name: 'Boetos', tool: 'codex', prompt: 'Actualizá la documentación', state: 'pending', origin: 'agent',
-           exit_code: null, output: '', stalled: false, created_at: 1766000050, started_at: null, last_output_at: null, finished_at: null},
-          {id: 'j-3', project_id: 'p-1', project_name: 'Boetos', tool: 'opencode', prompt: 'Corré las pruebas', state: 'completed', origin: 'user',
-           exit_code: 0, output: 'ok\\n', stalled: false, created_at: 1765990000, started_at: 1765990001, last_output_at: 1765990005, finished_at: 1765990006},
-        ];
         const r = args.request;
         if (r.action === 'set_autonomy') o.autonomous = r.enabled;
         if (r.action === 'add_project') {
@@ -371,14 +363,6 @@ window.__TAURI_INTERNALS__ = {
           o.projects.push({id: 'p-' + (o.projects.length + 1), name: r.name.trim(), path: r.path.trim()});
         } else if (r.action === 'remove_project') {
           o.projects = o.projects.filter((x) => x.id !== r.id);
-        } else if (r.action === 'start_cli') {
-          const pr = o.projects.find((x) => x.id === r.project_id);
-          o.cli_jobs.unshift({id: 'j-' + (o.cli_jobs.length + 1), project_id: pr.id, project_name: pr.name, tool: r.tool, prompt: r.prompt, state: 'running', origin: 'user',
-            exit_code: null, output: '', stalled: false, created_at: 1766000100, started_at: 1766000101, last_output_at: 1766000101, finished_at: null});
-        } else if (r.action === 'approve_cli') {
-          o.cli_jobs.find((x) => x.id === r.id).state = 'running';
-        } else if (r.action === 'cancel_cli') {
-          o.cli_jobs.find((x) => x.id === r.id).state = 'cancelled';
         }
         if (r.action === 'save_agent') {
           const a = r.agent;
@@ -403,7 +387,7 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
-        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, cli_jobs: o.cli_jobs, autonomous: o.autonomous !== false});
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, autonomous: o.autonomous !== false});
       }      case 'client_log':
         return null;
       case 'memory_manage': {
@@ -2158,7 +2142,7 @@ with sync_playwright() as playwright:
     # Orquestación: actividad de subagentes, agente principal configurable, automatizaciones y skills propuestas.
     page = native_panel(browser, snapshot_of(1), view=None)
     page.get_by_test_id("panel:activity").click()
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("3")
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
     expect(page.get_by_test_id("activity-live")).to_contain_text("Buscar tres ideas para el avatar")
     page.get_by_test_id("activity-live").locator(".line").first.click()
     expect(page.locator(".detail ol")).to_contain_text("Voy a buscar la información.")
@@ -2168,25 +2152,10 @@ with sync_playwright() as playwright:
     page.get_by_test_id("activity-goal").fill("Resumí las novedades")
     page.get_by_test_id("activity-start").click()
     assert args_of(page, "orchestra_manage", 1)["request"] == {"action": "start_run", "agent_id": "a-main", "goal": "Resumí las novedades"}
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("4")
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("2")
     page.get_by_test_id("activity-live").get_by_test_id("activity-cancel").first.click()
-    expect(page.get_by_test_id("panel:live-count")).to_have_text("3")
-    # Terminales: un trabajo propuesto por un agente se aprueba, uno en curso se vigila y se detiene.
-    expect(page.get_by_test_id("cli-pending")).to_contain_text("no se lanza hasta que lo apruebes")
-    expect(page.get_by_test_id("activity-cli-live")).to_contain_text("sin salida hace rato")
-    page.get_by_test_id("activity-cli-live").locator(".line").first.click()
-    expect(page.get_by_test_id("cli-output")).to_contain_text("Editando src/lib.rs")
-    page.wait_for_timeout(300)
-    page.screenshot(path=shots / "activity-cli.png")
-    page.get_by_test_id("cli-approve").click()
-    expect(page.get_by_test_id("cli-pending")).to_have_count(0)
-    page.get_by_test_id("cli-cancel").first.click()
-    page.get_by_test_id("activity-mode-cli").click()
-    page.get_by_test_id("activity-tool").select_option("opencode")
-    page.get_by_test_id("activity-goal").fill("Corré el linter")
-    page.get_by_test_id("activity-start").click()
-    last = args_of(page, "orchestra_manage", 5)["request"]
-    assert last["action"] == "start_cli" and last["tool"] == "opencode" and last["prompt"] == "Corré el linter", last
+    expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    page.screenshot(path=shots / "activity.png")
     page.get_by_test_id("panel:activity").click()
     expect(page.locator("#chat-input")).to_be_visible()
 
@@ -2205,7 +2174,7 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-prompt").fill("Sos Boetos. Respondé siempre con voseo.")
     page.get_by_test_id("agent-model").fill("modelo-especial")
     page.get_by_test_id("agent-save").click()
-    saved = args_of(page, "orchestra_manage", 8)["request"]
+    saved = args_of(page, "orchestra_manage", page.evaluate("invocations.filter((i) => i.command === 'orchestra_manage').length") - 1)["request"]
     assert saved["action"] == "save_agent" and saved["agent"]["model"] == "modelo-especial", saved
     expect(page.get_by_test_id("agent-list")).to_contain_text("voseo")
     page.get_by_test_id("agent-new").click()

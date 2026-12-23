@@ -295,8 +295,7 @@
 
   if (native) startOrchestra();
   const liveRuns = $derived(
-    (orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length
-    + (orchestra.view?.cli_jobs ?? []).filter((job) => job.state === 'queued' || job.state === 'running' || job.state === 'pending').length);
+    (orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length);
 
   /** Actividad: el mismo bot�n entra y sale de la vista de subagentes y tareas. */
   function toggleActivity() {

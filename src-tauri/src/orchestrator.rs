@@ -5,7 +5,7 @@
 //! proveedor las admite o con bloques `boetos-action`; este módulo decide qué se
 //! permite. Si arma mal una, se le explica y se le da otra oportunidad. Todas son internas: no tocan archivos,
 //! red ni procesos. Con la autonomía activada (por defecto) lo que un agente crea
-//! (schedules, hooks, skills, trabajos de terminal) rige de inmediato; con ella
+//! (schedules, hooks, skills) rige de inmediato; con ella
 //! desactivada queda pendiente hasta que la persona lo apruebe. Los disparos
 //! automáticos tienen un tope por hora en ambos casos.
 
@@ -26,13 +26,12 @@ use boetos_provider::{
     ToolSpec, supports_tools,
 };
 use boetos_tasks::{
-    Action, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, CliJob, CliState, CliTool,
-    ConversationRepository, DAY_SECS, Exit, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
-    MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, Origin,
-    Project, RepositoryError, Run, RunSource, RunState, SavedSkill, SqliteRepository, StepKind,
-    TriggerDraft, TriggerKind, action_help, action_tools, decode_action, find_program, git_status,
-    groups_for, lesson, neutralize_reserved_fences, normalize_questions, parse_reply,
-    questions_fence, recent_files, run_process, running_tools,
+    Action, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, ConversationRepository,
+    DAY_SECS, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory,
+    MemoryCategory, MemoryDraft, MessageRole, Origin, Project, RepositoryError, Run, RunSource,
+    RunState, SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, action_help,
+    action_tools, decode_action, git_status, groups_for, lesson, neutralize_reserved_fences,
+    normalize_questions, parse_reply, questions_fence, recent_files,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
@@ -53,10 +52,6 @@ const MAX_LIVE_RUNS: usize = 12;
 const AUTOMATIC_PER_HOUR: usize = 30;
 /// Segundos entre revisiones de schedules.
 const TICK_SECS: u64 = 30;
-/// Segundos sin salida tras los cuales un trabajo de terminal se considera detenido.
-const CLI_STALL_SECS: u64 = 300;
-/// Trabajos de terminal vivos que se admiten a la vez.
-const MAX_LIVE_CLI: usize = 6;
 /// Tope de caracteres de un resultado de acción devuelto al modelo.
 const MAX_RESULT_CHARS: usize = 3_000;
 /// Ídem para las acciones del anfitrión: sus fichas y errores no sirven recortados.
@@ -97,7 +92,6 @@ struct Inner {
     /// Entrega el proveedor vigente (configuración y clave) en cada llamada.
     provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
     live: Mutex<HashMap<String, CancellationToken>>,
-    cli_live: Mutex<HashMap<String, CancellationToken>>,
     automatic: Mutex<VecDeque<u64>>,
     permits: Semaphore,
 }
@@ -241,7 +235,6 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
             .await?;
         let stale = db.fail_interrupted_runs(now()).await?;
         db.purge_expired_memories(now()).await?;
-        db.fail_interrupted_cli_jobs(now()).await?;
         if stale > 0 {
             log_warn!(
                 "orquestación: {stale} ejecución(es) quedaron a medias y se marcaron fallidas"
@@ -315,7 +308,6 @@ impl Orchestrator {
             inbox,
             provider,
             live: Mutex::default(),
-            cli_live: Mutex::default(),
             automatic: Mutex::default(),
             permits: Semaphore::new(CONCURRENT_RUNS),
             autonomy: AtomicBool::new(true),
@@ -383,209 +375,6 @@ impl Orchestrator {
         true
     }
 
-    /// Crea un trabajo de terminal en un proyecto. Los de la persona arrancan
-    /// ya; los de un agente quedan pendientes de aprobación.
-    ///
-    /// # Errores
-    /// `busy` por exceso de trabajos vivos, `invalid_input` por pedido inválido
-    /// y `not_found` si el proyecto no existe.
-    pub async fn start_cli(
-        &self,
-        project_id: String,
-        tool: CliTool,
-        prompt: String,
-        origin: Origin,
-    ) -> Result<CliJob, &'static str> {
-        let jobs = self.0.db.cli_jobs(100).await.map_err(|_| "storage")?;
-        if jobs.iter().filter(|j| !j.state.is_terminal()).count() >= MAX_LIVE_CLI {
-            return Err("busy");
-        }
-        let job = self
-            .0
-            .db
-            .create_cli_job(project_id, tool, prompt, origin, now())
-            .await
-            .map_err(|e| match e {
-                RepositoryError::InvalidInput => "invalid_input",
-                RepositoryError::NotFound => "not_found",
-                _ => "storage",
-            })?;
-        if job.state == CliState::Queued {
-            self.spawn_cli(job.id.clone());
-        } else if self.autonomous() {
-            self.approve_cli(&job.id).await?;
-        } else {
-            (self.0.alert)(
-                "Boetos pide permiso",
-                &format!(
-                    "Propone lanzar {} en «{}»; aprobalo en Actividad.",
-                    job.tool.as_str(),
-                    job.project_name
-                ),
-            );
-        }
-        self.changed();
-        Ok(job)
-    }
-
-    /// Aprueba un trabajo propuesto por un agente y lo pone a correr.
-    pub async fn approve_cli(&self, id: &str) -> Result<(), &'static str> {
-        self.0
-            .db
-            .approve_cli_job(id.to_owned())
-            .await
-            .map_err(|_| "not_found")?;
-        self.spawn_cli(id.to_owned());
-        self.changed();
-        Ok(())
-    }
-
-    /// Detiene un trabajo en curso o rechaza uno pendiente.
-    pub async fn cancel_cli(&self, id: &str) -> Result<(), &'static str> {
-        let token = self
-            .0
-            .cli_live
-            .lock()
-            .map_err(|_| "unavailable")?
-            .get(id)
-            .cloned();
-        if let Some(token) = token {
-            token.cancel();
-            return Ok(());
-        }
-        let closed = self
-            .0
-            .db
-            .finish_cli_job(id.to_owned(), CliState::Cancelled, None, now())
-            .await
-            .map_err(|_| "not_found")?;
-        self.changed();
-        closed.map(|_| ()).ok_or("not_found")
-    }
-
-    fn spawn_cli(&self, id: String) {
-        let me = self.clone();
-        let fut: Boxed = Box::pin(async move { me.execute_cli(id).await });
-        tauri::async_runtime::spawn(fut);
-    }
-
-    /// Corre la herramienta en la carpeta del proyecto, guarda su salida a
-    /// medida que llega y avisa a los hooks al terminar.
-    async fn execute_cli(&self, id: String) {
-        let db = &self.0.db;
-        if !db.start_cli_job(id.clone(), now()).await.unwrap_or(false) {
-            return;
-        }
-        self.changed();
-        let Ok(job) = db.cli_job(id.clone()).await else {
-            return;
-        };
-        let token = CancellationToken::new();
-        if let Ok(mut live) = self.0.cli_live.lock() {
-            live.insert(id.clone(), token.clone());
-        }
-        let (state, code) = match find_program(job.tool.program()) {
-            None => {
-                let note = format!("No se encontró «{}» en el PATH.\n", job.tool.program());
-                db.append_cli_output(id.clone(), note, now()).await.ok();
-                (CliState::Failed, None)
-            }
-            Some(program) => {
-                let args = job.tool.args(&job.prompt);
-                let env = job.tool.env();
-                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-                let cwd = std::path::PathBuf::from(&job.project_path);
-                let cancel = token.clone();
-                let runner = async move {
-                    let mut send = |text: &str| {
-                        let _ = tx.send(text.to_owned());
-                    };
-                    run_process(&program, &args, env, &cwd, &cancel, &mut send).await
-                };
-                let drain = async {
-                    while let Some(mut chunk) = rx.recv().await {
-                        while let Ok(more) = rx.try_recv() {
-                            chunk.push_str(&more);
-                        }
-                        db.append_cli_output(id.clone(), chunk, now()).await.ok();
-                        self.changed();
-                    }
-                };
-                let (exit, ()) = tokio::join!(runner, drain);
-                match exit {
-                    Ok(Exit::Cancelled) => (CliState::Cancelled, None),
-                    Ok(Exit::Code(Some(0))) => (CliState::Completed, Some(0)),
-                    Ok(Exit::Code(code)) => (CliState::Failed, code),
-                    Err(error) => {
-                        log_warn!("cli: no se pudo lanzar {}: {error}", job.tool.program());
-                        db.append_cli_output(
-                            id.clone(),
-                            format!("No se pudo lanzar: {error}\n"),
-                            now(),
-                        )
-                        .await
-                        .ok();
-                        (CliState::Failed, None)
-                    }
-                }
-            }
-        };
-        if let Ok(mut live) = self.0.cli_live.lock() {
-            live.remove(&id);
-        }
-        log_info!(
-            "cli: trabajo {id} ({}) terminó como {}",
-            job.tool.as_str(),
-            state.as_str()
-        );
-        let closed = db.finish_cli_job(id, state, code, now()).await;
-        self.changed();
-        if let Ok(Some(done)) = closed
-            && state != CliState::Cancelled
-        {
-            let event = if state == CliState::Completed {
-                "cli_finished"
-            } else {
-                "cli_failed"
-            };
-            if state == CliState::Failed {
-                (self.0.alert)(
-                    "Una herramienta falló",
-                    &format!(
-                        "{} en «{}» terminó con error.",
-                        done.tool.as_str(),
-                        done.project_name
-                    ),
-                );
-            }
-            self.fire_event(event, &Self::describe_cli(&done)).await;
-        }
-    }
-
-    fn describe_cli(job: &CliJob) -> String {
-        let tail: String = job
-            .output
-            .chars()
-            .rev()
-            .take(600)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!(
-            "Trabajo {} ({}) en el proyecto «{}» [{}]{}\nPedido: {}\nSalida reciente:\n{}",
-            job.id,
-            job.tool.as_str(),
-            job.project_name,
-            job.state.as_str(),
-            job.exit_code
-                .map(|c| format!(", código {c}"))
-                .unwrap_or_default(),
-            clip(&job.prompt, 300),
-            tail
-        )
-    }
-
     /// Busca un proyecto por nombre, sin distinguir mayúsculas.
     async fn find_project(&self, name: &str) -> Option<Project> {
         let needle = name.trim().to_lowercase();
@@ -598,8 +387,7 @@ impl Orchestrator {
             .find(|p| p.name.to_lowercase() == needle)
     }
 
-    /// Informe de solo lectura de un proyecto: git, archivos tocados hace
-    /// poco, herramientas corriendo y trabajos de terminal.
+    /// Informe de solo lectura de un proyecto: git y archivos tocados hace poco.
     async fn project_report(&self, project: &Project) -> String {
         let root = std::path::PathBuf::from(&project.path);
         if !root.is_dir() {
@@ -624,61 +412,11 @@ impl Orchestrator {
                 report.push_str(&format!("- {path} (hace {} s)\n", at.saturating_sub(mtime)));
             }
         }
-        let tools = running_tools(&["codex", "claude", "opencode"]).await;
-        if tools.is_empty() {
-            report.push_str("Procesos de herramientas: ninguno.\n");
-        } else {
-            let list: Vec<String> = tools
-                .iter()
-                .map(|(n, pid)| format!("{n} (pid {pid})"))
-                .collect();
-            report.push_str(&format!("Procesos de herramientas: {}.\n", list.join(", ")));
-        }
-        if let Ok(jobs) = self.0.db.cli_jobs(20).await {
-            for job in jobs
-                .iter()
-                .filter(|j| j.project_id == project.id && !j.state.is_terminal())
-            {
-                report.push_str(&format!(
-                    "Trabajo {} ({}) [{}]{}\n",
-                    job.id,
-                    job.tool.as_str(),
-                    job.state.as_str(),
-                    if job.stalled {
-                        " sin salida hace rato"
-                    } else {
-                        ""
-                    }
-                ));
-            }
-        }
         report
     }
+
     /// Revisa los schedules vencidos y los pone a correr.
     async fn tick(&self) {
-        match self.0.db.mark_stalled_cli_jobs(CLI_STALL_SECS, now()).await {
-            Ok(stalled) if !stalled.is_empty() => {
-                self.changed();
-                for job in stalled {
-                    log_warn!(
-                        "cli: el trabajo {} lleva {CLI_STALL_SECS} s sin salida",
-                        job.id
-                    );
-                    (self.0.alert)(
-                        "Una herramienta parece trabada",
-                        &format!(
-                            "{} en «{}» no da señales hace {} min.",
-                            job.tool.as_str(),
-                            job.project_name,
-                            CLI_STALL_SECS / 60
-                        ),
-                    );
-                    self.fire_event("cli_stalled", &Self::describe_cli(&job))
-                        .await;
-                }
-            }
-            _ => {}
-        }
         let due = match self.0.db.claim_due_schedules(now()).await {
             Ok(due) => due,
             Err(error) => {
@@ -1561,35 +1299,6 @@ impl Orchestrator {
                 Some(found) => self.project_report(&found).await,
                 None => format!("No existe el proyecto «{project}»; usá list_projects."),
             },
-            Action::RunCli {
-                project,
-                tool,
-                prompt,
-            } => {
-                let Some(found) = self.find_project(&project).await else {
-                    return format!("No existe el proyecto «{project}»; usá list_projects.");
-                };
-                let Some(tool) = CliTool::parse(&tool) else {
-                    return "Herramienta desconocida: usá codex, claude u opencode.".into();
-                };
-                match self.start_cli(found.id, tool, prompt, Origin::Agent).await {
-                    Ok(job) if self.autonomous() => format!("Trabajo {} lanzado.", job.id),
-                    Ok(job) => format!(
-                        "Trabajo {} propuesto; empezará cuando la persona lo apruebe.",
-                        job.id
-                    ),
-                    Err("busy") => "Hay demasiados trabajos de terminal en curso.".into(),
-                    Err(code) => format!("No se pudo proponer ({code})."),
-                }
-            }
-            Action::CliStatus { id } => match db.cli_job(id).await {
-                Ok(job) => Self::describe_cli(&job),
-                Err(_) => "No existe ese trabajo.".into(),
-            },
-            Action::CancelCli { id } => match self.cancel_cli(&id).await {
-                Ok(()) => format!("Trabajo {id} cancelado."),
-                Err(_) => "No se pudo cancelar: no existe o ya terminó.".into(),
-            },
             Action::Remember {
                 category,
                 title,
@@ -2021,9 +1730,6 @@ fn action_label(action: &Action) -> String {
         Action::Hook { name, event, .. } => format!("Crear hook «{name}» ({event})"),
         Action::ListProjects => "Listar proyectos".into(),
         Action::ProjectStatus { project } => format!("Estado del proyecto {project}"),
-        Action::RunCli { project, tool, .. } => format!("Ejecutar {tool} en {project}"),
-        Action::CliStatus { .. } => "Consultar una tarea de terminal".into(),
-        Action::CancelCli { .. } => "Cancelar una tarea de terminal".into(),
         Action::SaveSkill { name, .. } => format!("Guardar skill {name}"),
         Action::Remember { title, .. } => format!("Recordar: {}", clip(title, 60)),
         Action::Recall { query, .. } => match query {

@@ -27,7 +27,7 @@ Boetos vive en el escritorio como un avatar que no roba el foco y un panel que s
 - **Revisar cambios de código (diffs):** resume y señala riesgos con referencias verificadas a archivo y líneas; nunca confirma una referencia inventada. Si el diff es grande, lo divide en subtareas.
 - **Delegar en agentes:** un agente principal («Boetos») y subagentes con prompt, modelo y tope de vueltas propios; vista de actividad en tiempo real, cancelación y reintento.
 - **Automatizar:** cron y hooks (corren con la app abierta; lo que proponga un agente espera tu aprobación).
-- **Trabajar con proyectos:** registrar carpetas y lanzar `codex`, `claude` u `opencode` dentro de ellas (lista cerrada, sin shell).
+- **Seguir proyectos:** registrar carpetas y preguntarle por su estado de git y sus archivos recientes (solo lectura).
 - **Extender:** skills (instrucciones), servidores MCP locales con permisos revocables y perfiles de modelo.
 - **Voz:** dictado y respuestas habladas (reconocimiento local con whisper.cpp, [ADR-0005](Docs/adr/0005-whisper-local.md)).
 - **Personalizar:** temas de personaje (`theme.json` + `character.svg`), idioma español/inglés, inicio con el sistema, tamaño y sonidos.

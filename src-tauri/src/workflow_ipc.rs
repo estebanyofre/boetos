@@ -562,7 +562,18 @@ pub async fn workflow_manage(
                     }
                     (id, WorkflowStatus::Approved)
                 }
-                WorkflowAction::Activate { id } => (id, WorkflowStatus::Active),
+                WorkflowAction::Activate { id } => {
+                    // Uno inválido quedaría «activo» sin correr nunca: el planificador lo saltea.
+                    let record = db
+                        .get(&id)
+                        .await
+                        .map_err(|error| error.to_string())?
+                        .ok_or("not_found")?;
+                    if let Some(issue) = validate(&record.definition, &service.catalog).first() {
+                        return Err(format!("{}: {}", issue.path, issue.message));
+                    }
+                    (id, WorkflowStatus::Active)
+                }
                 WorkflowAction::Pause { id } => (id, WorkflowStatus::Paused),
                 _ => unreachable!(),
             };

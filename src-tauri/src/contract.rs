@@ -1183,33 +1183,6 @@ pub struct ProjectView {
     pub path: String,
 }
 
-/// Trabajo de terminal; `tool` ∈ codex|claude|opencode y `state` ∈
-/// pending|queued|running|completed|failed|cancelled.
-#[derive(Debug, Serialize, TS)]
-pub struct CliJobView {
-    pub id: String,
-    pub project_id: String,
-    pub project_name: String,
-    pub tool: String,
-    pub prompt: String,
-    pub state: String,
-    /// user|agent.
-    pub origin: String,
-    pub exit_code: Option<i32>,
-    /// Cola de la salida combinada.
-    pub output: String,
-    /// Sin salida durante el plazo de vigilancia.
-    pub stalled: bool,
-    #[ts(type = "number")]
-    pub created_at: u64,
-    #[ts(type = "number | null")]
-    pub started_at: Option<u64>,
-    #[ts(type = "number | null")]
-    pub last_output_at: Option<u64>,
-    #[ts(type = "number | null")]
-    pub finished_at: Option<u64>,
-}
-
 /// Operaciones de administración de la orquestación.
 #[derive(Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -1246,20 +1219,6 @@ pub enum OrchestraAction {
     RemoveProject {
         id: String,
     },
-    /// La persona lanza una herramienta de terminal en un proyecto (sin aprobación previa).
-    StartCli {
-        project_id: String,
-        tool: String,
-        prompt: String,
-    },
-    /// Aprueba un trabajo propuesto por un agente.
-    ApproveCli {
-        id: String,
-    },
-    /// Detiene un trabajo en curso o rechaza uno pendiente.
-    CancelCli {
-        id: String,
-    },
     /// Activa o desactiva que los agentes actúen sin pedir aprobación.
     SetAutonomy {
         enabled: bool,
@@ -1273,7 +1232,6 @@ pub struct OrchestraView {
     pub triggers: Vec<TriggerView>,
     pub runs: Vec<RunView>,
     pub projects: Vec<ProjectView>,
-    pub cli_jobs: Vec<CliJobView>,
     /// Los agentes crean y lanzan sin pedir aprobación.
     pub autonomous: bool,
 }

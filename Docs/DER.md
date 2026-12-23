@@ -18,7 +18,7 @@ La migración 0015 agrega `workflow_run` (versión, hash, disparador, estado, ti
 
 La migración 0016 agrega el planificador: `workflow_trigger_state` guarda un cursor por `(workflow_id, trigger_id)` — próxima fecha, versión para la que se calculó, contador y última medición de sondeos, último error de sonda y el estado de detección de cambio en JSON (`poll`: valor anterior, ids vistos como huellas SHA-256 acotadas y candidato pendiente de `for`). Activar un workflow borra sus cursores, para que la primera medición cebe. `workflow_scheduler` guarda una sola fila: el interruptor «pausar todos» y los topes de disparos automáticos por hora y simultáneos. Los cursores no guardan contenido de personas ni secretos: solo lo que la sonda midió.
 
-La migración 0009 guarda proyectos (una carpeta de trabajo cada uno) y trabajos de terminal: una herramienta externa (Codex, Claude Code u OpenCode) lanzada dentro de la carpeta de un proyecto. Lo que propone un agente queda pendiente hasta que la persona lo aprueba. Borrar un proyecto se lleva sus trabajos en cascada; la carpeta no se toca. `cli_job.output` conserva solo la cola de la salida (20 000 caracteres), que es contenido producido por una herramienta externa dentro de SQLite.
+La migración 0009 guarda proyectos (una carpeta de trabajo cada uno). También creaba `cli_job`, los trabajos de terminal; la migración 0019 (TK #93) la borra con su historial, elimina los disparadores que escuchaban `cli_finished`, `cli_failed` o `cli_stalled` y pone en `paused` los workflows aprobados o activos cuya versión vigente usa esos eventos.
 
 ```mermaid
 erDiagram
@@ -135,7 +135,6 @@ erDiagram
     WORKFLOW_RUN ||--o{ WORKFLOW_STEP : run_id
     WORKFLOW ||--o{ WORKFLOW_STATE : workflow_id
     WORKFLOW ||--o{ WORKFLOW_TRIGGER_STATE : workflow_id
-    PROJECT ||--o{ CLI_JOB : project_id
 
     CATALOG_ITEM {
       TEXT id PK
@@ -264,17 +263,6 @@ erDiagram
       TEXT name UK
       TEXT path UK
     }
-    CLI_JOB {
-      TEXT id PK
-      TEXT project_id FK
-      TEXT tool
-      TEXT prompt
-      TEXT state
-      TEXT origin
-      INTEGER exit_code
-      TEXT output
-      INTEGER stalled
-    }
 ```
 
 - `profile` guarda solo permanentes y temporales (estos con prompt propio y vencimiento); los predefinidos (`predefined-rapido`, `predefined-profundo`) se derivan al arrancar y nunca se guardan. Un perfil combina proveedor, modelo y nivel de razonamiento. Los ids se liberan al borrar, sin transferir asignaciones al próximo titular (disparadores `profile_cleanup` y `profile_initial_permissions`).
@@ -304,4 +292,3 @@ erDiagram
 | `workflow_step.run_id` → `workflow_run` | `CASCADE` |
 | `workflow_state.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_trigger_state.workflow_id` → `workflow` | `CASCADE` |
-| `cli_job.project_id` → `project` | `CASCADE` |
