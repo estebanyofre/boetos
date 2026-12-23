@@ -197,7 +197,7 @@ fn default_config() -> VoiceConfig {
         executable: String::new(),
     };
     VoiceConfig {
-        language: "es".into(),
+        language: crate::host_text::language().into(),
         stt: side("openai"),
         tts: side(if cfg!(any(target_os = "windows", target_os = "macos")) {
             "system"

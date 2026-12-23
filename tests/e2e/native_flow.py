@@ -433,11 +433,6 @@ def step_settings(panel: Page, stub: StubProvider) -> None:
     except Exception:
         output.select_option(label="JSON como texto")
     tid(panel, "panel:settings-max-tokens").fill("2048")
-    language = tid(panel, "panel:settings-language")
-    try:
-        language.select_option("es")
-    except Exception:
-        language.select_option(label="Español")
     tid(panel, "panel:settings-save").click()
     expect(tid(panel, "panel:settings-status")).to_contain_text("Ajustes guardados.", timeout=15_000)
     record("settings_saved", "pass", f"endpoint={stub.endpoint}")

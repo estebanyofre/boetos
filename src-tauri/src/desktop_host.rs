@@ -39,7 +39,8 @@ use crate::{
     chat_ipc::ChatService,
     contract::{
         AGENT_OPEN_SETTINGS_EVENT, AGENT_SETTING_EVENT, CONVERSATION_MESSAGE_EVENT, LANGUAGE_EVENT,
-        McpGrantAction, McpGrantView, PANEL_LABEL, ProposalResult, WORKFLOWS_LABEL,
+        LanguageSetting, McpGrantAction, McpGrantView, PANEL_LABEL, ProposalResult,
+        WORKFLOWS_LABEL,
     },
     credential_ipc::DesktopCredentials,
     credentials::CredentialStore,
@@ -403,7 +404,7 @@ impl DesktopHost {
                     })
                     .await
                     .map_err(|_| msg.clone())?;
-                language_changed(&self.app);
+                language_changed(&self.app).await;
             }
             "theme.default" => self
                 .app
@@ -2266,8 +2267,36 @@ fn panel(window: &WebviewWindow) -> Reply<()> {
 }
 
 /// Avisa a la ventana de workflows que vuelva a pedir el idioma.
-pub(crate) fn language_changed(app: &AppHandle) {
-    crate::shell::report(app.emit_to(WORKFLOWS_LABEL, LANGUAGE_EVENT, ()));
+pub(crate) async fn language_changed(app: &AppHandle) {
+    let preferences = app.state::<crate::task_ipc::DesktopTasks>().preferences();
+    match preferences.load().await {
+        Ok(saved) => {
+            crate::host_text::set_language(&saved.language);
+            crate::shell::refresh_texts(app);
+        }
+        Err(error) => log_warn!("no se pudo leer el idioma para los menús: {error}"),
+    }
+    for window in [PANEL_LABEL, WORKFLOWS_LABEL] {
+        crate::shell::report(app.emit_to(window, LANGUAGE_EVENT, ()));
+    }
+}
+
+/// Cambia el idioma de toda la app: ventanas, menús y avisos del sistema (solo panel).
+///
+/// # Errores
+/// `"denied"` desde otra ventana; `"storage"` si no se pudo guardar.
+#[tauri::command]
+pub async fn set_language(
+    window: WebviewWindow,
+    host: State<'_, Arc<DesktopHost>>,
+    language: LanguageSetting,
+) -> Result<(), String> {
+    if window.label() != PANEL_LABEL {
+        return Err("denied".into());
+    }
+    host.apply("language", &json!(language))
+        .await
+        .map_err(|_| "storage".into())
 }
 
 /// Idioma de la interfaz (`es` o `en`), para que todas las ventanas usen el mismo.

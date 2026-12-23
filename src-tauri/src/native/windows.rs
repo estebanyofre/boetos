@@ -168,9 +168,9 @@ pub fn show_context_menu(window: &WebviewWindow) -> Result<(), String> {
         let menu = Menu::with_items(
             app,
             &[
-                &crate::shell::item(app, "hide-avatar", "Ocultar avatar")?,
+                &crate::shell::item(app, "hide-avatar")?,
                 &crate::shell::places_menu(app)?,
-                &crate::shell::item(app, "open-panel", "Abrir panel")?,
+                &crate::shell::item(app, "open-panel")?,
             ],
         )?;
         window.popup_menu(&menu)

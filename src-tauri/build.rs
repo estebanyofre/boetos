@@ -51,6 +51,7 @@ fn main() {
         "set_autostart",
         "get_active_theme",
         "get_language",
+        "set_language",
         "theme_manage",
         "memory_manage",
         "voice_get_config",
