@@ -39,12 +39,12 @@ Boetos debe poder quedar abierto todo el día sin notarse, responder al instante
 
 ## Controles en CI (PERF-02)
 
-| Control | Umbral | Estado (2026-12-19) |
+| Control | Umbral | Estado |
 |---|---|---|
 | Tamaño de bundle por ventana | Presupuesto acordado + 5 % | En el CI, solo informa; bloquea cuando exista `.github/workflows/bundle-budgets.json`. |
-| Benchmarks `criterion` del núcleo (transiciones, snapshot, validador, preparación de diffs grandes) | Regresión > 10 % requiere justificación | Solo local: `crates/boetos-tasks/benchmarks/perf_02.rs` y `crates/boetos-review/benches/review.rs` (comandos en [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md)). Entran al CI cuando haya presupuesto y línea base. |
+| Benchmarks `criterion` del núcleo (transiciones, snapshot, validador, preparación de diffs grandes) | Regresión > 10 % requiere justificación | Solo local: `crates/boetos-tasks/benchmarks/perf_02.rs` y `crates/boetos-review/benches/review.rs` (comandos en [referencias de la fase 0](registros/2026-12-18-fase-0-referencias.md)). Entran al CI cuando haya presupuesto y línea base. |
 | Tiempo de arranque headless del núcleo | Presupuesto acordado | Solo local: `cargo run --locked --release -p boetos-tasks --example headless_startup -- 20`. |
 
-El CI de GitHub Actions está pausado; la validación es local, con los comandos de [AGENTS.md](../AGENTS.md).
+El CI de GitHub Actions está desactivado hasta tener una corrida en verde; la validación es local, con los comandos de [AGENTS.md](../AGENTS.md).
 
 Las mediciones de UI y memoria por SO se registran manualmente en cada entrega hasta disponer de equipos de CI con sesión gráfica.

@@ -1,4 +1,4 @@
-# UML — flujo de tareas
+# UML — tareas, ejecuciones y workflows
 
 El `ServicioDeTareas` es el conjunto de casos de uso Rust. No es el Coordinador, que es el agente principal descrito en [Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md).
 
@@ -88,6 +88,69 @@ stateDiagram-v2
 
 Al reiniciar la app, todo intento activo (`queued`, `running` o `cancelling`) pasa a `interrupted`; no se repite solo.
 
+## Estados de una ejecución de agente
+
+Una ejecución (`agent_run`) no es un intento: la corre el `Orchestrator` y no tiene etapas, tiene pasos.
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued: Chat, schedule, hook o delegación
+  queued --> running: Hay lugar entre las simultáneas
+  queued --> cancelled: Cancelada antes de empezar
+  running --> completed: Respuesta final
+  running --> failed: Error, tope de tiempo o tokens, acción repetida
+  running --> cancelled: Cancelada, o se canceló quien la delegó
+  queued --> failed: La app se cortó (error interrupted)
+  completed --> [*]
+  failed --> [*]
+  cancelled --> [*]
+```
+
+Una ejecución no espera permisos: si una acción lo necesita, deja la tarjeta en un chat y sigue ([Aprobaciones](SECURITY_MODEL.md#aprobaciones)). Al abrir la app, lo que había quedado en `queued` o `running` pasa a `failed` con el error `interrupted`.
+
+## Estados de un workflow
+
+```mermaid
+stateDiagram-v2
+  [*] --> draft: Creado, importado o propuesto
+  draft --> approved: La persona aprueba
+  approved --> active: Activar
+  active --> paused: Pausar
+  paused --> active: Reanudar
+  approved --> draft: Cambia el contenido
+  active --> draft: Cambia el contenido
+  paused --> draft: Cambia el contenido
+```
+
+Solo `active` se dispara solo. Aprobar la tarjeta del agente, o un chat en Automático, recorre `draft → approved → active` de una vez. Mover pasos en el lienzo no cambia el contenido.
+
+## Estados de un run de workflow
+
+```mermaid
+stateDiagram-v2
+  [*] --> running
+  [*] --> queued: Concurrencia en cola
+  [*] --> ignored: No entró por concurrencia o tope
+  queued --> running
+  queued --> cancelled
+  running --> waiting_for_human: Paso human.*
+  waiting_for_human --> running: Respuesta o vencimiento
+  waiting_for_human --> cancelled
+  waiting_for_human --> interrupted: Tras un reinicio no se puede continuar
+  running --> completed
+  running --> failed: Error o plazo
+  running --> cancelled
+  running --> interrupted: Se cerró la app
+  queued --> interrupted: Se cerró la app
+  completed --> [*]
+  failed --> [*]
+  cancelled --> [*]
+  interrupted --> [*]
+  ignored --> [*]
+```
+
+`failed`, `cancelled` e `interrupted` se pueden reintentar: es un run nuevo que reutiliza lo ya confirmado. Uno en `waiting_for_human` vuelve a esperar al abrir la app, salvo que el workflow haya cambiado o quede un efecto sin confirmar.
+
 ## Etapas dentro de `running`
 
 Las etapas no alteran las transiciones de estado; se persisten como eventos `stage_changed`. El contrato define ocho etapas: las cinco del recorrido directo y las tres de la revisión dividida.
@@ -163,6 +226,6 @@ sequenceDiagram
   Svc-->>UI: Publica estado terminal
   opt Llega un resultado tardío
     Run-->>Svc: Resultado del intento cancelado
-    Note over Svc,DB: Se descarta; el estado no cambia
+    Note over Svc,DB: Se descarta y el estado no cambia
   end
 ```

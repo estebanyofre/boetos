@@ -93,7 +93,7 @@ jobs:
       - name: Comprobación de tipos (npm run check)
         run: npm run check
 
-      - name: Unitarios del frontend y contrato de permisos del IPC
+      - name: Unitarios del frontend, contrato de permisos del IPC y documentos
         run: npm run test:unit
 
       - name: Build del frontend (npm run build)

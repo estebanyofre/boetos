@@ -11,11 +11,45 @@ En el MVP, el host Rust media toda operación sensible. En la revisión, el mode
 | Exposición de credenciales | Keychain/Credential Manager; nunca devolverlas al frontend ni incluirlas en prompts, logs, `params_json`, grabaciones de evaluación o exportaciones. |
 | Credencial enviada a otro destino | Una clave por familia; la sesión de ChatGPT solo se envía a `api.openai.com` y el ID token se verifica antes de guardarla. El agente no puede iniciarla ni cerrarla. Sus tokens viven solo en el almacén del SO. |
 | Confundir suscripción con facturación por API | Mostrar el modo de autenticación y consumo seleccionado. Usar el login oficial del agente para cuentas personales; evitar importar cookies o tokens de otras aplicaciones y cualquier fallback automático a API con costo. |
-| IPC de escritorio demasiado amplio | Capacidades Tauri mínimas por ventana (el avatar solo accede a comandos de gesto, visibilidad, apertura del panel y registro de errores del frontend, no a comandos de tareas ni ajustes); el seguimiento global del cursor y del teclado existe solo durante un gesto iniciado sobre el avatar y únicamente detecta la suelta del botón y Escape, sin registrar ni transmitir otras entradas; validar comandos y parámetros en Rust; no cargar contenido remoto en ventanas con IPC. |
+| IPC de escritorio demasiado amplio | Capacidades Tauri mínimas por ventana (el avatar solo accede a gesto, menú, tema, aviso de workflow en espera y registro de errores del frontend, no a comandos de tareas ni ajustes); el seguimiento global del cursor y del teclado existe solo durante un gesto iniciado sobre el avatar y únicamente detecta la suelta del botón y Escape, sin registrar ni transmitir otras entradas; validar comandos y parámetros en Rust; no cargar contenido remoto en ventanas con IPC. |
 | API privada de macOS para transparencia | `macOSPrivateApi` se limita a lo necesario para la ventana transparente; se documenta la exclusión de la Mac App Store ([ADR-0001](adr/0001-shell-de-escritorio.md)). |
 | Estado engañoso al cancelar | Distinguir solicitud, confirmación y pérdida de contacto. Explicar que cancelar no retira contenido ya enviado. |
 | Historial sensible | Borrado y retención configurables; evitar copiar entradas completas en auditoría. Documentar cómo se protegen o eliminan exportaciones y copias. Las ejecuciones de agentes guardan objetivo, resultado y el texto de cada paso (acciones con sus argumentos incluidas): se eliminan con el agente o al vencer la retención que la persona elija en Ajustes › General (de fábrica se conserva todo; el agente no puede cambiarla). La purga corre al abrir la app y una vez por día, y borra tareas, ejecuciones, llamadas MCP y ejecuciones de workflows terminadas; no toca mensajes, memorias ni la actividad de chats fijados. SQLite reutiliza el espacio liberado, pero no sobrescribe los datos borrados. Un hook sobre `conversation_message` guarda un recorte del mensaje de la persona como objetivo de otra ejecución. |
 | Casos de evaluación con datos reales | El golden set del repositorio solo contiene código propio o de licencia compatible. Exportar un caso del usuario es una acción explícita que muestra qué se copiará, se guarda localmente y no se envía a ningún servicio sin otra confirmación. |
+
+## Qué puede tocar un agente
+
+Un agente no tiene terminal, sistema de archivos ni red propios. Todo efecto pasa por una de estas vías:
+
+| Vía | Alcance real |
+|---|---|
+| Acciones de Boetos ([protocolo](AGENT_PROTOCOL.md#protocolo-de-acciones)) | Lista cerrada: memoria, avisos, otros agentes, automatizaciones, ajustes y lectura de proyectos. |
+| Servidor MCP local | **Sin aislamiento.** Es un programa que corre con los permisos de la persona: puede leer y modificar sus archivos y usar la red, más allá de lo que declaren sus herramientas. Boetos controla qué herramienta se llama, no qué hace el programa. |
+| Servidor MCP remoto | Lo que haga el servicio con los argumentos recibidos y la sesión iniciada. |
+| Workflow | Lo declarado en sus permisos, que el motor aplica ([Workflows](#workflows)). Sus herramientas MCP tienen el mismo alcance que en las filas anteriores. |
+
+Asignar un servidor, habilitar una herramienta o exigir aprobación reduce **cuándo** se usa, pero no encierra al proceso. Por eso el alta muestra el comando exacto y advierte que corre con los permisos de la persona: conviene instalar solo servidores de confianza. Existe un lanzador aislado para Windows ([detalle](AGENT_PROTOCOL.md#aislamiento-de-servidores-mcp)), pero ninguna vía de la app lo usa.
+
+## Aprobaciones
+
+Esta es la única tabla de aprobaciones; los demás documentos enlazan acá. La regla es `boetos_tasks::approval_for` y su porqué está en [ADR-0013](adr/0013-niveles-de-aprobacion.md).
+
+| Qué hace la acción | Manual | Semiautomático (de fábrica) | Automático |
+|---|---|---|---|
+| Nada sobre datos ni servicios (buscar un componente, cargar acciones, preguntarle a la persona) | Libre | Libre | Libre |
+| Leer (memoria, proyectos, ajustes, herramienta MCP declarada de solo lectura) | Pregunta cada vez | Libre | Libre |
+| Cambiar, avisar, gastar o enviar | Pregunta cada vez | Pregunta: esta vez, siempre o rechazar | Libre |
+| Agregar, quitar o cambiar servidores y herramientas MCP; cambiar la dirección del proveedor | Pregunta cada vez | Pregunta cada vez, sin «siempre» | Libre |
+| Proponer un workflow | Tarjeta con resumen y permisos | Tarjeta, sin «siempre» | Se activa solo |
+| Usar una skill publicada por un servidor MCP | Pregunta cada vez | Una vez, y de nuevo si cambia | Libre |
+| Escribir una clave o iniciar sesión | Siempre la persona | Siempre la persona | Siempre la persona |
+| Cambiar su nivel, sus permisos «siempre», la retención o los perfiles | El agente no puede | El agente no puede | El agente no puede |
+
+- El nivel es de cada chat y de cada automatización, y se lee antes de cada acción. Si no se puede leer, rige Manual. Los [topes](AGENT_PROTOCOL.md#topes) rigen en los tres.
+- Un subagente usa el nivel del chat del que salió. Ni él ni una automatización esperan: dejan la tarjeta en un chat y siguen con lo que no dependa de ella.
+- Las tarjetas vencen a las 24 horas o al cerrar la app. «Siempre» se revoca en Ajustes y deja de valer si cambia la herramienta, el workflow o el manifiesto.
+- **Riesgo aceptado en Automático:** un texto ajeno (una web, un correo) puede provocar efectos sin revisión, incluido cambiar la dirección del proveedor del chat, adonde viaja la clave guardada. No es el nivel de fábrica y el selector lo advierte.
+- «Solo lectura» lo declara el servidor MCP; Boetos no puede comprobarlo.
 
 ## Workflows
 
@@ -25,7 +59,7 @@ En seco no se llama al proveedor, no se notifica ni se persiste `state.set`; se 
 
 Un intento con efectos se registra antes de delegar al host. Un reintento puede reutilizar salidas confirmadas solo con la misma versión e inputs; ante un efecto sin confirmar, el motor bloquea el reintento para evitar repetirlo.
 
-**Workflows propuestos por el agente (TK #56).** Solo el agente principal, dentro de un chat con la persona, puede buscar componentes, validar, ensayar y proponer workflows; un subagente o una automatización recibe el rechazo sin que el host se entere. En Manual y Semiautomático, proponer le pide aprobación a la persona con un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo, costo y permisos declarados), nunca redactado por el modelo. En Automático se activa sin tarjeta. Ensayar una definición no guardada la deja como borrador del agente (sin aprobar ni activar). El texto del modelo nunca aprueba: la decisión llega por `proposal_resolve` desde el panel.
+**Workflows propuestos por el agente (TK #56).** Solo el agente principal, dentro de un chat con la persona, puede buscar componentes, validar, ensayar y proponer workflows; un subagente o una automatización recibe el rechazo sin que el host se entere. Si el nivel exige aprobación ([tabla](#aprobaciones)), la tarjeta muestra un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo, costo y permisos declarados) y nunca redactado por el modelo. Ensayar una definición no guardada la deja como borrador del agente (sin aprobar ni activar). El texto del modelo nunca aprueba: la decisión llega por `proposal_resolve` desde el panel.
 
 **Archivos, red y MCP en workflows (TK #59).** Las rutas de `file.*` se canonicalizan antes de compararlas con `permissions.fs` (sin `..`, sin enlaces que escapen; leer vale en carpetas de lectura o escritura, escribir solo en las de escritura; tope de 1 MiB; `file.delete` es destructivo y no borra carpetas con contenido). `http.request` y `rss.read` exigen el dominio de cada URL en `permissions.net` (exacto o `*.dominio`), sin credenciales en la URL; las redirecciones se siguen a mano y cada destino se vuelve a comprobar, y `Authorization`/`Cookie` no viajan a otro dominio. Plazo de 60 s como máximo, 1 MiB de respuesta, sin proxy del sistema. `mcp.call` y `mcp.query` fijan servidor y herramienta en la definición (una expresión se rechaza al validar), exigen el par `servidor:herramienta` en `permissions.mcp` y pasan por la misma `ToolGateway` del agente: la herramienta debe estar habilitada y permitida para ese workflow al activarlo, o con «siempre» del agente (si el descriptor cambió, deja de valer). `mcp.query` además solo acepta herramientas que el servidor declara de solo lectura (una pista, no una garantía: por eso es lo único permitido como sonda). Todo lo que vuelve de la red, de MCP o de `file.read` se marca como no confiable. El webhook local (TK #62) escucha solo en `127.0.0.1:47821` y exige el token del workflow (en el almacén del SO, rotable desde la ventana; sin token no pasa nada y el cuerpo se valida contra los `inputs`). La carpeta vigilada solo mira rutas declaradas en `permissions.fs`. El permiso de un workflow con MCP (TK #67 y #94) se da al activarlo y vale solo para él: no le da «siempre» al agente. Las pausas `human.*` (TK #66) solo se responden desde la ventana de workflows o la tarjeta del panel (`workflow_answer`; el avatar solo sabe si hay alguna): el agente no puede contestarlas, y vencidas siguen por `expired`, nunca por el puerto de aprobación.
 
@@ -43,13 +77,12 @@ Qué controles están aplicados hoy, para que la tabla anterior no se lea como s
 
 | Integración | Aislamiento efectivo |
 |---|---|
-| Servidores MCP en ejecución autónoma | La ejecución autónoma no está habilitada. Existe un lanzador aislado para Windows (`McpStdio::isolated`: AppContainer sin capacidades dentro de un Job Object, [detalle](AGENT_PROTOCOL.md#panel-de-herramientas-mcp-y-skills)), pero ningún camino de la app lo usa todavía. |
 | Servidores MCP desde el panel | Modo de confianza: corren con los permisos de la persona. Cada llamada se aprueba una sola vez, con un token que vence a los 90 segundos; la pasarela vuelve a verificar perfil, asignación y habilitación cada 100 ms y antes de entregar el resultado. Solo se termina el proceso directo. |
-| Servidores MCP pedidos por el agente (TK #48 a #51) | Modo de confianza. Qué pide permiso lo decide el nivel del chat ([ADR-0013](adr/0013-niveles-de-aprobacion.md)); escribir claves e iniciar sesión, siempre la persona. La tarjeta muestra el comando exacto (o el dominio remoto) y su advertencia. «Siempre» queda atado al descriptor de la herramienta y se revoca en Ajustes. Los tokens y secretos van al almacén del SO y no pasan por el modelo, SQLite ni el registro. Un remoto exige https (o loopback), sin redirecciones y con respuesta acotada. El resultado de una herramienta vuelve al modelo marcado como contenido externo. El agente no puede tocar claves, su autonomía ni asignaciones. Sigue sin haber aislamiento del proceso local. |
+| Servidores MCP pedidos por el agente (TK #48 a #51) | Modo de confianza. Qué pide permiso está en [Aprobaciones](#aprobaciones). La tarjeta muestra el comando exacto (o el dominio remoto) y su advertencia. Los tokens y secretos van al almacén del SO y no pasan por el modelo, SQLite ni el registro. Un remoto exige https (o loopback), sin redirecciones y con respuesta acotada. El resultado de una herramienta vuelve al modelo marcado como contenido externo. |
 | Inicio de sesión OAuth en MCP remotos (TK #88) | PKCE y vuelta a `127.0.0.1`; la página de inicio de sesión debe estar en el dominio del emisor; claves y sesión en el almacén del SO, sin llegar a la UI, SQLite, el modelo ni el registro; el navegador solo se abre tras aprobar una tarjeta ([ADR-0011](adr/0011-inicio-de-sesion-mcp.md)). |
 | Skills publicadas por servidores MCP (TK #86) | Solo de servidores asignados; la persona aprueba el manifiesto completo y cada lectura se verifica (tamaño, SHA-256, encabezado); el texto llega marcado como externo, sin permisos ni ejecución. Riesgo que queda: un texto aprobado puede influir en lo que el agente proponga ([ADR-0012](adr/0012-skills-de-servidores-mcp.md)). |
 | Portapapeles y apertura (workflows) | Portapapeles solo con `permissions.clipboard` (lo leído es no confiable y queda en la traza, hasta 100.000 caracteres); `url.open` solo `http(s)` en dominios declarados; `app.open` solo rutas declaradas, sin argumentos ni intérprete. Los cuatro exigen aprobación de la persona. |
 | Recursos MCP (workflows) | Los permisos «siempre» son por herramienta: un recurso exige servidor asignado al agente, URI fija en `permissions.mcp_resources` y aprobación de la persona (riesgo externo), salvo en Automático. Revocar la asignación corta la lectura; el resultado es no confiable. |
-| Aprobación de workflows del agente | En Manual y Semiautomático siempre la da la persona, con el riesgo y los permisos de los sub-workflows incluidos y un aviso si pide más que **alguna** versión guardada. En Automático se activa solo: es el riesgo aceptado de ese nivel. Ensayar cambios sobre un workflow ya aprobado usa una copia temporal que se borra: no lo devuelve a borrador. |
+| Aprobación de workflows del agente | La tarjeta incluye el riesgo y los permisos de los sub-workflows, y avisa si pide más que **alguna** versión guardada. Ensayar cambios sobre un workflow ya aprobado usa una copia temporal que se borra: no lo devuelve a borrador. |
 
-Boetos no lanza herramientas de terminal ni agentes externos (retirado en el TK #93).
+Boetos no lanza agentes externos de terminal (retirado en el TK #93).

@@ -59,7 +59,7 @@ Nunca publiques claves, tokens, rutas con nombres de personas ni contenido de pe
 1. Esperá a que el issue esté aprobado por el mantenedor.
 2. Creá una rama `tk/<número>-<resumen>` desde `develop` (en tu fork si no tenés acceso de escritura).
 3. Cada commit referencia el issue: `(#N)`.
-4. Corré las validaciones locales de [AGENTS.md](AGENTS.md) (sección «Comandos»). El CI de GitHub está pausado por ahora.
+4. Corré las validaciones locales de [AGENTS.md](AGENTS.md) (sección «Comandos»). El CI de GitHub está desactivado hasta tener una corrida en verde.
 5. Abrí el PR hacia `develop` con la plantilla completa: qué cambia, issue, cómo se probó y entorno de las pruebas manuales.
 6. Cambios de UI, foco o gestos: adjuntá evidencia según [Pruebas gráficas locales](Docs/LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
 7. Actualizá en el mismo PR los documentos que el cambio invalide.
