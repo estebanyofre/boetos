@@ -272,6 +272,8 @@ You can tell it in the chat "lower the volume", "switch to Spanish" or "add the 
 - **adding or removing an MCP server** (the card shows the command that will run or the domain it connects to, and asks for secret values: they never go through the model and are stored in the system keychain), with a "Let the agent use this server" checkbox;
 - **using an MCP tool**: "Allow this time", "Always allow" or "Reject".
 
+If something you approved fails, the card says "Could not apply" and why, and the agent is told too.
+
 "Always" permissions are listed and revoked in **Settings › MCP servers › Agent permissions**; if the server changes the tool, the permission stops applying. The agent never touches your keys, its own approval level, history deletion or profiles. An unanswered card expires after 24 hours or when Boetos closes. You can also add a **remote** server (https address and optional token) from the same panel.
 
 ## 13. Model profiles

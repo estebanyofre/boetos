@@ -1608,7 +1608,7 @@ impl Orchestrator {
         }
         let level = self.level(run_id, conversation).await;
         let title = action_label(english(), &action);
-        let (text, block) = if host_decides(&action) {
+        let (result, block) = if host_decides(&action) {
             let seen = run_id
                 .filter(|_| conversation.is_none())
                 .map(|run| (run.to_owned(), action.clone()));
@@ -1653,7 +1653,7 @@ impl Orchestrator {
                         at: Instant::now(),
                     };
                     match self.hold(held) {
-                        Some(fence) => (CARD_SHOWN.into(), Some((fence, true))),
+                        Some(fence) => (Ok(CARD_SHOWN.into()), Some((fence, true))),
                         None => return (CARD_WAITING.into(), None),
                     }
                 }
@@ -1663,11 +1663,11 @@ impl Orchestrator {
             Some((fence, true)) if conversation.is_none() => {
                 (self.leave_card(run_id, &title, &fence).await, None)
             }
-            block => (text, block),
+            block => (result.unwrap_or_else(|why| why), block),
         }
     }
 
-    /// Corre una acción ya permitida.
+    /// Corre una acción ya permitida. El texto es para el modelo: `Err` si no se pudo hacer.
     async fn execute(
         &self,
         action: Action,
@@ -1675,16 +1675,16 @@ impl Orchestrator {
         run_id: Option<&str>,
         conversation: Option<&str>,
         cancel: &CancellationToken,
-    ) -> (String, Option<(String, bool)>) {
+    ) -> (Result<String, String>, Option<(String, bool)>) {
         if is_host_action(&action) {
             return self
                 .perform_host(action, ApprovalLevel::Automatic, cancel)
                 .await;
         }
-        let text = self
+        let result = self
             .perform(action, caller, run_id, conversation, cancel)
             .await;
-        (text, None)
+        (result, None)
     }
 
     /// Por qué una acción no se puede hacer, antes de molestar a la persona con una tarjeta.
@@ -1860,7 +1860,7 @@ impl Orchestrator {
         &self,
         id: &str,
         decision: &str,
-    ) -> Option<Result<String, &'static str>> {
+    ) -> Option<Result<Result<String, String>, &'static str>> {
         let held = {
             let mut all = self.0.held.lock().ok()?;
             let grant = &all.get(id)?.grant;
@@ -1873,10 +1873,10 @@ impl Orchestrator {
             return Some(Err("expired"));
         }
         if decision == "reject" {
-            return Some(Ok(format!(
+            return Some(Ok(Ok(format!(
                 "La persona rechazó «{}»: no se hizo nada. No lo vuelvas a pedir salvo que ella lo diga.",
                 action_label(false, &held.action)
-            )));
+            ))));
         }
         if decision == "always"
             && let Some(grant) = held.grant
@@ -1892,7 +1892,7 @@ impl Orchestrator {
             .as_deref()
             .and_then(|run| self.live_token(run))
             .unwrap_or_else(|| self.token());
-        let (text, _) = self
+        let (result, _) = self
             .execute(
                 held.action,
                 &held.caller,
@@ -1901,10 +1901,12 @@ impl Orchestrator {
                 &cancel,
             )
             .await;
-        Some(Ok(clip(&text, MAX_HOST_RESULT_CHARS)))
+        let short = |text: String| clip(&text, MAX_HOST_RESULT_CHARS);
+        Some(Ok(result.map(short).map_err(short)))
     }
 
-    /// Ejecuta una acción ya permitida y devuelve el texto que verá el modelo.
+    /// Ejecuta una acción ya permitida y devuelve el texto que verá el modelo: `Err` si no se
+    /// pudo hacer.
     async fn perform(
         &self,
         action: Action,
@@ -1912,17 +1914,17 @@ impl Orchestrator {
         run_id: Option<&str>,
         conversation: Option<&str>,
         cancel: &CancellationToken,
-    ) -> String {
+    ) -> Result<String, String> {
         let db = &self.0.db;
-        let denied = || "No tenés permiso para delegar.".to_owned();
-        match action {
+        let denied = || Err("No tenés permiso para delegar.".to_owned());
+        Ok(match action {
             Action::ListAgents => match db.agents().await {
                 Ok(agents) => agents
                     .iter()
                     .map(|a| format!("{} ({})", a.name, a.role.as_str()))
                     .collect::<Vec<_>>()
                     .join(", "),
-                Err(_) => "Error de almacenamiento.".into(),
+                Err(_) => return Err("Error de almacenamiento.".into()),
             },
             Action::ListRuns => match db.runs(10).await {
                 Ok(runs) if runs.is_empty() => "No hay ejecuciones.".into(),
@@ -1939,11 +1941,11 @@ impl Orchestrator {
                     })
                     .collect::<Vec<_>>()
                     .join("\n"),
-                Err(_) => "Error de almacenamiento.".into(),
+                Err(_) => return Err("Error de almacenamiento.".into()),
             },
             Action::RunStatus { id } => match db.run(id).await {
                 Ok(run) => Self::describe(&run),
-                Err(_) => "No existe esa ejecución.".into(),
+                Err(_) => return Err("No existe esa ejecución.".into()),
             },
             Action::WaitRun { id, timeout_secs } => {
                 let limit = Duration::from_secs(timeout_secs.unwrap_or(60).clamp(1, 120));
@@ -1962,7 +1964,7 @@ impl Orchestrator {
                 }
                 let Some(target) = self.find_agent(&agent).await.filter(|a| a.id != caller.id)
                 else {
-                    return format!("No existe el agente «{agent}»; usá list_agents.");
+                    return Err(format!("No existe el agente «{agent}»; usá list_agents."));
                 };
                 // El subagente hereda el nivel y deja sus tarjetas en el mismo chat.
                 let mut chat = conversation.map(str::to_owned);
@@ -1989,9 +1991,9 @@ impl Orchestrator {
                 {
                     Ok(run) => format!("Ejecución {} iniciada para {}.", run.id, run.agent_name),
                     Err("busy") => {
-                        "Hay demasiadas ejecuciones en curso; esperá a que terminen.".into()
+                        return Err("Hay demasiadas ejecuciones en curso; esperá a que terminen.".into());
                     }
-                    Err(code) => format!("No se pudo delegar ({code})."),
+                    Err(code) => return Err(format!("No se pudo delegar ({code}).")),
                 }
             }
             Action::CancelRun { id } => {
@@ -2000,7 +2002,7 @@ impl Orchestrator {
                 }
                 match self.cancel_run(&id).await {
                     Ok(()) => format!("Ejecución {id} cancelada."),
-                    Err(_) => "No se pudo cancelar: no existe o ya terminó.".into(),
+                    Err(_) => return Err("No se pudo cancelar: no existe o ya terminó.".into()),
                 }
             }
             Action::CreateAgent {
@@ -2024,9 +2026,9 @@ impl Orchestrator {
                         format!("Agente «{}» creado.", agent.name)
                     }
                     Err(RepositoryError::RequestConflict) => {
-                        "Ya existe un agente con ese nombre.".into()
+                        return Err("Ya existe un agente con ese nombre.".into());
                     }
-                    Err(_) => "Datos de agente inválidos.".into(),
+                    Err(_) => return Err("Datos de agente inválidos.".into()),
                 }
             }
             Action::Schedule {
@@ -2037,7 +2039,7 @@ impl Orchestrator {
             } => {
                 let level = self.level(run_id, conversation).await;
                 let draft = trigger_draft(TriggerKind::Schedule, name, Some(cron), None, prompt);
-                self.add_trigger(draft, agent, level).await
+                self.add_trigger(draft, agent, level).await?
             }
             Action::Hook {
                 name,
@@ -2047,7 +2049,7 @@ impl Orchestrator {
             } => {
                 let level = self.level(run_id, conversation).await;
                 let draft = trigger_draft(TriggerKind::Hook, name, None, Some(event), prompt);
-                self.add_trigger(draft, agent, level).await
+                self.add_trigger(draft, agent, level).await?
             }
             Action::ListProjects => match db.projects().await {
                 Ok(list) if list.is_empty() => "No hay proyectos registrados.".into(),
@@ -2056,11 +2058,11 @@ impl Orchestrator {
                     .map(|p| format!("{} → {}", p.name, p.path))
                     .collect::<Vec<_>>()
                     .join("\n"),
-                Err(_) => "Error de almacenamiento.".into(),
+                Err(_) => return Err("Error de almacenamiento.".into()),
             },
             Action::ProjectStatus { project } => match self.find_project(&project).await {
                 Some(found) => self.project_report(&found).await,
-                None => format!("No existe el proyecto «{project}»; usá list_projects."),
+                None => return Err(format!("No existe el proyecto «{project}»; usá list_projects.")),
             },
             Action::Remember {
                 category,
@@ -2070,7 +2072,7 @@ impl Orchestrator {
                 related,
             } => {
                 let Some(category) = MemoryCategory::parse(&category) else {
-                    return BAD_CATEGORY.into();
+                    return Err(BAD_CATEGORY.into());
                 };
                 let draft = MemoryDraft {
                     category,
@@ -2099,9 +2101,9 @@ impl Orchestrator {
                             linked
                         )
                     }
-                    Err(_) => format!(
+                    Err(_) => return Err(format!(
                         "Memoria inválida (título y texto no vacíos y acotados; keep_days mínimo {MIN_KEEP_DAYS})."
-                    ),
+                    )),
                 }
             }
             Action::Notify { title, body } => {
@@ -2114,7 +2116,7 @@ impl Orchestrator {
                 speak,
             } => match self.open_chat(&clip(&title, 80), &message, speak).await {
                 Some(_) => "Chat nuevo creado.".into(),
-                None => "No se pudo crear el chat.".into(),
+                None => return Err("No se pudo crear el chat.".into()),
             },
             Action::Speak { text } => {
                 (self.0.inbox)(None, Some(clip(&text, 600)));
@@ -2133,7 +2135,7 @@ impl Orchestrator {
                         .map(Self::describe_memory)
                         .collect::<Vec<_>>()
                         .join("\n"),
-                    Err(_) => "Error de almacenamiento.".into(),
+                    Err(_) => return Err("Error de almacenamiento.".into()),
                 }
             }
             Action::Forget { id } => match db.delete_memory(id, Origin::Agent, now()).await {
@@ -2141,10 +2143,10 @@ impl Orchestrator {
                     self.changed();
                     "Memoria borrada.".into()
                 }
-                Err(RepositoryError::InvalidInput) => format!(
+                Err(RepositoryError::InvalidInput) => return Err(format!(
                     "No se puede olvidar todavía: una memoria vive al menos {MIN_KEEP_DAYS} días."
-                ),
-                Err(_) => "No existe esa memoria.".into(),
+                )),
+                Err(_) => return Err("No existe esa memoria.".into()),
             },
             Action::LinkMemories { from, to, relation } => {
                 match db.link_memories(from, to, relation, now()).await {
@@ -2153,7 +2155,7 @@ impl Orchestrator {
                         "Relación guardada.".into()
                     }
                     Err(_) => {
-                        "No se pudo relacionar: revisá los ids y el nombre de la relación.".into()
+                        return Err("No se pudo relacionar: revisá los ids y el nombre de la relación.".into());
                     }
                 }
             }
@@ -2182,7 +2184,7 @@ impl Orchestrator {
                 // Las atiende `execute`; acá solo llegan por otra vía.
                 self.perform_host(action, ApprovalLevel::Automatic, cancel)
                     .await
-                    .0
+                    .0?
             }
             Action::SaveSkill { name, instructions } => {
                 match self.store_skill(name, instructions, true).await {
@@ -2195,14 +2197,14 @@ impl Orchestrator {
                         format!("Skill {what} y activa.")
                     }
                     Err(RepositoryError::RequestConflict) => {
-                        "Ese nombre es de una skill de la persona y no podés cambiarla: usá otro.".into()
+                        return Err("Ese nombre es de una skill de la persona y no podés cambiarla: usá otro.".into());
                     }
-                    Err(_) => "Skill inválida (nombre vacío o texto vacío/demasiado largo).".into(),
+                    Err(_) => return Err("Skill inválida (nombre vacío o texto vacío/demasiado largo).".into()),
                 }
             }
             // La atiende `converse_in`, que es quien sabe qué se ofreció.
             Action::LoadActions { .. } => "No hay nada que cargar en este contexto.".into(),
-        }
+        })
     }
 
     /// Atiende las acciones de ajustes, MCP y workflows con el puerto del anfitrión.
@@ -2214,10 +2216,10 @@ impl Orchestrator {
         action: Action,
         level: ApprovalLevel,
         cancel: &CancellationToken,
-    ) -> (String, Option<(String, bool)>) {
+    ) -> (Result<String, String>, Option<(String, bool)>) {
         let Some(host) = self.0.host.get() else {
             return (
-                "Los ajustes y MCP no están disponibles en este contexto.".into(),
+                Err("Los ajustes y MCP no están disponibles en este contexto.".into()),
                 None,
             );
         };
@@ -2305,19 +2307,20 @@ impl Orchestrator {
                 summary,
             } => host.propose_workflow(definition, &summary, level).await,
             Action::ListWorkflows => Ok(Outcome::Done(host.list_workflows().await)),
-            Action::RunWorkflow { id, inputs } => {
-                Ok(Outcome::Done(host.run_workflow(&id, inputs, cancel).await))
-            }
+            Action::RunWorkflow { id, inputs } => host
+                .run_workflow(&id, inputs, cancel)
+                .await
+                .map(Outcome::Done),
             Action::WorkflowRuns { id, limit } => Ok(Outcome::Done(
                 host.workflow_runs(&id, limit.unwrap_or(0)).await,
             )),
-            Action::PauseWorkflow { id } => Ok(Outcome::Done(host.pause_workflow(&id).await)),
+            Action::PauseWorkflow { id } => host.pause_workflow(&id).await.map(Outcome::Done),
             _ => Err("Acción no disponible aquí.".into()),
         };
         match result {
-            Ok(Outcome::Done(text)) => (text, None),
-            Ok(Outcome::Block { text, fence, cuts }) => (text, Some((fence, cuts))),
-            Err(text) => (text, None),
+            Ok(Outcome::Done(text)) => (Ok(text), None),
+            Ok(Outcome::Block { text, fence, cuts }) => (Ok(text), Some((fence, cuts))),
+            Err(text) => (Err(text), None),
         }
     }
 
@@ -2327,21 +2330,21 @@ impl Orchestrator {
         mut draft: TriggerDraft,
         agent: Option<String>,
         level: ApprovalLevel,
-    ) -> String {
+    ) -> Result<String, String> {
         draft.approval = level;
         if let Some(name) = agent {
             match self.find_agent(&name).await {
                 Some(found) => draft.agent_id = Some(found.id),
-                None => return format!("No existe el agente «{name}»."),
+                None => return Err(format!("No existe el agente «{name}».")),
             }
         }
         match self.0.db.create_trigger(draft, Origin::Agent, now()).await {
             Ok(trigger) => {
                 let _ = self.0.db.set_trigger(trigger.id, true, true, now()).await;
                 self.changed();
-                "Creado y activo.".into()
+                Ok("Creado y activo.".into())
             }
-            Err(_) => BAD_TRIGGER.into(),
+            Err(_) => Err(BAD_TRIGGER.into()),
         }
     }
 
@@ -3230,16 +3233,16 @@ mod tests {
             _id: &str,
             _inputs: Option<Value>,
             _cancel: &CancellationToken,
-        ) -> String {
+        ) -> Result<String, String> {
             self.calls.lock().unwrap().push("run_workflow".into());
-            "corrida-del-fake".into()
+            Err("corrida-del-fake".into())
         }
         async fn workflow_runs(&self, _id: &str, _limit: u32) -> String {
             "historial-del-fake".into()
         }
-        async fn pause_workflow(&self, _id: &str) -> String {
+        async fn pause_workflow(&self, _id: &str) -> Result<String, String> {
             self.calls.lock().unwrap().push("pause_workflow".into());
-            "pausa-del-fake".into()
+            Ok("pausa-del-fake".into())
         }
     }
 
@@ -3420,11 +3423,12 @@ mod tests {
 
         // Rechazar no hace nada; permitir corre exactamente lo mostrado, una sola vez.
         let rejected = engine.resolve_held(&found[1].0, "reject").await.unwrap();
-        assert!(rejected.unwrap().contains("rechazó"));
+        assert!(rejected.unwrap().unwrap().contains("rechazó"));
         assert!(log.lock().unwrap().is_empty());
         engine
             .resolve_held(&found[0].0, "always")
             .await
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(count().await, 1);
@@ -3469,6 +3473,7 @@ mod tests {
             engine
                 .resolve_held(&found[0].0, "once")
                 .await
+                .unwrap()
                 .unwrap()
                 .is_ok()
         );
@@ -3551,6 +3556,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_approved_action_that_fails_is_reported_as_failed_with_the_same_text() {
+        let (engine, db, _dir) = engine(scripted("", "Listo.").await).await;
+        engine.set_host(Arc::new(FakeHost::default()));
+        let caller = engine.main_agent().await.unwrap();
+        let approve = async |action: Action| {
+            let fence = engine
+                .hold(Held {
+                    action,
+                    caller: caller.clone(),
+                    run_id: None,
+                    conversation: None,
+                    grant: None,
+                    at: Instant::now(),
+                })
+                .unwrap();
+            let id = cards(&fence)[0].0.clone();
+            engine.resolve_held(&id, "once").await.unwrap().unwrap()
+        };
+        let draft = MemoryDraft {
+            category: MemoryCategory::parse("fact").unwrap(),
+            title: "T".into(),
+            content: "C".into(),
+            keep_days: None,
+            source_conversation_id: None,
+        };
+        let recent = db.create_memory(draft, Origin::Agent, now()).await.unwrap();
+        let forgot = approve(Action::Forget { id: recent.id }).await;
+        assert!(forgot.unwrap_err().contains("al menos"));
+        let missing = approve(Action::Forget { id: "nadie".into() }).await;
+        assert_eq!(missing, Err("No existe esa memoria.".into()));
+        let shown = approve(Action::Notify {
+            title: "T".into(),
+            body: "B".into(),
+        })
+        .await;
+        assert_eq!(shown, Ok("Aviso mostrado.".into()));
+        // Lo que atiende el anfitrión también dice si salió bien.
+        let ran = approve(Action::RunWorkflow {
+            id: "w".into(),
+            inputs: None,
+        })
+        .await;
+        assert_eq!(ran, Err("corrida-del-fake".into()));
+        let paused = approve(Action::PauseWorkflow { id: "w".into() }).await;
+        assert_eq!(paused, Ok("pausa-del-fake".into()));
+    }
+
+    #[tokio::test]
     async fn an_unattended_run_leaves_its_card_in_a_chat_and_keeps_going() {
         let base = scripted(TWO_WRITES, "Terminé, falta tu permiso.").await;
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -3592,6 +3645,7 @@ mod tests {
         engine
             .resolve_held(&found[0].0, "once")
             .await
+            .unwrap()
             .unwrap()
             .unwrap();
         assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);

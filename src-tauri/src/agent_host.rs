@@ -137,17 +137,18 @@ pub trait AgentHost: Send + Sync {
     ) -> Result<Outcome, String>;
     /// Workflows guardados con su estado, uno por línea.
     async fn list_workflows(&self) -> String;
-    /// Ejecuta un workflow activo ahora y espera a que termine; `cancel` lo corta.
+    /// Ejecuta un workflow activo ahora y espera a que termine; `cancel` lo corta. `Err` si no
+    /// arrancó o no terminó bien.
     async fn run_workflow(
         &self,
         id: &str,
         inputs: Option<Value>,
         cancel: &CancellationToken,
-    ) -> String;
+    ) -> Result<String, String>;
     /// Historial reciente de un workflow.
     async fn workflow_runs(&self, id: &str, limit: u32) -> String;
-    /// Pausa un workflow activo o aprobado.
-    async fn pause_workflow(&self, id: &str) -> String;
+    /// Pausa un workflow activo o aprobado; `Err` si no había nada que pausar o falló.
+    async fn pause_workflow(&self, id: &str) -> Result<String, String>;
     /// Muestra en vivo un mensaje que se agregó a un chat fuera de una respuesta.
     fn show_message(&self, _message: &Message) {}
 }

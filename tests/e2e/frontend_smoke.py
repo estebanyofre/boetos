@@ -710,6 +710,7 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'proposal_resolve':
         if (args.id === 'pp-old') throw 'expired';
+        if (args.id === 'pa-3') return {ok: false, text: 'No se pudo crear el chat.'};
         if (args.decision === 'reject') return {ok: true, text: 'Rechazada.'};
         return {ok: true, text: 'Servidor «x» registrado (id 7). No ofrece herramientas.'};
       case 'open_workflows':
@@ -1968,7 +1969,9 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Listo.")
     expect(cards.nth(3).get_by_test_id("proposal:once")).to_be_enabled()
     cards.nth(3).get_by_test_id("proposal:once").click()
-    expect(cards.nth(3).get_by_test_id("proposal:state")).to_contain_text("Permitiste esta vez")
+    # Aprobada, pero falló: se ve como fallo y con su motivo, no como permitida.
+    expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_text("No se pudo aplicar — No se pudo crear el chat.")
+    expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_class(re.compile(r"\bfail\b"))
     page.close()
     # Cada chat por su lado (TK #96): mientras uno responde se puede usar otro.
     page = native_panel(browser, snapshot_of(1), view=None)
