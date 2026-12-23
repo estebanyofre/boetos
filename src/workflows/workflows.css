@@ -76,7 +76,6 @@ code, pre { font: 12px/1.45 ui-monospace, Consolas, monospace; }
 .wf-head .crumbs { display: flex; gap: 10px; align-items: center; }
 .wf-head h2 { font-size: 18px; } .wf-head h2 small { color: var(--muted); font-weight: 400; font-size: 12px; }
 .wf-triggers { margin: 0; padding-left: 18px; color: var(--muted); }
-.wf-confirm { display: inline-flex; gap: 6px; align-items: center; }
 .wf-issues { margin: 0; padding: 8px 8px 8px 24px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger); }
 .wf-error { color: var(--danger); }
 .ok { color: var(--aqua); }

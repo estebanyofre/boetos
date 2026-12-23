@@ -6,7 +6,7 @@
   import { lookup, setLanguage, t, type MessageKey } from '../shared/i18n.svelte';
   import { watchLanguage } from '../shared/language';
   import {
-    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, setLimit, compare, clearCompare, restore, refresh, open as openWorkflow,
+    wf, init, back, enter, approve, activate, pause, remove, runNow, setAllPaused, setLimit, compare, clearCompare, seeProposal, restore, refresh, open as openWorkflow,
     type ViewMode,
   } from './store.svelte';
   import {
@@ -181,8 +181,11 @@
   }
 
   const editing = $derived(ed.on && ed.def !== null);
-  /** La definición que se muestra: el borrador en edición o la guardada. */
-  const shown = $derived<Workflow | null>(editing ? ed.def : (record?.definition ?? null));
+  const proposed = $derived(wf.proposal ? detail?.proposed : undefined);
+  /** La definición que se muestra: el borrador en edición, el cambio propuesto o la guardada. */
+  const shown = $derived<Workflow | null>(editing ? ed.def : (proposed?.definition ?? record?.definition ?? null));
+  /** Resumen y permisos de lo que se muestra: los de la propuesta, si es lo que se está mirando. */
+  const summary = $derived(proposed?.summary ?? detail?.summary);
   const steps = $derived(wf.runDetail?.steps ?? null);
   const subNodes = $derived((shown?.nodes ?? []).filter((node) => baseType(node.type) === 'flow.sub_workflow'));
   const subTarget = (params: unknown) => ((params as { workflow?: string } | null)?.workflow ?? '');
@@ -227,7 +230,7 @@
 
   async function beginEdit() {
     if (!record) return;
-    wf.cmp = null;
+    clearCompare();
     await startEdit(record.definition, record.id);
     jsonText = JSON.stringify(ed.def, null, 2);
     sideTab = 'inspector';
@@ -464,15 +467,7 @@
               <button class="wf-btn" data-testid="wf:edit" onclick={() => void beginEdit()}><Icon name="edit" size={14} /> {t('wf.edit')}</button>
               <button class="wf-btn" data-testid="wf:duplicate" onclick={() => void duplicate()}>{t('wf.duplicate')}</button>
               <button class="wf-btn" data-testid="wf:rename" onclick={() => { newName = record.name; dialog = 'rename'; }}>{t('wf.rename')}</button>
-              {#if confirming === record.id}
-                <span class="wf-confirm" role="alertdialog" aria-label={t('wf.confirmDelete')}>
-                  {t('wf.confirmDelete')}
-                  <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = null; void remove(record.id); }}>{t('wf.yes')}</button>
-                  <button class="wf-btn" onclick={() => (confirming = null)}>{t('wf.no')}</button>
-                </span>
-              {:else}
-                <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = record.id)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
-              {/if}
+              <button class="wf-btn danger" data-testid="wf:delete" onclick={() => (confirming = record.id)}><Icon name="trash" size={14} /> {t('wf.delete')}</button>
             </div>
           {/if}
         </header>
@@ -483,9 +478,15 @@
             <button class="wf-btn" data-testid="wf:see-changes" onclick={() => void compare(record.current_version - 1)}>{t('wf.seeChanges')}</button>
           </p>
         {/if}
+        {#if detail?.proposed && !wf.proposal && !editing}
+          <p class="wf-banner" role="status" data-testid="wf:proposal-banner">
+            {t('wf.proposal.pending')}
+            <button class="wf-btn" data-testid="wf:see-proposal" onclick={seeProposal}>{t('wf.proposal.see')}</button>
+          </p>
+        {/if}
         {#if wf.cmp && !editing && record}
           <div class="wf-cmp" data-testid="wf:cmp">
-            <p class="wf-banner" role="status">{t('wf.comparing', { version: wf.cmp.version, current: record.current_version })}
+            <p class="wf-banner" role="status">{wf.proposal ? t('wf.proposal.comparing', { current: record.current_version }) : t('wf.comparing', { version: wf.cmp.version, current: record.current_version })}
               {#if record.status === 'draft'}
                 <button class="wf-btn primary" disabled={wf.busy || (detail?.issues.length ?? 0) > 0} data-testid="wf:cmp-approve"
                   onclick={() => void approve(record.id, record.current_version)}>{t('wf.approve')}</button>
@@ -500,7 +501,7 @@
         {#if shown.description && !editing}<p class="muted wf-desc">{shown.description}</p>{/if}
         {#if !editing}
           <ul class="wf-triggers" aria-label={t('wf.triggers')}>
-            {#each detail?.summary.triggers ?? [] as sentence, index (index)}<li>{sentence}</li>{/each}
+            {#each summary?.triggers ?? [] as sentence, index (index)}<li>{sentence}</li>{/each}
             {#each wf.triggers.filter((item) => item.workflow_id === record?.id) as item (item.trigger_id)}
               {#if item.measurements || item.last_error}
                 <li class="muted" data-testid="wf:probe:{item.trigger_id}">
@@ -609,7 +610,7 @@
             <RunTrace />
           {/if}
         {:else if detail}
-          <PermissionsPanel summary={detail.summary} definition={record!.definition} />
+          <PermissionsPanel summary={summary!} definition={proposed?.definition ?? record!.definition} />
           <section class="wf-versions" aria-label={t('wf.versions')} data-testid="wf:versions">
             <h3>{t('wf.versions')}</h3>
             <ul>
@@ -642,6 +643,18 @@
         <div class="wf-actions">
           <button class="wf-btn" onclick={() => (wf.grants = null)}>{t('wf.no')}</button>
           <button class="wf-btn danger" data-testid="wf:grants-yes" onclick={() => void approve(wf.grants!.id, wf.grants!.version, true)}>{t('wf.grants.confirm')}</button>
+        </div>
+      </div>
+    </Modal>
+  {/if}
+  {#if record && confirming === record.id}
+    <Modal alert label={t('wf.confirmDelete')} onclose={() => (confirming = null)}>
+      <div class="wf-dialog" data-testid="wf:delete-ask">
+        <h3>{t('wf.confirmDelete')}</h3>
+        <p>{record.name}</p>
+        <div class="wf-actions">
+          <button class="wf-btn" onclick={() => (confirming = null)}>{t('wf.no')}</button>
+          <button class="wf-btn danger" data-testid="wf:delete-yes" onclick={() => { confirming = null; void remove(record.id); }}>{t('wf.delete')}</button>
         </div>
       </div>
     </Modal>

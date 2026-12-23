@@ -29,6 +29,8 @@ interface Detail {
   issues: Issue[];
   summary: WorkflowSummaryView;
   versions: WorkflowVersionInfo[];
+  /** Cambio propuesto por el agente que espera en una tarjeta del chat. */
+  proposed?: { definition: Workflow; summary: WorkflowSummaryView } | null;
 }
 
 export const wf = $state({
@@ -49,6 +51,8 @@ export const wf = $state({
   selection: [] as string[],
   /** Comparación con otra versión (diff visual). */
   cmp: null as { version: number; definition: Workflow } | null,
+  /** Se mira el cambio que propuso el agente (`detail.proposed`), comparado con la versión actual. */
+  proposal: false,
   /** Versión por restaurar que amplía permisos y espera confirmación. */
   widenRestore: null as number | null,
   /** Disparadores de cada workflow, para mostrarlos en la lista. */
@@ -116,7 +120,11 @@ async function loadDetail() {
   try {
     const view = await api.manage({ action: 'describe', id });
     if (turn !== detailTurn) return;
-    if (view.kind === 'detail') wf.detail = view;
+    if (view.kind === 'detail') {
+      wf.detail = view;
+      // Ya se decidió o venció: vuelve la versión actual.
+      if (!view.proposed && wf.proposal) clearCompare();
+    }
     const history = await api.runs(id);
     if (turn !== detailTurn) return;
     wf.runs = history.kind === 'list' ? history.runs : [];
@@ -168,7 +176,7 @@ export async function init(): Promise<() => void> {
   const stops: Array<Promise<() => void>> = [];
   if (isTauri()) {
     stops.push(listen('workflow_changed', scheduleRefresh));
-    stops.push(listen<{ id: string }>('workflows_open', (event) => void open(event.payload.id)));
+    stops.push(listen<{ id: string }>('workflows_open', (event) => void open(event.payload.id, true)));
   }
   try {
     await Promise.all([loadCatalog(), loadList()]);
@@ -177,17 +185,18 @@ export async function init(): Promise<() => void> {
   }
   wf.ready = true;
   const target = decodeURIComponent(location.hash.replace(/^#/, ''));
-  if (target) await open(target);
+  if (target) await open(target, true);
   return () => void Promise.all(stops).then((offs) => offs.forEach((off) => off()));
 }
 
-/** Abre un workflow desde la lista (reinicia la pila). */
-export async function open(id: string) {
+/** Abre un workflow (reinicia la pila); con `proposal`, en el cambio que propuso el agente si hay uno. */
+export async function open(id: string, proposal = false) {
   wf.stack = [id];
   wf.runId = null;
   wf.selection = [];
-  wf.cmp = null;
+  clearCompare();
   await showDetail();
+  if (proposal && currentId() === id) seeProposal();
 }
 
 /** Entra a un sub-workflow desde un nodo `flow.sub_workflow`. */
@@ -196,7 +205,7 @@ export async function enter(id: string) {
   wf.stack = [...wf.stack, id];
   wf.runId = null;
   wf.selection = [];
-  wf.cmp = null;
+  clearCompare();
   await showDetail();
 }
 
@@ -205,7 +214,7 @@ export async function back() {
   wf.stack = wf.stack.slice(0, -1);
   wf.runId = null;
   wf.selection = [];
-  wf.cmp = null;
+  clearCompare();
   await showDetail();
 }
 
@@ -310,6 +319,15 @@ export async function compare(version: number) {
 
 export function clearCompare() {
   wf.cmp = null;
+  wf.proposal = false;
+}
+
+/** Muestra entero el cambio propuesto por el agente, marcado contra la versión actual. */
+export function seeProposal() {
+  if (!wf.detail?.proposed) return;
+  const { definition, current_version: version } = wf.detail.record;
+  wf.cmp = { version, definition };
+  wf.proposal = true;
 }
 
 /** Restaura una versión vieja como versión nueva (vuelve a borrador y pide aprobación). */

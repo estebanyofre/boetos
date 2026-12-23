@@ -600,6 +600,10 @@ window.__TAURI_INTERNALS__ = {
         callbacks[args.fragments.id]({index: 1, message: {text: 'soy Boetos.'}});
         callbacks[args.fragments.id]({index: 2, message: {text: '\\n\\n> \\u2699 Listar agentes\\n\\n'}});
         if (window.backend.chat.hold) await new Promise((resolve) => { window.backend.chat.release = resolve; });
+        if (window.backend.chat.broken) {
+          callbacks[args.fragments.id]({index: 3, message: {text: '', detail: window.backend.chat.broken}});
+          throw 'chat_blocked';
+        }
         const list = window.backend.messages[args.conversationId];
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
           ordinal: list.length + 1, role: 'assistant', content: 'Hola, soy Boetos.\\n\\n> \\u2699 Listar agentes\\n\\nListo.'};
@@ -718,7 +722,12 @@ window.__TAURI_INTERNALS__ = {
       case 'setting_undo':
         return {ok: true, text: 'Deshecho.'};
       case 'mcp_grants':
-        return clone(window.backend.grants ??= []);
+        window.backend.grants ??= [
+          {item_id: 'srv', server: 'Docs', tool: 'buscar', skill: false, valid: true},
+          {item_id: 'srv', server: 'Docs', tool: 'skill://guia/SKILL.md', skill: true, valid: true}];
+        if (args.request.action === 'revoke') window.backend.grants = window.backend.grants
+          .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
+        return clone(window.backend.grants);
       case 'ui_settings_get':
         return {};
       case 'ui_settings_set':
@@ -2022,6 +2031,15 @@ with sync_playwright() as playwright:
     # Aprobada, pero falló: se ve como fallo y con su motivo, no como permitida.
     expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_text("No se pudo aplicar — No se pudo crear el chat.")
     expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_class(re.compile(r"\bfail\b"))
+    # En inglés, lo que el host escribió solo para el agente queda plegado y no como resultado.
+    page.evaluate("window.backend.language = 'en'; window.mockEvent('language_changed', null)")
+    expect(cards.nth(3).get_by_test_id("proposal:state")).to_have_text("Could not apply — Could not create the chat.")
+    expect(cards.nth(3).get_by_test_id("proposal:raw")).to_have_count(0)
+    expect(cards.nth(1).get_by_test_id("proposal:state")).not_to_contain_text("Rechazada")
+    raw = cards.nth(1).get_by_test_id("proposal:raw")
+    expect(raw.get_by_text("Rechazada.")).to_be_hidden()
+    raw.locator("summary").click()
+    expect(raw.get_by_text("Rechazada.")).to_be_visible()
     page.close()
     # Cada chat por su lado (TK #96): mientras uno responde se puede usar otro.
     page = native_panel(browser, snapshot_of(1), view=None)
@@ -2065,6 +2083,52 @@ with sync_playwright() as playwright:
     page.get_by_test_id("panel:load-retry").click()
     expect(listed).to_have_count(2)
     expect(page.get_by_test_id("panel:unread")).to_have_count(0)
+    # Lo escrito y sin enviar es de cada chat (TK #121), también el del que todavía no se creó.
+    def go(name):
+        page.get_by_test_id("panel:history-toggle").click()
+        page.get_by_role("button", name=f"Abrir la conversación {name}").click()
+    field = page.locator("#chat-input")
+    field.fill("a medias en el primero")
+    go("Segundo")
+    expect(field).to_have_value("")
+    field.fill("a medias en el segundo")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(field).to_have_value("")
+    field.fill("para uno nuevo")
+    go("Primero")
+    expect(field).to_have_value("a medias en el primero")
+    go("Segundo")
+    expect(field).to_have_value("a medias en el segundo")
+    field.fill("")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(field).to_have_value("para uno nuevo")
+    field.fill("")
+    go("Primero")
+    field.fill("")
+    # Al terminar, la respuesta usa lo que ya estaba dibujado: rehacerla trababa un instante.
+    page.evaluate("window.backend.chat.hold = true")
+    field.fill("Con marca")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_contain_text("soy Boetos.")
+    page.evaluate("document.querySelector('[data-testid=\"panel:chat-draft\"] .markdown').marca = true")
+    page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
+    expect(draft).to_have_count(0)
+    assert page.evaluate("document.querySelector('.messages > li:last-child .markdown').marca === true")
+    expect(listed).to_have_count(4)
+    # Un fallo dice qué pasó y deja el motivo técnico a mano; el intento siguiente empieza limpio.
+    page.evaluate("window.backend.chat.broken = 'causa=- finish=SAFETY'")
+    field.fill("Algo que falla")
+    page.get_by_role("button", name="Enviar").click()
+    detail = page.get_by_test_id("panel:error-detail")
+    expect(detail.locator("code")).to_be_hidden()
+    detail.locator("summary").click()
+    expect(detail).to_contain_text("finish=SAFETY")
+    page.screenshot(path=shots / "chat-error-detail.png")
+    page.evaluate("window.backend.chat.broken = null")
+    field.fill("Otra vez")
+    page.get_by_role("button", name="Enviar").click()
+    expect(listed.last).to_contain_text("Listo.")
+    expect(detail).to_have_count(0)
     # Quien subió a leer no pierde el lugar cuando llega texto; un botón lo lleva a lo último.
     page.locator("#chat-input").fill("renglón\n" * 120)
     page.evaluate("window.backend.chat.hold = true")
@@ -2649,6 +2713,13 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("mcp-result")).to_contain_text("<b>prueba</b>")
     expect(page.get_by_test_id("mcp-result").locator("b")).to_have_count(0)
     assert args_of(page, "mcp_respond", 1)["token"] != args_of(page, "mcp_respond")["token"]
+    # Las skills aprobadas de un servidor también se ven y se revocan (TK #120).
+    grants = page.get_by_test_id("mcp-grants")
+    expect(grants).to_contain_text("Skill aprobada")
+    grants.get_by_test_id("mcp-grant-revoke").nth(1).click()
+    expect(grants).not_to_contain_text("Skill aprobada")
+    expect(grants).to_contain_text("Docs / buscar")
+    assert args_of(page, "mcp_grants", 1)["request"] == {"action": "revoke", "item_id": "srv", "tool": "skill://guia/SKILL.md", "skill": True}
     page.get_by_test_id("mcp-audit").locator("summary").click()
     expect(page.get_by_test_id("mcp-audit")).to_contain_text("Completada")
     expect(page.get_by_test_id("mcp-audit")).not_to_contain_text("prueba")

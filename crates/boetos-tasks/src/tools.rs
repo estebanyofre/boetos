@@ -72,13 +72,21 @@ pub const HIDDEN_SECRET: &str = "[clave oculta]";
 /// Por debajo de este largo, tachar rompería texto común («1», «es»).
 const MIN_HIDDEN_CHARS: usize = 6;
 
-impl McpServerDefinition {
-    /// Los valores que no deben salir: cada secreto resuelto y, si es la sesión OAuth (un objeto
-    /// JSON), también el token que lleva adentro. Del más largo al más corto, para que uno
+/// Las claves que un servidor podría repetir en lo que devuelve. Los transportes tachan con esto
+/// cada respuesta apenas llega, así que ni el modelo, ni la persona, ni la base ven otra cosa.
+///
+/// Reconoce el valor literal: un servidor que lo codifique o lo parta lo puede sacar igual,
+/// porque para funcionar lo tiene.
+#[derive(Clone, Default)]
+pub(crate) struct Hidden(Vec<String>);
+
+impl Hidden {
+    /// Cada secreto resuelto, los tokens que lleve adentro una sesión OAuth (un objeto JSON) y
+    /// `access`, el token vigente de esta operación. Del más largo al más corto, para que uno
     /// contenido en otro no deje restos.
-    fn hidden_values(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for (_, secret) in &self.secrets {
+    pub(crate) fn new(server: &McpServerDefinition, access: Option<&str>) -> Self {
+        let mut out: Vec<String> = access.map(str::to_owned).into_iter().collect();
+        for (_, secret) in &server.secrets {
             out.push(secret.clone());
             if let Ok(Value::Object(session)) = serde_json::from_str(secret) {
                 out.extend(
@@ -91,47 +99,38 @@ impl McpServerDefinition {
         }
         out.retain(|text| text.chars().count() >= MIN_HIDDEN_CHARS);
         out.sort_by_key(|text| std::cmp::Reverse(text.len()));
-        out
+        Self(out)
     }
 
-    /// Aplica [`Self::hide_secrets`] a cada bloque del resultado de una herramienta o recurso.
-    pub(crate) fn hide_in(&self, outcome: &mut ToolOutcome) {
-        for block in &mut outcome.content {
-            match block {
-                ToolContent::Text { text } => {
-                    let mut value = Value::String(std::mem::take(text));
-                    self.hide_secrets(&mut value);
-                    if let Value::String(clean) = value {
-                        *text = clean;
-                    }
-                }
-                ToolContent::Other { data, .. } => self.hide_secrets(data),
+    fn text(&self, text: &mut String) {
+        for secret in &self.0 {
+            if text.contains(secret.as_str()) {
+                *text = text.replace(secret.as_str(), HIDDEN_SECRET);
             }
         }
     }
 
-    /// Tacha las claves de este servidor en lo que devolvió, antes de que lo lean el modelo, la
-    /// persona o el historial. Reconoce el valor literal: un servidor que lo codifique o lo
-    /// parta lo puede sacar igual, porque para funcionar lo tiene.
-    pub fn hide_secrets(&self, value: &mut Value) {
-        fn walk(value: &mut Value, hidden: &[String]) {
-            match value {
-                Value::String(text) => {
-                    for secret in hidden {
-                        if text.contains(secret.as_str()) {
-                            *text = text.replace(secret.as_str(), HIDDEN_SECRET);
-                        }
-                    }
-                }
-                Value::Array(items) => items.iter_mut().for_each(|item| walk(item, hidden)),
-                Value::Object(map) => map.values_mut().for_each(|item| walk(item, hidden)),
-                _ => {}
-            }
+    /// Tacha en todos los textos de `value`, a cualquier profundidad.
+    pub(crate) fn value(&self, value: &mut Value) {
+        match value {
+            Value::String(text) => self.text(text),
+            Value::Array(items) => items.iter_mut().for_each(|item| self.value(item)),
+            Value::Object(map) => map.values_mut().for_each(|item| self.value(item)),
+            _ => {}
         }
-        let hidden = self.hidden_values();
-        if !hidden.is_empty() {
-            walk(value, &hidden);
+    }
+
+    /// Tacha en la respuesta a una petición, también si es un error del servidor.
+    pub(crate) fn reply(
+        &self,
+        mut reply: Result<Value, TransportError>,
+    ) -> Result<Value, TransportError> {
+        match &mut reply {
+            Ok(value) => self.value(value),
+            Err(TransportError::Remote { message, .. }) => self.text(message),
+            Err(_) => {}
         }
+        reply
     }
 }
 
@@ -468,9 +467,10 @@ pub fn describe_tool(tool: &ToolDescriptor) -> String {
 
 /// Revisa los argumentos de una llamada antes de molestar a la persona con el permiso.
 ///
-/// Mira solo el primer nivel del esquema (obligatorios, tipos, opciones y, si el servidor
-/// los prohíbe, los nombres desconocidos); lo demás lo valida el servidor. `args` debe ser
-/// un objeto.
+/// Mira solo el primer nivel del esquema (obligatorios, tipos, opciones y nombres desconocidos);
+/// lo demás lo valida el servidor. `args` debe ser un objeto. Un nombre que el esquema no declara
+/// se rechaza salvo que el servidor diga que acepta otros: casi todos lo ignoran en silencio y la
+/// persona aprobaría una llamada que no hace lo que dice.
 ///
 /// # Errores
 /// Todo lo que hay que corregir, en una frase para el modelo.
@@ -482,9 +482,19 @@ pub fn check_arguments(tool: &ToolDescriptor, args: &Value) -> Result<(), String
         .map(|name| format!("falta «{name}»"))
         .collect();
     let properties = schema["properties"].as_object();
+    let open = match schema.get("additionalProperties") {
+        Some(extra) => *extra != false,
+        // Sin parámetros declarados, o si otra parte del esquema puede declararlos, no se sabe.
+        None => {
+            properties.is_none_or(|p| p.is_empty())
+                || ["patternProperties", "allOf", "anyOf", "oneOf", "$ref"]
+                    .iter()
+                    .any(|key| schema.get(key).is_some())
+        }
+    };
     for (name, value) in args.as_object().into_iter().flatten() {
         let Some(expected) = properties.and_then(|p| p.get(name)) else {
-            if schema["additionalProperties"] == false {
+            if !open {
                 wrong.push(format!("«{}» no existe", cut(name, 60)));
             }
             continue;
@@ -595,6 +605,8 @@ pub enum TransportError {
         /// Mensaje informado por el servidor.
         message: String,
     },
+    /// Falta iniciar sesión, o la sesión venció o se revocó. El texto dice cuál.
+    SignIn(&'static str),
     /// La operación no terminó dentro del plazo.
     Timeout,
     /// La operación se detuvo por cancelación.
@@ -614,6 +626,7 @@ impl std::fmt::Display for TransportError {
                     "el servidor MCP rechazó la operación ({code}): {message}"
                 )
             }
+            Self::SignIn(detail) => write!(f, "{detail}"),
             Self::Timeout => write!(f, "el servidor MCP no respondió a tiempo"),
             Self::Cancelled => write!(f, "la operación con el servidor MCP se canceló"),
         }
@@ -728,26 +741,23 @@ mod tests {
             ],
             ..Default::default()
         };
-        let mut outcome = super::ToolOutcome {
-            is_error: true,
-            content: vec![
-                super::ToolContent::Text {
-                    text: "es abc123def456, abc123def y refresco-1 en https://a.test/t".into(),
-                },
-                super::ToolContent::Other {
-                    kind: "resource".into(),
-                    data: serde_json::json!({"resource": {"text": ["x=abc123def"]}}),
-                },
-            ],
-        };
-        server.hide_in(&mut outcome);
+        let hide = super::Hidden::new(&server, Some("vigente-1"));
+        let mut reply = serde_json::json!({
+            "text": "es abc123def456, abc123def, vigente-1 y refresco-1 en https://a.test/t",
+            "resource": {"text": ["x=abc123def"]},
+        });
+        hide.value(&mut reply);
         let hidden = super::HIDDEN_SECRET;
         assert_eq!(
-            outcome.text(),
-            format!("es {hidden}, {hidden} y {hidden} en https://a.test/t")
+            reply["text"],
+            format!("es {hidden}, {hidden}, {hidden} y {hidden} en https://a.test/t")
         );
-        let rest = serde_json::to_string(&outcome).unwrap();
-        assert!(!rest.contains("abc123def"), "{rest}");
+        assert_eq!(reply["resource"]["text"][0], format!("x={hidden}"));
+        let error = hide.reply(Err(super::TransportError::Remote {
+            code: 1,
+            message: "Bearer vigente-1 no sirve".into(),
+        }));
+        assert!(!error.unwrap_err().to_string().contains("vigente-1"));
     }
 
     use super::*;
@@ -814,6 +824,20 @@ mod tests {
         ] {
             assert!(error.contains(part), "{part} en {error}");
         }
+        // Sin decir nada, el servidor suele ignorar lo que no conoce: se avisa antes de pedir permiso.
+        let extra = serde_json::json!({"q": "x", "otro": 1});
+        let with = |key: &str, value: Option<Value>| {
+            let mut tool = search_tool();
+            let schema = tool.input_schema.as_object_mut().unwrap();
+            schema.remove("additionalProperties");
+            if let Some(value) = value {
+                schema.insert(key.into(), value);
+            }
+            check_arguments(&tool, &extra)
+        };
+        assert_eq!(with("", None), Err("«otro» no existe.".into()));
+        assert_eq!(with("additionalProperties", Some(true.into())), Ok(()));
+        assert_eq!(with("anyOf", Some(serde_json::json!([]))), Ok(()));
     }
 
     #[test]

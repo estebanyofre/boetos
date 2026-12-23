@@ -113,6 +113,8 @@ struct Inner {
     root: CancellationToken,
     /// Respuestas del modelo en curso, de chats y de ejecuciones.
     working: AtomicUsize,
+    /// Detalle técnico del último fallo del modelo por chat, hasta que lo retira quien responde.
+    failed: Mutex<HashMap<String, String>>,
 }
 
 /// Una ejecución que todavía no terminó.
@@ -443,6 +445,7 @@ impl Orchestrator {
             finished: Notify::new(),
             root: CancellationToken::new(),
             working: AtomicUsize::new(0),
+            failed: Mutex::default(),
             held: Mutex::default(),
             left: Mutex::default(),
         }))
@@ -1086,6 +1089,11 @@ impl Orchestrator {
         }
     }
 
+    /// Retira el detalle técnico del último fallo del modelo al responder en ese chat, si lo hubo.
+    pub fn take_failure(&self, conversation: &str) -> Option<String> {
+        self.0.failed.lock().ok()?.remove(conversation)
+    }
+
     /// Anota lo que gastó una llamada al modelo, en el total y en su ejecución. Si el proveedor
     /// no informó el uso (`None` o todo en cero), vale `estimate` (entrada, salida).
     async fn spend(
@@ -1142,6 +1150,7 @@ impl Orchestrator {
             scope: ActionScope {
                 can_delegate: agent.can_delegate,
                 in_chat: conversation.is_some(),
+                can_ask: conversation.is_some() || run_id.is_some(),
             },
             loaded: messages
                 .iter()
@@ -1268,6 +1277,12 @@ impl Orchestrator {
                         continue;
                     }
                     provider.rejected(error).await;
+                    // En el chat no hay un registro de pasos donde leerlo: se guarda para `chat_reply`.
+                    if let (None, Some(chat), Ok(mut failed)) =
+                        (run_id, conversation, self.0.failed.lock())
+                    {
+                        failed.insert(chat.to_owned(), detail);
+                    }
                     return Err(account_code(provider.kind, chat_failure(error, &diag)));
                 }
             };
@@ -1596,7 +1611,9 @@ impl Orchestrator {
         conversation: Option<&str>,
         cancel: &CancellationToken,
     ) -> (String, Option<(String, bool)>) {
-        if conversation.is_none() && needs_chat(&action) {
+        if conversation.is_none()
+            && (needs_chat(&action) || (run_id.is_none() && needs_card(&action)))
+        {
             return (
                 "Esto necesita a la persona: solo se puede dentro de un chat con ella.".into(),
                 None,
@@ -1606,7 +1623,12 @@ impl Orchestrator {
         if let Some(why) = self.refusal(&action, caller).await {
             return (why, None);
         }
-        let level = self.level(run_id, conversation).await;
+        let mut level = self.level(run_id, conversation).await;
+        // Lo que cambia la app o suma capacidades no se aplica sin que alguien lo vea, aunque la
+        // automatización corra en Automático: pudo pedirlo un texto ajeno.
+        if conversation.is_none() && needs_card(&action) && level == ApprovalLevel::Automatic {
+            level = ApprovalLevel::SemiAutomatic;
+        }
         let title = action_label(english(), &action);
         let (result, block) = if host_decides(&action) {
             let seen = run_id
@@ -2453,10 +2475,23 @@ fn host_decides(action: &Action) -> bool {
     )
 }
 
-/// `true` para lo que solo tiene sentido en un chat con la persona. Un subagente sí puede leer
-/// ajustes y usar herramientas MCP.
+/// `true` para lo que solo tiene sentido con la persona delante.
 fn needs_chat(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::OpenSettings { .. }
+            | Action::DryRunWorkflow { .. }
+            | Action::RunWorkflow { .. }
+            | Action::PauseWorkflow { .. }
+    )
+}
+
+/// `true` para lo que sin la persona delante solo se puede si hay dónde dejarle una tarjeta: una
+/// ejecución registrada sí, un paso de un workflow no. Todos pueden leer ajustes y usar
+/// herramientas MCP.
+fn needs_card(action: &Action) -> bool {
     is_host_action(action)
+        && !needs_chat(action)
         && !matches!(
             action,
             Action::GetSettings { .. }
@@ -3097,6 +3132,14 @@ mod tests {
         }
     }
 
+    fn fake_card(id: &str) -> Outcome {
+        Outcome::Block {
+            text: "tarjeta mostrada".into(),
+            fence: format!("```boetos-proposal\n{{\"id\":\"pp-{id}\"}}\n```"),
+            cuts: true,
+        }
+    }
+
     #[async_trait::async_trait]
     impl AgentHost for FakeHost {
         async fn get_settings(&self, _ids: &[String]) -> String {
@@ -3106,8 +3149,12 @@ mod tests {
             &self,
             _id: &str,
             _value: Value,
-            _level: ApprovalLevel,
+            level: ApprovalLevel,
         ) -> Result<Outcome, String> {
+            self.calls.lock().unwrap().push("change_setting".into());
+            if level != ApprovalLevel::Automatic {
+                return Ok(fake_card("change_setting"));
+            }
             Ok(Outcome::Done("cambio-del-fake".into()))
         }
         fn open_settings(&self, _tab: &str) -> String {
@@ -3122,8 +3169,12 @@ mod tests {
         async fn add_mcp_server(
             &self,
             _request: AddServer,
-            _level: ApprovalLevel,
+            level: ApprovalLevel,
         ) -> Result<Outcome, String> {
+            self.calls.lock().unwrap().push("add_mcp_server".into());
+            if level != ApprovalLevel::Automatic {
+                return Ok(fake_card("add_mcp_server"));
+            }
             Ok(Outcome::Done("alta-del-fake".into()))
         }
         async fn list_mcp_skills(&self, _server: Option<&str>) -> String {
@@ -3134,10 +3185,14 @@ mod tests {
             _server: &str,
             _uri: &str,
             _file: Option<&str>,
-            _level: ApprovalLevel,
+            level: ApprovalLevel,
             _cancel: &CancellationToken,
         ) -> Result<Outcome, String> {
-            Err("no disponible".into())
+            self.calls.lock().unwrap().push("load_mcp_skill".into());
+            if level != ApprovalLevel::Automatic {
+                return Ok(fake_card("load_mcp_skill"));
+            }
+            Ok(Outcome::Done("skill-del-fake".into()))
         }
         async fn sign_in_mcp_server(&self, _server: &str) -> Result<Outcome, String> {
             Err("no disponible".into())
@@ -3651,6 +3706,65 @@ mod tests {
         assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
     }
 
+    #[tokio::test]
+    async fn an_unattended_run_leaves_a_card_for_what_changes_the_app_in_every_level() {
+        for (body, id) in [
+            (
+                r#"{"action":"change_setting","id":"sounds.on","value":false}"#,
+                "change_setting",
+            ),
+            (
+                r#"{"action":"add_mcp_server","name":"x","command":"uvx","args":["y"],"why":"z"}"#,
+                "add_mcp_server",
+            ),
+            (
+                r#"{"action":"load_mcp_skill","server":"s","uri":"skill://a/SKILL.md"}"#,
+                "load_mcp_skill",
+            ),
+            (
+                r#"{"action":"propose_workflow","definition":{},"summary":"s"}"#,
+                "fake",
+            ),
+        ] {
+            for approval in [ApprovalLevel::Automatic, ApprovalLevel::Manual] {
+                let asks = format!("```boetos-action\n{body}\n```");
+                let base = scripted(asks.leak(), "Listo.").await;
+                let log = Arc::new(Mutex::new(Vec::new()));
+                let (engine, db, _dir) = engine_logging(base, Arc::clone(&log)).await;
+                engine.set_host(Arc::new(FakeHost::default()));
+                let main = engine.main_agent().await.unwrap();
+                let run = engine
+                    .start(
+                        main.id,
+                        None,
+                        RunSource::Schedule,
+                        "x".into(),
+                        RunAuthority {
+                            conversation_id: None,
+                            approval,
+                        },
+                        &engine.token(),
+                    )
+                    .await
+                    .unwrap();
+                let card = wait_for(async || {
+                    let chat = db.run(run.id.clone()).await.unwrap().conversation_id?;
+                    let messages = db.messages(&chat).await.unwrap();
+                    messages.first().map(|m| m.content.clone())
+                })
+                .await;
+                assert!(card.contains(&format!("pp-{id}")), "{approval:?}: {card}");
+                wait_for(async || {
+                    let log = log.lock().unwrap();
+                    log.iter()
+                        .any(|l| l.contains("necesita tu permiso"))
+                        .then_some(())
+                })
+                .await;
+            }
+        }
+    }
+
     /// Gemini falso: contesta en orden y repite la última respuesta. Guarda cada petición.
     async fn gemini(
         replies: Vec<(u16, String)>,
@@ -3914,6 +4028,33 @@ mod tests {
             assert_eq!(seen.lock().unwrap().len(), 1, "{code}");
             assert!(db.skills().await.unwrap().is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn a_failure_in_a_chat_leaves_its_detail_once_and_a_run_does_not() {
+        let blocked = "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n";
+        let (engine, db, _dir, ..) = gemini(vec![(200, blocked.to_owned()); 2]).await;
+        let main = engine.main_agent().await.unwrap();
+        let chat = db.create_conversation("Charla").await.unwrap();
+        let cancel = CancellationToken::new();
+        engine
+            .converse_in(
+                &main,
+                user("algo privado"),
+                None,
+                Some(&chat.id),
+                &cancel,
+                &mut |_| {},
+            )
+            .await
+            .unwrap_err();
+        let detail = engine.take_failure(&chat.id).unwrap();
+        assert!(detail.contains("finish=SAFETY"), "{detail}");
+        assert!(!detail.contains("privado"), "{detail}");
+        assert_eq!(engine.take_failure(&chat.id), None);
+        // Una ejecución ya lo deja en su registro de pasos.
+        ask(&engine, "hola").await.unwrap_err();
+        assert!(engine.0.failed.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -74,7 +74,11 @@ export type VoiceConfigView = { config: VoiceConfig, stt_engines: Array<VoiceEng
 credentials: Array<string>, };
 export type VoiceSpeech = { "kind": "audio", mime: string, data: string, } | { "kind": "native" };
 export type ChatModelView = { id: string, display_name: string | null, };
-export type ChatFragment = { text: string, };
+export type ChatFragment = { text: string,
+/**
+ * Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
+ */
+detail?: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
 export type ThemeEffectView = {
 /**
@@ -245,11 +249,16 @@ export type WorkflowAction = { "action": "list" } | { "action": "get", id: strin
  */
 grant_mcp?: boolean, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "templates" } | { "action": "search", query: string, category: string | null, } | { "action": "validate", definition: Workflow, };
 export type WorkflowSummaryView = { triggers: Array<string>, reads: Array<string>, writes: Array<string>, sends: Array<string>, risk: Risk, cost: string, permissions: Array<string>, };
+export type WorkflowProposalView = { definition: Workflow, summary: WorkflowSummaryView, };
 export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>,
 /**
  * Disparadores de la versión vigente, por id de workflow, para la lista.
  */
-triggers: { [key in string]: Array<TriggerDef> }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, } | { "kind": "hits", components: Array<ComponentSummary>, } | { "kind": "templates", templates: Array<Workflow>, } | { "kind": "version_definition", version: number, definition: Workflow, };
+triggers: { [key in string]: Array<TriggerDef> }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>,
+/**
+ * Cambio que propuso el agente y espera en una tarjeta del chat; todavía no se guardó.
+ */
+proposed: WorkflowProposalView | null, } | { "kind": "catalog", components: Array<ComponentSpec>, } | { "kind": "issues", issues: Array<Issue>, } | { "kind": "hits", components: Array<ComponentSummary>, } | { "kind": "templates", templates: Array<Workflow>, } | { "kind": "version_definition", version: number, definition: Workflow, };
 export type WorkflowRunInput = { workflow_id: string, inputs: JsonValue, dry_run: boolean, pinned: { [key in string]: JsonValue }, resume_from: string | null,
 /**
  * «Ejecutar hasta aquí»: termina apenas corre este nodo.
@@ -284,10 +293,15 @@ export type McpView = { servers: Array<McpServerView>, audit: Array<McpAuditView
 export type McpApproval = { token: string, profile_id: string, name: string, version: string, command: string, args: Array<string>, tool: string, arguments: string, };
 export type McpResult = { text: string, is_error: boolean, };
 export type ProposalResult = { ok: boolean, text: string, };
-export type McpGrantAction = { "action": "list" } | { "action": "revoke", item_id: string, tool: string, };
-export type McpGrantView = { item_id: string, server: string, tool: string,
+export type McpGrantAction = { "action": "list" } | { "action": "revoke", item_id: string, tool: string, skill: boolean, };
+export type McpGrantView = { item_id: string, server: string,
 /**
- * `false` si el servidor cambió la herramienta desde que se concedió: ya no rige.
+ * Nombre de la herramienta o uri de la skill.
+ */
+tool: string, skill: boolean,
+/**
+ * `false` si el servidor cambió la herramienta desde que se concedió: ya no rige. De una
+ * skill no se sabe sin preguntarle al servidor: es siempre `true`.
  */
 valid: boolean, };
 export type DemoState = "idle" | "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled" | "interrupted";

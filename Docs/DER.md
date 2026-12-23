@@ -1,6 +1,6 @@
 # DER — persistencia local
 
-Modelo físico de SQLite. La fuente es `crates/boetos-tasks/migrations/`; `npm run check:docs` falla si acá falta o sobra una tabla. La configuración de voz y los temas viven en archivos, los conectores todavía no guardan nada y no hay DAG de tareas: una subtarea es una llamada por grupo dentro de un mismo intento. El modo de acceso (escritor único, WAL) está en [ADR-0003](adr/0003-acceso-a-sqlite.md).
+Modelo físico de SQLite. La fuente es `crates/boetos-tasks/migrations/`; `npm run check:docs` falla si acá falta o sobra una tabla o una columna. La configuración de voz y los temas viven en archivos, los conectores todavía no guardan nada y no hay DAG de tareas: una subtarea es una llamada por grupo dentro de un mismo intento. El modo de acceso (escritor único, WAL) está en [ADR-0003](adr/0003-acceso-a-sqlite.md).
 
 La migración 0004 guarda perfiles personalizados (`profile`), servidores MCP y skills (`catalog_item`) y sus asignaciones (`catalog_assignment`, clave compuesta por perfil e ítem). Los predefinidos se derivan en ejecución, por eso solo el ítem tiene clave foránea. Al eliminar, podar o crear un perfil se limpian las asignaciones de ese id en la misma transacción. Antes de autorizar una acción hay que validar la vigencia del perfil además de consultar la asignación.
 
@@ -130,8 +130,6 @@ erDiagram
 
 ## Perfiles, catálogo, MCP, memoria, orquestación, workflows y proyectos
 
-Se omiten las marcas de tiempo de alta y de cierre; figuran solo las que el código usa para decidir.
-
 ```mermaid
 erDiagram
     CATALOG_ITEM ||--o| MCP_SERVER : item_id
@@ -161,7 +159,7 @@ erDiagram
       TEXT name
       TEXT kind
       TEXT version
-      TEXT read_only
+      INTEGER read_only
     }
     PROFILE {
       TEXT id PK
@@ -172,6 +170,7 @@ erDiagram
       TEXT reasoning
       TEXT prompt
       INTEGER expires_at
+      TEXT created_at
     }
     CATALOG_ASSIGNMENT {
       TEXT profile_id PK
@@ -186,7 +185,7 @@ erDiagram
       TEXT item_id PK, FK
       TEXT name PK
       TEXT descriptor
-      TEXT enabled
+      INTEGER enabled
     }
     MCP_SERVER_INFO {
       TEXT item_id PK, FK
@@ -227,17 +226,20 @@ erDiagram
       TEXT origin
       TEXT source_conversation_id
       INTEGER expires_at
+      INTEGER created_at
     }
     MEMORY_LINK {
       TEXT from_id PK, FK
       TEXT to_id PK, FK
       TEXT relation PK
+      INTEGER created_at
     }
     SKILL {
       TEXT item_id PK, FK
       TEXT instructions
       TEXT origin
       INTEGER approved
+      INTEGER updated_at
     }
     TOOL_CALL {
       TEXT id PK
@@ -245,7 +247,7 @@ erDiagram
       TEXT item_id
       TEXT version
       TEXT tool
-      TEXT approved
+      INTEGER approved
       TEXT state
       INTEGER started_at
       INTEGER finished_at
@@ -258,6 +260,8 @@ erDiagram
       TEXT model
       INTEGER max_steps
       INTEGER can_delegate
+      INTEGER created_at
+      INTEGER updated_at
     }
     AGENT_RUN {
       TEXT id PK
@@ -276,6 +280,9 @@ erDiagram
       INTEGER input_tokens
       INTEGER output_tokens
       INTEGER tokens_estimated
+      INTEGER created_at
+      INTEGER started_at
+      INTEGER finished_at
     }
     MESSAGE_USAGE {
       TEXT message_id PK, FK
@@ -295,6 +302,7 @@ erDiagram
       INTEGER ordinal PK
       TEXT kind
       TEXT text
+      INTEGER created_at
     }
     AGENT_TRIGGER {
       TEXT id PK
@@ -304,12 +312,13 @@ erDiagram
       TEXT prompt
       TEXT cron
       TEXT event
-      TEXT enabled
+      INTEGER enabled
       TEXT origin
       INTEGER approved
       TEXT approval
       INTEGER next_run_at
       INTEGER last_run_at
+      INTEGER created_at
     }
     WORKFLOW {
       TEXT id PK
@@ -343,6 +352,8 @@ erDiagram
       INTEGER duration_ms
       INTEGER tokens
       TEXT resumed_from
+      INTEGER started_at
+      INTEGER ended_at
     }
     WORKFLOW_STEP {
       TEXT run_id PK, FK
@@ -361,11 +372,13 @@ erDiagram
       INTEGER untrusted
       TEXT note
       TEXT idempotency_key
+      INTEGER started_at
     }
     WORKFLOW_STATE {
       TEXT workflow_id PK, FK
       TEXT key PK
       TEXT value
+      INTEGER updated_at
     }
     WORKFLOW_TRIGGER_STATE {
       TEXT workflow_id PK, FK
@@ -387,6 +400,7 @@ erDiagram
       TEXT id PK
       TEXT name UK
       TEXT path UK
+      INTEGER created_at
     }
 ```
 

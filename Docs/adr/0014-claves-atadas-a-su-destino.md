@@ -32,7 +32,7 @@ Opción 3.
 - Quien cambie de proxy o de servidor escribe la clave de nuevo.
 - Quien pierda el token del webhook genera otro y actualiza el programa que lo usa.
 - En Automático, el agente todavía puede cambiar la dirección: las **conversaciones** irían al destino nuevo, sin la clave.
-- El filtro reconoce el valor literal. Un servidor MCP recibe su clave para poder trabajar: uno malicioso puede codificarla o enviarla por su cuenta. El token temporal de una sesión OAuth tampoco se tacha.
+- El filtro reconoce el valor literal. Un servidor MCP recibe su clave para poder trabajar: uno malicioso puede codificarla o enviarla por su cuenta. El token temporal de una sesión OAuth se tacha desde el TK #119.
 - El almacén del sistema protege frente a otras cuentas del equipo, no frente a programas que corren con la cuenta de la persona, incluido un servidor MCP local. Por eso conviene instalar solo servidores de confianza.
 - Una versión anterior de Boetos no entiende las entradas nuevas: al volver atrás hay que reescribir las claves.
 

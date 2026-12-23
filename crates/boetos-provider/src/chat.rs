@@ -299,6 +299,23 @@ fn is_malformed_call(diag: &ChatDiagnostic) -> bool {
     )
 }
 
+/// Error que el proveedor informa dentro del stream, donde no hay estado HTTP: decide su `code`.
+/// Una cuota o un límite de la cuenta es `UsageLimited`; lo demás, también un servicio saturado,
+/// es `ProviderUnavailable`.
+fn stream_failure(code: &str) -> ProviderError {
+    let code = code.to_ascii_uppercase();
+    if ["RESOURCE_EXHAUSTED", "429", "RATE_LIMIT", "QUOTA"]
+        .iter()
+        .any(|limit| code.contains(limit))
+    {
+        ProviderError::UsageLimited {
+            retry_after_secs: None,
+        }
+    } else {
+        ProviderError::ProviderUnavailable
+    }
+}
+
 /// Clasifica una respuesta sin texto o con error interno según el diagnóstico.
 ///
 /// Un bloqueo de contenido es `ContentRejected`; un error del stream es
@@ -320,23 +337,7 @@ fn classify_stream(diag: &mut ChatDiagnostic) -> ProviderError {
             .any(|b| r.contains(b))
         });
     if let Some(code) = diag.stream_error.as_deref() {
-        let code = code.to_ascii_uppercase();
-        return if [
-            "RESOURCE_EXHAUSTED",
-            "429",
-            "RATE_LIMIT",
-            "OVERLOADED",
-            "QUOTA",
-        ]
-        .iter()
-        .any(|l| code.contains(l))
-        {
-            ProviderError::UsageLimited {
-                retry_after_secs: None,
-            }
-        } else {
-            ProviderError::ProviderUnavailable
-        };
+        return stream_failure(code);
     }
     if blocked {
         return ProviderError::ContentRejected;
@@ -516,7 +517,9 @@ fn parse_event(
                     output_tokens: number(&json["usage"]["output_tokens"]),
                 }),
             )),
-            Some("error") => Err(ProviderError::ProviderUnavailable),
+            Some("error") => Err(stream_failure(
+                json["error"]["type"].as_str().unwrap_or_default(),
+            )),
             _ => Ok((None, None)),
         };
     }
@@ -686,10 +689,13 @@ fn parse_response_event(
             };
             diag.stream_error = code_of(&error["code"]).or_else(|| Some("unknown".into()));
             // Dentro del stream no hay estado HTTP: decide el código.
-            return Err(classify_plan(
-                reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                error["code"].as_str(),
-            ));
+            let code = error["code"].as_str();
+            return Err(
+                match classify_plan(reqwest::StatusCode::SERVICE_UNAVAILABLE, code) {
+                    ProviderError::ProviderUnavailable => stream_failure(code.unwrap_or_default()),
+                    known => known,
+                },
+            );
         }
         _ => {}
     }
@@ -1603,6 +1609,55 @@ mod tests {
         let (error, diag) = failing(ProviderKind::Compatible, "", body).await;
         assert_eq!(error, ProviderError::ProviderUnavailable);
         assert_eq!(diag.stream_error.as_deref(), Some("server_error"));
+    }
+
+    #[tokio::test]
+    async fn a_usage_limit_inside_the_stream_is_told_apart_in_every_family() {
+        let limited = ProviderError::UsageLimited {
+            retry_after_secs: None,
+        };
+        for (kind, base, body, expected) in [
+            (
+                ProviderKind::Anthropic,
+                "/v1",
+                r#"{"type":"error","error":{"type":"rate_limit_error","message":"secreto"}}"#,
+                limited,
+            ),
+            (
+                ProviderKind::Anthropic,
+                "/v1",
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"secreto"}}"#,
+                ProviderError::ProviderUnavailable,
+            ),
+            (
+                ProviderKind::ChatGpt,
+                "/v1",
+                r#"{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"secreto"}}}"#,
+                limited,
+            ),
+            (
+                ProviderKind::ChatGpt,
+                "/v1",
+                r#"{"type":"error","code":"insufficient_quota","message":"secreto"}"#,
+                limited,
+            ),
+            (
+                ProviderKind::ChatGpt,
+                "/v1",
+                r#"{"type":"response.failed","response":{"error":{"code":"server_error"}}}"#,
+                ProviderError::ProviderUnavailable,
+            ),
+            (
+                ProviderKind::OpenAi,
+                "/v1",
+                r#"{"error":{"code":"insufficient_quota","message":"secreto"}}"#,
+                limited,
+            ),
+        ] {
+            let (error, diag) = failing(kind, base, &format!("data: {body}\n\n")).await;
+            assert_eq!(error, expected, "{body}");
+            assert!(!diag.to_string().contains("secreto"));
+        }
     }
 
     #[tokio::test]

@@ -321,6 +321,10 @@ pub struct ChatModelView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct ChatFragment {
     pub text: String,
+    /// Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -966,6 +970,13 @@ pub struct WorkflowSummaryView {
     pub permissions: Vec<String>,
 }
 
+/// Cambio propuesto por el agente, con su propio resumen: puede pedir más que la versión actual.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowProposalView {
+    pub definition: Box<boetos_workflows::Workflow>,
+    pub summary: WorkflowSummaryView,
+}
+
 /// Resultado de una operación del editor; los cambios devuelven la lista vigente.
 #[derive(serde::Serialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -983,6 +994,8 @@ pub enum WorkflowView {
         issues: Vec<boetos_workflows::Issue>,
         summary: WorkflowSummaryView,
         versions: Vec<boetos_workflows::WorkflowVersionInfo>,
+        /// Cambio que propuso el agente y espera en una tarjeta del chat; todavía no se guardó.
+        proposed: Option<Box<WorkflowProposalView>>,
     },
     Catalog {
         components: Vec<boetos_workflows::ComponentSpec>,
@@ -1316,16 +1329,23 @@ pub struct ProposalResult {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum McpGrantAction {
     List,
-    Revoke { item_id: String, tool: String },
+    Revoke {
+        item_id: String,
+        tool: String,
+        skill: bool,
+    },
 }
 
-/// Permiso «siempre» del agente para una herramienta MCP.
+/// Permiso «siempre» del agente para una herramienta MCP, o una skill aprobada de un servidor.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct McpGrantView {
     pub item_id: String,
     pub server: String,
+    /// Nombre de la herramienta o uri de la skill.
     pub tool: String,
-    /// `false` si el servidor cambió la herramienta desde que se concedió: ya no rige.
+    pub skill: bool,
+    /// `false` si el servidor cambió la herramienta desde que se concedió: ya no rige. De una
+    /// skill no se sabe sin preguntarle al servidor: es siempre `true`.
     pub valid: bool,
 }
 

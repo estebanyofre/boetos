@@ -50,6 +50,8 @@ texts! {
     Cancelled: "Cancelado", "Cancelled";
     Interrupted: "Interrumpido", "Interrupted";
     AgentFailed: "Un agente falló", "An agent failed";
+    SignInAgain: "Hay que iniciar sesión otra vez", "You need to sign in again";
+    SignInAgainHow: "La sesión de un servidor MCP venció y un workflow no pudo usarlo. Pedile a Boetos en el chat que vuelva a iniciar sesión en:", "An MCP server session expired and a workflow could not use it. Ask Boetos in the chat to sign in again to:";
     AgentNeedsPermission: "Un agente necesita tu permiso", "An agent needs your permission";
 }
 

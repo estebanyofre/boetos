@@ -1,9 +1,10 @@
 // Los documentos del repo no se contradicen con el árbol: enlaces y anclas que existen,
-// rutas `Docs/…` citadas desde el código, diagramas que se pueden dibujar, tablas del DER y manuales con las mismas secciones.
+// rutas `Docs/…` citadas desde el código, diagramas que se pueden dibujar, tablas y columnas del DER y manuales con las mismas secciones.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import mermaid from 'mermaid';
@@ -86,22 +87,16 @@ test('todos los diagramas Mermaid tienen sintaxis válida', async () => {
   assert.deepEqual(invalid, []);
 });
 
-test('el DER nombra todas las tablas y ninguna borrada', () => {
-  const tables = new Set<string>();
-  for (const file of files('crates/boetos-tasks/migrations/*.sql').sort())
-    for (const [, verb, name, renamed] of read(file)
-      .replace(/--.*$/gm, '')
-      .matchAll(/\b(CREATE|DROP|ALTER) TABLE (?:IF (?:NOT )?EXISTS )?(\w+)(?: RENAME TO (\w+))?/gi)) {
-      if (verb.toUpperCase() === 'CREATE') tables.add(name);
-      else if (verb.toUpperCase() === 'DROP') tables.delete(name);
-      else if (renamed) {
-        tables.delete(name);
-        tables.add(renamed);
-      }
-    }
-  const drawn = new Set([...read('Docs/DER.md').matchAll(/^ {4}([A-Z_]+) \{$/gm)].map((match) => match[1].toLowerCase()));
-  assert.ok(tables.size > 20, 'se leyeron las migraciones');
-  assert.deepEqual([...drawn].sort(), [...tables].sort());
+test('el DER tiene las tablas y las columnas que dejan las migraciones', () => {
+  const db = new DatabaseSync(':memory:');
+  for (const file of files('crates/boetos-tasks/migrations/*.sql').sort()) db.exec(read(file));
+  const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
+  const real = names.flatMap(({ name }) => db.prepare('SELECT type, name FROM pragma_table_info(?)').all(String(name))
+    .map((column) => `${name}: ${column.type} ${column.name}`));
+  const drawn = [...read('Docs/DER.md').matchAll(/^ {4}([A-Z_]+) \{\n([\s\S]*?)\n {4}\}$/gm)].flatMap(([, table, body]) =>
+    body.split('\n').map((line) => `${table.toLowerCase()}: ${line.trim().split(' ').slice(0, 2).join(' ')}`));
+  assert.ok(names.length > 20, 'se leyeron las migraciones');
+  assert.deepEqual(drawn.sort(), real.sort());
 });
 
 test('los dos manuales tienen las mismas secciones', () => {

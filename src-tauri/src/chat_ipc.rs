@@ -587,7 +587,7 @@ pub fn chat_cancel(
 /// llegan por `fragments` mientras tanto. El agente puede delegar, programar y
 /// guardar skills (ver `orchestrator`). Una sola respuesta a la vez por chat (`busy`);
 /// los fragmentos viajan agrupados cada [`FRAGMENTS_EVERY`].
-/// Un error no deja mensaje parcial.
+/// Un error no deja mensaje parcial; si falló el modelo, el último fragmento trae el detalle técnico.
 #[tauri::command]
 pub async fn chat_reply(
     window: WebviewWindow,
@@ -641,7 +641,7 @@ pub async fn chat_reply(
         if let Ok(text) = text
             && !text.is_empty()
         {
-            shell::report(fragments.send(ChatFragment { text }));
+            shell::report(fragments.send(ChatFragment { text, detail: None }));
         }
     };
     let mut sink = |text: &str| {
@@ -664,12 +664,18 @@ pub async fn chat_reply(
         let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
         loop {
             tokio::select! {
-                done = &mut work => break done?,
+                done = &mut work => break done,
                 _ = tick.tick() => flush(),
             }
         }
     };
     flush();
+    let detail = orchestrator.take_failure(&conversation_id);
+    if text.is_err() && detail.is_some() {
+        let text = String::new();
+        shell::report(fragments.send(ChatFragment { text, detail }));
+    }
+    let text = text?;
     log_info!("chat: respuesta de {} caracteres", text.chars().count());
     let message = service
         .db

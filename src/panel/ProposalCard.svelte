@@ -21,6 +21,9 @@
   /** Decisión en curso: lo aprobado se ejecuta antes de volver y puede tardar. */
   let busy = $state<ProposalButton>();
   const resolved = $derived(status?.status === 'resolved' ? status.resolution : undefined);
+  const said = $derived(!resolved ? '' : locale.lang === 'en' ? englishResult(resolved.text) : resolved.text);
+  /** Datos que el host escribió para el agente en español: se guardan plegados, no como si fueran el resultado. */
+  const raw = $derived(locale.lang === 'en' && !!said.trim() && said === resolved?.text);
   const missing = $derived(block.secrets.some((name) => !values[name]?.trim()));
 
   async function decide(decision: ProposalButton) {
@@ -59,7 +62,8 @@
       {#if busy && busy !== 'reject'}<span class="state" role="status">{t('proposal.working')}</span>{/if}
     </div>
   {:else}
-    <p class="state" class:fail={!resolved.ok} data-testid="proposal:state">{resolved.ok ? t(`proposal.done.${resolved.decision}`) : t('proposal.failed')} — {locale.lang === 'en' ? englishResult(resolved.text) : resolved.text}</p>
+    <p class="state" class:fail={!resolved.ok} data-testid="proposal:state">{resolved.ok ? t(`proposal.done.${resolved.decision}`) : t('proposal.failed')}{raw ? '' : ` — ${said}`}</p>
+    {#if raw}<details class="raw" data-testid="proposal:raw"><summary>{t('proposal.raw')}</summary><p class="state">{said}</p></details>{/if}
   {/if}
 </section>
 
@@ -82,5 +86,6 @@
   .actions button.primary { color: var(--accent-ink); background: var(--aqua); border-color: transparent; font-weight: 600; }
   .actions button:disabled { opacity: .5; }
   .state { margin: 0; max-height: 14em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .82rem; color: var(--muted); }
+  .raw { font-size: .82rem; color: var(--muted); }
   .state.fail { color: var(--danger, #e06060); }
 </style>

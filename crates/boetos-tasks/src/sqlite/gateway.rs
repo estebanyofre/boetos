@@ -21,6 +21,8 @@ pub enum GatewayError {
     Declined,
     #[error("operación cancelada")]
     Cancelled,
+    #[error("hay que iniciar sesión en el servidor MCP")]
+    SignIn,
     #[error("falló la comunicación MCP")]
     Transport,
 }
@@ -184,7 +186,7 @@ impl ToolGateway {
         cancel: &CancellationToken,
         authorize: impl AsyncFnOnce(bool) -> bool,
     ) -> Result<ToolOutcome, TransportError> {
-        let mut outcome = if definition.is_remote() {
+        if definition.is_remote() {
             self.http
                 .checked_call(definition, descriptor, args, cancel, authorize)
                 .await
@@ -192,9 +194,7 @@ impl ToolGateway {
             self.client
                 .checked_call(definition, descriptor, args, cancel, authorize)
                 .await
-        }?;
-        definition.hide_in(&mut outcome);
-        Ok(outcome)
+        }
     }
 
     /// Registra en una transacción un ejecutable de confianza sin secretos. No lo lanza.
@@ -673,7 +673,7 @@ impl ToolGateway {
                 .unwrap_or(false)
         };
         let operation = async {
-            let mut outcome = if definition.is_remote() {
+            if definition.is_remote() {
                 self.http
                     .checked_read(&definition, &uri, cancel, still_allowed)
                     .await
@@ -681,9 +681,7 @@ impl ToolGateway {
                 self.client
                     .checked_read(&definition, &uri, cancel, still_allowed)
                     .await
-            }?;
-            definition.hide_in(&mut outcome);
-            Ok(outcome)
+            }
         };
         tokio::pin!(operation);
         let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -742,7 +740,7 @@ impl ToolGateway {
         let key = item.to_owned();
         let (_, _, definition) = self.db.read(move |db| server(db, &key)).await?;
         let definition = self.resolved(item, &definition);
-        let mut reply = if definition.is_remote() {
+        if definition.is_remote() {
             self.http
                 .skill_request(&definition, method, params, cancel)
                 .await
@@ -751,9 +749,7 @@ impl ToolGateway {
                 .skill_request(&definition, method, params, cancel)
                 .await
         }
-        .map_err(transport)?;
-        definition.hide_secrets(&mut reply);
-        Ok(reply)
+        .map_err(transport)
     }
 
     /// Skills que el servidor anuncia, sin descargar ningún archivo. Las entradas que no
@@ -820,6 +816,37 @@ impl ToolGateway {
                     "INSERT INTO mcp_skill_grant(item_id,uri,manifest,granted_at) VALUES(?,?,?,?)
                      ON CONFLICT(item_id,uri) DO UPDATE SET manifest=excluded.manifest,granted_at=excluded.granted_at",
                     params![item, uri, manifest, now],
+                )
+                .map_err(storage)?;
+                Ok(())
+            })
+            .await
+    }
+
+    /// Skills de servidores que la persona aprobó: id del servidor, su nombre y la uri.
+    pub async fn approved_skills(&self) -> Result<Vec<(String, String, String)>, RepositoryError> {
+        self.db
+            .read(|db| {
+                db.prepare(
+                    "SELECT g.item_id,c.name,g.uri FROM mcp_skill_grant g
+                     JOIN catalog_item c ON c.id=g.item_id ORDER BY c.name,g.uri",
+                )
+                .map_err(storage)?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+            })
+            .await
+    }
+
+    /// Olvida la aprobación de una skill: la próxima vez se pide de nuevo. No falla si no estaba.
+    pub async fn revoke_skill(&self, item: String, uri: String) -> Result<(), RepositoryError> {
+        self.db
+            .write(move |db| {
+                db.execute(
+                    "DELETE FROM mcp_skill_grant WHERE item_id=? AND uri=?",
+                    params![item, uri],
                 )
                 .map_err(storage)?;
                 Ok(())
@@ -1020,6 +1047,7 @@ impl ToolGateway {
 fn transport(error: TransportError) -> GatewayError {
     match error {
         TransportError::Cancelled => GatewayError::Cancelled,
+        TransportError::SignIn(_) => GatewayError::SignIn,
         _ => GatewayError::Transport,
     }
 }

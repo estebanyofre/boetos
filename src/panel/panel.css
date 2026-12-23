@@ -185,6 +185,8 @@ select {
 .attempts { margin: 8px 0 0; padding-left: 18px; font-size: .8rem; color: var(--muted); }
 .actions { margin-top: 10px; }
 .host-error.inline { margin: 0 16px 10px; overflow-wrap: anywhere; }
+.error-detail { margin: -4px 16px 10px; color: var(--muted); font-size: .82rem; }
+.error-detail code { display: block; margin-top: 4px; max-height: 8em; overflow: auto; overflow-wrap: anywhere; user-select: text; }
 .new-task { width: 100%; margin-bottom: 10px; font-size: .83rem; }
 .history { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 4px; }
 .history button { width: 100%; text-align: left; padding: 7px 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; }
