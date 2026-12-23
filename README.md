@@ -41,7 +41,7 @@ El avatar refleja lo que pasa (pensando, trabajando, terminó, error) sin que te
 ### Con el instalador (Windows)
 
 1. Generá o descargá el `.msi` (`Boetos_<versión>_x64_es-ES.msi`) y verificá su hash SHA-256 con el archivo `.sha256` que lo acompaña.
-2. Ejecutalo y seguí el asistente. También se puede construir un instalador NSIS con `npm run tauri build`.
+2. Ejecutalo y seguí el asistente. También hay un instalador NSIS (`Boetos_<versión>_x64-setup.exe`).
 3. Abrí Boetos desde el menú Inicio; el avatar aparece en el escritorio y hay un icono en la bandeja.
 4. Abrí el panel (atajo o clic en el avatar) → **Ajustes** → elegí proveedor, pegá la clave y elegí un modelo.
 
@@ -72,6 +72,8 @@ cargo build --release --workspace --locked --features boetos/custom-protocol   #
 ```
 
 Instalador MSI (solo Windows): `pwsh -File scripts\build-installer.ps1` (`-SkipFrontend` reutiliza `dist/`). Deja el `.msi` y su SHA-256 en `installer/`.
+
+Al subir un tag `vX.Y.Z` que coincida con la versión del código, [release.yml](.github/workflows/release.yml) genera en GitHub el MSI y el NSIS de Windows y los deja en un release en borrador.
 
 ### Pruebas
 

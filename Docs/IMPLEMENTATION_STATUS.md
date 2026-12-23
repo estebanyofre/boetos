@@ -27,7 +27,7 @@ Actualizado el 2026-12-23, versión 1.0.1. Qué existe, qué se verificó y qué
 | Revisión de cambios | Preparación, validación, reparación, división en grupos, valoraciones y exportación | Rust; evaluación grabada (30 casos); nativa de punta a punta ([registro](registros/2026-12-18-fase-1-windows.md)) | Primera evaluación con proveedor real y su línea base |
 | Perfiles de modelo | Alta, edición y asignaciones | Rust, e2e | Que ejecuten modelos: hoy no cambian a ningún agente |
 | Conectores y paquetes de terceros | Solo el dominio, en memoria | Rust | Todo lo demás: adaptadores, envío, claves y distribución |
-| Instalador | MSI con `scripts/build-installer.ps1` y NSIS con `npm run tauri build` | A mano: NSIS instalado y desinstalado en un directorio limpio, en una versión anterior | MSI en un equipo limpio, actualización sobre una versión previa y firma |
+| Instalador | MSI y NSIS con `scripts/build-installer.ps1`; al subir un tag `vX.Y.Z`, [release.yml](../.github/workflows/release.yml) los deja en un release en borrador (solo Windows) | Unitarios: el tag coincide con la versión. A mano: NSIS instalado y desinstalado en un directorio limpio, en una versión anterior | Primera corrida de `release.yml` en GitHub, MSI en un equipo limpio, actualización sobre una versión previa, firma e instalador de macOS |
 | CI | Windows y macOS: tipos, unitarios, documentos, Rust, evaluaciones grabadas, e2e (Windows) y auditoría de dependencias | Los mismos comandos, en local | Desactivado en GitHub hasta tener una corrida en verde (TK #97) |
 | Rendimiento | Benchmarks y scripts de medición | Valores de [referencia](registros/2026-12-18-fase-0-referencias.md) de pasadas cortas | Presupuestos acordados y mediciones repetidas |
 
