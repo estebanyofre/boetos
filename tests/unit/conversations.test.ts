@@ -11,7 +11,8 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 function host(ids: string[]) {
   const stored: Record<string, Message[]> = Object.fromEntries(ids.map((id) => [id, []]));
   const open: Record<string, { write(text: string): void; end(content: string): void; fail(code: string): void }> = {};
-  const state = { broken: false, cancelled: [] as string[], replies: [] as string[], gate: undefined as Promise<void> | undefined };
+  const state = { broken: false, cancelled: [] as string[], replies: [] as string[], gate: undefined as Promise<void> | undefined,
+    announce: undefined as ((message: Message) => void) | undefined, last: undefined as Message | undefined };
   const add = (id: string, role: Message['role'], content: string): Message => {
     const message = { id: `${id}-${stored[id].length + 1}`, conversation_id: id, ordinal: stored[id].length + 1, role, content } as Message;
     stored[id].push(message);
@@ -32,10 +33,10 @@ function host(ids: string[]) {
     approve: async () => { throw 'storage'; },
     reply: (id, write) => new Promise((resolve, reject) => {
       state.replies.push(id);
-      open[id] = { write, end: (content) => resolve(add(id, 'assistant', content)), fail: reject };
+      open[id] = { write, end: (content) => resolve(state.last = add(id, 'assistant', content)), fail: reject };
     }),
     cancelReply: async (id) => { state.cancelled.push(id); },
-    watchMessages: async () => () => {},
+    watchMessages: async (listen) => { state.announce = listen; return () => {}; },
   };
   return { api, open, state, stored, add };
 }
@@ -179,4 +180,26 @@ test('un chat largo dibuja lo último y suma lo anterior de a tandas', async () 
   await sync.select('b');
   assert.deepEqual([sync.shown.length, sync.earlier], [1, 0]);
   sync.stop();
+});
+
+test('la respuesta que termina conserva la fila de su borrador y nunca aparece dos veces', async () => {
+  const { sync, open, state, add } = await opened();
+  await sync.send('hola');
+  open.a.write('Listo');
+  const draft = sync.rows.at(-1)!;
+  assert.deepEqual([sync.rows.length, draft.message], [2, undefined]);
+  // Lo que otro agente deja en este chat mientras tanto se ve, sin tocar el borrador.
+  state.announce!(add('a', 'assistant', 'Aviso de un agente'));
+  assert.equal(sync.rows.at(-2)!.message?.content, 'Aviso de un agente');
+  assert.equal(sync.rows.at(-1)!.key, draft.key);
+  // El host avisa la respuesta guardada antes de que termine el pedido: todavía es el borrador.
+  open.a.end('Listo');
+  state.announce!(state.last!);
+  await settled();
+  const last = sync.rows.at(-1)!;
+  assert.deepEqual([sync.rows.length, last.key, last.message?.content], [3, draft.key, 'Listo']);
+  assert.equal(new Set(sync.rows.map((row) => row.key)).size, 3);
+  // Y no arrastra su clave a la respuesta siguiente.
+  await sync.send('otra');
+  assert.notEqual(sync.rows.at(-1)!.key, draft.key);
 });

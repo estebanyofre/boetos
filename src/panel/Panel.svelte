@@ -54,7 +54,11 @@
   let review = $state<ReviewApi>();
   let settings = $state<AppSettingsView>();
   let conversations = $state<ConversationSync>();
+  /** Lo escrito y sin enviar en el chat elegido. */
   let chat = $state('');
+  /** De qué chat es `chat` (`''`: uno nuevo; sin definir hasta leer la lista) y lo escrito en los demás. */
+  let chatOf: string | undefined;
+  const unsent = new Map<string, string>();
   let chatField: HTMLTextAreaElement | undefined = $state();
   let historyOpen = $state(false);
   let historyButton: HTMLButtonElement | undefined = $state();
@@ -189,6 +193,26 @@
     await voice.load();
     await listener.listen(hooks);
   }
+
+  /** Cada chat conserva lo suyo: al cambiar se guarda lo escrito y vuelve lo que tenía el otro. */
+  $effect.pre(() => {
+    const next = conversations?.selected ?? '';
+    if (!conversations?.ready) return;
+    untrack(() => {
+      if (next === chatOf) return;
+      // Lo escrito antes de leer la lista, o en un chat que se crea al enviarlo, sigue en el campo.
+      const carried = chatOf === undefined || (chatOf === '' && conversations?.sending);
+      if (!carried) {
+        // Lo que se está dictando acompaña a la persona; en el chat anterior queda lo que ya había.
+        const dictating = listener.mode === 'dictate' && !detached;
+        unsent.set(chatOf!, dictating ? dictationBase : chat);
+        chat = unsent.get(next) ?? '';
+        if (dictating) dictationBase = chat.trim();
+      }
+      unsent.delete(next);
+      chatOf = next;
+    });
+  });
   const syncError = (code: string) => lookup(`error.${code}`, undefined, t('error.unknown'));
 
   onMount(() => {
@@ -471,7 +495,9 @@
     if (!text.trim() || !conversations || conversations.sending || conversations.replying) return;
     following = true;
     if (await conversations.send(text)) {
-      chat = '';
+      // Lo enviado sale de su chat, aunque ya se esté mirando otro.
+      if (chat === text) chat = '';
+      for (const [id, kept] of unsent) if (kept === text) unsent.delete(id);
       await tick();
       chatField?.focus();
     }
@@ -589,14 +615,17 @@
               <button type="button" class="earlier" data-testid="panel:earlier" onclick={showEarlier}>{t('conv.earlier')}</button>
             {/if}
             <ul class="messages" data-testid="panel:message-list">
-              {#each conversations?.shown ?? [] as message (message.id)}
-                <li data-role={message.role}>
-                  {#if message.role === 'assistant'}
-                    <div class="content md"><RichContent source={message.content} statusOf={(id) => blockStatus.get(id)}
+              {#each conversations?.rows ?? [] as { key, message } (key)}
+                <li data-role={message?.role ?? 'assistant'} class={{ 'reply-draft': !message }} aria-busy={message ? undefined : 'true'}
+                  data-testid={message ? undefined : 'panel:chat-draft'}>
+                  {#if !message && !conversations?.draft}
+                    <p class="content">{t('conv.thinking')}</p>
+                  {:else if !message || message.role === 'assistant'}
+                    <div class="content md"><RichContent source={message?.content ?? conversations?.draft ?? ''} running={!message} statusOf={(id) => blockStatus.get(id)}
                       onanswer={conversations?.replying ? undefined : sendAnswers}
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onundo={native ? undoChange : undefined}/></div>
-                    {#if native && voice.view}
+                    {#if message && native && voice.view}
                       <div class="bubble-tools">
                         <button type="button" class="icon-btn mini" data-testid="panel:message-play"
                           title={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
@@ -616,15 +645,6 @@
                   {/if}
                 </li>
               {/each}
-              {#if conversations?.replying}
-                <li data-role="assistant" class="reply-draft" aria-busy="true" data-testid="panel:chat-draft">
-                  {#if conversations.draft}
-                    <div class="content md"><RichContent source={conversations.draft} running {proposalOf} onresolve={native ? resolveProposal : undefined}/></div>
-                  {:else}
-                    <p class="content">{t('conv.thinking')}</p>
-                  {/if}
-                </li>
-              {/if}
             </ul>
           {:else if conversations?.loadFailed}
             <div class="load-failed" role="alert" data-testid="panel:load-failed">

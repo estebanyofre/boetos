@@ -13,6 +13,9 @@ const GENERAL = '';
 /** Una respuesta que terminó: su mensaje o el código de por qué falló. */
 export interface Finished { conversationId: string; message?: Message; error?: string }
 
+/** Una fila del chat: un mensaje guardado o, sin `message`, la respuesta que se está escribiendo. */
+export interface Row { key: string; message?: Message }
+
 /** Mensajes que se dibujan al abrir un chat. */
 export const PAGE = 30;
 /** Mensajes anteriores que se suman por vez: pocos, para que entren en un cuadro sin trabar. */
@@ -53,6 +56,11 @@ export class ConversationSync {
   #pending: Message[] = [];
   /** Decisiones tomadas durante una respuesta, por chat; se cuentan al agente cuando termina. */
   #waiting = new Map<string, Resolution[]>();
+  #replies = 0;
+  /** Clave de la fila de cada respuesta en curso, por chat. */
+  #liveKeys = new Map<string, string>();
+  /** Mensajes que heredaron la fila de su borrador. */
+  #rowKeys = new Map<string, string>();
 
   constructor(api: ConversationApi) {
     this.#api = api;
@@ -78,6 +86,16 @@ export class ConversationSync {
     return this.earlier ? this.messages.slice(this.earlier) : this.messages;
   }
 
+  /**
+   * Lo que se dibuja, con la respuesta en curso al final. Al terminar, el mensaje conserva la
+   * clave de su borrador: lo ya dibujado queda y no se arma de nuevo toda la respuesta.
+   */
+  get rows(): Row[] {
+    const rows: Row[] = this.shown.map((message) => ({ key: this.#rowKeys.get(message.id) ?? message.id, message }));
+    if (this.replying) rows.push({ key: this.#liveKeys.get(this.selected!) ?? 'draft' });
+    return rows;
+  }
+
   /** Suma a la vista la tanda anterior de mensajes. */
   showEarlier() {
     this.earlier = Math.max(0, this.earlier - STEP);
@@ -101,7 +119,7 @@ export class ConversationSync {
 
   async start() {
     try {
-      this.#stops.push(await this.#api.watchMessages((message) => this.#receive(message)));
+      this.#stops.push(await this.#api.watchMessages((message) => this.#announced(message)));
       if (this.#closed) return;
       this.items = await this.#api.list();
       this.ready = true;
@@ -302,12 +320,15 @@ export class ConversationSync {
   /** Pide la respuesta al proveedor; un error deja el mensaje del usuario y se muestra sin texto parcial. */
   async #reply(conversationId: string) {
     if (!this.#api.reply || this.isReplying(conversationId)) return;
+    const key = `reply-${++this.#replies}`;
+    this.#liveKeys.set(conversationId, key);
     this.drafts = { ...this.drafts, [conversationId]: '' };
     const done: Finished = { conversationId };
     try {
       done.message = await this.#api.reply(conversationId, (text) => {
         if (this.isReplying(conversationId)) this.drafts[conversationId] += text;
       });
+      this.#rowKeys.set(done.message.id, key);
       this.#receive(done.message);
     } catch (failure) {
       done.error = errorCode(failure) ?? 'unavailable';
@@ -316,6 +337,7 @@ export class ConversationSync {
     } finally {
       const { [conversationId]: _done, ...rest } = this.drafts;
       this.drafts = rest;
+      this.#liveKeys.delete(conversationId);
       if (this.selected !== conversationId && done.error !== 'cancelled') this.unread = { ...this.unread, [conversationId]: true };
       this.finished = done;
       void this.#settle(conversationId);
@@ -341,6 +363,13 @@ export class ConversationSync {
     const conversationId = this.selected;
     if (!conversationId) return;
     void this.#api.attach(conversationId, taskId).catch(() => {});
+  }
+
+  /** Un mensaje que avisa el host. El de la respuesta en curso ya está a la vista: lo trae `reply`. */
+  #announced(message: Message) {
+    const draft = this.drafts[message.conversation_id];
+    if (message.role === 'assistant' && draft && draft.trim() === message.content.trim()) return;
+    this.#receive(message);
   }
 
   #receive(message: Message) {
