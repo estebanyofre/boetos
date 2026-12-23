@@ -79,6 +79,8 @@ fn main() -> io::Result<()> {
         contract::ProjectView::decl(&config),
         contract::TriggerInput::decl(&config),
         contract::OrchestraAction::decl(&config),
+        boetos_tasks::ApprovalLevel::decl(&config),
+        contract::ActionGrantView::decl(&config),
         contract::OrchestraView::decl(&config),
         contract::WorkflowAction::decl(&config),
         contract::WorkflowSummaryView::decl(&config),

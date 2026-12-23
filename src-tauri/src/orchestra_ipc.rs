@@ -9,15 +9,15 @@ use std::{
 };
 
 use boetos_tasks::{
-    Agent, AgentDraft, Origin, Project, RepositoryError, Run, RunSource, RunStep, SqliteRepository,
-    Trigger, TriggerDraft, TriggerKind, display_path, project_path,
+    Agent, AgentDraft, Origin, Project, RepositoryError, Run, RunAuthority, RunSource, RunStep,
+    SqliteRepository, Trigger, TriggerDraft, TriggerKind, display_path, project_path,
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::{
     contract::{
-        AgentInput, AgentView, OrchestraAction, OrchestraView, PANEL_LABEL, ProjectView,
-        RunStepView, RunView, TriggerInput, TriggerView,
+        ActionGrantView, AgentInput, AgentView, OrchestraAction, OrchestraView, PANEL_LABEL,
+        ProjectView, RunStepView, RunView, TriggerInput, TriggerView,
     },
     orchestrator::Orchestrator,
 };
@@ -107,6 +107,7 @@ fn trigger_view(t: Trigger) -> TriggerView {
         prompt: t.prompt,
         cron: t.cron,
         event: t.event,
+        approval: t.approval,
         enabled: t.enabled,
         approved: t.approved,
         origin: t.origin.as_str().into(),
@@ -146,6 +147,7 @@ fn trigger_draft(input: TriggerInput) -> Reply<TriggerDraft> {
         prompt: input.prompt,
         cron: input.cron,
         event: input.event,
+        approval: input.approval,
     })
 }
 
@@ -184,7 +186,18 @@ impl OrchestraService {
                 .into_iter()
                 .map(project_view)
                 .collect(),
-            autonomous: false,
+            default_approval: self.db.default_approval().await.map_err(storage)?,
+            grants: self
+                .db
+                .action_grants()
+                .await
+                .map_err(storage)?
+                .into_iter()
+                .map(|g| ActionGrantView {
+                    key: g.key,
+                    label: g.label,
+                })
+                .collect(),
         })
     }
 
@@ -226,8 +239,12 @@ impl OrchestraService {
                 self.db.delete_trigger(id).await.map_err(storage)?
             }
             OrchestraAction::StartRun { agent_id, goal } => {
+                let authority = RunAuthority {
+                    conversation_id: None,
+                    approval: self.db.default_approval().await.map_err(storage)?,
+                };
                 engine
-                    .start(agent_id, None, RunSource::Delegate, goal)
+                    .start(agent_id, None, RunSource::Delegate, goal, authority)
                     .await?;
             }
             OrchestraAction::CancelRun { id } => engine.cancel_run(&id).await?,
@@ -241,11 +258,19 @@ impl OrchestraService {
             OrchestraAction::RemoveProject { id } => {
                 self.db.delete_project(id).await.map_err(storage)?
             }
-            OrchestraAction::SetAutonomy { enabled } => engine.set_autonomous(enabled),
+            OrchestraAction::SetDefaultApproval { level } => {
+                self.db.set_default_approval(level).await.map_err(storage)?
+            }
+            OrchestraAction::SetTriggerApproval { id, level } => self
+                .db
+                .set_trigger_approval(id, level)
+                .await
+                .map_err(storage)?,
+            OrchestraAction::RevokeActionGrant { key } => {
+                self.db.revoke_action_grant(key).await.map_err(storage)?
+            }
         }
-        let mut view = self.view().await?;
-        view.autonomous = engine.autonomous();
-        Ok(view)
+        self.view().await
     }
 }
 
@@ -340,6 +365,7 @@ mod tests {
             prompt: "p".into(),
             cron: Some("0 9 * * mon-fri".into()),
             event: None,
+            approval: Default::default(),
         };
         assert!(trigger_draft(input("schedule")).is_ok());
         assert_eq!(trigger_draft(input("cron")).unwrap_err(), "invalid");

@@ -147,7 +147,11 @@ export type TriggerView = { id: string, kind: string, name: string, agent_id: st
 /**
  * Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
  */
-cron: string | null, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
+cron: string | null,
+/**
+ * Con qué nivel de aprobación corre.
+ */
+approval: ApprovalLevel, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
 export type CronPreview = {
 /**
  * Se pudo leer (5 o 6 campos válidos).
@@ -191,13 +195,23 @@ export type TriggerInput = { kind: string, name: string, agent_id: string | null
 /**
  * Expresión cron del schedule (5 campos, o 6 con segundos primero; hora local).
  */
-cron: string | null, event: string | null, };
-export type OrchestraAction = { "action": "list" } | { "action": "save_agent", agent: AgentInput, } | { "action": "delete_agent", id: string, } | { "action": "create_trigger", trigger: TriggerInput, } | { "action": "set_trigger", id: string, enabled: boolean, approve: boolean, } | { "action": "delete_trigger", id: string, } | { "action": "start_run", agent_id: string, goal: string, } | { "action": "cancel_run", id: string, } | { "action": "add_project", name: string, path: string, } | { "action": "remove_project", id: string, } | { "action": "set_autonomy", enabled: boolean, };
+cron: string | null,
+/**
+ * Con qué nivel de aprobación corre.
+ */
+approval: ApprovalLevel, event: string | null, };
+export type OrchestraAction = { "action": "list" } | { "action": "save_agent", agent: AgentInput, } | { "action": "delete_agent", id: string, } | { "action": "create_trigger", trigger: TriggerInput, } | { "action": "set_trigger", id: string, enabled: boolean, approve: boolean, } | { "action": "delete_trigger", id: string, } | { "action": "start_run", agent_id: string, goal: string, } | { "action": "cancel_run", id: string, } | { "action": "add_project", name: string, path: string, } | { "action": "remove_project", id: string, } | { "action": "set_default_approval", level: ApprovalLevel, } | { "action": "set_trigger_approval", id: string, level: ApprovalLevel, } | { "action": "revoke_action_grant", key: string, };
+export type ApprovalLevel = "manual" | "semi_automatic" | "automatic";
+export type ActionGrantView = { key: string, label: string, };
 export type OrchestraView = { agents: Array<AgentView>, triggers: Array<TriggerView>, runs: Array<RunView>, projects: Array<ProjectView>,
 /**
- * Los agentes crean y lanzan sin pedir aprobación.
+ * Nivel de aprobación de los chats nuevos.
  */
-autonomous: boolean, };
+default_approval: ApprovalLevel,
+/**
+ * Permisos «siempre» de acciones (los de herramientas MCP van aparte).
+ */
+grants: Array<ActionGrantView>, };
 export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, confirm_widening: boolean, } | { "action": "version", id: string, version: number, } | { "action": "approve", id: string, version: number,
 /**
  * La persona confirmó dar permiso «siempre» a las herramientas que faltan.
@@ -380,7 +394,11 @@ export type Conversation = { id: string, title: string, created_at: string,
 /**
  * Fijada por la persona: el listado la muestra antes que las demás.
  */
-pinned: boolean, };
+pinned: boolean,
+/**
+ * Cuándo pide permiso el agente en este chat.
+ */
+approval: ApprovalLevel, };
 export type MessageRole = "user" | "assistant" | "system";
 export type Message = { id: string, conversation_id: string,
 /**

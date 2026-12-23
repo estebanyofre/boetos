@@ -367,7 +367,7 @@ export function createDemoBackend(): { tasks: TaskApi; review: ReviewApi; conver
     async create(title) {
       if (!title.trim() || title.length > 200) fail('invalid_input');
       const conversation: Conversation = {
-        id: crypto.randomUUID(), title: title.trim(), created_at: new Date().toISOString(), pinned: false,
+        id: crypto.randomUUID(), title: title.trim(), created_at: new Date().toISOString(), pinned: false, approval: 'semi_automatic',
       };
       conversations.unshift({ conversation, messages: [] });
       return clone(conversation);
@@ -407,6 +407,11 @@ export function createDemoBackend(): { tasks: TaskApi; review: ReviewApi; conver
     async pin(conversationId, pinned) {
       const bucket = conversations.find((item) => item.conversation.id === conversationId) ?? fail('not_found');
       bucket.conversation.pinned = pinned;
+      return clone(bucket.conversation);
+    },
+    async approve(conversationId, level) {
+      const bucket = conversations.find((item) => item.conversation.id === conversationId) ?? fail('not_found');
+      bucket.conversation.approval = level;
       return clone(bucket.conversation);
     },
     async attach(conversationId, taskId) {

@@ -47,14 +47,14 @@ Opción 3.
 
 El agente principal, solo dentro de un chat con la persona, descubre componentes por búsqueda (`find_components`; sin consulta, el núcleo de 6) y sigue el flujo buscar → describir → validar → ensayar en seco → proponer. Las acciones de workflow comparten la puerta de ajustes/MCP: fuera de un chat no llegan al anfitrión, así que ningún subagente ni automatización puede proponer ni activar workflows.
 
-Proponer guarda un borrador con origen `agent` y le pide aprobación a la persona con un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo máximo, costo y permisos). Aprobar desde la tarjeta aprueba **y activa** la versión propuesta: con el editor todavía sin construir (#57/#58), dejarlo solo aprobado lo dejaría inerte sin pantalla para activarlo. La autonomía (ADR-0007) únicamente aprueba y activa sola riesgos `read`/`notify` que no amplíen permisos; `local_write`, `external` y `destructive` siempre piden aprobación.
+Proponer guarda un borrador con origen `agent` y le pide aprobación a la persona con un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo máximo, costo y permisos). Aprobar desde la tarjeta aprueba **y activa** la versión propuesta: con el editor todavía sin construir (#57/#58), dejarlo solo aprobado lo dejaría inerte sin pantalla para activarlo. Cuándo se activa sin tarjeta lo decide el nivel del chat ([ADR-0013](0013-niveles-de-aprobacion.md)).
 
 No se relajó la regla de `llm.call`: como es `external`, un workflow con LLM nunca se aprueba solo. Las plantillas incluidas (sondeo + aviso, resumen diario) se buscan con `find_components {"category":"template"}` y llegan como definiciones completas para adaptar.
 
 ## Consecuencias
 
 - Agregar un componente es una ficha en el catálogo; el validador, la búsqueda y la paleta lo reciben sin cambios.
-- `llm.call` es de riesgo `external` (el contenido sale hacia el proveedor del modelo): un workflow con LLM no se aprueba solo aunque la autonomía esté activa. Se puede relajar en #56 si hace falta.
+- `llm.call` es de riesgo `external` (el contenido sale hacia el proveedor del modelo): la tarjeta lo advierte.
 - Un workflow editado se vuelve a aprobar aunque el cambio sea menor; es deliberado.
 - Los parámetros de texto con `{{` o `{%` se tratan como plantillas: un patrón de `text.regex` que los contenga necesita otra forma de escribirse.
 - Dependencias directas nuevas: `minijinja`, `jsonschema` (sin las funciones de red) y `petgraph` (sin las opcionales). Con las transitivas entran 28 paquetes en `Cargo.lock`, todos MIT, MIT-0 o Apache-2.0 (verificado con `cargo metadata`).

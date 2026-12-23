@@ -375,7 +375,7 @@ pub enum Action {
         #[serde(default)]
         model: String,
     },
-    /// Propone un schedule; espera aprobación.
+    /// Crea un schedule.
     Schedule {
         name: String,
         /// Expresión cron: `"0 9 * * mon-fri"`, o con segundos primero `"1 0 1 * * *"`.
@@ -384,7 +384,7 @@ pub enum Action {
         #[serde(default)]
         agent: Option<String>,
     },
-    /// Propone un hook; espera aprobación.
+    /// Crea un hook.
     Hook {
         name: String,
         event: String,
@@ -397,7 +397,7 @@ pub enum Action {
     /// Estado de un proyecto: git y archivos tocados hace poco.
     ProjectStatus { project: String },
     /// Guarda una skill (instrucciones reutilizables) o reemplaza la de un agente con ese
-    /// nombre; sin autonomía espera aprobación.
+    /// nombre; queda activa.
     SaveSkill { name: String, instructions: String },
     /// Guarda una memoria persistente. Queda ligada a la conversación en curso.
     Remember {
@@ -457,8 +457,7 @@ pub enum Action {
     OpenSettings { tab: String },
     /// Lista los servidores MCP registrados y sus herramientas.
     ListMcpServers,
-    /// Propone registrar un servidor MCP (local con `command`, o remoto con `url`).
-    /// Siempre necesita la aprobación de la persona, aunque la autonomía esté activa.
+    /// Registra un servidor MCP (local con `command`, o remoto con `url`).
     AddMcpServer {
         name: String,
         #[serde(default)]
@@ -480,9 +479,9 @@ pub enum Action {
         #[serde(default)]
         why: String,
     },
-    /// Propone quitar un servidor MCP; pide confirmación.
+    /// Quita un servidor MCP.
     RemoveMcpServer { id: String },
-    /// Propone iniciar sesión otra vez en un servidor remoto; pide confirmación.
+    /// Pide a la persona iniciar sesión otra vez en un servidor remoto.
     SignInMcpServer { id: String },
     /// Lista las skills que publican los servidores asignados (o uno).
     ListMcpSkills {
@@ -497,7 +496,7 @@ pub enum Action {
         #[serde(default)]
         file: Option<String>,
     },
-    /// Propone habilitar o deshabilitar una herramienta de un servidor; pide confirmación.
+    /// Habilita o deshabilita una herramienta de un servidor.
     SetMcpTool {
         server: String,
         tool: String,
@@ -511,7 +510,7 @@ pub enum Action {
         #[serde(default)]
         tool: Option<String>,
     },
-    /// Llama a una herramienta MCP; pide permiso a la persona salvo que haya dejado «siempre».
+    /// Llama a una herramienta MCP.
     CallMcpTool {
         server: String,
         tool: String,

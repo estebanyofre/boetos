@@ -302,7 +302,8 @@ window.__TAURI_INTERNALS__ = {
       case 'get_messages':
         return clone(window.backend.messages[args.conversationId] ?? []);
       case 'create_conversation': {
-        const conversation = {id: 'c' + ++window.backend.convSeq, title: args.title, created_at: '2026-12-17T10:00:00Z'};
+        const conversation = {id: 'c' + ++window.backend.convSeq, title: args.title, created_at: '2026-12-17T10:00:00Z',
+          approval: window.backend.orch?.default_approval ?? 'semi_automatic'};
         window.backend.conversations.unshift(conversation);
         return clone(conversation);
       }
@@ -342,9 +343,9 @@ window.__TAURI_INTERNALS__ = {
           ],
           triggers: [
             {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
-             cron: null, event: 'run_failed', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
+             cron: null, event: 'run_failed', approval: 'semi_automatic', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
             {id: 't-2', kind: 'schedule', name: 'Resumen diario', agent_id: 'a-inv', agent_name: 'Investigador', prompt: 'Resumí las novedades.',
-             cron: '0 9 * * *', event: null, enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
+             cron: '0 9 * * *', event: null, approval: 'automatic', enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
           ],
           runs: [
             {id: 'r-1', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'delegate', goal: 'Buscar tres ideas para el avatar',
@@ -357,7 +358,11 @@ window.__TAURI_INTERNALS__ = {
         });
         o.projects ??= [{id: 'p-1', name: 'Boetos', path: 'D:/PROYECTOS/Agente'}];
         const r = args.request;
-        if (r.action === 'set_autonomy') o.autonomous = r.enabled;
+        o.default_approval ??= 'semi_automatic';
+        o.grants ??= [{key: 'remember', label: 'Guardar recuerdos'}];
+        if (r.action === 'set_default_approval') o.default_approval = r.level;
+        if (r.action === 'revoke_action_grant') o.grants = o.grants.filter((g) => g.key !== r.key);
+        if (r.action === 'set_trigger_approval') o.triggers.find((x) => x.id === r.id).approval = r.level;
         if (r.action === 'add_project') {
           if (!(r.path.startsWith('/') || r.path[1] === ':')) throw 'invalid_path';
           o.projects.push({id: 'p-' + (o.projects.length + 1), name: r.name.trim(), path: r.path.trim()});
@@ -387,7 +392,7 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
-        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, autonomous: o.autonomous !== false});
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, default_approval: o.default_approval, grants: o.grants});
       }      case 'client_log':
         return null;
       case 'memory_manage': {
@@ -526,8 +531,14 @@ window.__TAURI_INTERNALS__ = {
           const list = window.backend.messages[args.conversationId];
           const last = list[list.length - 1].content;
           const content = last.startsWith('```boetos-resolution') ? 'Hecho, gracias.'
-            : 'Te propongo esto.\\n\\n```boetos-proposal\\n' + JSON.stringify(window.backend.chat.proposal) + '\\n```\\n\\n```boetos-change\\n'
+            : 'Te propongo esto.\\n\\n' + [].concat(window.backend.chat.proposal)
+                .map((p) => '```boetos-proposal\\n' + JSON.stringify(p) + '\\n```\\n\\n').join('') + '```boetos-change\\n'
               + JSON.stringify({id: 'ch-1', title: 'Sonidos', from: 'S\u00ed', to: 'No'}) + '\\n```';
+          if (window.backend.chat.hold) {
+            // La respuesta sigue abierta con las tarjetas ya a la vista.
+            callbacks[args.fragments.id]({index: 0, message: {text: content}});
+            await new Promise((resolve) => { window.backend.chat.release = resolve; });
+          }
           const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
             ordinal: list.length + 1, role: 'assistant', content};
           list.push(message);
@@ -558,6 +569,11 @@ window.__TAURI_INTERNALS__ = {
       case 'set_conversation_pinned': {
         const found = window.backend.conversations.find((c) => c.id === args.conversationId);
         found.pinned = args.pinned;
+        return clone(found);
+      }
+      case 'set_conversation_approval': {
+        const found = window.backend.conversations.find((c) => c.id === args.conversationId);
+        found.approval = args.level;
         return clone(found);
       }
       case 'delete_conversation':
@@ -653,6 +669,7 @@ window.__TAURI_INTERNALS__ = {
         window.pendingMcp = null;
         return null;
       case 'proposal_resolve':
+        if (args.id === 'pp-old') throw 'expired';
         if (args.decision === 'reject') return {ok: true, text: 'Rechazada.'};
         return {ok: true, text: 'Servidor registrado.'};
       case 'open_workflows':
@@ -1783,6 +1800,79 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Deshecho").first).to_be_visible()
     assert args_of(page, "setting_undo")["changeId"] == "ch-1"
     page.close()
+    # Niveles de aprobación (TK #94): el selector es de cada chat y no se mezcla entre ellos.
+    page = native_panel(browser, snapshot_of(1), view=None)
+    page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}")
+    level = page.get_by_test_id("panel:approval")
+    expect(level).to_have_value("semi_automatic")
+    # Sin un chat abierto se recuerda la elección y la recibe el que se crea al escribir.
+    level.select_option("automatic")
+    expect(page.get_by_test_id("panel:approval-hint")).to_contain_text("un texto ajeno")
+    assert count(page, "set_conversation_approval") == 0
+    page.locator("#chat-input").fill("Hola")
+    page.get_by_role("button", name="Enviar").click()
+    wait_command(page, "chat_reply")
+    assert args_of(page, "set_conversation_approval") == {"conversationId": "c1", "level": "automatic"}
+    expect(level).to_have_value("automatic")
+    page.wait_for_timeout(450)
+    page.screenshot(path=shots / "approval-automatic.png")
+    page.get_by_role("button", name="Nueva conversación").click()
+    expect(level).to_have_value("semi_automatic")
+    level.select_option("manual")
+    assert args_of(page, "set_conversation_approval", 1) == {"conversationId": "c2", "level": "manual"}
+    page.get_by_test_id("panel:history-toggle").click()
+    page.get_by_role("button", name="Abrir la conversación Hola").click()
+    expect(level).to_have_value("automatic")
+
+    # Semiautomático y Manual: varias tarjetas juntas; se deciden mientras el agente escribe, un
+    # mensaje en el medio no las descarta y él sigue solo, una vez, cuando no queda ninguna.
+    page.evaluate("""window.backend.chat.hold = true;
+      const card = (id, title, buttons) => ({id, kind: 'action', title, rows: [{label: 'Texto', value: 'Largo '.repeat(400)}],
+        warning: '', secrets: [], assign: null, buttons});
+      window.backend.chat.proposal = [card('pa-1', 'Recordar: Uno', ['once', 'always', 'reject']),
+        card('pa-2', 'Leer memorias', ['once', 'reject']), card('pp-old', 'Avisar', ['once', 'reject'])];""")
+    replies = count(page, "chat_reply")
+    page.locator("#chat-input").fill("Guardá esto")
+    page.get_by_role("button", name="Enviar").click()
+    cards = page.get_by_test_id("proposal:card")
+    expect(cards).to_have_count(3)
+    expect(cards.nth(1).get_by_test_id("proposal:always")).to_have_count(0)
+    cards.nth(0).get_by_test_id("proposal:always").click()
+    expect(cards.nth(0).get_by_test_id("proposal:state")).to_contain_text("Permitiste siempre")
+    assert args_of(page, "proposal_resolve")["decision"] == "always"
+    # El agente todavía escribe: la decisión ya rige y el mensaje espera su turno.
+    assert count(page, "append_message") == 2
+    page.screenshot(path=shots / "approval-cards.png")
+    page.evaluate("window.backend.chat.hold = false; window.backend.chat.release()")
+    expect(page.get_by_test_id("proposal:resolution")).to_have_count(1)
+    cards.nth(1).scroll_into_view_if_needed()
+    page.wait_for_timeout(200)
+    before = page.evaluate("document.querySelector('.messages-scroll').scrollTop")
+    expect(cards.nth(0).get_by_test_id("proposal:state")).to_contain_text("Permitiste siempre")
+    cards.nth(1).get_by_test_id("proposal:reject").click()
+    expect(page.get_by_test_id("proposal:resolution")).to_have_count(2)
+    after = page.evaluate("document.querySelector('.messages-scroll').scrollTop")
+    bottom = page.evaluate("(() => { const s = document.querySelector('.messages-scroll'); return s.scrollHeight - s.clientHeight; })()")
+    assert after < bottom - 100, (before, after, bottom)  # la tarjeta que falta sigue a la vista
+    assert count(page, "chat_reply") == replies + 1, "queda una tarjeta: el agente espera"
+    # Una vencida lo dice y no traba a las demás.
+    cards.nth(2).get_by_test_id("proposal:once").click()
+    expect(cards.nth(2).get_by_test_id("proposal:state")).to_contain_text("venció")
+    expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Hecho, gracias.")
+    assert count(page, "chat_reply") == replies + 2
+    # Otra tanda: escribir otra cosa la deja pendiente y se puede decidir después.
+    page.evaluate("window.backend.chat.proposal = {...window.backend.chat.proposal[1], id: 'pa-3'}")
+    page.locator("#chat-input").fill("Otra vez")
+    page.get_by_role("button", name="Enviar").click()
+    expect(cards).to_have_count(4)
+    page.evaluate("window.backend.chat.proposal = null")
+    page.locator("#chat-input").fill("¿Y el clima?")
+    page.get_by_role("button", name="Enviar").click()
+    expect(page.get_by_test_id("panel:message-list").locator("li").last).to_contain_text("Listo.")
+    expect(cards.nth(3).get_by_test_id("proposal:once")).to_be_enabled()
+    cards.nth(3).get_by_test_id("proposal:once").click()
+    expect(cards.nth(3).get_by_test_id("proposal:state")).to_contain_text("Permitiste esta vez")
+    page.close()
     # El panel tiene la entrada «Workflows» que abre su ventana (TK #57).
     page = native_panel(browser, snapshot_of(1), view=None)
     page.get_by_test_id("panel:workflows").click()
@@ -2161,14 +2251,16 @@ with sync_playwright() as playwright:
 
     settings_tab(page, "agents")
     expect(page.get_by_test_id("agent-list")).to_contain_text("principal")
-    auto = page.get_by_test_id("autonomy")
-    expect(auto).to_be_checked()
-    auto.uncheck()
-    expect(auto).not_to_be_checked()
-    assert page.evaluate("invocations.some((i) => i.command === 'orchestra_manage' && i.args.request.action === 'set_autonomy' && i.args.request.enabled === false)")
-    auto.check()
-    expect(auto).to_be_checked()
-    page.screenshot(path=shots / "agents-autonomy.png")
+    default = page.get_by_test_id("approval-default")
+    expect(default).to_have_value("semi_automatic")
+    default.select_option("manual")
+    expect(page.get_by_test_id("approval-default-hint")).to_contain_text("también para leer")
+    assert page.evaluate("backend.orch.default_approval") == "manual"
+    # Un permiso «siempre» se ve y se retira.
+    expect(page.get_by_test_id("approval-grants")).to_contain_text("Guardar recuerdos")
+    page.screenshot(path=shots / "agents-approval.png")
+    page.get_by_test_id("approval-revoke").click()
+    expect(page.get_by_test_id("approval-grants")).to_have_count(0)
     page.get_by_test_id("agent-edit").first.click()
     expect(page.get_by_test_id("agent-form")).not_to_contain_text("Puede delegar")
     page.get_by_test_id("agent-prompt").fill("Sos Boetos. Respondé siempre con voseo.")

@@ -1,4 +1,6 @@
-import type { Conversation, Message } from '../shared/ipc.generated';
+import type { ApprovalLevel, Conversation, Message } from '../shared/ipc.generated';
+import { resolutionMessage, type Resolution } from '../shared/proposals';
+import { readyToContinue } from '../shared/questions';
 import { t } from '../shared/i18n.svelte';
 import { errorCode } from './task-api';
 import type { ConversationApi } from './conversation-api';
@@ -20,12 +22,18 @@ export class ConversationSync {
   /** Texto parcial de la respuesta en curso; se descarta al llegar el mensaje final. */
   draft = $state('');
   replying = $state(false);
+  /** Nivel elegido sin un chat abierto: lo recibe el próximo que se cree. */
+  nextApproval = $state<ApprovalLevel>();
+  /** Decisiones ya aplicadas, para que la tarjeta cambie al instante. */
+  decided = $state<Record<string, Resolution>>({});
 
   #api: ConversationApi;
   #closed = false;
   #stops: (() => void)[] = [];
   #loading = false;
   #pending: Message[] = [];
+  /** Decisiones tomadas durante una respuesta; se cuentan al agente cuando termina. */
+  #waiting: { conversationId: string; resolution: Resolution }[] = [];
 
   constructor(api: ConversationApi) {
     this.#api = api;
@@ -85,7 +93,11 @@ export class ConversationSync {
   /** Crea una conversación; sin título usa uno derivado del primer mensaje. */
   async create(title?: string): Promise<Conversation | undefined> {
     try {
-      const created = await this.#api.create(title?.trim() || t('conv.untitled'));
+      let created = await this.#api.create(title?.trim() || t('conv.untitled'));
+      if (this.nextApproval && this.nextApproval !== created.approval) {
+        created = await this.#api.approve(created.id, this.nextApproval);
+      }
+      this.nextApproval = undefined;
       const firstUnpinned = this.items.findIndex((item) => !item.pinned);
       const at = firstUnpinned < 0 ? this.items.length : firstUnpinned;
       this.items = [...this.items.slice(0, at), created, ...this.items.slice(at)];
@@ -97,6 +109,55 @@ export class ConversationSync {
       this.error = errorCode(failure) ?? 'storage';
       return undefined;
     }
+  }
+
+  /** Nivel de aprobación del chat elegido o, sin uno, el que va a tener el próximo si ya se eligió. */
+  get approval(): ApprovalLevel | undefined {
+    return this.items.find((item) => item.id === this.selected)?.approval ?? this.nextApproval;
+  }
+
+  /** Cambia el nivel del chat elegido; sin chat, lo recuerda para el próximo. */
+  async setApproval(level: ApprovalLevel): Promise<void> {
+    const conversationId = this.selected;
+    if (!conversationId) {
+      this.nextApproval = level;
+      return;
+    }
+    try {
+      const updated = await this.#api.approve(conversationId, level);
+      this.items = this.items.map((item) => item.id === conversationId ? updated : item);
+      this.error = undefined;
+    } catch (failure) {
+      this.error = errorCode(failure) ?? 'storage';
+      // Vuelve a dibujar el selector con el nivel que de verdad rige.
+      this.items = [...this.items];
+    }
+  }
+
+  /**
+   * Cuenta al agente una decisión ya aplicada. Se puede decidir mientras responde: espera a que
+   * termine. El agente sigue solo cuando no queda otra tarjeta pendiente en ese mensaje.
+   */
+  async resolve(conversationId: string, resolution: Resolution): Promise<void> {
+    this.decided = { ...this.decided, [resolution.proposal]: resolution };
+    this.#waiting.push({ conversationId, resolution });
+    if (!this.replying) await this.#settle();
+  }
+
+  async #settle() {
+    let next: string | undefined;
+    while (!this.replying && this.#waiting.length) {
+      const { conversationId, resolution } = this.#waiting.shift()!;
+      try {
+        const message = await this.#api.append(conversationId, resolutionMessage(resolution));
+        if (this.selected === conversationId) this.#receive(message);
+        const messages = this.selected === conversationId ? this.messages : await this.#api.messages(conversationId);
+        if (readyToContinue(messages, resolution.proposal)) next = conversationId;
+      } catch (failure) {
+        this.error = errorCode(failure) ?? 'storage';
+      }
+    }
+    if (next) void this.#reply(next);
   }
 
   /** Fija o desfija una conversación y reordena el listado: las fijadas van arriba. Devuelve el código de error, si falló. */
@@ -156,6 +217,7 @@ export class ConversationSync {
     } finally {
       this.replying = false;
       this.draft = '';
+      void this.#settle();
     }
   }
 

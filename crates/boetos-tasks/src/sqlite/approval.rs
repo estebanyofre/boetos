@@ -161,6 +161,26 @@ impl SqliteRepository {
         .await
     }
 
+    /// Herramientas `(servidor, herramienta)` que un workflow puede usar y no cambiaron.
+    pub async fn workflow_tools(
+        &self,
+        workflow_id: String,
+    ) -> Result<Vec<(String, String)>, RepositoryError> {
+        self.read(move |db| {
+            db.prepare(
+                "SELECT g.item_id,g.tool FROM workflow_tool_grant g
+                 JOIN mcp_tool t ON t.item_id=g.item_id AND t.name=g.tool
+                 WHERE g.workflow_id=? AND t.enabled=1 AND t.descriptor=g.descriptor",
+            )
+            .map_err(storage)?
+            .query_map([workflow_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(storage)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(storage)
+        })
+        .await
+    }
+
     /// `true` si el workflow de esa ejecución puede usar la herramienta y su descriptor no
     /// cambió desde que se activó.
     pub async fn workflow_tool_granted(

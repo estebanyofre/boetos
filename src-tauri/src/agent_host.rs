@@ -9,7 +9,11 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use boetos_provider::CancellationToken;
+use boetos_tasks::{ApprovalLevel, Message};
 use serde_json::Value;
+
+/// Cuánto espera una tarjeta a la persona: una automatización nocturna se decide a la mañana.
+pub const CARD_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 /// Resultado de una acción hacia el anfitrión.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,8 +49,13 @@ pub struct AddServer {
 pub trait AgentHost: Send + Sync {
     /// Ajustes con su valor actual y lo que admiten (todos si `ids` está vacío).
     async fn get_settings(&self, ids: &[String]) -> String;
-    /// Cambia un ajuste: lo aplica con un bloque «Deshacer» o lo deja propuesto.
-    async fn change_setting(&self, id: &str, value: Value) -> Result<Outcome, String>;
+    /// Cambia un ajuste: lo aplica con un bloque «Deshacer» o lo deja propuesto, según `level`.
+    async fn change_setting(
+        &self,
+        id: &str,
+        value: Value,
+        level: ApprovalLevel,
+    ) -> Result<Outcome, String>;
     /// Pide al panel abrir una pestaña de Ajustes.
     fn open_settings(&self, tab: &str) -> String;
     /// Servidores MCP registrados con su estado.
@@ -54,36 +63,49 @@ pub trait AgentHost: Send + Sync {
     /// Herramientas MCP que el agente puede usar (de un servidor o de todos), una por línea.
     /// Con `tool` (nombre exacto) devuelve su ficha completa.
     async fn list_mcp_tools(&self, server: Option<&str>, tool: Option<&str>) -> String;
-    /// Propone registrar un servidor; nunca lo registra sin la aprobación de la persona.
-    async fn add_mcp_server(&self, request: AddServer) -> Result<Outcome, String>;
-    /// Propone quitar un servidor.
-    async fn remove_mcp_server(&self, server: &str) -> Result<Outcome, String>;
+    /// Registra un servidor o lo propone, según `level`. Si pide claves o iniciar sesión siempre
+    /// deja la tarjeta: eso solo lo puede hacer la persona.
+    async fn add_mcp_server(
+        &self,
+        request: AddServer,
+        level: ApprovalLevel,
+    ) -> Result<Outcome, String>;
+    /// Quita un servidor o lo propone, según `level`.
+    async fn remove_mcp_server(
+        &self,
+        server: &str,
+        level: ApprovalLevel,
+    ) -> Result<Outcome, String>;
     /// Propone iniciar sesión en un servidor remoto que la pide.
     async fn sign_in_mcp_server(&self, server: &str) -> Result<Outcome, String>;
     /// Skills que publican los servidores asignados (o el indicado), con su origen.
     async fn list_mcp_skills(&self, server: Option<&str>) -> String;
-    /// Entrega una skill aprobada, o uno de sus archivos, verificados; si no está aprobada tal
-    /// como está, propone aprobarla.
+    /// Entrega una skill, o uno de sus archivos, verificados; si `level` pide permiso y no está
+    /// aprobada tal como está, propone aprobarla.
     async fn load_mcp_skill(
         &self,
         server: &str,
         uri: &str,
         file: Option<&str>,
+        level: ApprovalLevel,
         cancel: &CancellationToken,
     ) -> Result<Outcome, String>;
-    /// Propone habilitar o deshabilitar una herramienta.
+    /// Habilita o deshabilita una herramienta, o lo propone, según `level`.
     async fn set_mcp_tool(
         &self,
         server: &str,
         tool: &str,
         enabled: bool,
+        level: ApprovalLevel,
     ) -> Result<Outcome, String>;
-    /// Llama a una herramienta si la persona dejó «siempre»; si no, propone el permiso.
+    /// Llama a una herramienta o propone la llamada, según `level`, si solo lee y si la persona
+    /// dejó «siempre».
     async fn call_mcp_tool(
         &self,
         server: &str,
         tool: &str,
         arguments: Value,
+        level: ApprovalLevel,
         cancel: &CancellationToken,
     ) -> Result<Outcome, String>;
     /// Busca componentes del catálogo de workflows. Sin consulta devuelve el
@@ -104,10 +126,14 @@ pub trait AgentHost: Send + Sync {
         inputs: Option<Value>,
         mocks: BTreeMap<String, Value>,
     ) -> String;
-    /// Propone un workflow: queda en borrador (origen agente). Con autonomía
-    /// activa y riesgo bajo puede aprobarse y activarse solo; si no, devuelve
-    /// la tarjeta de aprobación para la persona.
-    async fn propose_workflow(&self, definition: Value, summary: &str) -> Result<Outcome, String>;
+    /// Guarda y activa un workflow, o deja la tarjeta de aprobación, según `level`. Un cambio
+    /// propuesto sobre uno que ya corre no lo detiene: se guarda recién al aprobarlo.
+    async fn propose_workflow(
+        &self,
+        definition: Value,
+        summary: &str,
+        level: ApprovalLevel,
+    ) -> Result<Outcome, String>;
     /// Workflows guardados con su estado, uno por línea.
     async fn list_workflows(&self) -> String;
     /// Ejecuta un workflow activo ahora y espera a que termine.
@@ -116,4 +142,6 @@ pub trait AgentHost: Send + Sync {
     async fn workflow_runs(&self, id: &str, limit: u32) -> String;
     /// Pausa un workflow activo o aprobado.
     async fn pause_workflow(&self, id: &str) -> String;
+    /// Muestra en vivo un mensaje que se agregó a un chat fuera de una respuesta.
+    fn show_message(&self, _message: &Message) {}
 }

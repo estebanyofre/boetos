@@ -102,7 +102,10 @@ async fn always_permissions_are_saved_listed_and_revoked() {
     repo.grant_action(grant.clone(), 1).await.unwrap();
     repo.grant_action(grant.clone(), 2).await.unwrap();
     assert!(repo.action_granted(grant.key.clone()).await.unwrap());
-    assert_eq!(repo.action_grants().await.unwrap(), [grant.clone()]);
+    assert_eq!(
+        repo.action_grants().await.unwrap(),
+        std::slice::from_ref(&grant)
+    );
     repo.revoke_action_grant(grant.key.clone()).await.unwrap();
     assert!(!repo.action_granted(grant.key).await.unwrap());
 }

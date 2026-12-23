@@ -2,6 +2,7 @@
   import { confirmAction } from './confirm.svelte';
   import { onMount } from 'svelte';
   import Btn from '../shared/Btn.svelte';
+  import ApprovalSelect from './ApprovalSelect.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
   import type { AgentInput, AgentView } from '../shared/ipc.generated';
   import type { ChatModelView } from '../shared/ipc.generated';
@@ -13,6 +14,7 @@
   let busy = $state(false);
 
   const agents = $derived(orchestra.view?.agents ?? []);
+  const grants = $derived(orchestra.view?.grants ?? []);
 
   /** Modelos del proveedor del chat; vacío si no hay proveedor o no respondió. */
   let models = $state<ChatModelView[]>([]);
@@ -51,12 +53,25 @@
   <p class="help">{t('agents.lead')}</p>
   {#if orchestra.error}<p role="alert" data-testid="agent-error">{lookup(`orchestra.${orchestra.error}`, {}, t('profiles.error'))}</p>{/if}
 
-  <label class="check" for="autonomy">
-    <input id="autonomy" type="checkbox" data-testid="autonomy" checked={orchestra.view?.autonomous ?? true}
-      disabled={busy} onchange={(event) => void act({ action: 'set_autonomy', enabled: event.currentTarget.checked })} />
-    {t('agents.autonomy')}
-  </label>
-  <p class="help">{t('agents.autonomyHelp')}</p>
+  <div class="setting">
+    <strong>{t('approval.default')}</strong>
+    <ApprovalSelect value={orchestra.view?.default_approval ?? 'semi_automatic'} hint testid="approval-default"
+      onchange={(level) => void act({ action: 'set_default_approval', level })} />
+    <p class="help">{t('approval.defaultHelp')}</p>
+  </div>
+  {#if grants.length}
+    <div class="setting">
+      <strong>{t('approval.grants')}</strong>
+      <ul class="grants" data-testid="approval-grants">
+        {#each grants as grant (grant.key)}
+          <li><span>{grant.label}</span>
+            <Btn icon="trash" label={t('approval.revoke')} variant="outline" data-testid="approval-revoke"
+              onclick={() => act({ action: 'revoke_action_grant', key: grant.key })} /></li>
+        {/each}
+      </ul>
+      <p class="help">{t('approval.grantsHelp')}</p>
+    </div>
+  {/if}
 
   <ul class="list" data-testid="agent-list">
     {#each agents as agent (agent.id)}
@@ -112,6 +127,9 @@
 <style>
   .agents { display: grid; gap: 12px; max-width: 640px; }
   .help { margin: 0; color: var(--muted); font-size: .86rem; }
+  .setting { display: grid; gap: 6px; font-size: .9rem; }
+  .grants { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .grants li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 10px; background: var(--field); border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
   .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .list li { background: #12303a; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; }
   .list li[data-role='main'] { border-color: #3b6c70; }
