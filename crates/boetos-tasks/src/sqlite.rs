@@ -25,6 +25,7 @@ use crate::{
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
 };
 
+pub mod approval;
 pub mod gateway;
 pub mod memories;
 pub mod orchestration;
@@ -53,6 +54,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0017_workflow_human.sql"),
     include_str!("../migrations/0018_mcp_skills.sql"),
     include_str!("../migrations/0019_remove_cli_jobs.sql"),
+    include_str!("../migrations/0020_approval_levels.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -786,38 +788,55 @@ impl PreferencesRepository for SqliteRepository {
     }
 }
 
+const CONVERSATION_SQL: &str = "SELECT id, title, created_at, pinned, approval FROM conversation";
+
+fn read_conversation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
+    Ok(Conversation {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        created_at: row.get(2)?,
+        pinned: row.get(3)?,
+        approval: approval::read_level(row, 4)?,
+    })
+}
+
+/// Una conversación por id; `NotFound` si no existe.
+fn conversation(connection: &Connection, id: &str) -> Result<Conversation, RepositoryError> {
+    connection
+        .prepare_cached(&format!("{CONVERSATION_SQL} WHERE id = ?"))
+        .map_err(storage)?
+        .query_row([id], read_conversation)
+        .optional()
+        .map_err(storage)?
+        .ok_or(RepositoryError::NotFound)
+}
+
 #[async_trait]
 impl ConversationRepository for SqliteRepository {
     async fn create_conversation(&self, title: &str) -> Result<Conversation, RepositoryError> {
-        let conversation = Conversation {
-            id: uuid::Uuid::new_v4().to_string(),
-            title: validate_title(title)?,
-            created_at: utc_now(),
-            pinned: false,
-        };
-        let stored = conversation.clone();
+        let (id, title) = (uuid::Uuid::new_v4().to_string(), validate_title(title)?);
         self.write(move |connection| {
             connection
-                .prepare_cached("INSERT INTO conversation (id, title, created_at) VALUES (?, ?, ?)")
+                .prepare_cached(
+                    "INSERT INTO conversation (id, title, created_at, approval)
+                     VALUES (?, ?, ?, (SELECT level FROM approval_default))",
+                )
                 .map_err(storage)?
-                .execute(params![stored.id, stored.title, stored.created_at])
+                .execute(params![id, title, utc_now()])
                 .map_err(storage)?;
-            Ok(())
+            conversation(connection, &id)
         })
-        .await?;
-        Ok(conversation)
+        .await
     }
 
     async fn list_conversations(&self) -> Result<Vec<Conversation>, RepositoryError> {
         self.read(|connection| {
             connection
-                .prepare_cached(
-                    "SELECT id, title, created_at, pinned FROM conversation ORDER BY pinned DESC, created_at DESC, id DESC",
-                )
+                .prepare_cached(&format!(
+                    "{CONVERSATION_SQL} ORDER BY pinned DESC, created_at DESC, id DESC"
+                ))
                 .map_err(storage)?
-                .query_map([], |row| {
-                    Ok(Conversation { id: row.get(0)?, title: row.get(1)?, created_at: row.get(2)?, pinned: row.get(3)? })
-                })
+                .query_map([], read_conversation)
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)
@@ -832,26 +851,29 @@ impl ConversationRepository for SqliteRepository {
     ) -> Result<Conversation, RepositoryError> {
         let id = conversation_id.to_owned();
         self.write(move |connection| {
-            require_conversation(connection, &id)?;
             connection
                 .prepare_cached("UPDATE conversation SET pinned = ? WHERE id = ?")
                 .map_err(storage)?
                 .execute(params![pinned, id])
                 .map_err(storage)?;
+            conversation(connection, &id)
+        })
+        .await
+    }
+
+    async fn set_conversation_approval(
+        &self,
+        conversation_id: &str,
+        level: crate::ApprovalLevel,
+    ) -> Result<Conversation, RepositoryError> {
+        let id = conversation_id.to_owned();
+        self.write(move |connection| {
             connection
-                .prepare_cached(
-                    "SELECT id, title, created_at, pinned FROM conversation WHERE id = ?",
-                )
+                .prepare_cached("UPDATE conversation SET approval = ? WHERE id = ?")
                 .map_err(storage)?
-                .query_row([&id], |row| {
-                    Ok(Conversation {
-                        id: row.get(0)?,
-                        title: row.get(1)?,
-                        created_at: row.get(2)?,
-                        pinned: row.get(3)?,
-                    })
-                })
-                .map_err(storage)
+                .execute(params![level.as_str(), id])
+                .map_err(storage)?;
+            conversation(connection, &id)
         })
         .await
     }

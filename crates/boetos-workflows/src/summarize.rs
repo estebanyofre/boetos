@@ -8,8 +8,9 @@
 use serde_json::{Value, json};
 
 use crate::{
-    Catalog, Risk, Workflow,
-    model::{TriggerDef, split_kind},
+    Catalog, ComponentSpec, PermissionNeed, Risk, Workflow, WorkflowLookup,
+    model::{Permissions, TriggerDef, split_kind},
+    validate::sub_target,
 };
 
 /// Lo que la tarjeta de aprobación muestra, ya redactado.
@@ -152,7 +153,7 @@ pub fn summarize(def: &Workflow, catalog: &Catalog) -> WorkflowSummaryText {
         let Some(spec) = catalog.resolve(&node.kind) else {
             continue;
         };
-        summary.risk = summary.risk.max(spec.risk);
+        summary.risk = summary.risk.max(approval_risk(spec));
         match spec.type_id.as_str() {
             "state.get" => clip_list(&mut summary.reads, "Lee su propio estado guardado."),
             "state.set" | "flow.throttle" | "data.dedupe" => {
@@ -209,14 +210,75 @@ pub fn widens_permissions(current: &Workflow, next: &Workflow) -> bool {
         || next.permissions.llm.max_tokens_per_run > current.permissions.llm.max_tokens_per_run
 }
 
-/// ¿`next` pide algo que **alguna** de las versiones guardadas no pedía? Es la
-/// pregunta que decide si la autonomía puede aprobar sola: no queda registrado
-/// cuál aprobó la persona, así que un borrador intermedio (por ejemplo, el que
-/// deja un ensayo) no puede servir de base para ampliar permisos.
+/// ¿`next` pide algo que **alguna** de las versiones guardadas no pedía? No queda registrado
+/// cuál aprobó la persona, así que un borrador intermedio (por ejemplo, el que deja un
+/// ensayo) no puede servir de base para ampliar permisos. Sin versiones guardadas, cualquier
+/// permiso es una ampliación.
 pub fn widens_any<'a>(versions: impl IntoIterator<Item = &'a Workflow>, next: &Workflow) -> bool {
-    versions
-        .into_iter()
-        .any(|version| widens_permissions(version, next))
+    let mut versions = versions.into_iter().peekable();
+    if versions.peek().is_none() {
+        let mut nothing = next.clone();
+        nothing.permissions = Permissions::default();
+        return widens_permissions(&nothing, next);
+    }
+    versions.any(|version| widens_permissions(version, next))
+}
+
+/// `def` con los nodos y permisos de los sub-workflows que llama, a cualquier profundidad.
+///
+/// Es solo para analizar (riesgo, resumen, permisos), nunca para ejecutar ni guardar: lo que
+/// hace un hijo lo aprueba quien aprueba al padre. Un hijo que `lookup` no encuentra se omite.
+pub fn with_sub_workflows(def: &Workflow, lookup: &dyn WorkflowLookup) -> Workflow {
+    fn join(into: &mut Vec<String>, from: Vec<String>) {
+        for item in from {
+            if !into.contains(&item) {
+                into.push(item);
+            }
+        }
+    }
+    let mut all = def.clone();
+    let mut seen = vec![def.id.clone()];
+    let mut next = 0;
+    while next < all.nodes.len() {
+        let target = sub_target(&all.nodes[next]).map(str::to_owned);
+        next += 1;
+        let Some(id) = target.filter(|id| !seen.contains(id)) else {
+            continue;
+        };
+        let child = lookup.find(&id);
+        seen.push(id);
+        let Some(child) = child else { continue };
+        all.nodes.extend(child.nodes);
+        let (mine, theirs) = (&mut all.permissions, child.permissions);
+        join(&mut mine.fs.read, theirs.fs.read);
+        join(&mut mine.fs.write, theirs.fs.write);
+        join(&mut mine.net, theirs.net);
+        join(&mut mine.mcp, theirs.mcp);
+        join(&mut mine.mcp_resources, theirs.mcp_resources);
+        join(&mut mine.apps, theirs.apps);
+        mine.clipboard.read |= theirs.clipboard.read;
+        mine.clipboard.write |= theirs.clipboard.write;
+        mine.llm.max_tokens_per_run = mine
+            .llm
+            .max_tokens_per_run
+            .saturating_add(theirs.llm.max_tokens_per_run);
+    }
+    all
+}
+
+/// Riesgo de un componente para quien aprueba. Uno que solo lee pero sale a la red (`rss.read`)
+/// o a un servidor MCP cuenta como `external`: la dirección y los argumentos salen del equipo.
+/// El motor sigue usando el riesgo del catálogo, que dice si se puede medir o repetir.
+fn approval_risk(spec: &ComponentSpec) -> Risk {
+    let leaves = spec
+        .needs
+        .iter()
+        .any(|need| matches!(need, PermissionNeed::Net | PermissionNeed::Mcp));
+    if leaves {
+        spec.risk.max(Risk::External)
+    } else {
+        spec.risk
+    }
 }
 
 /// Riesgo máximo de un workflow según el catálogo (desconocidos cuentan como lectura).
@@ -224,7 +286,7 @@ pub fn max_risk(def: &Workflow, catalog: &Catalog) -> Risk {
     def.nodes
         .iter()
         .filter_map(|node| catalog.resolve(&node.kind))
-        .map(|spec| spec.risk)
+        .map(approval_risk)
         .max()
         .unwrap_or(Risk::Read)
 }
@@ -331,6 +393,48 @@ mod tests {
         assert!(!widens_permissions(&draft, &draft));
         assert!(widens_any([&approved, &draft], &draft));
         assert!(!widens_any([&approved], &approved));
+        // Sin versión previa, pedir permisos ya es ampliar.
+        assert!(widens_any([], &draft));
+        let mut plain = approved.clone();
+        plain.permissions = Permissions::default();
+        assert!(!widens_any([], &plain));
+    }
+
+    #[test]
+    fn a_parent_inherits_the_risk_and_permissions_of_its_children() {
+        struct Saved(Vec<Workflow>);
+        impl WorkflowLookup for Saved {
+            fn find(&self, id: &str) -> Option<Workflow> {
+                self.0.iter().find(|def| def.id == id).cloned()
+            }
+        }
+        let calls = |id: &str, target: &str| -> Workflow {
+            let mut def = crate::templates().remove(0);
+            def.id = id.into();
+            def.permissions = Permissions::default();
+            def.nodes = vec![
+                serde_json::from_value(json!({
+                    "id": "n", "type": "flow.sub_workflow", "params": {"workflow": target}
+                }))
+                .unwrap(),
+            ];
+            def
+        };
+        let mut leaf = calls("hoja", "padre");
+        leaf.nodes.push(
+            serde_json::from_value(
+                json!({"id": "f", "type": "rss.read", "params": {"url": "https://a.com/f"}}),
+            )
+            .unwrap(),
+        );
+        leaf.permissions.net = vec!["a.com".into()];
+        let parent = calls("padre", "medio");
+        let catalog = Catalog::builtin();
+        assert_eq!(max_risk(&parent, &catalog), Risk::Read);
+        // `hoja` vuelve a llamar a `padre`: el ciclo no cuelga el análisis.
+        let all = with_sub_workflows(&parent, &Saved(vec![calls("medio", "hoja"), leaf]));
+        assert_eq!(max_risk(&all, &catalog), Risk::External);
+        assert_eq!(all.permissions.net, ["a.com"]);
     }
 
     #[test]

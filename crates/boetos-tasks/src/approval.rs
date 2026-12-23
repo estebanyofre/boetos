@@ -4,9 +4,10 @@
 //! workflows preguntan acá en vez de decidir cada uno por su cuenta.
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Cuánto control quiere la persona en un chat. Lo cambia solo ella, nunca un agente.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalLevel {
     /// Pide permiso siempre, también para leer.

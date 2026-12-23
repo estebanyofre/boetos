@@ -161,6 +161,15 @@ impl RunSource {
     }
 }
 
+/// Con qué permiso actúa una ejecución y dónde deja sus tarjetas.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RunAuthority {
+    /// Chat del que salió: manda su nivel vigente y ahí van las tarjetas.
+    pub conversation_id: Option<String>,
+    /// Nivel si no hay chat, o si se borra.
+    pub approval: crate::ApprovalLevel,
+}
+
 /// Una ejecución de un agente sobre un objetivo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
@@ -168,6 +177,8 @@ pub struct Run {
     pub agent_id: String,
     pub agent_name: String,
     pub parent_run_id: Option<String>,
+    /// Chat del que salió o donde dejó sus tarjetas.
+    pub conversation_id: Option<String>,
     pub source: RunSource,
     pub goal: String,
     pub state: RunState,
@@ -276,6 +287,8 @@ pub struct Trigger {
     pub origin: Origin,
     pub next_run_at: Option<u64>,
     pub last_run_at: Option<u64>,
+    /// Nivel con el que corre cada disparo.
+    pub approval: crate::ApprovalLevel,
 }
 
 /// Datos para crear un disparador.
@@ -289,6 +302,9 @@ pub struct TriggerDraft {
     /// Expresión cron de un schedule (5 campos, o 6 con segundos primero); `None` en los hooks.
     pub cron: Option<String>,
     pub event: Option<String>,
+    /// Nivel con el que va a correr.
+    #[serde(default)]
+    pub approval: crate::ApprovalLevel,
 }
 
 impl TriggerDraft {
@@ -1122,6 +1138,7 @@ mod tests {
             prompt: "resumí".into(),
             cron: Some("0 9 * * mon-fri".into()),
             event: None,
+            approval: Default::default(),
         };
         assert!(schedule.is_valid());
         assert!(
