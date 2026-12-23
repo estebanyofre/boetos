@@ -41,6 +41,7 @@
     "allow-list-profiles",
     "allow-chat-get-config",
     "allow-chat-set-config",
+    "allow-chat-forget-key",
     "allow-chat-list-models",
     "allow-chat-reply",
     "allow-chat-cancel",

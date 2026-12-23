@@ -466,6 +466,17 @@ impl DesktopHost {
         Ok(())
     }
 
+    /// Lo que hay que contar tras cambiar el proveedor si la clave guardada es de otro destino.
+    async fn key_note(&self, id: &str) -> &'static str {
+        if matches!(id, "chat.kind" | "chat.base_url")
+            && self.app.state::<ChatService>().key_withheld().await
+        {
+            " La clave guardada es de otro destino y no se envía a este: si hace falta una, la persona la escribe en Ajustes → Proveedor."
+        } else {
+            ""
+        }
+    }
+
     // ---- Propuestas ----
 
     /// Guarda una propuesta pendiente y devuelve el id con el que la cita su tarjeta.
@@ -1185,15 +1196,17 @@ impl AgentHost for DesktopHost {
                 };
                 Ok(Outcome::Block {
                     text: format!(
-                        "Listo: «{id}» pasó de {} a {}; la persona puede deshacerlo desde el aviso.",
-                        block.from, block.to
+                        "Listo: «{id}» pasó de {} a {}; la persona puede deshacerlo desde el aviso.{}",
+                        block.from,
+                        block.to,
+                        self.key_note(id).await
                     ),
                     fence: change_fence(&block),
                     cuts: false,
                 })
             }
             Verdict::Ask { can_remember } => {
-                // La clave guardada viaja al destino nuevo: se decide cada vez.
+                // Las conversaciones viajan al destino nuevo: se decide cada vez.
                 let can_remember = can_remember && id != "chat.base_url";
                 let mut rows = vec![
                     row("Ajuste", spec.description),
@@ -1206,7 +1219,7 @@ impl AgentHost for DesktopHost {
                             "Destino",
                             authority(value.as_str().unwrap_or_default()),
                         ));
-                        "Tus conversaciones y tu clave se enviarán a este destino."
+                        "Tus conversaciones se enviarán a este destino. La clave guardada no: si el nuevo pide una, la escribís vos en Ajustes › Proveedor."
                     }
                     "chat.model" | "chat.kind" => {
                         "Cambia el modelo o la familia de API con la que conversa Boetos."

@@ -17,6 +17,7 @@
     "allow-workflow-output-cap",
     "allow-workflow-answer",
     "allow-workflow-webhook-token",
+    "allow-workflow-webhook-status",
     "allow-workflow-manage",
     "allow-workflow-run",
     "allow-workflow-runs",

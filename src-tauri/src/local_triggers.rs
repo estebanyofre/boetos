@@ -3,8 +3,8 @@
 //!
 //! El servidor escucha solo en 127.0.0.1 (puerto fijo 47821): ninguna otra
 //! máquina puede llegar, y aun así cada POST pide el token del workflow
-//! (`x-boetos-token`), guardado en el almacén del SO y rotable desde la
-//! ventana de workflows. La carpeta vigilada se sondea cada segundo sin
+//! (`x-boetos-token`), guardado en el almacén del SO. La ventana de workflows
+//! lo genera y lo muestra esa única vez. La carpeta vigilada se sondea cada segundo sin
 //! dependencias nuevas (sin watcher del sistema operativo): alcanza, con
 //! debounce, para los disparadores de `trigger.file_watch` activos.
 
@@ -27,7 +27,9 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    contract::WORKFLOWS_LABEL, credential_ipc::DesktopCredentials, credentials::CredentialStore,
+    contract::WORKFLOWS_LABEL,
+    credential_ipc::DesktopCredentials,
+    credentials::{CredentialError, CredentialStore},
 };
 
 /// Puerto del webhook local. Fijo para que quien envía no tenga que cambiar
@@ -47,42 +49,67 @@ fn token_ref(workflow_id: &str) -> String {
     format!("workflow-webhook-{workflow_id}")
 }
 
-/// El token vigente del workflow, generándolo si todavía no hay uno; con
-/// `rotate`, lo reemplaza (el anterior deja de valer enseguida).
+/// Genera el token del workflow; el anterior, si había, deja de valer enseguida.
 ///
 /// # Errores
 /// Texto estable si el almacén del SO rechaza la operación.
-fn token_for(store: &CredentialStore, workflow_id: &str, rotate: bool) -> Result<String, String> {
-    let reference = token_ref(workflow_id);
-    if !rotate && let Ok(Some(secret)) = store.get(&reference) {
-        return Ok(secret.expose().to_owned());
-    }
+fn new_token(store: &CredentialStore, workflow_id: &str) -> Result<String, String> {
     let token = Uuid::new_v4().to_string();
     store
-        .set(&reference, &token)
+        .set(&token_ref(workflow_id), &token)
         .map_err(|_| "no se pudo guardar el token del webhook".to_owned())?;
     Ok(token)
 }
 
-/// Ver o rotar el token de webhook de un workflow. Solo la ventana de
-/// workflows: el token no debe salir hacia el panel ni a otros lados.
+/// Si el pedido trae el token del workflow. Sin token generado no entra nadie.
+///
+/// # Errores
+/// El almacén del SO no respondió.
+fn authorized(
+    store: &CredentialStore,
+    workflow_id: &str,
+    received: Option<&str>,
+) -> Result<bool, CredentialError> {
+    Ok(match (store.get(&token_ref(workflow_id)), received) {
+        (Ok(Some(expected)), Some(received)) => webhook_token_matches(expected.expose(), received),
+        (Ok(_), _) | (Err(CredentialError::InvalidReference), _) => false,
+        (Err(error), _) => return Err(error),
+    })
+}
+
+/// Genera un token de webhook nuevo y lo devuelve por única vez: no hay comando
+/// que vuelva a leerlo. Solo la ventana de workflows.
 ///
 /// # Errores
 /// `"forbidden"` desde otra ventana; texto si el almacén del SO falla.
 #[tauri::command]
-pub async fn workflow_webhook_token(
-    window: WebviewWindow,
-    id: String,
-    rotate: bool,
-) -> Result<String, String> {
+pub async fn workflow_webhook_token(window: WebviewWindow, id: String) -> Result<String, String> {
     if window.label() != WORKFLOWS_LABEL {
         return Err("forbidden".into());
     }
     let store = window.app_handle().state::<DesktopCredentials>().store();
-    let workflow_id = id.clone();
-    tauri::async_runtime::spawn_blocking(move || token_for(&store, &workflow_id, rotate))
+    tauri::async_runtime::spawn_blocking(move || new_token(&store, &id))
         .await
-        .map_err(|_| "no se pudo leer el token del webhook".to_owned())?
+        .map_err(|_| "no se pudo guardar el token del webhook".to_owned())?
+}
+
+/// Si el workflow ya tiene un token de webhook, sin mostrarlo.
+///
+/// # Errores
+/// `"forbidden"` desde otra ventana; texto si el almacén del SO falla.
+#[tauri::command]
+pub async fn workflow_webhook_status(window: WebviewWindow, id: String) -> Result<bool, String> {
+    if window.label() != WORKFLOWS_LABEL {
+        return Err("forbidden".into());
+    }
+    let store = window.app_handle().state::<DesktopCredentials>().store();
+    tauri::async_runtime::spawn_blocking(move || {
+        store.get(&token_ref(&id)).map(|token| token.is_some())
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .ok_or_else(|| "no se pudo consultar el token del webhook".to_owned())
 }
 
 /// Arranca el servidor de webhook y el watcher de carpetas. Los dispara
@@ -219,12 +246,10 @@ async fn serve_connection(
     if request.body.len() > MAX_BODY {
         return respond(&mut stream, 413, "Content Too Large").await;
     }
-    let expected = match token_for(credentials, workflow_id, false) {
-        Ok(token) => token,
+    match authorized(credentials, workflow_id, request.token.as_deref()) {
+        Ok(true) => {}
+        Ok(false) => return respond(&mut stream, 401, "Unauthorized").await,
         Err(_) => return respond(&mut stream, 500, "Internal Server Error").await,
-    };
-    if !webhook_token_matches(&expected, request.token.as_deref().unwrap_or_default()) {
-        return respond(&mut stream, 401, "Unauthorized").await;
     }
     let body: serde_json::Value = match serde_json::from_slice(&request.body) {
         Ok(value) => value,
@@ -504,18 +529,18 @@ mod tests {
     }
 
     #[test]
-    fn tokens_are_generated_rotated_and_checked_through_the_store() {
+    fn only_a_generated_token_opens_the_webhook() {
         let store = CredentialStore::mock();
-        let first = token_for(&store, "correo", false).unwrap();
-        assert_eq!(token_for(&store, "correo", false).unwrap(), first);
-        assert!(webhook_token_matches(&first, &first));
-        let rotated = token_for(&store, "correo", true).unwrap();
-        assert_ne!(first, rotated);
-        assert!(
-            !webhook_token_matches(&rotated, &first),
-            "el token viejo no vale"
-        );
-        assert_eq!(token_for(&store, "correo", false).unwrap(), rotated);
-        assert_ne!(token_ref("correo"), token_ref("otro"));
+        let open = |token: Option<&str>| authorized(&store, "correo", token).unwrap();
+        // Antes de generarlo no entra nadie, y preguntar no crea uno.
+        assert!(!open(None) && !open(Some("")));
+        assert!(store.get(&token_ref("correo")).unwrap().is_none());
+        let first = new_token(&store, "correo").unwrap();
+        assert!(open(Some(&first)) && !open(None));
+        let second = new_token(&store, "correo").unwrap();
+        assert!(open(Some(&second)) && !open(Some(&first)));
+        // Un id que no sirve como referencia se rechaza igual que un token malo.
+        assert!(!authorized(&store, "../Otro", Some(&second)).unwrap());
+        assert!(!authorized(&store, "otro", Some(&second)).unwrap());
     }
 }

@@ -297,12 +297,18 @@ impl VoiceService {
         .map_err(|_| "unavailable")
     }
 
+    /// Ajustes para crear el motor. La clave es para la dirección oficial: con otra, escrita a
+    /// mano en `voice.json`, no se envía.
     async fn settings(&self, side: &VoiceSideConfig) -> Reply<EngineSettings> {
+        let base_url = Some(side.base_url.clone()).filter(|u| !u.trim().is_empty());
         Ok(EngineSettings {
             model: side.model.clone(),
             voice: side.voice.clone(),
-            base_url: Some(side.base_url.clone()).filter(|u| !u.trim().is_empty()),
-            credential: self.credential(&side.engine).await?,
+            credential: match base_url {
+                None => self.credential(&side.engine).await?,
+                Some(_) => None,
+            },
+            base_url,
         })
     }
 

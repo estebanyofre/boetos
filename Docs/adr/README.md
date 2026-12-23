@@ -16,6 +16,7 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0010](0010-cuenta-de-chatgpt.md) | Usar los modelos de OpenAI con la cuenta de ChatGPT | Propuesta | TK #25 |
 | [0011](0011-inicio-de-sesion-mcp.md) | Inicio de sesión OAuth en servidores MCP remotos | Propuesta | TK #88 |
 | [0012](0012-skills-de-servidores-mcp.md) | Skills publicadas por servidores MCP | Propuesta | TK #86 |
-| [0013](0013-niveles-de-aprobacion.md) | Tres niveles de aprobación por chat | Aceptada | TK #94 |
+| [0013](0013-niveles-de-aprobacion.md) | Tres niveles de aprobación por chat | Aceptada; el riesgo sobre la clave del chat, reemplazado por ADR-0014 | TK #94 |
+| [0014](0014-claves-atadas-a-su-destino.md) | Claves atadas a su destino y que no se vuelven a ver | Aceptada | TK #100 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

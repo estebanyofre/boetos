@@ -61,6 +61,29 @@ impl fmt::Debug for CredentialSecret {
     }
 }
 
+/// Separa el destino de la clave dentro de la misma entrada. Una clave no admite espacios, así
+/// que una entrada sin este separador es de una versión anterior y todavía no tiene destino.
+const BOUND: char = ' ';
+/// Destino de una clave que no se puede enviar a ninguno hasta que la persona la reescriba.
+pub(crate) const NOWHERE: &str = "-";
+
+/// Una clave leída para un destino concreto.
+#[derive(Debug)]
+pub(crate) enum KeyFor {
+    Missing,
+    /// Hay clave, pero es de otro destino (o no tiene): no se entrega.
+    Elsewhere,
+    Ready(CredentialSecret),
+}
+
+/// Destino de una URL base: esquema, host y puerto, que es lo que decide quién recibe la clave.
+/// `None` si no es una dirección http(s) con host.
+pub(crate) fn destination(url: &str) -> Option<String> {
+    let url = tauri::Url::parse(url.trim()).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.has_host())
+        .then(|| url.origin().ascii_serialization())
+}
+
 pub(crate) struct CredentialStore {
     store: Arc<KeyringStore>,
     modifiers: Option<HashMap<&'static str, &'static str>>,
@@ -104,15 +127,79 @@ impl CredentialStore {
         if !valid_secret(secret) {
             return Err(CredentialError::InvalidSecret);
         }
-        let _guard = STORE_LOCK
-            .lock()
-            .map_err(|_| CredentialError::Unavailable)?;
-        self.entry(reference)?.set_secret(secret.as_bytes())?;
-        Ok(())
+        self.write(reference, secret)
+    }
+
+    /// Guarda la clave junto con el único destino ([`destination`] o [`NOWHERE`]) al que se
+    /// puede enviar. Van en la misma entrada: se reemplazan juntos y cambiar los ajustes no
+    /// alcanza para mandarla a otro lado.
+    ///
+    /// # Errores
+    /// `InvalidSecret` si la clave o el destino están vacíos o llevan espacios.
+    pub(crate) fn set_for(
+        &self,
+        reference: &str,
+        destination: &str,
+        secret: &str,
+    ) -> Result<(), CredentialError> {
+        if !valid_secret(secret) || !valid_secret(destination) {
+            return Err(CredentialError::InvalidSecret);
+        }
+        let entry = Zeroizing::new(format!("{destination}{BOUND}{secret}"));
+        self.write(reference, &entry)
+    }
+
+    /// La clave, solo si `destination` es el suyo. Una sin destino cuenta como de otro lado:
+    /// hay que atarla antes con [`Self::bind`].
+    pub(crate) fn get_for(
+        &self,
+        reference: &str,
+        destination: &str,
+    ) -> Result<KeyFor, CredentialError> {
+        Ok(match self.read(reference)? {
+            None => KeyFor::Missing,
+            Some((Some(bound), secret)) if bound == destination => KeyFor::Ready(secret),
+            Some(_) => KeyFor::Elsewhere,
+        })
+    }
+
+    /// Ata a `destination` una clave guardada por una versión anterior; no toca las que ya
+    /// tienen destino ni las que no existen.
+    pub(crate) fn bind(&self, reference: &str, destination: &str) -> Result<(), CredentialError> {
+        match self.read(reference)? {
+            Some((None, secret)) => self.set_for(reference, destination, secret.expose()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Destino de la clave guardada: `None` si no hay clave, `Some(None)` si no tiene destino.
+    pub(crate) fn bound_to(
+        &self,
+        reference: &str,
+    ) -> Result<Option<Option<String>>, CredentialError> {
+        Ok(self
+            .read(reference)?
+            .map(|(bound, _)| bound.filter(|bound| bound != NOWHERE)))
     }
 
     /// Read a credential; `None` means the store confirmed the item does not exist.
     pub(crate) fn get(&self, reference: &str) -> Result<Option<CredentialSecret>, CredentialError> {
+        Ok(self.read(reference)?.map(|(_, secret)| secret))
+    }
+
+    fn write(&self, reference: &str, entry: &str) -> Result<(), CredentialError> {
+        let _guard = STORE_LOCK
+            .lock()
+            .map_err(|_| CredentialError::Unavailable)?;
+        self.entry(reference)?.set_secret(entry.as_bytes())?;
+        Ok(())
+    }
+
+    /// Lee la entrada y separa el destino, si tiene, de la clave.
+    fn read(
+        &self,
+        reference: &str,
+    ) -> Result<Option<(Option<String>, CredentialSecret)>, CredentialError> {
         let _guard = STORE_LOCK
             .lock()
             .map_err(|_| CredentialError::Unavailable)?;
@@ -125,11 +212,16 @@ impl CredentialStore {
             error.into_bytes().zeroize();
             CredentialError::InvalidSecret
         })?;
-        let secret = CredentialSecret(Zeroizing::new(text));
-        if !valid_secret(secret.expose()) {
+        let text = Zeroizing::new(text);
+        let (bound, secret) = match text.split_once(BOUND) {
+            Some((bound, secret)) => (Some(bound.to_owned()), secret),
+            None => (None, text.as_str()),
+        };
+        if !valid_secret(secret) {
             return Err(CredentialError::InvalidSecret);
         }
-        Ok(Some(secret))
+        let secret = CredentialSecret(Zeroizing::new(secret.to_owned()));
+        Ok(Some((bound, secret)))
     }
 
     /// Delete a credential. Deleting an already absent credential succeeds.
@@ -210,6 +302,65 @@ mod tests {
             store.get("provider").unwrap().unwrap().expose(),
             "fake-first"
         );
+    }
+
+    #[test]
+    fn a_bound_key_is_only_given_to_its_destination() {
+        let store = CredentialStore::mock();
+        let (home, other) = ("https://api.example.test", "https://otro.example.test");
+        assert!(matches!(store.get_for("k", home), Ok(KeyFor::Missing)));
+        store.set_for("k", home, "fake-key").unwrap();
+        assert!(
+            matches!(store.get_for("k", home), Ok(KeyFor::Ready(s)) if s.expose() == "fake-key")
+        );
+        assert!(matches!(store.get_for("k", other), Ok(KeyFor::Elsewhere)));
+        // Atar otra vez no la muda.
+        store.bind("k", other).unwrap();
+        assert_eq!(store.bound_to("k").unwrap(), Some(Some(home.to_owned())));
+        assert_eq!(store.get("k").unwrap().unwrap().expose(), "fake-key");
+        // Reemplazarla con un valor inválido conserva la anterior con su destino.
+        assert!(store.set_for("k", other, "con espacio").is_err());
+        assert!(matches!(store.get_for("k", home), Ok(KeyFor::Ready(_))));
+    }
+
+    #[test]
+    fn a_key_from_an_older_version_is_withheld_until_it_is_bound() {
+        let store = CredentialStore::mock();
+        let home = "https://api.example.test";
+        store.set("k", "fake-old").unwrap();
+        assert!(matches!(store.get_for("k", home), Ok(KeyFor::Elsewhere)));
+        store.bind("k", home).unwrap();
+        assert!(
+            matches!(store.get_for("k", home), Ok(KeyFor::Ready(s)) if s.expose() == "fake-old")
+        );
+        store.set("n", "fake-old").unwrap();
+        store.bind("n", NOWHERE).unwrap();
+        assert_eq!(store.bound_to("n").unwrap(), Some(None));
+        assert!(matches!(store.get_for("n", home), Ok(KeyFor::Elsewhere)));
+    }
+
+    #[test]
+    fn the_destination_is_scheme_host_and_port() {
+        for (url, expected) in [
+            (
+                "https://API.example.test/v1",
+                Some("https://api.example.test"),
+            ),
+            (
+                "https://api.example.test:443/v2",
+                Some("https://api.example.test"),
+            ),
+            ("http://127.0.0.1:1234/v1", Some("http://127.0.0.1:1234")),
+            (
+                "https://api.example.test@malo.test/v1",
+                Some("https://malo.test"),
+            ),
+            ("ftp://api.example.test", None),
+            ("no es una url", None),
+            ("", None),
+        ] {
+            assert_eq!(destination(url).as_deref(), expected, "{url}");
+        }
     }
 
     #[test]
