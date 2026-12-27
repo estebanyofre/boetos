@@ -15,10 +15,11 @@ fn next_run(cron: Option<&str>, after: u64) -> Option<u64> {
 /// Tope de caracteres de un paso del registro (el resto se corta).
 const MAX_STEP_CHARS: usize = 6_000;
 
-const AGENT_COLUMNS: &str = "id,name,role,system_prompt,model,max_steps,can_delegate";
+const AGENT_COLUMNS: &str = "id,name,role,system_prompt,model,max_steps,can_delegate,profile_id";
 const RUN_SELECT: &str = "SELECT r.id,r.agent_id,a.name,r.parent_run_id,r.source,r.goal,r.state,r.result,\
     r.error,r.steps,r.created_at,r.started_at,r.finished_at,r.conversation_id,\
-    r.provider,r.model,r.input_tokens,r.output_tokens,r.tokens_estimated FROM agent_run r JOIN agent a ON a.id=r.agent_id";
+    r.provider,r.model,r.input_tokens,r.output_tokens,r.tokens_estimated,\
+    r.profile_id,r.reasoning FROM agent_run r JOIN agent a ON a.id=r.agent_id";
 const TRIGGER_SELECT: &str = "SELECT t.id,t.kind,t.name,t.agent_id,a.name,t.prompt,t.cron,t.event,\
     t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at,t.approval FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
 
@@ -31,6 +32,7 @@ fn agent_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Agent> {
         model: r.get(4)?,
         max_steps: r.get(5)?,
         can_delegate: r.get::<_, i64>(6)? != 0,
+        profile_id: r.get(7)?,
     })
 }
 
@@ -55,6 +57,8 @@ fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
         input_tokens: r.get(16)?,
         output_tokens: r.get(17)?,
         tokens_estimated: r.get(18)?,
+        profile_id: r.get(19)?,
+        reasoning: r.get(20)?,
     })
 }
 
@@ -141,9 +145,9 @@ impl SqliteRepository {
             let name = draft.name.trim().to_owned();
             let inserted = db
                 .execute(
-                    "INSERT INTO agent(id,name,role,system_prompt,model,max_steps,can_delegate,created_at,updated_at)
-                     VALUES(?,?,'sub',?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-                    params![id, name, draft.system_prompt, draft.model.trim(), draft.max_steps, draft.can_delegate, now, now],
+                    "INSERT INTO agent(id,name,role,system_prompt,model,max_steps,can_delegate,profile_id,created_at,updated_at)
+                     VALUES(?,?,'sub',?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+                    params![id, name, draft.system_prompt, draft.model.trim(), draft.max_steps, draft.can_delegate, draft.profile_id, now, now],
                 )
                 .map_err(storage)?;
             if inserted == 0 {
@@ -179,13 +183,14 @@ impl SqliteRepository {
             }
             let changed = db
                 .execute(
-                    "UPDATE agent SET name=?,system_prompt=?,model=?,max_steps=?,
+                    "UPDATE agent SET name=?,system_prompt=?,model=?,max_steps=?,profile_id=?,
                      can_delegate=CASE WHEN role='main' THEN 1 ELSE ? END,updated_at=? WHERE id=?",
                     params![
                         draft.name.trim(),
                         draft.system_prompt,
                         draft.model.trim(),
                         draft.max_steps,
+                        draft.profile_id,
                         draft.can_delegate,
                         now,
                         id
@@ -251,6 +256,28 @@ impl SqliteRepository {
             .map_err(|_| RepositoryError::NotFound)?;
             db.query_row(&format!("{RUN_SELECT} WHERE r.id=?"), [&id], run_row)
                 .map_err(storage)
+        })
+        .await
+    }
+
+    /// Anota con qué corre una ejecución antes de llamar al modelo, para que conste aunque la
+    /// llamada falle. `profile_id` y `reasoning` van en `None` si el agente no tiene perfil.
+    /// Un id que no existe no hace nada.
+    pub async fn set_run_model(
+        &self,
+        run_id: String,
+        provider: String,
+        model: String,
+        profile_id: Option<String>,
+        reasoning: Option<String>,
+    ) -> Result<(), RepositoryError> {
+        self.write(move |db| {
+            db.execute(
+                "UPDATE agent_run SET provider=?,model=?,profile_id=?,reasoning=? WHERE id=?",
+                params![provider, model, profile_id, reasoning, run_id],
+            )
+            .map(|_| ())
+            .map_err(storage)
         })
         .await
     }

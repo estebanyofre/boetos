@@ -280,7 +280,7 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ## 13. Model profiles
 
-**Settings › Model profiles.** A profile groups provider, model and reasoning level, and you assign MCP servers and skills to it. There are predefined profiles and you can create your own, permanent or temporary; that needs an evaluated model. **For now they are for trying tools by hand: they do not change the model used by the chat or the agents**, which you choose in Conversation provider and in Agents.
+**Settings › Model profiles.** A profile groups provider, model and reasoning level, and you assign MCP servers and skills to it. There are predefined profiles and you can create your own, permanent or temporary; that needs an evaluated model. In **Settings › Agents** you can give each agent a profile: it runs with that profile's model and level, and Activity shows which one it used. The profile must belong to the same provider as the chat; otherwise, or if its model is no longer certified, the agent tells you and calls no model. **The tools and skills assigned to a profile do not yet change what an agent receives**: they are for trying tools by hand.
 
 ## 14. Change review
 

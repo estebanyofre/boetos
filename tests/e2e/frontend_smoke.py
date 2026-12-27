@@ -361,8 +361,8 @@ window.__TAURI_INTERNALS__ = {
       case 'orchestra_manage': {
         const o = (window.backend.orch ??= {
           agents: [
-            {id: 'a-main', name: 'Boetos', role: 'main', system_prompt: 'Sos Boetos, el agente principal.', model: '', max_steps: 8, can_delegate: true},
-            {id: 'a-inv', name: 'Investigador', role: 'sub', system_prompt: 'Buscás y resumís información.', model: '', max_steps: 6, can_delegate: false},
+            {id: 'a-main', name: 'Boetos', role: 'main', system_prompt: 'Sos Boetos, el agente principal.', model: '', max_steps: 8, can_delegate: true, profile_id: ''},
+            {id: 'a-inv', name: 'Investigador', role: 'sub', system_prompt: 'Buscás y resumís información.', model: '', max_steps: 6, can_delegate: false, profile_id: ''},
           ],
           triggers: [
             {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
@@ -2560,8 +2560,13 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-new").click()
     page.get_by_test_id("agent-name").fill("Revisor")
     page.get_by_test_id("agent-prompt").fill("Revisás textos.")
+    # Con perfil, el modelo lo define él y se guarda su id.
+    page.get_by_test_id("agent-profile").select_option("predefined-rapido")
+    expect(page.get_by_test_id("agent-model")).to_have_count(0)
     page.screenshot(path=shots / "agent-form.png")
     page.get_by_test_id("agent-save").click()
+    saved = args_of(page, "orchestra_manage", page.evaluate("invocations.filter((i) => i.command === 'orchestra_manage').length") - 1)["request"]
+    assert saved["agent"]["profile_id"] == "predefined-rapido", saved
     expect(page.get_by_test_id("agent-list")).to_contain_text("Revisor")
     page.get_by_test_id("agent-delete").last.click()
     page.get_by_test_id("confirm-yes").click()

@@ -280,7 +280,7 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 
 ## 13. Perfiles de modelo
 
-**Ajustes › Perfiles de modelo.** Un perfil agrupa proveedor, modelo y nivel de razonamiento, y le asignás servidores MCP y skills. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales; para eso hace falta un modelo evaluado. **Por ahora sirven para probar herramientas a mano: no cambian el modelo que usan el chat ni los agentes**, que se elige en Proveedor de conversación y en Agentes.
+**Ajustes › Perfiles de modelo.** Un perfil agrupa proveedor, modelo y nivel de razonamiento, y le asignás servidores MCP y skills. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales; para eso hace falta un modelo evaluado. En **Ajustes › Agentes** podés ponerle un perfil a cada agente: corre con el modelo y el nivel de ese perfil, y en Actividad ves con cuál corrió. El perfil tiene que ser del mismo proveedor que el chat; si no, o si su modelo dejó de estar certificado, el agente avisa y no llama a ningún modelo. **Las herramientas y skills asignadas a un perfil todavía no cambian lo que recibe un agente**: sirven para probar herramientas a mano.
 
 ## 14. Revisión de cambios
 

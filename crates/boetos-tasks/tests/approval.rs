@@ -157,6 +157,8 @@ async fn upgrading_leaves_everything_in_semi_automatic_and_keeps_the_mcp_permiss
          INSERT INTO catalog_item(id,name,kind,version,read_only) VALUES('srv','S','mcp_server','1',0);
          INSERT INTO mcp_server VALUES('srv','reg','{}');
          INSERT INTO mcp_grant VALUES('srv','leer','{}',1);
+         ALTER TABLE agent DROP COLUMN profile_id; ALTER TABLE agent_run DROP COLUMN profile_id;
+         ALTER TABLE agent_run DROP COLUMN reasoning;
          PRAGMA user_version=19;",
     )
     .unwrap();

@@ -71,6 +71,7 @@ fn agent_view(a: Agent) -> AgentView {
         model: a.model,
         max_steps: a.max_steps,
         can_delegate: a.can_delegate,
+        profile_id: a.profile_id,
     }
 }
 
@@ -94,6 +95,8 @@ fn run_view(r: Run) -> RunView {
         input_tokens: r.input_tokens,
         output_tokens: r.output_tokens,
         tokens_estimated: r.tokens_estimated,
+        profile_id: r.profile_id,
+        reasoning: r.reasoning,
     }
 }
 
@@ -136,6 +139,7 @@ fn draft(input: &AgentInput) -> AgentDraft {
         model: input.model.clone(),
         max_steps: input.max_steps,
         can_delegate: input.can_delegate,
+        profile_id: input.profile_id.clone(),
     }
 }
 

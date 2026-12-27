@@ -68,6 +68,8 @@ pub struct Agent {
     pub max_steps: u32,
     /// Si puede delegar en otros agentes (el principal siempre).
     pub can_delegate: bool,
+    /// Perfil con el que corre; vacío, ninguno. Con perfil, su modelo manda sobre `model`.
+    pub profile_id: String,
 }
 
 /// Datos editables de un agente.
@@ -78,6 +80,8 @@ pub struct AgentDraft {
     pub model: String,
     pub max_steps: u32,
     pub can_delegate: bool,
+    /// Vacío o el id de un perfil. Que exista y sea admisible se comprueba al ejecutar.
+    pub profile_id: String,
 }
 
 impl AgentDraft {
@@ -92,6 +96,7 @@ impl AgentDraft {
             && self.model.chars().count() <= 200
             && !self.model.chars().any(char::is_control)
             && (1..=20).contains(&self.max_steps)
+            && (self.profile_id.is_empty() || crate::is_profile_id(&self.profile_id))
     }
 }
 
@@ -195,6 +200,9 @@ pub struct Run {
     pub output_tokens: u64,
     /// Parte de los tokens se calculó porque el proveedor no los informó.
     pub tokens_estimated: bool,
+    /// Perfil y nivel de razonamiento con los que corrió; `None` sin perfil.
+    pub profile_id: Option<String>,
+    pub reasoning: Option<String>,
 }
 
 /// Línea del registro observable de una ejecución.
@@ -1295,6 +1303,7 @@ mod tests {
             model: String::new(),
             max_steps: 6,
             can_delegate: false,
+            profile_id: String::new(),
         };
         assert!(draft.is_valid());
         assert!(

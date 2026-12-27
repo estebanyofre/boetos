@@ -1118,6 +1118,8 @@ pub struct AgentView {
     pub model: String,
     pub max_steps: u32,
     pub can_delegate: bool,
+    /// Perfil con el que corre; vacío, ninguno.
+    pub profile_id: String,
 }
 
 /// Datos de un agente a guardar; sin `id` crea un subagente.
@@ -1129,6 +1131,7 @@ pub struct AgentInput {
     pub model: String,
     pub max_steps: u32,
     pub can_delegate: bool,
+    pub profile_id: String,
 }
 
 /// Ejecución de un agente; `state` ∈ queued|running|completed|failed|cancelled.
@@ -1160,6 +1163,9 @@ pub struct RunView {
     pub output_tokens: u64,
     /// Parte de los tokens se calculó porque el proveedor no los informó.
     pub tokens_estimated: bool,
+    /// Perfil y nivel (`low`|`medium`|`high`) con los que corrió; `null` sin perfil.
+    pub profile_id: Option<String>,
+    pub reasoning: Option<String>,
 }
 
 /// Topes de cada ejecución o respuesta, y días de historial que se conservan.

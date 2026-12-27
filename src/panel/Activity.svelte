@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
   import { locale, lookup, t } from '../shared/i18n.svelte';
-  import type { RunStepView, RunView } from '../shared/ipc.generated';
+  import type { ProfilesView, RunStepView, RunView } from '../shared/ipc.generated';
   import { act, clock, orchestra, runSteps, startOrchestra, tokens } from './orchestra.svelte';
 
   let open = $state<string>();
@@ -16,7 +17,14 @@
   const recent = $derived(runs.filter((run) => run.state !== 'queued' && run.state !== 'running'));
   const agents = $derived(orchestra.view?.agents ?? []);
 
-  onMount(startOrchestra);
+  let profiles = $state<ProfilesView['profiles']>([]);
+  /** Nombre del perfil con el que corrió; su id si ya se borró. */
+  const profileName = (id: string) => profiles.find((profile) => profile.id === id)?.name ?? id;
+
+  onMount(() => {
+    startOrchestra();
+    invoke<ProfilesView>('list_profiles').then((view) => { profiles = view.profiles; }).catch(() => {});
+  });
 
   // El agente principal viene preseleccionado en cuanto se conoce la lista.
   $effect(() => { if (!agentId && agents.length) agentId = agents[0].id; });
@@ -67,6 +75,11 @@
             {#if open === run.id}
               <div class="detail">
                 <p class="full">{run.goal}</p>
+                {#if run.profile_id && run.reasoning}
+                  <p class="usage" data-testid="run-profile">{t('activity.profile', {
+                    profile: profileName(run.profile_id), level: lookup(`profiles.${run.reasoning}`, {}, run.reasoning),
+                  })}</p>
+                {/if}
                 {#if tokens(run)}
                   <p class="usage" data-testid="run-usage">{t('activity.usage', {
                     model: run.model ?? '', input: run.input_tokens.toLocaleString(locale.lang), output: run.output_tokens.toLocaleString(locale.lang),
