@@ -262,14 +262,16 @@ Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos 
 
 **Ajustes › Servidores MCP.** Conectá servidores del protocolo MCP para darle herramientas adicionales a los agentes. Vos decidís qué servidores usa el agente y qué herramientas están habilitadas, y podés revocarlo cuando quieras.
 
-> **Instalá solo servidores en los que confíes.** Un servidor local es un programa que corre **con tus permisos y sin aislamiento**: puede leer y modificar tus archivos y usar internet, aunque sus herramientas digan otra cosa. Boetos controla cuándo se usa cada herramienta, no lo que el programa hace por dentro. Uno remoto recibe lo que el agente le envía.
+> **En Windows, un servidor local nuevo corre aislado:** solo ve su propia carpeta, el programa que lo ejecuta y las carpetas que vos permitas. Puede usar internet salvo que lo desactives, y nunca llega a los servicios de tu equipo (`localhost`). Los que agregaste antes de esta versión siguen **con tus permisos y sin aislamiento**: pueden leer y modificar tus archivos y usar internet, aunque sus herramientas digan otra cosa. Lo mismo pasa en macOS. Boetos controla cuándo se usa cada herramienta, no lo que el programa hace por dentro. Uno remoto recibe lo que el agente le envía.
+
+**Cambiar el aislamiento.** En Ajustes › Servidores MCP, cada servidor local muestra «Aislado» o «Sin aislamiento». Desplegalo para permitirle internet y agregar carpetas: de solo lectura, o en las que también puede modificar y borrar. No podés permitir un disco entero, tu carpeta personal ni las del sistema. Guardar aplica los permisos nuevos y retira los que sacaste en el momento; el modo rige la próxima vez que se abra el servidor. Si uno aislado no responde, puede necesitar internet o la carpeta donde están sus propios archivos; si sigue sin funcionar, podés quitarle el aislamiento, pero ahí vuelve a correr con todos tus permisos.
 
 ### Pedirle al agente que cambie ajustes o agregue servidores
 
 Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» o «agregá el servidor de git». En Manual y Semiautomático te muestra una tarjeta que dice exactamente qué va a pasar; podés decidir varias en cualquier orden, incluso mientras sigue escribiendo. En Automático lo hace directo. Por ejemplo:
 
 - cambiar el proveedor, el modelo o la dirección del chat, o el inicio con el sistema;
-- **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta, y te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
+- **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta y, en uno local aislado, si usa internet y qué carpetas puede ver; te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
 - **usar una herramienta MCP**: «Permitir esta vez», «Permitir siempre» o «Rechazar».
 
 Si algo que aprobaste falla, la tarjeta dice «No se pudo aplicar» y el motivo, y el agente también se entera.
@@ -296,10 +298,10 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 
 ## 16. Privacidad y seguridad
 
-- **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla. El agente no puede leerlos. Tené en cuenta que un servidor MCP local es un programa que corre con tus permisos: instalá solo los que sean de confianza.
+- **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla. El agente no puede leerlos. Tené en cuenta que un servidor MCP local sin aislamiento es un programa que corre con tus permisos: dejalo aislado salvo que lo necesites.
 - **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
 - **Vos decidís cuánto**: cada chat tiene su [nivel de aprobación](#cuándo-te-pide-permiso), hay límites de tiempo y tokens, y todo queda en el registro de actividad.
-- **Qué puede tocar un agente**: solo lo que le dan sus acciones, tus workflows y los servidores MCP que agregues. Los servidores locales corren [con tus permisos](#12-servidores-mcp).
+- **Qué puede tocar un agente**: solo lo que le dan sus acciones, tus workflows y los servidores MCP que agregues. Los servidores locales corren [aislados en Windows; sin aislamiento, con tus permisos](#12-servidores-mcp).
 - El registro de la app (`boetos.log`) no guarda secretos ni el contenido de tus conversaciones.
 
 ## 17. Atajos y variables de entorno

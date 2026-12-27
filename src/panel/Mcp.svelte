@@ -1,14 +1,15 @@
 <script lang="ts">
+  import McpIsolation from './McpIsolation.svelte';
   import PathInput from './PathInput.svelte';
   import Btn from '../shared/Btn.svelte';
   import { onMount, tick } from 'svelte';
   import { Channel, invoke } from '@tauri-apps/api/core';
   import { locale, lookup, t } from '../shared/i18n.svelte';
-  import type { CatalogItemView, McpAction, McpApproval, McpGrantView, McpResult, McpView, ProfileView } from '../shared/ipc.generated';
+  import type { CatalogItemView, McpAction, McpApproval, McpGrantView, McpResult, McpSandboxView, McpView, ProfileView } from '../shared/ipc.generated';
 
   let { profiles, initial, back }: {profiles: ProfileView[]; initial: string; back?: (id: string) => void} = $props();
   let profile = $state('');
-  let view = $state<McpView>({servers: [], audit: []});
+  let view = $state<McpView>({isolation: false, servers: [], audit: []});
   let id = $state('');
   let server = $derived(view.servers.find(s => s.id === id));
   let selected = $state('');
@@ -18,6 +19,8 @@
   let name = $state(''), version = $state(''), command = $state(''), args = $state('');
   /** Alta de un servidor remoto: dirección https y token opcional (el token solo viaja al host). */
   let remote = $state(false), url = $state(''), token = $state('');
+  /** Aislamiento del servidor que se está agregando y copia editable del que se está viendo. */
+  let sandbox = $state<McpSandboxView | null>(null), draft = $state<McpSandboxView | null>(null);
   /** Permisos «siempre» que la persona le dio al agente. */
   let grants = $state<McpGrantView[]>([]);
   let input = $state('{}');
@@ -78,10 +81,16 @@
       }
       if (!server) id = view.servers[0]?.id ?? '';
       if (!tool) selected = server?.tools[0]?.name ?? '';
+      draft = $state.snapshot(server?.sandbox ?? null);
       await permissions();
     } catch (e) {
-      error = lookup(`mcp.${e}`, {}, t('profiles.error'));
+      error = explain(e);
     } finally { busy = false; }
+  }
+
+  /** Un servidor aislado puede fallar por lo que no se le permitió: el mensaje lo dice. */
+  function explain(e: unknown) {
+    return e === 'transport' && server?.sandbox ? t('mcp.transportIsolated') : lookup(`mcp.${e}`, {}, t('profiles.error'));
   }
 
   /** Cambia el permiso de este perfil; el host lo comprueba de nuevo al ejecutar. */
@@ -146,7 +155,7 @@
     try {
       output = await invoke<McpResult>('mcp_run', {profileId:profile, itemId:id, tool:selected, arguments:input, preview});
     } catch (e) {
-      error = lookup(`mcp.${e}`, {}, t('profiles.error'));
+      error = explain(e);
     } finally {
       approval = undefined;
       if (dialog?.open) dialog.close();
@@ -164,15 +173,15 @@
   <div class="row">
     <h1 tabindex="-1" id="mcp-title" bind:this={heading}>{t('mcp.title')}</h1>
     {#if !adding}
-      <Btn icon="plus" label={t('mcp.add')} variant="solid" disabled={busy} data-testid="mcp-add" onclick={() => { adding = true; error = ''; output = undefined; }} />
+      <Btn icon="plus" label={t('mcp.add')} variant="solid" disabled={busy} data-testid="mcp-add" onclick={() => { adding = true; sandbox = view.isolation ? {network: true, folders: []} : null; error = ''; output = undefined; }} />
     {/if}
   </div>
   {#if adding}
     <form onsubmit={e => {
       e.preventDefault();
       void manage(remote
-        ? {action:'register',name,version,command:'',args:[],url,token:token || null}
-        : {action:'register',name,version,command,args:args ? args.split('\n') : [],url:null,token:null});
+        ? {action:'register',name,version,command:'',args:[],url,token:token || null,sandbox:null}
+        : {action:'register',name,version,command,args:args ? args.split('\n') : [],url:null,token:null,sandbox:$state.snapshot(sandbox)});
     }}>
       <fieldset disabled={busy}>
         <div class="row">
@@ -186,6 +195,7 @@
         {:else}
           <label>{t('mcp.path')}<PathInput mode="file" required title={t('mcp.path')} maxlength={500} bind:value={command} testid="mcp-path" /></label>
           <label>{t('mcp.args')}<textarea data-testid="mcp-args" spellcheck="false" rows="3" bind:value={args}></textarea></label>
+          {#if view.isolation}<McpIsolation bind:value={sandbox} />{:else}<p class="danger">{t('mcp.noIsolation')}</p>{/if}
         {/if}
         <p>{t('mcp.notice')}</p>
         <div class="row">
@@ -205,6 +215,17 @@
         <Btn icon="trash" label={t('profiles.delete')} variant="danger" data-testid="mcp-remove" onclick={() => ask('remove')} />
       </div>
       <code>{server.url ?? server.command}</code>
+      {#if !server.url}
+        {#if view.isolation}
+          <details class="audit" data-testid="mcp-isolation">
+            <summary>{t(server.sandbox ? 'mcp.isIsolated' : 'mcp.isTrusted')}</summary>
+            <form class="isolation" onsubmit={e => { e.preventDefault(); void manage({action:'isolate',id,sandbox:$state.snapshot(draft)}); }}>
+              {#key id}<McpIsolation bind:value={draft} />{/key}
+              <Btn icon="save" label={t('mcp.isolationSave')} variant="outline" data-testid="mcp-isolation-save" />
+            </form>
+          </details>
+        {:else}<p class="danger">{t('mcp.noIsolation')}</p>{/if}
+      {/if}
       <div class="row">
         <Btn icon="search" label={t('mcp.discover')} variant="outline" data-testid="mcp-discover" onclick={() => ask('discover')} />
       </div>
@@ -287,7 +308,7 @@
     <strong>{profiles.find(p => p.id === approval?.profile_id)?.name ?? approval.profile_id} / {approval.tool}</strong>
     <pre>{approval.arguments}</pre>
   {/if}
-  {#if prompt !== 'remove'}<p class="danger">{t('mcp.warning')}</p>{/if}
+  {#if prompt !== 'remove'}<p class="danger">{t(server?.sandbox ? 'mcp.warningIsolated' : 'mcp.warning')}</p>{/if}
   <form method="dialog" class="row">
     <Btn icon="close" label={t('profiles.cancel')} variant="outline" value="no" />
     <Btn icon={prompt === 'remove' ? 'trash' : 'check'} variant={prompt === 'remove' ? 'danger' : 'solid'} data-testid="mcp-confirm" value="yes" label={t(prompt === 'run' ? 'mcp.approve' : prompt === 'remove' ? 'profiles.delete' : 'mcp.start')} />
@@ -311,6 +332,7 @@
   .link:hover, summary:hover { text-decoration:underline; }
   button { justify-self:start; }
   .danger, [role=alert] { color:#ffbbaa; }
+  .isolation { display:grid; gap:12px; padding:10px 0; }
   .audit, .entry { border-top:1px solid var(--line); padding-top:10px; }
   .entry { display:grid; gap:3px; padding-bottom:10px; }
   .entry span { color:var(--muted); font-size:.9rem; }

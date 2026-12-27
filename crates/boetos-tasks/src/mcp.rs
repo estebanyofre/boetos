@@ -1,13 +1,15 @@
-//! Cliente stdio con lanzamiento aislado explícito o ejecución manual de confianza.
+//! Cliente stdio: cada servidor corre aislado o en modo de confianza, según su definición.
+mod folders;
 mod http;
 pub(crate) mod oauth;
 #[cfg(windows)]
 mod sandbox;
 pub mod skills;
 use crate::{
-    McpServerDefinition, ToolContent, ToolDescriptor, ToolOutcome, ToolTransport,
-    TransportError as Error, is_tool_name, tools::Hidden,
+    McpSandbox, McpServerDefinition, SandboxFolder, ToolContent, ToolDescriptor, ToolOutcome,
+    ToolTransport, TransportError as Error, is_tool_name, tools::Hidden,
 };
+pub use folders::{FolderError, allowed_folder};
 pub use http::McpHttp;
 pub use oauth::{SIGN_IN_TIMEOUT, SignInError, sign_in};
 use serde_json::{Value, json};
@@ -15,7 +17,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -62,13 +64,16 @@ const INHERITED_ENV: &[&str] = &[
 /// al terminar, salvo que el servidor quede esperando un inicio de sesión en el navegador
 /// ([`ToolOutcome::awaits_sign_in`]): ese proceso sigue vivo unos minutos o hasta la próxima
 /// llamada al mismo servidor.
+/// Recibe el motivo cuando un servidor no arranca ([`McpStdio::with_diagnostic`]).
+type Diagnostic = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub struct McpStdio {
-    isolated: bool,
     dir: PathBuf,
     init: Duration,
     request: Duration,
     /// Servidores que esperan un inicio de sesión, por comando y argumentos.
     waiting: Mutex<HashMap<String, JoinHandle<()>>>,
+    diagnostic: Option<Diagnostic>,
 }
 
 /// Revisión sin negociación previa: cada petición lleva versión y capacidades en `_meta`.
@@ -388,15 +393,6 @@ pub(crate) async fn read_resource<R: Rpc>(rpc: &mut R, uri: &str) -> Result<Tool
 }
 
 impl McpStdio {
-    /// Exige aislamiento para toda la sesión, incluido el descubrimiento. Usa `dir`
-    /// como raíz privada del host. Sin soporte del SO, falla sin ejecutar el servidor.
-    pub fn isolated(dir: impl Into<PathBuf>) -> Self {
-        Self {
-            isolated: true,
-            ..Self::new(dir)
-        }
-    }
-
     /// Usa un directorio existente y plazos de 90 s para arrancar y 60 s para operar.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self::with_timeouts(dir, INIT, Duration::from_secs(60))
@@ -405,16 +401,112 @@ impl McpStdio {
     /// Fija plazos independientes; el de petición cubre todas las páginas juntas.
     pub fn with_timeouts(dir: impl Into<PathBuf>, init: Duration, request: Duration) -> Self {
         Self {
-            isolated: false,
             dir: dir.into(),
             init,
             request,
             waiting: Mutex::default(),
+            diagnostic: None,
         }
+    }
+
+    /// Conecta un diagnóstico: `note` recibe el motivo, escrito por Boetos, cada vez que un
+    /// servidor no arranca. Es para el registro de la app: sin esto, la pasarela solo dice
+    /// «falló el transporte» y nadie puede saber si fue la ruta, un permiso o el contenedor.
+    pub fn with_diagnostic(mut self, note: Diagnostic) -> Self {
+        self.diagnostic = Some(note);
+        self
     }
 
     fn waiting_key(server: &McpServerDefinition) -> String {
         format!("{}\0{}", server.command, server.args.join("\0"))
+    }
+
+    /// Comprueba las carpetas permitidas y deja su ruta real. La carpeta de datos de Boetos es la
+    /// que contiene a la de este transporte.
+    ///
+    /// # Errors
+    /// El motivo de la primera carpeta que no se puede permitir.
+    pub(crate) fn settle(&self, sandbox: &mut McpSandbox) -> Result<(), FolderError> {
+        let data = self.dir.parent().unwrap_or(&self.dir);
+        for folder in &mut sandbox.folders {
+            folder.path = allowed_folder(Path::new(&folder.path), data)?
+                .to_string_lossy()
+                .into_owned();
+        }
+        Ok(())
+    }
+
+    /// Aplica en el disco las carpetas permitidas de `server`, para que lo que muestra la app sea
+    /// lo que hay desde ese momento y no solo cuando el servidor arranca.
+    ///
+    /// # Errors
+    /// Si alguna carpeta existe y no se pudo abrir: el servidor no la va a poder usar.
+    pub(crate) async fn grant_folders(
+        &self,
+        server: &McpServerDefinition,
+        sandbox: &McpSandbox,
+    ) -> Result<(), Error> {
+        #[cfg(windows)]
+        if !sandbox.folders.is_empty() {
+            let (item, folders) = (server.item.clone(), sandbox.folders.clone());
+            return tokio::task::spawn_blocking(move || sandbox::grant(&item, &folders))
+                .await
+                .map_err(|_| Error::Spawn("no se abrió la carpeta".into()))?
+                .map_err(|e| Error::Spawn(e.to_string()));
+        }
+        #[cfg(not(windows))]
+        let _ = (server, sandbox);
+        Ok(())
+    }
+
+    /// Retira del disco el permiso de `server` sobre `folders` y, si `entry`, sobre su propio
+    /// archivo. Antes cierra lo que le quedara abierto.
+    ///
+    /// # Errors
+    /// Si algo existe y no se pudo cambiar: todavía lo puede usar.
+    pub(crate) async fn revoke_folders(
+        &self,
+        server: &McpServerDefinition,
+        folders: Vec<SandboxFolder>,
+        entry: bool,
+    ) -> Result<(), Error> {
+        self.release(server).await;
+        #[cfg(windows)]
+        if entry || !folders.is_empty() {
+            let (item, definition) = (server.item.clone(), server.clone());
+            let revoke = move || -> std::io::Result<()> {
+                sandbox::release(&item, &folders)?;
+                if entry {
+                    sandbox::release_entry(&item, &definition)?;
+                }
+                Ok(())
+            };
+            return tokio::task::spawn_blocking(revoke)
+                .await
+                .map_err(|_| Error::Spawn("no se retiró el permiso".into()))?
+                .map_err(|e| Error::Spawn(e.to_string()));
+        }
+        #[cfg(not(windows))]
+        let _ = folders;
+        Ok(())
+    }
+
+    /// Borra lo que un servidor dado de baja dejó en el equipo: permisos, contenedor y carpeta.
+    /// Lo que no se pueda borrar queda sin uso, porque su identidad ya no existe.
+    pub(crate) async fn forget(&self, server: &McpServerDefinition) {
+        let folders = server.sandbox.clone().unwrap_or_default().folders;
+        let _ = self.revoke_folders(server, folders, true).await;
+        #[cfg(windows)]
+        {
+            let (item, home) = (server.item.clone(), self.dir.join(&server.item));
+            let _ = tokio::task::spawn_blocking(move || {
+                sandbox::forget(&item);
+                if !item.is_empty() {
+                    let _ = std::fs::remove_dir_all(home);
+                }
+            })
+            .await;
+        }
     }
 
     /// Cierra el proceso que esperaba un inicio de sesión: quien llama de nuevo ya terminó o
@@ -521,10 +613,6 @@ impl McpStdio {
         }
     }
 
-    /// Abre un ejecutable absoluto sin heredar el entorno. La rama de confianza
-    /// solo controla al hijo directo y nunca se usa como recuperación de errores. Si `keep`
-    /// acepta el resultado, el proceso de confianza queda vivo ([`hold`](Self::hold)); uno
-    /// aislado se cierra siempre.
     /// Conecta y devuelve lo que el servidor dijo de sí mismo.
     pub(crate) async fn info(
         &self,
@@ -562,7 +650,29 @@ impl McpStdio {
         .await
     }
 
+    /// Abre un ejecutable absoluto sin heredar el entorno. Con `sandbox` corre aislado o no corre:
+    /// el modo de confianza nunca se usa como recuperación de errores, y solo controla al hijo
+    /// directo. Si `keep` acepta el resultado, el proceso de confianza queda vivo
+    /// ([`hold`](Self::hold)); uno aislado se cierra siempre.
     async fn run<R>(
+        &self,
+        server: &McpServerDefinition,
+        cancel: &CancellationToken,
+        keep: impl FnOnce(&R) -> bool,
+        op: impl AsyncFnOnce(&mut Channel) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let result = self.start(server, cancel, keep, op).await;
+        // Un servidor que no arranca se explica en el registro. El motivo lo escribe Boetos
+        // (ruta, permiso, contenedor): nunca texto que haya venido de un servidor.
+        if let Err(Error::Spawn(reason)) = &result
+            && let Some(note) = &self.diagnostic
+        {
+            note(reason);
+        }
+        result
+    }
+
+    async fn start<R>(
         &self,
         server: &McpServerDefinition,
         cancel: &CancellationToken,
@@ -576,7 +686,7 @@ impl McpStdio {
         if server.validate().is_err() || !path.is_absolute() {
             return Err(Error::Spawn("se requiere una ruta absoluta válida".into()));
         }
-        if self.isolated {
+        if server.sandbox.is_some() {
             #[cfg(not(windows))]
             return Err(Error::Spawn("aislamiento no disponible".into()));
             #[cfg(windows)]

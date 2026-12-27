@@ -19,6 +19,7 @@
     "test:native": "python -I tests/e2e/native_flow.py",
     "test:native:workflows": "python -I tests/e2e/native_workflows.py",
     "test:native:chat": "python -I tests/e2e/native_chat.py",
+    "test:native:mcp": "python -I tests/e2e/native_mcp.py",
     "tauri": "tauri"
   },
   "dependencies": {

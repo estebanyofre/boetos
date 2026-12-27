@@ -10,7 +10,7 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0004](0004-componentes-intercambiables.md) | Componentes externos detrás de puertas intercambiables (strategy) | Aceptada | TK #1 |
 | [0005](0005-whisper-local.md) | Reconocimiento de voz local con whisper.cpp como proceso aparte | Aceptada | TK #1 |
 | [0006](0006-temas-de-personaje.md) | Temas de personaje como carpetas de datos | Aceptada | TK #31 |
-| [0007](0007-agente-ajustes-y-mcp.md) | El agente cambia ajustes y usa MCP con aprobación de la persona | Aceptada; qué pide permiso, reemplazado por ADR-0013 | TK #48 a #51 |
+| [0007](0007-agente-ajustes-y-mcp.md) | El agente cambia ajustes y usa MCP con aprobación de la persona | Aceptada; qué pide permiso, reemplazado por ADR-0013, y el modo de confianza de los servidores locales, por ADR-0016 | TK #48 a #51 |
 | [0008](0008-workflows.md) | Workflows como grafos acíclicos de componentes versionados | Propuesta | TK #53 a #58 |
 | [0009](0009-editor-visual-de-workflows.md) | Editor visual de workflows: `@xyflow/svelte` y `elkjs` | Propuesta | TK #57 y #58 |
 | [0010](0010-cuenta-de-chatgpt.md) | Usar los modelos de OpenAI con la cuenta de ChatGPT | Propuesta | TK #25 |
@@ -19,5 +19,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0013](0013-niveles-de-aprobacion.md) | Tres niveles de aprobación por chat | Aceptada; reemplazado en parte por ADR-0014 (clave del chat) y ADR-0015 (sin la persona delante) | TK #94 |
 | [0014](0014-claves-atadas-a-su-destino.md) | Claves atadas a su destino y que no se vuelven a ver | Aceptada | TK #100 |
 | [0015](0015-cambios-sin-la-persona-delante.md) | Lo que cambia la app sin la persona delante siempre deja una tarjeta | Aceptada | TK #120 |
+| [0016](0016-aislamiento-de-servidores-mcp-locales.md) | Servidores MCP locales aislados en Windows con un AppContainer por servidor | Aceptada | TK #145 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

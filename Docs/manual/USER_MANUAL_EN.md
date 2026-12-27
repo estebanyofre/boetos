@@ -262,14 +262,16 @@ If the model builds an action incorrectly, Boetos explains the failure and gives
 
 **Settings › MCP servers.** Connect MCP-protocol servers to give agents additional tools. You decide which servers the agent uses and which tools are enabled, and you can revoke it at any time.
 
-> **Only install servers you trust.** A local server is a program that runs **with your permissions and without isolation**: it can read and change your files and use the internet, whatever its tools claim. Boetos controls when each tool is used, not what the program does inside. A remote one receives whatever the agent sends it.
+> **On Windows, a new local server runs isolated:** it only sees its own folder, the program that runs it and the folders you allow. It can use the internet unless you turn that off, and it never reaches services on your own computer (`localhost`). Servers you added before this version still run **with your permissions and without isolation**: they can read and change your files and use the internet, whatever their tools claim. The same happens on macOS. Boetos controls when each tool is used, not what the program does inside. A remote one receives whatever the agent sends it.
+
+**Change the isolation.** In Settings › MCP servers, each local server shows “Isolated” or “Not isolated”. Open it to allow internet and add folders: read only, or ones where it can also change and delete. You cannot allow a whole drive, your home folder or system folders. Saving applies the new permissions and removes the ones you took out right away; the mode applies the next time the server starts. If an isolated server does not respond, it may need internet or the folder where its own files are; if it still does not work, you can turn isolation off, but then it runs with all your permissions again.
 
 ### Asking the agent to change settings or add servers
 
 You can tell it in the chat "lower the volume", "switch to Spanish" or "add the git server". In Manual and Semi-automatic it shows a card that says exactly what will happen; you can decide several in any order, even while it is still writing. In Automatic it does it directly. For example:
 
 - changing the chat provider, model or address, or starting with the system;
-- **adding or removing an MCP server** (the card shows the command that will run or the domain it connects to, and asks for secret values: they never go through the model and are stored in the system keychain), with a "Let the agent use this server" checkbox;
+- **adding or removing an MCP server** (the card shows the command that will run or the domain it connects to and, for an isolated local server, whether it uses internet and which folders it can see; asks for secret values: they never go through the model and are stored in the system keychain), with a "Let the agent use this server" checkbox;
 - **using an MCP tool**: "Allow this time", "Always allow" or "Reject".
 
 If something you approved fails, the card says "Could not apply" and why, and the agent is told too.
@@ -296,10 +298,10 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ## 16. Privacy and security
 
-- **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen. The agent cannot read them. Keep in mind that a local MCP server is a program running with your permissions: install only those you trust.
+- **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen. The agent cannot read them. Keep in mind that a local MCP server without isolation is a program running with your permissions: keep it isolated unless you need otherwise.
 - **Your data** (conversations, memory, settings) lives on your computer. With a cloud engine, what you dictate or say is sent to that provider; with local engines it never leaves your computer.
 - **You decide how much**: each chat has its [approval level](#when-it-asks-for-permission), there are time and token limits, and everything is recorded in the activity log.
-- **What an agent can touch**: only what its actions, your workflows and the MCP servers you add give it. Local servers run [with your permissions](#12-mcp-servers).
+- **What an agent can touch**: only what its actions, your workflows and the MCP servers you add give it. Local servers run [isolated on Windows; without isolation, with your permissions](#12-mcp-servers).
 - The app log (`boetos.log`) does not store secrets or the content of your conversations.
 
 ## 17. Shortcuts and environment variables

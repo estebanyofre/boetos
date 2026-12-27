@@ -19,7 +19,7 @@ Actualizado el 2026-12-23, versión 1.0.3. Qué existe, qué se verificó y qué
 | Topes, consumo y retención | Tiempo y tokens por ejecución y respuesta, repeticiones, borrado con vista previa | Rust, e2e | Borrado sobre una copia de datos reales; costo en dinero, fuera de alcance |
 | Automatizaciones | Schedules con cron y hooks, con su nivel | Rust, e2e | Suspensión del equipo a mano |
 | Workflows | Motor, planificador, editor, trazas, pausas, webhook, carpeta vigilada, archivos, web, MCP, portapapeles y propuestas del agente ([Workflows](WORKFLOWS.md)) | Rust, unitarios, e2e; nativa: la ventana abre, carga, se oculta y recuerda su geometría | Un run en vivo, webhook, carpeta y portapapeles reales; escalas 100/150/200 %; teclado completo en el lienzo |
-| Servidores MCP | Locales y remotos, inicio de sesión, skills publicadas, permisos por herramienta | Rust, con servidores de prueba por stdio y HTTP | **Aislamiento de los locales: no hay** ([Seguridad](SECURITY_MODEL.md#qué-puede-tocar-un-agente)). Servidores reales, incluido el correo de Google |
+| Servidores MCP | Locales y remotos, inicio de sesión, skills publicadas, permisos por herramienta; locales aislados en Windows ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)) | Rust, con servidores de prueba por stdio y HTTP; `npx` y `uvx` reales aislados, aparte y descargando paquetes; nativa: alta, carpetas y baja en la app real, con `uvx` real ([registro](registros/2026-12-27-aislamiento-mcp-windows.md)) | Aislamiento en macOS (hoy, modo de confianza). Tarjetas de aprobación de servidores en la app real. Servidores reales, incluido el correo de Google |
 | Memoria | Categorías, vencimiento, relaciones, mapa y chat de origen | Rust, e2e | Búsqueda por significado (hoy es por texto); exportar e importar |
 | Skills propias | Crear, aprobar y borrar; las aprobadas llegan a todos los agentes | Rust, e2e | Editar; que asignarlas a un perfil tenga efecto |
 | Proyectos | Carpetas registradas, estado de git y archivos recientes, solo lectura | Rust, e2e | — |
@@ -42,7 +42,7 @@ Los criterios de salida están en el [Plan de desarrollo](DEVELOPMENT_PLAN.md). 
 | 2. MVP instalable | En curso | Evaluación con proveedor real, instalador firmado y probado en un equipo limpio, presupuestos |
 | 3. Voz y modelos | En curso | Mediciones con equipos reales y un modelo certificado por idioma |
 | 4. Delegación supervisada | En curso | Resultados estructurados con su golden set |
-| 5. Perfiles y catálogo | En curso | Perfiles que ejecuten y aislamiento efectivo |
+| 5. Perfiles y catálogo | En curso | Perfiles que ejecuten |
 | 6. Conectores | Solo dominio | Adaptadores reales |
 | 7. Ecosistema | Solo dominio | Distribución, firma y prueba con terceros |
 
@@ -51,6 +51,7 @@ Los criterios de salida están en el [Plan de desarrollo](DEVELOPMENT_PLAN.md). 
 - **Panel en blanco tras un cierre forzado.** Si la app se mata, el primer arranque puede quedar sin contenido porque WebView2 se engancha al proceso que muere; el siguiente sale bien.
 - **Las grabaciones del golden set están escritas a mano:** miden preparación, validación y reparación, no la calidad de un modelo.
 - **Actualizar desde una versión con trabajos de terminal** borra ese historial sin forma de recuperarlo (TK #93); los workflows que lo usaban quedan en pausa y explican el motivo.
+- **Los servidores MCP locales solo están aislados en Windows.** En macOS corren en modo de confianza, igual que los guardados antes del aislamiento, hasta que la persona los cambie en Ajustes › Servidores MCP. Aislado, un servidor de Node que abre otro programa y lee su salida por un pipe se cuelga: para esos casos queda el modo de confianza ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)).
 
 ## Diferencias entre la especificación y la implementación
 
@@ -67,6 +68,7 @@ En cada una hace falta decidir si se cambia el código o el documento.
 | [Arquitectura](ARCHITECTURE.md), TASK-02 | Límites de tiempo configurables | Los de revisión se fijan por código; los de los agentes, en Ajustes › General. |
 | [Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md#diseño-pendiente), CAT-01 | Skills y herramientas asignadas por perfil | Todas las skills aprobadas entran en el prompt de todos los agentes. |
 | [Seguridad](SECURITY_MODEL.md) | Vista previa antes de enviar | Solo en la revisión: el chat, los subagentes y las automatizaciones envían sin vista previa. |
+| [Seguridad](SECURITY_MODEL.md#antes-de-integrar-acciones-o-agentes-externos) | Si no puede comprobarse el alcance efectivo en una plataforma, no habilitar esa acción allí | Los servidores MCP locales están habilitados en macOS y en modo de confianza, con su alcance dicho a la persona. Decidir si alcanza. |
 
 ## Versiones mayores no adoptadas
 

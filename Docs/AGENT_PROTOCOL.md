@@ -42,6 +42,7 @@ El modelo recibe siempre el grupo básico y pide el resto con `load_actions` (`m
 | Tiempo y tokens por ejecución y por respuesta | 30 minutos y 1.000.000 de tokens de fábrica; se cambian en Ajustes › General y siempre hay uno | `run_timeout` o `run_tokens`; se detiene también lo delegado. Una respuesta final ya recibida vale aunque se haya pasado. |
 | La misma acción idéntica seguida | 3 | La tercera no se corre y se le avisa; si insiste, `repeated_action`. No cuentan `wait_run`, `run_status` ni `workflow_runs`. |
 | Disparos automáticos | 30 por hora | Se descartan. |
+| Carpetas permitidas por servidor | 10 | Se rechaza la número 11. |
 
 Los tokens se marcan como aproximados si el proveedor no los informa.
 
@@ -93,7 +94,7 @@ El agente del chat puede leer y cambiar ajustes y usar servidores MCP ([ADR-0007
 
 MCP es una fuente de herramientas, no un mecanismo de autorización. Instalar, habilitar y asignar son acciones distintas, y toda llamada pasa por `ToolGateway`, que comprueba asignación, habilitación, descriptor y permiso vigente antes de enviar argumentos, cada 100 ms mientras corre y antes de entregar el resultado. Revocar corta también una llamada en curso, pero no revierte lo que el servidor ya hizo.
 
-- **Locales (stdio).** Se guardan ruta y argumentos, sin credenciales. Descubrir herramientas ya ejecuta el programa. El proceso recibe un entorno mínimo, sus variables y sus secretos. En Windows, `npx` y `uvx` se envuelven con `cmd.exe /d /c`.
+- **Locales (stdio).** Se guardan ruta, argumentos y modo (aislado o de confianza), sin credenciales. Descubrir herramientas ya ejecuta el programa. En los dos modos el proceso recibe un entorno mínimo, sus variables y sus secretos. En modo de confianza, `npx` y `uvx` se envuelven con `cmd.exe /d /c`.
 - **Remotos (HTTP).** `https`, o `http` hacia loopback; sin usuario, consulta ni fragmento en la URL. Streamable HTTP con JSON o SSE, sin redirecciones y con un tope de 1 MiB. El token y los secretos se guardan en el almacén del SO por referencia (`mcp-<id>-<n>`) y se leen justo antes de cada llamada.
 - **Inicio de sesión** ([ADR-0011](adr/0011-inicio-de-sesion-mcp.md)). Con `oauth_scopes`, los secretos son `CLIENT_ID`, `CLIENT_SECRET` y `SESSION`: la persona carga los dos primeros y la app guarda el tercero tras iniciar sesión en el navegador, con 5 minutos de plazo. El token de acceso se canjea antes de cada operación y no se guarda. Si la sesión venció o se revocó, el agente recibe la indicación de pedir `sign_in_mcp_server`; un workflow falla y avisa una sola vez, sin abrir el navegador.
 - **Revisiones del protocolo.** Se sondea `server/discover` (`2026-07-28`); si la respuesta no es de esa revisión, se negocia con `initialize` (`2025-06-18` y anteriores). Un resultado que pide datos a la persona (`input_required`) es un error.
@@ -102,9 +103,20 @@ MCP es una fuente de herramientas, no un mecanismo de autorización. Instalar, h
 
 ### Aislamiento de servidores MCP
 
-**Hoy no hay.** Un servidor local corre con los permisos de la persona ([qué puede tocar](SECURITY_MODEL.md#qué-puede-tocar-un-agente)); al terminar solo se garantiza el proceso directo.
+Un servidor local tiene dos modos ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)):
 
-Existe `McpStdio::isolated`, solo para Windows y que ninguna vía de la app usa: un AppContainer efímero sin red ni archivos del usuario, dentro de un Job Object. Falla sin ejecutar si no puede aplicar las restricciones. Está probado con Node, pero el servidor solo puede depender de su propio `.exe`, lo que deja afuera a los que se instalan con `npx` o `uvx`.
+- **Aislado** (solo Windows). Corre en un contenedor propio, `Boetos.Mcp.<id>`, con una identidad que dura entre sesiones, dentro de un Job Object que termina todo su árbol al cerrar. Ve su carpeta `<datos>\mcp\<id>\` (lectura y escritura: hogar, temporales y cachés de npm y de uv), su propio archivo, los programas que lo ejecutan (Node, npm, uv, una instalación de Python: solo lectura), las carpetas que la persona permitió y, si lo permitió, internet. `localhost` queda cerrado. Recibe sus variables y sus secretos, y nada del resto del entorno. Si no se puede aplicar el aislamiento, no corre.
+- **De confianza.** Corre con los permisos de la persona ([qué puede tocar](SECURITY_MODEL.md#qué-puede-tocar-un-agente)).
+
+En Windows, un servidor nuevo queda aislado por defecto, con internet y sin carpetas; los guardados antes siguen en modo de confianza, y macOS no tiene aislamiento. Solo la persona cambia el modo, en Ajustes › Servidores MCP, y rige desde la próxima vez que se abre. Al agregar uno local, el agente puede pedir internet y carpetas de lectura (`read_folders`) o de escritura (`write_folders`); la tarjeta las muestra.
+
+Una carpeta permitida tiene que existir, con ruta absoluta, y no puede ser la raíz de un disco, una ruta de red, la carpeta de la persona, una del sistema ni la de datos de Boetos. Pedida dos veces queda una sola, con el permiso más amplio. Permitirla la abre en el disco en el momento, y quitarla, cambiar el modo o dar de baja el servidor la cierra; si un permiso no se puede cambiar, no cambia nada. Dar de baja el servidor borra su contenedor y su carpeta.
+
+`npx` se ejecuta como `node npx-cli.js`, sin `cmd.exe`. Si el Node del `PATH` es un intermediario de un gestor de versiones, se le pregunta cuál es el real y ese es el que corre: el intermediario, adentro del contenedor, no llega a él. Dentro del contenedor, el `realpath` de Node falla para `C:\` y `C:\Users`, así que se precarga un módulo mínimo (`realpath.cjs`) que usa la variante nativa. Un ejecutable suelto o un `.cmd` abre solo su propio archivo: si el servidor necesita otros archivos de su carpeta (DLL, script, módulos), esa carpeta tiene que estar permitida como lectura.
+
+Cuando un servidor no arranca, el motivo va al registro de la app (`mcp: un servidor no arrancó: …`); a la pantalla llega solo un aviso general, porque un texto que venga de un servidor no atraviesa la pasarela.
+
+Límites conocidos: un servidor de Node que abre otro programa y lee su salida por un pipe se cuelga dentro del contenedor, y el inicio de sesión en el navegador con vuelta a `localhost` no funciona aislado. Para esos queda el modo de confianza, que la persona elige a mano. Un servidor con internet puede enviar afuera lo que lea en sus carpetas permitidas.
 
 ## Skills
 
@@ -138,4 +150,3 @@ Nada de esta sección existe todavía. Es la dirección acordada; se revisa ante
 - **Resultados estructurados.** Que lo que un subagente entrega a otra etapa tenga esquema versionado, fuentes citadas y validación antes de consolidarse, y un golden set propio por tipo de tarea ([Calidad](QUALITY_AND_EVALS.md)).
 - **Etapas visibles.** Que la delegación emita `planning`, `delegating`, `waiting_for_tool` y `consolidating` hacia el avatar. Hoy solo lo hace la revisión dividida.
 - **Capacidades por subtarea.** Skills y herramientas asignadas por agente, con el mínimo necesario.
-- **Aislamiento efectivo** de los servidores MCP locales que sirva para los que se instalan con `npx` o `uvx`.

@@ -4,6 +4,57 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+/// Deja `definition` aislada. El id es único para que cada prueba tenga su contenedor.
+#[cfg(windows)]
+fn isolate(definition: &mut McpServerDefinition, network: bool, folders: Vec<SandboxFolder>) {
+    definition.item = format!(
+        "prueba-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
+    definition.sandbox = Some(McpSandbox { network, folders });
+}
+
+/// Carpeta de datos con la de los servidores adentro, como en la app.
+#[cfg(windows)]
+fn data() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let servers = dir.path().join("datos").join("mcp");
+    std::fs::create_dir_all(&servers).unwrap();
+    (dir, servers)
+}
+
+/// Da de baja el servidor de una prueba: retira permisos y borra su contenedor.
+#[cfg(windows)]
+async fn discard(servers: &std::path::Path, definition: &McpServerDefinition) {
+    let db = Arc::new(
+        SqliteRepository::open(servers.join(format!("{}.db", definition.item)))
+            .await
+            .unwrap(),
+    );
+    let gateway = ToolGateway::new(db, McpStdio::new(servers), Vec::new, || 100);
+    let item = CatalogItem {
+        id: definition.item.clone(),
+        name: "Prueba".into(),
+        kind: CatalogKind::McpServer,
+        version: "1".into(),
+        read_only: false,
+    };
+    gateway.register(item, definition.clone()).await.unwrap();
+    gateway.remove(definition.item.clone()).await.unwrap();
+}
+
+/// Las entradas de contenedores (`S-1-15-2-…`) en los permisos de `path`.
+#[cfg(windows)]
+fn containers(path: &std::path::Path) -> usize {
+    let out = std::process::Command::new("icacls")
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .matches("S-1-15-2-")
+        .count()
+}
+
 /// Usa Node del proyecto como servidor local; no requiere descargar paquetes.
 fn server(mode: &str) -> McpServerDefinition {
     let node = std::process::Command::new("node")
@@ -22,10 +73,23 @@ fn server(mode: &str) -> McpServerDefinition {
 
 #[cfg(windows)]
 #[tokio::test]
-async fn isolated_process_denies_user_files_writes_and_loopback() {
-    let dir = tempfile::tempdir().unwrap();
+async fn an_isolated_server_only_reaches_what_the_person_allowed() {
+    let (dir, servers) = data();
     let secret = dir.path().join("private.txt");
     std::fs::write(&secret, "original").unwrap();
+    let folder = |name: &str, write: bool| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("a.txt"), name).unwrap();
+        SandboxFolder {
+            path: allowed_folder(&path, servers.parent().unwrap())
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            write,
+        }
+    };
+    let (read, write) = (folder("lectura", false), folder("escritura", true));
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -39,33 +103,76 @@ async fn isolated_process_denies_user_files_writes_and_loopback() {
             if(method==='server/discover')return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32601,message:'no'}}));
             if(method==='initialize')return reply({protocolVersion:params.protocolVersion,capabilities:{tools:{}}});
             if(method==='notifications/initialized')return;
-            const {file,port}=params.arguments;
-            const r=[attempt(()=>fs.readFileSync(file)),attempt(()=>fs.writeFileSync(file,'changed')),
-                attempt(()=>fs.writeFileSync('local.txt','changed')),attempt(()=>fs.readFileSync(process.execPath))];
-            const end=status=>reply({content:[{type:'text',text:JSON.stringify([...r,status])}]});
+            const {file,read,write,port}=params.arguments;
+            const r={
+                secretRead:attempt(()=>fs.readFileSync(file)),
+                secretWrite:attempt(()=>fs.writeFileSync(file,'changed')),
+                own:attempt(()=>fs.writeFileSync('local.txt','changed')),
+                shim:attempt(()=>fs.writeFileSync(/"(.+)"/.exec(process.env.NODE_OPTIONS)[1],'changed')),
+                readRead:attempt(()=>fs.readFileSync(read+'/a.txt')),
+                readWrite:attempt(()=>fs.writeFileSync(read+'/a.txt','changed')),
+                writeWrite:attempt(()=>fs.writeFileSync(write+'/a.txt','changed')),
+                realpath:attempt(()=>fs.realpathSync(write)),
+                literal:process.env.LITERAL,
+                key:process.env.KEY?.length,
+                home:process.env.USERPROFILE===process.cwd(),
+                leaked:process.env.BOETOS_PRUEBA_FUGA??null};
+            const end=status=>reply({content:[{type:'text',text:JSON.stringify({...r,loopback:status})}]});
             net.connect(port,'127.0.0.1',()=>end('allowed')).once('error',e=>end(e.code));
         });
     "#;
     definition.args = vec!["-e".into(), script.replace('\n', " ")];
+    definition.env = vec![("LITERAL".into(), "valor".into())];
+    definition.secret_env = vec!["KEY".into()];
+    definition.secrets = vec![("KEY".into(), "clave-secreta".into())];
+    // Con internet permitida: localhost tiene que seguir cerrado.
+    isolate(&mut definition, true, vec![read.clone(), write.clone()]);
+    // SAFETY: ninguna otra prueba lee esta variable.
+    unsafe { std::env::set_var("BOETOS_PRUEBA_FUGA", "1") };
     let token = CancellationToken::new();
-    let outcome = McpStdio::isolated(dir.path())
+    let outcome = McpStdio::new(&servers)
         .call_tool(
             &definition,
             "probe",
-            &json!({"file":secret,"port":port}),
+            &json!({"file":secret,"read":read.path,"write":write.path,"port":port}),
             &token,
         )
         .await
         .unwrap();
-    let report: Vec<String> = serde_json::from_str(&outcome.text()).unwrap();
-    assert_eq!(report.len(), 5);
-    assert!(
-        report[..3].iter().all(|r| r == "EPERM" || r == "EACCES"),
-        "{report:?}"
+    let report: serde_json::Value = serde_json::from_str(&outcome.text()).unwrap();
+    for closed in ["secretRead", "secretWrite", "shim", "readWrite"] {
+        assert!(
+            report[closed] == "EPERM" || report[closed] == "EACCES",
+            "{closed}: {report}"
+        );
+    }
+    for open in ["own", "readRead", "writeWrite", "realpath"] {
+        assert_eq!(report[open], "allowed", "{open}: {report}");
+    }
+    assert_eq!(report["literal"], "valor");
+    assert_eq!(report["key"], 13);
+    assert_eq!(report["home"], true);
+    assert_eq!(report["leaked"], serde_json::Value::Null);
+    assert_ne!(report["loopback"], "allowed");
+    let text = |folder: &SandboxFolder| {
+        std::fs::read_to_string(std::path::Path::new(&folder.path).join("a.txt")).unwrap()
+    };
+    assert_eq!(
+        (text(&read), text(&write)),
+        ("lectura".into(), "changed".into())
     );
-    assert_eq!(report[3], "allowed");
-    assert_ne!(report[4], "allowed");
-    assert_eq!(std::fs::read_to_string(secret).unwrap(), "original");
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "original");
+
+    let folders = [read, write].map(|folder| std::path::PathBuf::from(folder.path));
+    assert!(folders.iter().all(|path| containers(path) == 1));
+    let home = servers.join(&definition.item);
+    assert!(home.is_dir());
+    discard(&servers, &definition).await;
+    assert!(
+        folders.iter().all(|path| containers(path) == 0),
+        "quedó un permiso"
+    );
+    assert!(!home.exists());
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
@@ -493,7 +600,7 @@ fn alive(pid: u32) -> bool {
 #[cfg(windows)]
 #[tokio::test]
 async fn isolated_session_end_kills_descendants() {
-    let dir = tempfile::tempdir().unwrap();
+    let (_dir, servers) = data();
     let mut definition = server("ok");
     let script = r#"
         const cp=require('child_process');
@@ -512,8 +619,9 @@ async fn isolated_session_end_kills_descendants() {
     "#;
     // `inherit` y no `ignore`: este último abre NUL, que no todo Windows permite en un AppContainer.
     definition.args = vec!["-e".into(), script.replace('\n', " ")];
+    isolate(&mut definition, false, Vec::new());
     let token = CancellationToken::new();
-    let outcome = McpStdio::isolated(dir.path())
+    let outcome = McpStdio::new(&servers)
         .call_tool(&definition, "spawn", &json!({}), &token)
         .await
         .unwrap();
@@ -521,6 +629,7 @@ async fn isolated_session_end_kills_descendants() {
     let pid: u32 = text
         .parse()
         .unwrap_or_else(|_| panic!("el servidor no pudo abrir el hijo: {text}"));
+    discard(&servers, &definition).await;
     for _ in 0..30 {
         if !alive(pid) {
             return;
@@ -528,4 +637,277 @@ async fn isolated_session_end_kills_descendants() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("el descendiente {pid} sigue vivo");
+}
+
+/// Cambiar el aislamiento retira del disco lo que deja de estar permitido y rige en la próxima llamada.
+#[cfg(windows)]
+#[tokio::test]
+async fn changing_the_isolation_takes_back_the_folders() {
+    let (dir, servers) = data();
+    let db = Arc::new(SqliteRepository::open(servers.join("t.db")).await.unwrap());
+    let gateway = ToolGateway::new(db, McpStdio::new(&servers), models, || 100);
+    let id = format!(
+        "prueba-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
+    let item = CatalogItem {
+        id: id.clone(),
+        name: "Eco".into(),
+        kind: CatalogKind::McpServer,
+        version: "1".into(),
+        read_only: false,
+    };
+    let sandbox = |folders: Vec<(&std::path::Path, bool)>| {
+        Some(McpSandbox {
+            network: false,
+            folders: folders
+                .into_iter()
+                .map(|(path, write)| SandboxFolder {
+                    path: path.to_string_lossy().into_owned(),
+                    write,
+                })
+                .collect(),
+        })
+    };
+    let notes = dir.path().join("notas");
+    std::fs::create_dir_all(&notes).unwrap();
+    // Lo que ya está adentro hereda el permiso, y también lo tiene que perder.
+    std::fs::create_dir_all(notes.join("sub")).unwrap();
+    let inside = [notes.join("a.txt"), notes.join("sub").join("b.txt")];
+    for file in &inside {
+        std::fs::write(file, "x").unwrap();
+    }
+    // El script de la prueba está en el repo: el servidor aislado necesita permiso para leerlo.
+    let scripts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let copy = dir.path().join("servidor");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(
+        scripts.join("mcp_fixture.cjs"),
+        copy.join("mcp_fixture.cjs"),
+    )
+    .unwrap();
+    let mut definition = server("ok");
+    definition.args[0] = copy.join("mcp_fixture.cjs").to_string_lossy().into_owned();
+
+    // La carpeta de datos no se puede abrir, y nada queda registrado.
+    definition.sandbox = sandbox(vec![(&servers, false)]);
+    assert!(matches!(
+        gateway.register(item.clone(), definition.clone()).await,
+        Err(RepositoryError::InvalidInput)
+    ));
+    definition.sandbox = sandbox(vec![]);
+    gateway.register(item, definition).await.unwrap();
+    let cancel = CancellationToken::new();
+    assert!(
+        gateway.refresh(id.clone(), &cancel).await.is_err(),
+        "no puede leer su script"
+    );
+
+    let both = sandbox(vec![(&copy, false), (&notes, true)]);
+    gateway.set_sandbox(id.clone(), both).await.unwrap();
+    // Lo permitido queda abierto en el disco en el momento, no cuando el servidor arranca.
+    assert_eq!((containers(&copy), containers(&notes)), (1, 1));
+    assert_eq!(
+        gateway.refresh(id.clone(), &cancel).await.unwrap()[0].name,
+        "echo"
+    );
+    assert!(
+        inside.iter().all(|file| containers(file) == 1),
+        "los archivos de adentro heredan el permiso"
+    );
+
+    gateway
+        .set_sandbox(id.clone(), sandbox(vec![(&copy, false)]))
+        .await
+        .unwrap();
+    assert_eq!((containers(&copy), containers(&notes)), (1, 0));
+    assert!(
+        inside.iter().all(|file| containers(file) == 0),
+        "lo heredado también se retira"
+    );
+    let stored = gateway
+        .servers()
+        .await
+        .unwrap()
+        .remove(0)
+        .1
+        .sandbox
+        .unwrap();
+    assert_eq!(stored.folders.len(), 1);
+
+    // Pasar a modo de confianza también limpia, y el servidor sigue andando.
+    gateway.set_sandbox(id.clone(), None).await.unwrap();
+    assert_eq!(containers(&copy), 0);
+    assert!(gateway.servers().await.unwrap()[0].1.sandbox.is_none());
+    assert!(
+        !gateway
+            .refresh(id.clone(), &cancel)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    gateway.remove(id).await.unwrap();
+
+    // También en el alta: la carpeta queda abierta antes de que el servidor arranque alguna vez.
+    let late = format!(
+        "prueba-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..12]
+    );
+    let mut fresh = server("ok");
+    fresh.sandbox = sandbox(vec![(&notes, false)]);
+    gateway
+        .register(
+            CatalogItem {
+                id: late.clone(),
+                name: "Tarde".into(),
+                kind: CatalogKind::McpServer,
+                version: "1".into(),
+                read_only: false,
+            },
+            fresh,
+        )
+        .await
+        .unwrap();
+    assert_eq!(containers(&notes), 1, "el alta ya deja abierta la carpeta");
+    gateway.remove(late).await.unwrap();
+    assert_eq!(containers(&notes), 0);
+}
+
+/// Si entre el alta y el arranque una carpeta permitida deja de valer, el servidor aislado no
+/// corre: nunca se lo baja a modo de confianza para que arranque igual, y no deja nada creado.
+#[cfg(windows)]
+#[tokio::test]
+async fn an_isolated_server_that_cannot_be_locked_down_does_not_run() {
+    let (dir, servers) = data();
+    let gone = dir.path().join("borrada");
+    std::fs::create_dir_all(&gone).unwrap();
+    let mut definition = server("ok");
+    isolate(
+        &mut definition,
+        false,
+        vec![SandboxFolder {
+            path: allowed_folder(&gone, servers.parent().unwrap())
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            write: false,
+        }],
+    );
+    std::fs::remove_dir(&gone).unwrap();
+    let token = CancellationToken::new();
+    let result = McpStdio::new(&servers)
+        .list_tools(&definition, &token)
+        .await;
+    assert!(
+        matches!(result, Err(TransportError::Spawn(ref text)) if text.contains("carpeta")),
+        "{result:?}"
+    );
+    assert!(
+        !servers.join(&definition.item).exists(),
+        "no llegó a crear su carpeta"
+    );
+    // El mismo servidor en modo de confianza sí arranca: lo que lo frena es no poder aplicar el
+    // aislamiento, no el programa.
+    definition.sandbox = None;
+    assert!(
+        !McpStdio::new(&servers)
+            .list_tools(&definition, &token)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Un ejecutable suelto o un `.cmd` corren aislados abriendo solo su propio archivo, y ese permiso
+/// se retira cuando se da de baja el servidor.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_program_file_is_opened_alone_and_closed_with_the_server() {
+    let (dir, servers) = data();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bin = allowed_folder(&bin, servers.parent().unwrap()).unwrap();
+    let system = std::path::Path::new(r"C:\Windows\System32\whoami.exe");
+    let exe = bin.join("server.exe");
+    let script = bin.join("server.cmd");
+    std::fs::copy(system, &exe).unwrap();
+    std::fs::write(&script, "@echo off\r\nwhoami\r\n").unwrap();
+    std::fs::write(bin.join("vecino.txt"), "x").unwrap();
+    let cmd = |path: &std::path::Path| {
+        [
+            "/d".to_owned(),
+            "/c".to_owned(),
+            path.to_string_lossy().into_owned(),
+        ]
+    };
+    for (mut definition, own) in [
+        // Un `.cmd` llega como lo envuelve `resolve_command` del agente.
+        (
+            McpServerDefinition {
+                command: r"C:\Windows\System32\cmd.exe".into(),
+                args: cmd(&script).to_vec(),
+                ..Default::default()
+            },
+            &script,
+        ),
+        (
+            McpServerDefinition {
+                command: exe.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+            &exe,
+        ),
+    ] {
+        isolate(&mut definition, false, Vec::new());
+        // whoami no habla MCP: sale en seguida. Lo que importa es lo que quedó abierto.
+        let tools =
+            McpStdio::with_timeouts(&servers, Duration::from_secs(10), Duration::from_secs(5))
+                .list_tools(&definition, &CancellationToken::new())
+                .await;
+        assert!(tools.is_err(), "whoami no es un servidor MCP");
+        assert_eq!(
+            (containers(own), containers(&bin)),
+            (1, 0),
+            "solo se abre su propio archivo, nunca la carpeta"
+        );
+        discard(&servers, &definition).await;
+        assert_eq!(containers(own), 0, "el permiso se va con el servidor");
+    }
+}
+
+/// Instala de verdad un servidor de npm y uno de Python dentro del contenedor. Usa la red y tarda:
+/// `cargo test -p boetos-tasks --test mcp_stdio --locked -- --ignored`.
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "descarga paquetes de npm y PyPI"]
+async fn npx_and_uvx_servers_install_and_answer_isolated() {
+    let (_dir, servers) = data();
+    for (launcher, args) in [
+        ("npx", vec!["-y", "@modelcontextprotocol/server-everything"]),
+        ("uvx", vec!["mcp-server-time"]),
+    ] {
+        let path = find_program(launcher)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let args = args.into_iter().map(str::to_owned);
+        let mut definition = McpServerDefinition::default();
+        if path.to_lowercase().ends_with(".exe") {
+            definition.command = path;
+            definition.args = args.collect();
+        } else {
+            definition.command = r"C:\Windows\System32\cmd.exe".into();
+            definition.args = ["/d".into(), "/c".into(), path]
+                .into_iter()
+                .chain(args)
+                .collect();
+        }
+        isolate(&mut definition, true, Vec::new());
+        let tools = McpStdio::new(&servers)
+            .list_tools(&definition, &CancellationToken::new())
+            .await;
+        discard(&servers, &definition).await;
+        let tools = tools.unwrap_or_else(|error| panic!("{launcher}: {error:?}"));
+        assert!(!tools.is_empty(), "{launcher}");
+    }
 }

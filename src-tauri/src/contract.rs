@@ -666,6 +666,21 @@ pub struct ProfilesView {
     pub options: Vec<ProfileModelOptionView>,
 }
 
+/// Carpeta de la persona que un servidor aislado puede usar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct McpFolderView {
+    pub path: String,
+    /// También crear, modificar y borrar; si no, solo leer.
+    pub write: bool,
+}
+
+/// Permisos de un servidor local aislado. Donde se espera uno, `null` es el modo de confianza.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct McpSandboxView {
+    pub network: bool,
+    pub folders: Vec<McpFolderView>,
+}
+
 /// Operaciones administrativas del panel. Registrar no inicia el ejecutable.
 #[derive(Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -680,6 +695,13 @@ pub enum McpAction {
         url: Option<String>,
         /// Token Bearer del servidor remoto; va solo al almacén del SO, nunca vuelve a la UI.
         token: Option<String>,
+        /// Aislamiento de uno local; `null` en remotos y en modo de confianza.
+        sandbox: Option<McpSandboxView>,
+    },
+    /// Cambia el aislamiento de un servidor local ya registrado.
+    Isolate {
+        id: String,
+        sandbox: Option<McpSandboxView>,
     },
     Discover {
         id: String,
@@ -790,7 +812,7 @@ pub struct SkillView {
     pub approved: bool,
 }
 /// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpToolView {
     pub name: String,
     pub description: String,
@@ -799,7 +821,7 @@ pub struct McpToolView {
     pub enabled: bool,
 }
 
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpServerView {
     pub id: String,
     pub name: String,
@@ -808,10 +830,12 @@ pub struct McpServerView {
     pub args: Vec<String>,
     /// Dirección del servidor si es remoto.
     pub url: Option<String>,
+    /// `null` en remotos y en locales en modo de confianza.
+    pub sandbox: Option<McpSandboxView>,
     pub tools: Vec<McpToolView>,
 }
 
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpAuditView {
     pub id: String,
     pub profile_id: String,
@@ -824,8 +848,10 @@ pub struct McpAuditView {
     pub started_at: u64,
 }
 
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpView {
+    /// Este sistema puede aislar un servidor local.
+    pub isolation: bool,
     pub servers: Vec<McpServerView>,
     pub audit: Vec<McpAuditView>,
 }

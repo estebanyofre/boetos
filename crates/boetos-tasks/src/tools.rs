@@ -30,6 +30,32 @@ pub const BEARER_SECRET: &str = "TOKEN";
 /// Secretos de un remoto con inicio de sesión, en este orden. Los dos primeros los carga la
 /// persona; la sesión la escribe el anfitrión después de [`crate::sign_in`].
 pub const OAUTH_SECRETS: [&str; 3] = ["CLIENT_ID", "CLIENT_SECRET", "SESSION"];
+/// Tope de carpetas permitidas de un servidor aislado.
+pub const MAX_SANDBOX_FOLDERS: usize = 10;
+/// `true` si en este sistema operativo se puede aislar un servidor local.
+pub const ISOLATION_AVAILABLE: bool = cfg!(windows);
+
+/// Carpeta de la persona que un servidor aislado puede usar, además de la suya.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxFolder {
+    /// Ruta absoluta y canónica ([`crate::allowed_folder`]).
+    pub path: String,
+    /// También puede crear, modificar y borrar. Si no, solo leer.
+    #[serde(default)]
+    pub write: bool,
+}
+
+/// Lo que se le permite a un servidor local aislado. Todo lo demás está cerrado, incluido
+/// `localhost`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct McpSandbox {
+    /// Puede conectarse a internet. Sin esto, `npx` y `uvx` no pueden descargar el servidor.
+    #[serde(default)]
+    pub network: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<SandboxFolder>,
+}
+
 /// Tope de permisos OAuth de un servidor.
 pub const MAX_OAUTH_SCOPES: usize = 10;
 
@@ -37,10 +63,9 @@ pub const MAX_OAUTH_SCOPES: usize = 10;
 /// stdout, o un servicio remoto por HTTP (`url`).
 ///
 /// En un servidor local, `command` es el ejecutable y `args` sus argumentos, sin
-/// la intervención de una shell. El servidor corre con los permisos de la
-/// sesión: agregar uno es una decisión de confianza del usuario, no un
-/// aislamiento. Lo que se guarda en la base local no debe llevar claves ni
-/// tokens: los valores secretos (`secret_env`) viven en el almacén de
+/// la intervención de una shell. Con `sandbox` corre aislado; sin él, en modo de
+/// confianza: con todos los permisos de la persona. Lo que se guarda en la base
+/// local no debe llevar claves ni tokens: los valores secretos (`secret_env`) viven en el almacén de
 /// credenciales del SO y el anfitrión los resuelve en `secrets` justo antes de
 /// cada llamada; ese campo nunca se serializa ni se imprime.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -62,6 +87,13 @@ pub struct McpServerDefinition {
     /// Permisos que se piden al iniciar sesión. Vacío: sin inicio de sesión. Solo en remotos.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oauth_scopes: Vec<String>,
+    /// Permisos del servidor aislado. `None`: modo de confianza. Solo en locales.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<McpSandbox>,
+    /// Id del servidor en el catálogo, que identifica su contenedor y su carpeta. Lo completa la
+    /// pasarela antes de cada operación.
+    #[serde(skip)]
+    pub item: String,
     /// Valores de `secret_env` ya resueltos por el anfitrión; efímeros, nunca persistidos.
     #[serde(skip)]
     pub secrets: Vec<(String, String)>,
@@ -144,6 +176,7 @@ impl std::fmt::Debug for McpServerDefinition {
             .field("secret_env", &self.secret_env)
             .field("url", &self.url)
             .field("oauth_scopes", &self.oauth_scopes)
+            .field("sandbox", &self.sandbox)
             .field("secrets", &format_args!("<{} ocultos>", self.secrets.len()))
             .finish()
     }
@@ -164,6 +197,8 @@ pub enum DefinitionError {
     InvalidEnv,
     /// URL remota que no es HTTPS (ni `http` en loopback), con credenciales, consulta o fragmento.
     InvalidUrl,
+    /// Aislamiento en un remoto, o carpetas repetidas, relativas o de más.
+    InvalidSandbox,
 }
 
 impl std::fmt::Display for DefinitionError {
@@ -177,6 +212,7 @@ impl std::fmt::Display for DefinitionError {
             Self::TooManyArgs => write!(f, "el servidor tiene demasiados argumentos"),
             Self::InvalidEnv => write!(f, "las variables de entorno del servidor son inválidas"),
             Self::InvalidUrl => write!(f, "la URL del servidor remoto no es admisible"),
+            Self::InvalidSandbox => write!(f, "las carpetas permitidas no son admisibles"),
         }
     }
 }
@@ -252,6 +288,24 @@ impl McpServerDefinition {
             || self.env.iter().any(|(_, v)| !bounded(v, MAX_ARG_CHARS))
         {
             return Err(DefinitionError::InvalidEnv);
+        }
+        if let Some(sandbox) = &self.sandbox {
+            let folders = &sandbox.folders;
+            let repeated = folders.iter().enumerate().any(|(i, folder)| {
+                folders[..i]
+                    .iter()
+                    .any(|other| other.path.to_lowercase() == folder.path.to_lowercase())
+            });
+            if self.url.is_some()
+                || repeated
+                || folders.len() > MAX_SANDBOX_FOLDERS
+                || !folders.iter().all(|folder| {
+                    bounded(&folder.path, MAX_ARG_CHARS)
+                        && std::path::Path::new(&folder.path).is_absolute()
+                })
+            {
+                return Err(DefinitionError::InvalidSandbox);
+            }
         }
         let oauth = !self.oauth_scopes.is_empty();
         if oauth
@@ -891,6 +945,52 @@ mod tests {
             }),
             ToolVerdict::NeedsApproval
         );
+    }
+
+    #[test]
+    fn isolation_is_optional_and_only_for_local_servers() {
+        let old: McpServerDefinition =
+            serde_json::from_str(r#"{"command":"C:\\x.exe","args":[]}"#).unwrap();
+        assert_eq!(
+            old.sandbox, None,
+            "lo guardado antes sigue en modo de confianza"
+        );
+        let folder = |path: &str| SandboxFolder {
+            path: path.into(),
+            write: false,
+        };
+        let base = std::env::temp_dir().to_string_lossy().into_owned();
+        let local = |folders: Vec<SandboxFolder>| McpServerDefinition {
+            command: "server".into(),
+            sandbox: Some(McpSandbox {
+                network: true,
+                folders,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(local(vec![folder(&base)]).validate(), Ok(()));
+        let remote = McpServerDefinition {
+            command: String::new(),
+            url: Some("https://a.test/mcp".into()),
+            ..local(vec![])
+        };
+        for bad in [
+            local(vec![folder("relativa")]),
+            local(vec![folder(&base), folder(&base.to_uppercase())]),
+            local(vec![folder(&format!("{base}\n"))]),
+            local(
+                (0..=MAX_SANDBOX_FOLDERS)
+                    .map(|i| folder(&format!("{base}{i}")))
+                    .collect(),
+            ),
+            remote,
+        ] {
+            assert_eq!(
+                bad.validate(),
+                Err(DefinitionError::InvalidSandbox),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

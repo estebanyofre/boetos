@@ -17,8 +17,9 @@ Los atajos aceptan las combinaciones de Tauri (`⌘` en lugar de `Ctrl` en macOS
 Para comparar los escenarios del prototipo: `BOETOS_LAZY_PANEL=1` difiere la
 creación del panel al primer uso y `BOETOS_TRAY_ONLY=1` arranca con el avatar
 oculto. Sólo para pruebas: `BOETOS_DATA_DIR=<ruta>` redirige el directorio de
-datos de la app (base de tareas, ajustes, catálogo de modelos y posiciones del
-avatar) a esa ruta, creándola si hace falta; sin ella se usa el directorio
+datos de la app (base de tareas, ajustes, catálogo de modelos, la carpeta de
+cada servidor MCP aislado y posiciones del avatar) a esa ruta, creándola si
+hace falta; sin ella se usa el directorio
 de datos del sistema. Las credenciales siguen en el almacén del sistema
 operativo y no se ven afectadas. Ejecutar la medición completa según
 [Rendimiento](../Docs/PERFORMANCE.md).

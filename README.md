@@ -47,7 +47,7 @@ Boetos vive en el escritorio como un avatar que no roba el foco y un panel que s
 - **Armar workflows:** grafos de pasos que corren solos, pedidos en el chat o dibujados en un editor visual ([Workflows](Docs/WORKFLOWS.md)).
 - **Decidir cuánto control querés:** cada chat es Manual, Semiautomático o Automático ([Aprobaciones](Docs/SECURITY_MODEL.md#aprobaciones)).
 - **Seguir proyectos:** registrar carpetas y preguntarle por su estado de git y sus archivos recientes (solo lectura).
-- **Extender:** skills (instrucciones), servidores MCP locales y remotos con permisos revocables y perfiles de modelo.
+- **Extender:** skills (instrucciones), servidores MCP (locales, aislados en Windows, y remotos) con permisos revocables y perfiles de modelo.
 - **Voz:** dictado y respuestas habladas y escucha activa, con motores locales o de nube.
 - **Personalizar:** temas de personaje (`theme.json` + `character.svg`), idioma español/inglés, inicio con el sistema, tamaño y sonidos.
 
@@ -228,7 +228,7 @@ Docs/                                      # Especificación, manuales, ADR y re
 
 - Las credenciales viven en el almacén del sistema, por referencia, y nunca vuelven a la interfaz ni a SQLite.
 - Lo que envía a un proveedor remoto lo decidís vos; hay opción local con Ollama y voz local.
-- **Los servidores MCP locales corren con tus permisos y sin aislamiento:** pueden leer y modificar tus archivos y usar la red. Instalá solo los que te den confianza ([Seguridad](Docs/SECURITY_MODEL.md#qué-puede-tocar-un-agente)).
+- **Los servidores MCP locales corren aislados en Windows:** solo ven su carpeta, su archivo, los programas que los ejecutan y las carpetas que permitas, y nunca llegan a `localhost`. Podés pasar uno a modo de confianza a mano, y en macOS corren con tus permisos ([Seguridad](Docs/SECURITY_MODEL.md#qué-puede-tocar-un-agente)).
 - El registro nunca contiene secretos ni contenido de personas.
 
 ## Contribuir

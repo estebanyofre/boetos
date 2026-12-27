@@ -14,6 +14,7 @@
     value = $bindable(''),
     mode,
     title = '',
+    label = undefined,
     extensions = [],
     testid,
     placeholder = '',
@@ -24,6 +25,8 @@
     value?: string;
     mode: 'folder' | 'file';
     title?: string;
+    /** Nombre accesible del campo, si no está dentro de un `<label>`. */
+    label?: string;
     extensions?: string[];
     testid: string;
     placeholder?: string;
@@ -53,7 +56,7 @@
 </script>
 
 <span class="path-input">
-  <input {required} {maxlength} {placeholder} spellcheck="false" autocomplete="off" bind:value {onblur} data-testid={testid} />
+  <input {required} {maxlength} {placeholder} spellcheck="false" autocomplete="off" aria-label={label} bind:value {onblur} data-testid={testid} />
   {#if native}
     <button type="button" class="browse" disabled={busy} data-testid={`${testid}-browse`} onclick={browse}
       title={t(mode === 'folder' ? 'path.pickFolder' : 'path.pickFile')} aria-label={t(mode === 'folder' ? 'path.pickFolder' : 'path.pickFile')}>

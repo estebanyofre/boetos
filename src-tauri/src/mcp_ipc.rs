@@ -1,8 +1,8 @@
 //! Acciones manuales de confianza. El avatar y los proveedores no reciben este puerto.
 use crate::{
     contract::{
-        McpAction, McpApproval, McpAuditView, McpResult, McpServerView, McpToolView, McpView,
-        PANEL_LABEL,
+        McpAction, McpApproval, McpAuditView, McpFolderView, McpResult, McpSandboxView,
+        McpServerView, McpToolView, McpView, PANEL_LABEL,
     },
     credential_ipc::DesktopCredentials,
     credentials::CredentialStore,
@@ -11,8 +11,9 @@ use crate::{
 };
 use boetos_provider::CancellationToken;
 use boetos_tasks::{
-    BEARER_SECRET, CatalogItem, CatalogKind, GatewayError, McpServerDefinition, McpStdio,
-    SqliteRepository, ToolGateway, ToolPreview,
+    BEARER_SECRET, CatalogItem, CatalogKind, GatewayError, ISOLATION_AVAILABLE, MAX_SERVER_ENV,
+    McpSandbox, McpServerDefinition, McpStdio, RepositoryError, SandboxFolder, SqliteRepository,
+    ToolGateway, ToolPreview,
 };
 use std::{
     collections::HashSet,
@@ -68,7 +69,7 @@ impl Drop for Lease<'_> {
 }
 
 /// Comparte el escritor y consulta el catálogo vigente en cada decisión.
-/// El directorio propio evita usar el del proyecto; no constituye aislamiento.
+/// `mcp` guarda la carpeta propia de cada servidor aislado.
 pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
     let root = data_dir::resolve(app)?;
     let dir = root.join("mcp");
@@ -80,7 +81,11 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         gateway: Arc::new(
             ToolGateway::new(
                 db,
-                McpStdio::new(dir),
+                // Un servidor aislado puede no arrancar por la ruta, un permiso o el contenedor:
+                // el motivo va al registro, que es donde la persona lo puede buscar.
+                McpStdio::new(dir).with_diagnostic(Arc::new(|reason| {
+                    log_warn!("mcp: un servidor no arrancó: {reason}");
+                })),
                 move || load_model_options(&models),
                 || {
                     SystemTime::now()
@@ -195,13 +200,33 @@ pub async fn mcp_manage(
     if let Some(id) = removed {
         let store = Arc::clone(&service.credentials);
         let _ = tauri::async_runtime::spawn_blocking(move || {
-            for index in 0..8 {
+            for index in 0..MAX_SERVER_ENV {
                 let _ = store.delete(&secret_ref(&id, index));
             }
         })
         .await;
     }
     Ok(view)
+}
+
+/// Los permisos elegidos en el panel, con las carpetas ya comprobadas.
+///
+/// # Errors
+/// `bad_folder` si alguna carpeta no se puede permitir.
+fn sandbox(gateway: &ToolGateway, view: Option<McpSandboxView>) -> Reply<Option<McpSandbox>> {
+    let mut sandbox = view.map(|view| McpSandbox {
+        network: view.network,
+        folders: view
+            .folders
+            .into_iter()
+            .map(|folder| SandboxFolder {
+                path: folder.path.trim().to_owned(),
+                write: folder.write,
+            })
+            .collect(),
+    });
+    gateway.settle(sandbox.as_mut()).map_err(|_| "bad_folder")?;
+    Ok(sandbox)
 }
 
 /// Aplica una operación ya autorizada y devuelve servidores e historial sin depender de una ventana.
@@ -215,6 +240,7 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
             args,
             url,
             token,
+            sandbox: isolation,
         } => {
             if name.chars().count() > 100
                 || version.chars().count() > 50
@@ -222,6 +248,7 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
             {
                 return Err("invalid");
             }
+            let sandbox = sandbox(gateway, isolation)?;
             gateway
                 .register(
                     CatalogItem {
@@ -235,6 +262,7 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
                         command,
                         args,
                         url,
+                        sandbox,
                         secret_env: if token.as_deref().is_some_and(|t| !t.trim().is_empty()) {
                             vec![BEARER_SECRET.to_owned()]
                         } else {
@@ -245,6 +273,20 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
                 )
                 .await
                 .map_err(|_| "invalid")?;
+        }
+        McpAction::Isolate {
+            id,
+            sandbox: isolation,
+        } => {
+            let sandbox = sandbox(gateway, isolation)?;
+            gateway
+                .set_sandbox(id, sandbox)
+                .await
+                .map_err(|error| match error {
+                    RepositoryError::Storage(_) => "isolation",
+                    RepositoryError::InvalidInput => "bad_folder",
+                    _ => "stale",
+                })?;
         }
         McpAction::Discover { id } => {
             gateway
@@ -291,6 +333,17 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
             command: definition.command,
             args: definition.args,
             url: definition.url,
+            sandbox: definition.sandbox.map(|sandbox| McpSandboxView {
+                network: sandbox.network,
+                folders: sandbox
+                    .folders
+                    .into_iter()
+                    .map(|folder| McpFolderView {
+                        path: folder.path,
+                        write: folder.write,
+                    })
+                    .collect(),
+            }),
             tools,
         });
     }
@@ -310,7 +363,11 @@ async fn manage(gateway: &ToolGateway, request: McpAction) -> Reply<McpView> {
             started_at: r.started_at,
         })
         .collect();
-    Ok(McpView { servers, audit })
+    Ok(McpView {
+        isolation: ISOLATION_AVAILABLE,
+        servers,
+        audit,
+    })
 }
 
 impl Call {
@@ -485,6 +542,7 @@ mod tests {
             ],
             url: None,
             token: None,
+            sandbox: None,
         };
         let view = manage(&service.gateway, request).await.unwrap();
         let id = view.servers[0].id.clone();
@@ -551,6 +609,106 @@ mod tests {
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
+    /// Alta aislada, lectura del modo y rechazo de una carpeta que no se puede permitir.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_panel_sets_and_reads_the_isolation_of_a_local_server() {
+        let dir = std::env::temp_dir().join(format!("boetos-mcp-{}", Uuid::new_v4()));
+        let servers = dir.join("datos").join("mcp");
+        std::fs::create_dir_all(&servers).unwrap();
+        let db = Arc::new(SqliteRepository::open(dir.join("tasks.db")).await.unwrap());
+        let service = McpService {
+            gateway: Arc::new(ToolGateway::new(
+                db.clone(),
+                McpStdio::new(&servers),
+                Vec::new,
+                || 100,
+            )),
+            credentials: Arc::new(crate::credentials::CredentialStore::mock()),
+            signed_out: SignedOut::default(),
+            active: Mutex::default(),
+        };
+        let notes = dir.join("notas");
+        std::fs::create_dir_all(&notes).unwrap();
+        let sandbox = |path: &std::path::Path, write| McpSandboxView {
+            network: false,
+            folders: vec![McpFolderView {
+                path: path.to_string_lossy().into_owned(),
+                write,
+            }],
+        };
+        let register = |sandbox: Option<McpSandboxView>| McpAction::Register {
+            name: "Eco".into(),
+            version: "1".into(),
+            command: "C:/Windows/System32/whoami.exe".into(),
+            args: Vec::new(),
+            url: None,
+            token: None,
+            sandbox,
+        };
+        // Una carpeta que no existe: nada queda registrado y se dice que es la carpeta.
+        assert_eq!(
+            manage(
+                &service.gateway,
+                register(Some(sandbox(&dir.join("falta"), false)))
+            )
+            .await,
+            Err("bad_folder")
+        );
+        assert!(service.gateway.servers().await.unwrap().is_empty());
+        let view = manage(&service.gateway, register(Some(sandbox(&notes, true))))
+            .await
+            .unwrap();
+        let id = view.servers[0].id.clone();
+        assert!(view.isolation);
+        assert_eq!(view.servers[0].sandbox, Some(sandbox(&notes, true)));
+
+        // Cambiar el modo deja el disco como estaba y se refleja al volver a listar.
+        let view = manage(
+            &service.gateway,
+            McpAction::Isolate {
+                id: id.clone(),
+                sandbox: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(view.servers[0].sandbox, None);
+        let view = manage(
+            &service.gateway,
+            McpAction::Isolate {
+                id: id.clone(),
+                sandbox: Some(McpSandboxView {
+                    network: true,
+                    folders: Vec::new(),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            view.servers[0].sandbox.as_ref().map(|s| s.network),
+            Some(true)
+        );
+        assert_eq!(
+            manage(
+                &service.gateway,
+                McpAction::Isolate {
+                    id: "no-existe".into(),
+                    sandbox: None,
+                }
+            )
+            .await,
+            Err("stale")
+        );
+        manage(&service.gateway, McpAction::Remove { id })
+            .await
+            .unwrap();
+        drop(service);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn only_panel_can_answer_once() {
         assert!(panel("avatar").is_err());

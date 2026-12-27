@@ -1,10 +1,11 @@
-//! Pasarela de servidores locales de confianza. No ofrece aislamiento por ruta.
+//! Pasarela de servidores MCP: decide qué se puede llamar. Lo que el proceso de un servidor local
+//! puede tocar lo limita su aislamiento (`mcp/sandbox.rs`), no este módulo.
 use super::*;
 use crate::skills::SkillEntry;
 use crate::{
-    CatalogKind, McpHttp, McpServerDefinition, McpStdio, PREDEFINED_FAST_ID, ToolDescriptor,
-    ToolOutcome, ToolTransport, TransportError, is_item_id, is_profile_id, is_tool_name,
-    predefined_profiles,
+    CatalogKind, ISOLATION_AVAILABLE, McpHttp, McpSandbox, McpServerDefinition, McpStdio,
+    PREDEFINED_FAST_ID, SandboxFolder, ToolDescriptor, ToolOutcome, ToolTransport, TransportError,
+    is_item_id, is_profile_id, is_tool_name, predefined_profiles,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -147,10 +148,11 @@ impl ToolGateway {
         self
     }
 
-    /// Copia la definición con los secretos resueltos para esta única llamada. Un secreto
+    /// Copia la definición con su id y los secretos resueltos para esta única llamada. Un secreto
     /// ausente no es un error acá: el servidor lo notará (típicamente, `401` o un fallo propio).
     fn resolved(&self, item_id: &str, definition: &McpServerDefinition) -> McpServerDefinition {
         let mut out = definition.clone();
+        out.item = item_id.to_owned();
         if let Some(resolve) = &self.secrets {
             out.secrets = definition
                 .secret_env
@@ -197,14 +199,17 @@ impl ToolGateway {
         }
     }
 
-    /// Registra en una transacción un ejecutable de confianza sin secretos. No lo lanza.
-    /// Rechaza duplicados y rutas relativas; el ítem no concede permisos de ejecución.
+    /// Registra en una transacción un ejecutable sin secretos. No lo lanza. Sus carpetas
+    /// permitidas quedan abiertas en el disco desde el alta. Rechaza duplicados, rutas relativas,
+    /// carpetas que no se pueden permitir ni abrir, y aislamiento donde no existe; el ítem no
+    /// concede permisos de ejecución.
     pub async fn register(
         &self,
         item: CatalogItem,
-        definition: McpServerDefinition,
+        mut definition: McpServerDefinition,
     ) -> Result<(), RepositoryError> {
         validate_item(&item)?;
+        self.settle(definition.sandbox.as_mut())?;
         let path = Path::new(&definition.command);
         let launchable = definition.is_remote()
             || (path.is_absolute()
@@ -215,24 +220,139 @@ impl ToolGateway {
         if item.kind != CatalogKind::McpServer || definition.validate().is_err() || !launchable {
             return Err(RepositoryError::InvalidInput);
         }
+        let (id, sandbox) = (item.id.clone(), definition.sandbox.clone());
+        let mut opened = definition.clone();
+        opened.item = id.clone();
         self.db.write(move |db|{
             let inserted=db.execute("INSERT INTO catalog_item(id,name,kind,version,read_only) VALUES(?,?,'mcp_server',?,?) ON CONFLICT(id) DO NOTHING",params![item.id,item.name,item.version,item.read_only]).map_err(storage)?;
             if inserted==0{return Err(RepositoryError::RequestConflict)}
             db.execute("INSERT INTO mcp_server VALUES(?,?,?)",params![item.id,Uuid::new_v4().to_string(),serde_json::to_string(&definition).map_err(storage)?]).map_err(storage)?;
             Ok(())
-        }).await
+        }).await?;
+        // Si una carpeta no se puede abrir, no queda registrado prometiendo lo que no puede usar.
+        if let Some(sandbox) = sandbox
+            && self.client.grant_folders(&opened, &sandbox).await.is_err()
+        {
+            let _ = self.remove(id).await;
+            return Err(RepositoryError::InvalidInput);
+        }
+        Ok(())
     }
 
-    /// Da de baja el servidor y revoca sus asignaciones; conserva el historial.
+    /// Da de baja el servidor y revoca sus asignaciones; conserva el historial. Si es local,
+    /// borra también su carpeta, su contenedor y el acceso que tuviera a otras.
     pub async fn remove(&self, id: String) -> Result<(), RepositoryError> {
-        self.db
+        let key = id.clone();
+        let mut definition = self
+            .db
             .write(move |db| {
-                server(db, &id)?;
-                db.execute("DELETE FROM catalog_item WHERE id=?", [id])
+                let (_, _, definition) = server(db, &key)?;
+                db.execute("DELETE FROM catalog_item WHERE id=?", [key])
                     .map_err(storage)?;
+                Ok(definition)
+            })
+            .await?;
+        if !definition.is_remote() {
+            definition.item = id;
+            self.client.forget(&definition).await;
+        }
+        Ok(())
+    }
+
+    /// Comprueba que las carpetas se puedan permitir, deja su ruta real y junta las repetidas: la
+    /// misma carpeta por dos rutas, o pedida para leer y para escribir, queda una sola vez y vale
+    /// el permiso más amplio. El alta y el cambio ya lo hacen; por separado sirve para explicarle
+    /// a la persona (o al agente) que el problema es una carpeta.
+    ///
+    /// # Errors
+    /// `InvalidInput` si alguna no se puede permitir o si este sistema no puede aislar.
+    pub fn settle(&self, sandbox: Option<&mut McpSandbox>) -> Result<(), RepositoryError> {
+        match sandbox {
+            Some(_) if !ISOLATION_AVAILABLE => Err(RepositoryError::InvalidInput),
+            Some(sandbox) => {
+                self.client
+                    .settle(sandbox)
+                    .map_err(|_| RepositoryError::InvalidInput)?;
+                let mut unique: Vec<SandboxFolder> = Vec::new();
+                for folder in sandbox.folders.drain(..) {
+                    match unique
+                        .iter_mut()
+                        .find(|seen| seen.path.to_lowercase() == folder.path.to_lowercase())
+                    {
+                        Some(seen) => seen.write |= folder.write,
+                        None => unique.push(folder),
+                    }
+                }
+                sandbox.folders = unique;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Cambia el aislamiento de un servidor local; `None` es el modo de confianza. Lo que se
+    /// permite queda aplicado en el disco desde ya, y lo que se quita, retirado; el modo rige
+    /// desde la próxima vez que se abra. No toca herramientas ni permisos: es una decisión de la
+    /// persona sobre el mismo programa.
+    ///
+    /// Primero retira lo que deja de estar permitido, después abre lo nuevo y al final guarda.
+    /// Si algo falla, vuelve a dejar el disco como estaba y devuelve `Storage`, para no mostrar
+    /// como abierta una carpeta que no lo está.
+    pub async fn set_sandbox(
+        &self,
+        id: String,
+        mut sandbox: Option<McpSandbox>,
+    ) -> Result<(), RepositoryError> {
+        self.settle(sandbox.as_mut())?;
+        let key = id.clone();
+        let (registration, _, mut definition) = self.db.read(move |db| server(db, &key)).await?;
+        definition.item = id.clone();
+        let old = std::mem::replace(&mut definition.sandbox, sandbox).unwrap_or_default();
+        let kept = definition.sandbox.clone().unwrap_or_default();
+        let dropped = old
+            .folders
+            .iter()
+            .filter(|folder| !kept.folders.contains(folder))
+            .cloned()
+            .collect();
+        if definition.validate().is_err() {
+            return Err(RepositoryError::InvalidInput);
+        }
+        self.client
+            .revoke_folders(&definition, dropped, definition.sandbox.is_none())
+            .await
+            .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+        let granted = self.client.grant_folders(&definition, &kept).await;
+        if granted.is_err() {
+            // No se pudo abrir lo nuevo: el disco vuelve a lo que la base todavía dice.
+            let _ = self.client.grant_folders(&definition, &old).await;
+        }
+        granted.map_err(|error| RepositoryError::Storage(error.to_string()))?;
+        let rollback = definition.clone();
+        let written = self
+            .db
+            .write(move |db| {
+                let changed = db
+                    .execute(
+                        "UPDATE mcp_server SET definition=? WHERE item_id=? AND registration=?",
+                        params![
+                            serde_json::to_string(&definition).map_err(storage)?,
+                            id,
+                            registration
+                        ],
+                    )
+                    .map_err(storage)?;
+                if changed == 0 {
+                    return Err(RepositoryError::NotFound);
+                }
                 Ok(())
             })
-            .await
+            .await;
+        if written.is_err() {
+            // No quedó guardado: el disco vuelve a lo que la base todavía dice.
+            let _ = self.client.grant_folders(&rollback, &old).await;
+        }
+        written
     }
 
     /// Descubre herramientas sin habilitarlas. Un cambio, desaparición o nueva alta

@@ -281,15 +281,33 @@ url: string | null,
 /**
  * Token Bearer del servidor remoto; va solo al almacén del SO, nunca vuelve a la UI.
  */
-token: string | null, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
+token: string | null,
+/**
+ * Aislamiento de uno local; `null` en remotos y en modo de confianza.
+ */
+sandbox: McpSandboxView | null, } | { "action": "isolate", id: string, sandbox: McpSandboxView | null, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
+export type McpFolderView = { path: string,
+/**
+ * También crear, modificar y borrar; si no, solo leer.
+ */
+write: boolean, };
+export type McpSandboxView = { network: boolean, folders: Array<McpFolderView>, };
 export type McpToolView = { name: string, description: string, schema: string, descriptor: string, enabled: boolean, };
 export type McpServerView = { id: string, name: string, version: string, command: string, args: Array<string>,
 /**
  * Dirección del servidor si es remoto.
  */
-url: string | null, tools: Array<McpToolView>, };
+url: string | null,
+/**
+ * `null` en remotos y en locales en modo de confianza.
+ */
+sandbox: McpSandboxView | null, tools: Array<McpToolView>, };
 export type McpAuditView = { id: string, profile_id: string, item_id: string, version: string, tool: string, state: string, approved: boolean, started_at: number, };
-export type McpView = { servers: Array<McpServerView>, audit: Array<McpAuditView>, };
+export type McpView = {
+/**
+ * Este sistema puede aislar un servidor local.
+ */
+isolation: boolean, servers: Array<McpServerView>, audit: Array<McpAuditView>, };
 export type McpApproval = { token: string, profile_id: string, name: string, version: string, command: string, args: Array<string>, tool: string, arguments: string, };
 export type McpResult = { text: string, is_error: boolean, };
 export type ProposalResult = { ok: boolean, text: string, };
