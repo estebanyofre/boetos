@@ -2262,6 +2262,9 @@ impl Orchestrator {
                 secrets,
                 url,
                 oauth_scopes,
+                internet,
+                read_folders,
+                write_folders,
                 why,
             } => {
                 host.add_mcp_server(
@@ -2273,6 +2276,9 @@ impl Orchestrator {
                         secrets,
                         url,
                         oauth_scopes,
+                        internet: internet.unwrap_or(true),
+                        read_folders,
+                        write_folders,
                         why,
                     },
                     level,

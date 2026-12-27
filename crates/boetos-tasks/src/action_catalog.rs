@@ -681,7 +681,7 @@ static ACTIONS: &[Spec] = &[
         group: ActionGroup::Mcp,
         needs: Needs::Card,
         effect: Effect::Write,
-        help: "Registra un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto. Usá solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Un remoto admite un token fijo, o inicio de sesión OAuth si indicás oauth_scopes. Para Gmail en solo lectura usá el servidor oficial de Google: url https://gmailmcp.googleapis.com/mcp/v1self y oauth_scopes [\"https://www.googleapis.com/auth/gmail.readonly\"], sin command ni secrets. La tarjeta pide CLIENT_ID y CLIENT_SECRET de un cliente OAuth de tipo Desktop app, marcado para un agente de IA, que la persona crea en https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true.",
+        help: "Registra un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto. En Windows, uno local corre aislado: solo ve su propia carpeta y las que indiques en read_folders y write_folders, y no llega a localhost; si necesita más, la persona puede quitarle el aislamiento en Ajustes → MCP. Usá solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Un remoto admite un token fijo, o inicio de sesión OAuth si indicás oauth_scopes. Para Gmail en solo lectura usá el servidor oficial de Google: url https://gmailmcp.googleapis.com/mcp/v1self y oauth_scopes [\"https://www.googleapis.com/auth/gmail.readonly\"], sin command ni secrets. La tarjeta pide CLIENT_ID y CLIENT_SECRET de un cliente OAuth de tipo Desktop app, marcado para un agente de IA, que la persona crea en https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true.",
         params: &[
             req(
                 "name",
@@ -719,12 +719,27 @@ static ACTIONS: &[Spec] = &[
                 "Servidor remoto que pide iniciar sesión: los permisos OAuth mínimos, uno por elemento. La persona inicia sesión en el navegador al aprobar.",
             ),
             opt(
+                "read_folders",
+                Kind::TextList,
+                "Servidor local: carpetas que tiene que leer, con ruta absoluta. Las mínimas; si no sabés cuál, preguntale. Si el comando abre un script o archivos propios que están en otra carpeta (por ejemplo node C:\\\\mis\\\\herramientas\\\\servidor.js), esa carpeta va acá.",
+            ),
+            opt(
+                "write_folders",
+                Kind::TextList,
+                "Servidor local: carpetas que además tiene que modificar. No las repitas en read_folders.",
+            ),
+            opt(
+                "internet",
+                Kind::Flag,
+                "Servidor local: false si no necesita internet. npx y uvx la necesitan para instalarlo.",
+            ),
+            opt(
                 "why",
                 Kind::Text,
                 "Para qué lo necesitás, en una frase para la persona.",
             ),
         ],
-        example: r#"{"name":"Git","command":"uvx","args":["mcp-server-git"],"why":"Para consultar el historial de tus repositorios."}"#,
+        example: r#"{"name":"Git","command":"uvx","args":["mcp-server-git"],"read_folders":["C:\\Proyectos\\web"],"why":"Para consultar el historial de ese repositorio."}"#,
     },
     Spec {
         name: "remove_mcp_server",

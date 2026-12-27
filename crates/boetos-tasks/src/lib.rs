@@ -36,7 +36,10 @@ pub use domain::*;
 pub use executor::*;
 pub use feedback::*;
 pub use limits::*;
-pub use mcp::{McpHttp, McpStdio, SIGN_IN_TIMEOUT, ServerInfo, SignInError, sign_in, skills};
+pub use mcp::{
+    FolderError, McpHttp, McpStdio, SIGN_IN_TIMEOUT, ServerInfo, SignInError, allowed_folder,
+    sign_in, skills,
+};
 pub use memories::*;
 pub use memory::MemoryRepository;
 pub use orchestration::*;

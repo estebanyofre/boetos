@@ -96,6 +96,8 @@ fn main() -> io::Result<()> {
         contract::WorkflowPause::decl(&config),
         contract::WorkflowSchedulerInput::decl(&config),
         contract::McpAction::decl(&config),
+        contract::McpFolderView::decl(&config),
+        contract::McpSandboxView::decl(&config),
         contract::McpToolView::decl(&config),
         contract::McpServerView::decl(&config),
         contract::McpAuditView::decl(&config),

@@ -17,10 +17,11 @@ use async_trait::async_trait;
 use boetos_provider::CancellationToken;
 use boetos_tasks::{
     AGENT_PROFILE_ID, ActionGrant, ApprovalLevel, BEARER_SECRET, CatalogItem, CatalogKind,
-    CatalogRepository, ChangeBlock, Effect, GatewayError, McpServerDefinition, Message,
-    PreferencesPatch, PreferencesRepository, ProposalBlock, SqliteRepository, ToolGateway,
-    ToolOutcome, Verdict, approval_for, change_fence, check_arguments, describe_tool, find_program,
-    is_env_name, is_remote_url, proposal_fence, tool_signature,
+    CatalogRepository, ChangeBlock, Effect, GatewayError, ISOLATION_AVAILABLE, McpSandbox,
+    McpServerDefinition, Message, PreferencesPatch, PreferencesRepository, ProposalBlock,
+    SandboxFolder, SqliteRepository, ToolGateway, ToolOutcome, Verdict, approval_for, change_fence,
+    check_arguments, describe_tool, find_program, is_env_name, is_remote_url, proposal_fence,
+    tool_signature,
 };
 use boetos_workflows::{
     Catalog, PermissionNeed, Risk, SaveWorkflow, StartRequest, Workflow, WorkflowOrigin,
@@ -148,6 +149,27 @@ fn authority(url: &str) -> String {
         .next()
         .unwrap_or("")
         .to_owned()
+}
+
+/// Qué puede tocar un servidor aislado, para que el agente explique un fallo por falta de permiso.
+fn describe_sandbox(sandbox: &McpSandbox) -> String {
+    let folders: Vec<_> = sandbox
+        .folders
+        .iter()
+        .map(|folder| {
+            let mode = if folder.write { "modifica" } else { "lee" };
+            format!("{mode} {}", folder.path)
+        })
+        .collect();
+    format!(
+        "local aislado (internet: {}; carpetas: {})",
+        if sandbox.network { "sí" } else { "no" },
+        if folders.is_empty() {
+            "ninguna".to_owned()
+        } else {
+            folders.join(", ")
+        }
+    )
 }
 
 /// Muestra un comando con sus argumentos como lo vería una persona (con comillas si hace falta).
@@ -1122,6 +1144,45 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Aislamiento de un servidor local que agrega el agente: siempre que el sistema pueda. Solo la
+/// persona puede pasarlo a modo de confianza, desde Ajustes.
+fn sandbox_for(gateway: &ToolGateway, request: &AddServer) -> Result<Option<McpSandbox>, String> {
+    let folders: Vec<_> = [
+        (&request.read_folders, false),
+        (&request.write_folders, true),
+    ]
+    .into_iter()
+    .flat_map(|(paths, write)| paths.iter().map(move |path| (path, write)))
+    .map(|(path, write)| SandboxFolder {
+        path: path.trim().to_owned(),
+        write,
+    })
+    .collect();
+    if request.url.is_some() {
+        return if folders.is_empty() {
+            Ok(None)
+        } else {
+            Err("read_folders y write_folders son solo para un servidor local.".into())
+        };
+    }
+    if !ISOLATION_AVAILABLE {
+        // Sin aislamiento no se puede cumplir: avisar antes que dejarlo pasar en silencio.
+        return if folders.is_empty() && request.internet {
+            Ok(None)
+        } else {
+            Err("Este sistema no puede aislar un servidor local: no se le pueden dar carpetas ni cortarle internet. Cargalo desde Ajustes → MCP si igual lo querés con todos los permisos.".into())
+        };
+    }
+    let mut sandbox = McpSandbox {
+        network: request.internet,
+        folders,
+    };
+    gateway.settle(Some(&mut sandbox)).map_err(|_| {
+        "Una de las carpetas no se puede permitir: tiene que existir, con ruta absoluta, y no puede ser la raíz de un disco, la carpeta personal, una del sistema ni la de datos de Boetos.".to_owned()
+    })?;
+    Ok(Some(sandbox))
+}
+
 #[async_trait]
 impl AgentHost for DesktopHost {
     async fn get_settings(&self, ids: &[String]) -> String {
@@ -1377,10 +1438,13 @@ impl AgentHost for DesktopHost {
                 "{} · {} · {} · herramientas habilitadas {enabled}/{} · {}",
                 item.id,
                 item.name,
-                definition
-                    .url
-                    .as_deref()
-                    .map_or("local".to_owned(), |u| format!("remoto ({})", authority(u))),
+                definition.url.as_deref().map_or_else(
+                    || match &definition.sandbox {
+                        Some(sandbox) => describe_sandbox(sandbox),
+                        None => "local, sin aislamiento".to_owned(),
+                    },
+                    |u| format!("remoto ({})", authority(u)),
+                ),
                 tools.len(),
                 if assigned.contains(&item.id) {
                     "asignado a vos"
@@ -1519,7 +1583,8 @@ impl AgentHost for DesktopHost {
             },
             url: request.url.clone(),
             oauth_scopes: request.oauth_scopes.clone(),
-            secrets: Vec::new(),
+            sandbox: sandbox_for(&self.gateway, &request)?,
+            ..Default::default()
         };
         definition
             .validate()
@@ -1692,17 +1757,12 @@ impl AgentHost for DesktopHost {
                 .map(Outcome::Done);
         };
         let pretty = serde_json::to_string_pretty(&arguments).unwrap_or_default();
-        let domain = if found.remote {
-            let url = self
-                .find(&found.server.id)
-                .await
-                .ok()
-                .and_then(|(_, d)| d.url)
-                .unwrap_or_default();
-            Some(authority(&url))
-        } else {
-            None
-        };
+        let definition = self.find(&found.server.id).await.ok().map(|(_, d)| d);
+        let isolated = definition.as_ref().is_some_and(|d| d.sandbox.is_some());
+        let domain = found.remote.then(|| {
+            let url = definition.and_then(|d| d.url).unwrap_or_default();
+            authority(&url)
+        });
         let card = cards::mcp_call(
             english(),
             &found.server.name,
@@ -1710,6 +1770,7 @@ impl AgentHost for DesktopHost {
             &found.descriptor.description,
             &pretty,
             domain.as_deref(),
+            isolated,
         );
         Ok(self.proposal(
             Pending::McpCall {
@@ -2401,6 +2462,138 @@ mod tests {
         assert!(good.ok && good.text.starts_with("Resultado de srv/t."));
         let bad = ProposalResult::from(DesktopHost::render(&outcome(true), "srv", "t"));
         assert!(!bad.ok && bad.text.contains("informó un error") && bad.text.ends_with("detalle"));
+    }
+
+    /// El agente no elige el modo: un servidor local suyo queda aislado, con las carpetas ya
+    /// comprobadas, y una que no se puede permitir es un error y no una advertencia.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_local_server_added_by_the_agent_is_always_isolated() {
+        use boetos_tasks::{McpStdio, allowed_folder};
+        let dir = std::env::temp_dir().join(format!("boetos-add-{}", Uuid::new_v4()));
+        let (data, notes, out) = (dir.join("datos"), dir.join("notas"), dir.join("salida"));
+        for path in [data.join("mcp").as_path(), &notes, &out] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let gateway = ToolGateway::new(
+            Arc::new(SqliteRepository::open(dir.join("t.db")).await.unwrap()),
+            McpStdio::new(data.join("mcp")),
+            Vec::new,
+            || 100,
+        );
+        let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+        // Sin indicar nada, el orquestador ya resuelve internet en verdadero: aislado, con
+        // internet y sin carpetas.
+        let base = AddServer {
+            name: "Uno".into(),
+            command: "uvx".into(),
+            args: vec!["mcp-server-time".into()],
+            internet: true,
+            ..Default::default()
+        };
+        let isolated = sandbox_for(&gateway, &base).unwrap().unwrap();
+        assert!(isolated.network && isolated.folders.is_empty());
+        // Lo que pide el agente llega con la ruta real. La misma carpeta por dos rutas queda una
+        // sola vez, y si la pide para leer y para escribir vale la más amplia.
+        let again = format!("{}\\..\\notas", data.display());
+        for path in [&notes, std::path::Path::new(&again), &out] {
+            // El motivo concreto, por si alguna carpeta del entorno de prueba no se puede permitir.
+            allowed_folder(path, &data)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        }
+        let asked = AddServer {
+            internet: false,
+            read_folders: vec![text(&notes), again],
+            write_folders: vec![text(&out)],
+            ..base.clone()
+        };
+        let isolated = sandbox_for(&gateway, &asked).unwrap().unwrap();
+        let real = |path: &std::path::Path| {
+            allowed_folder(path, &data)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let sorted = |mut folders: Vec<(String, bool)>| {
+            folders.sort();
+            folders
+        };
+        assert_eq!(
+            sorted(
+                isolated
+                    .folders
+                    .iter()
+                    .map(|f| (f.path.clone(), f.write))
+                    .collect()
+            ),
+            sorted(vec![(real(&notes), false), (real(&out), true)])
+        );
+        let both = AddServer {
+            read_folders: vec![text(&notes)],
+            write_folders: vec![text(&notes)],
+            ..base.clone()
+        };
+        assert_eq!(
+            sandbox_for(&gateway, &both).unwrap().unwrap().folders,
+            vec![SandboxFolder {
+                path: real(&notes),
+                write: true
+            }]
+        );
+        // No vale cualquier carpeta, y un remoto no lleva.
+        for bad in [
+            AddServer {
+                read_folders: vec![text(&dir.join("falta"))],
+                ..base.clone()
+            },
+            AddServer {
+                read_folders: vec![text(&data.join("mcp"))],
+                ..base.clone()
+            },
+            AddServer {
+                write_folders: vec!["relativa".into()],
+                ..base.clone()
+            },
+        ] {
+            let error = sandbox_for(&gateway, &bad).unwrap_err();
+            assert!(error.contains("no se puede permitir"), "{error}");
+        }
+        let remote = AddServer {
+            url: Some("https://a.test/mcp".into()),
+            read_folders: vec![text(&notes)],
+            ..Default::default()
+        };
+        assert!(
+            sandbox_for(&gateway, &remote)
+                .unwrap_err()
+                .contains("solo para un servidor local")
+        );
+        let remote = AddServer {
+            url: Some("https://a.test/mcp".into()),
+            ..Default::default()
+        };
+        assert_eq!(sandbox_for(&gateway, &remote).unwrap(), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_agent_is_told_what_an_isolated_server_can_touch() {
+        let mut sandbox = McpSandbox::default();
+        assert_eq!(
+            describe_sandbox(&sandbox),
+            "local aislado (internet: no; carpetas: ninguna)"
+        );
+        sandbox.network = true;
+        sandbox.folders = [("C:/a", false), ("C:/b", true)]
+            .map(|(path, write)| SandboxFolder {
+                path: path.into(),
+                write,
+            })
+            .to_vec();
+        assert_eq!(
+            describe_sandbox(&sandbox),
+            "local aislado (internet: sí; carpetas: lee C:/a, modifica C:/b)"
+        );
     }
 
     #[test]

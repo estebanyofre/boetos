@@ -482,6 +482,15 @@ pub enum Action {
         /// Permisos OAuth de un remoto que pide iniciar sesión.
         #[serde(default)]
         oauth_scopes: Vec<String>,
+        /// Uno local puede conectarse a internet; sin indicarlo, sí.
+        #[serde(default)]
+        internet: Option<bool>,
+        /// Carpetas que uno local puede leer.
+        #[serde(default)]
+        read_folders: Vec<String>,
+        /// Carpetas que uno local puede leer y modificar.
+        #[serde(default)]
+        write_folders: Vec<String>,
         /// Para qué lo quiere el agente (se muestra a la persona).
         #[serde(default)]
         why: String,

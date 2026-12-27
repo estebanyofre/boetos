@@ -41,6 +41,10 @@ pub struct AddServer {
     pub secrets: Vec<String>,
     pub url: Option<String>,
     pub oauth_scopes: Vec<String>,
+    /// Aislamiento de uno local: internet y carpetas. En un remoto no se usan.
+    pub internet: bool,
+    pub read_folders: Vec<String>,
+    pub write_folders: Vec<String>,
     pub why: String,
 }
 

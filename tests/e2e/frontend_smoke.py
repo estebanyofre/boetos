@@ -667,12 +667,16 @@ window.__TAURI_INTERNALS__ = {
         return null;
       }
       case 'mcp_manage': {
-        const m = window.backend.mcp ??= {servers: [], audit: []};
+        const m = window.backend.mcp ??= {isolation: true, servers: [], audit: []};
         const request = args.request;
         const profiles = window.backend.profiles;
         if (request.action === 'register') {
-          m.servers.push({...request, id:'local-test', tools:[]});
+          m.servers.push({...request, id:'local-test', tools:[], sandbox:request.sandbox ?? null});
           profiles.items.push({id:'local-test', name:request.name, version:request.version, kind:'mcp_server', read_only:false});
+        }
+        if (request.action === 'isolate') {
+          if (request.sandbox?.folders.some((f) => !f.path || f.path.includes('falta'))) throw 'bad_folder';
+          m.servers.find((s) => s.id === request.id).sandbox = request.sandbox;
         }
         if (request.action === 'discover') {
           m.servers[0].tools = [{name:'echo',description:'Devuelve el texto recibido.',schema:'{"type":"object"}',descriptor:'exact',enabled:false}];
@@ -2684,17 +2688,43 @@ with sync_playwright() as playwright:
     page.get_by_test_id("mcp-version").fill("1.0")
     page.get_by_test_id("mcp-path").fill(r"C:\Program Files\nodejs\node.exe")
     page.get_by_test_id("mcp-args").fill("C:/Mis herramientas/eco.cjs\n--stdio")
+    # El alta de un local queda aislada por defecto, con internet y sin carpetas.
+    expect(page.get_by_test_id("mcp-network")).to_be_checked()
+    page.get_by_test_id("mcp-folder-add").click()
+    page.get_by_test_id("mcp-folder-0").fill("C:\\Mis documentos")
+    page.get_by_test_id("mcp-folder-write-0").check()
     page.screenshot(path=shots / "mcp-register.png")
     page.get_by_test_id("mcp-save").click()
     expect(page.get_by_test_id("mcp-discover")).to_be_enabled()
+    assert args_of(page, "mcp_manage", 1)["request"]["sandbox"] == {
+      "network": True, "folders": [{"path": "C:\\Mis documentos", "write": True}]}
     assert args_of(page, "mcp_manage", 1)["request"]["args"] == ["C:/Mis herramientas/eco.cjs", "--stdio"]
-    assert count(page, "mcp_manage") == 2
+    isolation = page.get_by_test_id("mcp-isolation")
+    expect(isolation.locator("summary")).to_have_text("Aislado")
+    isolation.locator("summary").click()
+    expect(page.get_by_test_id("mcp-folder-0")).to_have_value("C:\\Mis documentos")
+    # Una carpeta que el host rechaza se explica, y no se pierde lo que estaba.
+    page.get_by_test_id("mcp-folder-0").fill("C:\\falta")
+    page.get_by_test_id("mcp-isolation-save").click()
+    expect(page.get_by_role("alert")).to_contain_text("no se puede permitir")
+    assert args_of(page, "mcp_manage", 2)["request"]["action"] == "isolate"
+    # Pasar a modo de confianza es explícito y avisa lo que implica.
+    page.get_by_test_id("mcp-folder-0").fill("C:\\Mis documentos")
+    page.get_by_test_id("mcp-isolated").uncheck()
+    expect(isolation).to_contain_text("Sin aislamiento, el programa")
+    page.get_by_test_id("mcp-isolation-save").click()
+    expect(isolation.locator("summary")).to_have_text("Sin aislamiento")
+    assert args_of(page, "mcp_manage", 3)["request"] == {"action": "isolate", "id": "local-test", "sandbox": None}
+    page.get_by_test_id("mcp-isolated").check()
+    page.get_by_test_id("mcp-isolation-save").click()
+    expect(isolation.locator("summary")).to_have_text("Aislado")
+    assert count(page, "mcp_manage") == 5
     page.get_by_test_id("mcp-discover").click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("node.exe")
     page.keyboard.press("Escape")
     expect(dialog).not_to_be_visible()
-    assert count(page, "mcp_manage") == 2
+    assert count(page, "mcp_manage") == 5
     assert count(page, "hide_panel") == 0
     page.get_by_test_id("mcp-discover").click()
     page.get_by_test_id("mcp-confirm").click()
