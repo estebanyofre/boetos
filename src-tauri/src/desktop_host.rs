@@ -76,6 +76,8 @@ enum Pending {
         value: Value,
     },
     McpAdd {
+        /// Perfil al que se asigna si la persona lo marca.
+        profile: String,
         name: String,
         definition: McpServerDefinition,
     },
@@ -83,10 +85,12 @@ enum Pending {
         id: String,
     },
     McpSignIn {
+        profile: String,
         id: String,
     },
     /// Entregar una skill del servidor, si sigue siendo la que se mostró.
     McpSkill {
+        profile: String,
         server: String,
         uri: String,
         file: Option<String>,
@@ -100,6 +104,7 @@ enum Pending {
         enabled: bool,
     },
     McpCall {
+        profile: String,
         server: String,
         server_name: String,
         tool: String,
@@ -691,6 +696,7 @@ impl DesktopHost {
     /// Lee una skill ya permitida, tal como está, y la entrega marcada como contenido externo.
     async fn skill_text(
         &self,
+        profile: &str,
         item: &CatalogItem,
         skill: &boetos_tasks::skills::SkillEntry,
         file: Option<&str>,
@@ -698,7 +704,7 @@ impl DesktopHost {
     ) -> Result<String, String> {
         let text = self
             .gateway
-            .read_skill(&item.id, skill, file, false, cancel)
+            .read_skill(profile, &item.id, skill, file, false, cancel)
             .await
             .map_err(|error| match error {
                 GatewayError::Denied => "Ese archivo no forma parte de la skill.".to_owned(),
@@ -793,8 +799,10 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
     }
 
     /// Llama a la herramienta. El texto es para el modelo: `Err` si no respondió o informó un error.
+    #[allow(clippy::too_many_arguments)]
     async fn run_call(
         &self,
+        profile: &str,
         server: &str,
         server_name: &str,
         tool: &str,
@@ -805,6 +813,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
         match self
             .gateway
             .agent_call(
+                profile,
                 server.to_owned(),
                 tool.to_owned(),
                 arguments,
@@ -857,18 +866,24 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                     settings_registry::display(&value)
                 ))
             }
-            Pending::McpAdd { name, definition } => {
-                self.execute_add(name, definition, secrets, assign).await
+            Pending::McpAdd {
+                profile,
+                name,
+                definition,
+            } => {
+                self.execute_add(&profile, name, definition, secrets, assign)
+                    .await
             }
-            Pending::McpSignIn { id } => {
+            Pending::McpSignIn { profile, id } => {
                 let (item, definition) = self.find(&id).await?;
                 self.sign_in_to(&item.id, &definition)
                     .await
                     .map_err(|error| format!("No inicié sesión: {error}."))?;
                 let text = format!("Sesión iniciada en «{}».", item.name);
-                Ok(self.discover(item.id, assign, text).await)
+                Ok(self.discover(&profile, item.id, assign, text).await)
             }
             Pending::McpSkill {
+                profile,
                 server,
                 uri,
                 file,
@@ -879,7 +894,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                 let (item, _) = self.find(&server).await?;
                 let skill = self
                     .gateway
-                    .skill(&item.id, &uri, &cancel)
+                    .skill(&profile, &item.id, &uri, &cancel)
                     .await
                     .map_err(|_| format!("No pude leer esa skill de «{}».", item.name))?;
                 if skill.manifest() != manifest {
@@ -891,7 +906,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                         .await
                         .map_err(|_| "No pude guardar la aprobación.".to_owned())?;
                 }
-                self.skill_text(&item, &skill, file.as_deref(), &cancel)
+                self.skill_text(&profile, &item, &skill, file.as_deref(), &cancel)
                     .await
             }
             Pending::McpRemove { id } => {
@@ -939,6 +954,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                 ))
             }
             Pending::McpCall {
+                profile,
                 server,
                 server_name,
                 tool,
@@ -954,6 +970,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                         })?;
                 }
                 self.run_call(
+                    &profile,
                     &server,
                     &server_name,
                     &tool,
@@ -986,6 +1003,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
 
     async fn execute_add(
         &self,
+        profile: &str,
         name: String,
         definition: McpServerDefinition,
         secrets: &BTreeMap<String, String>,
@@ -1037,7 +1055,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             }
             text.push_str(" Sesión iniciada.");
         }
-        Ok(self.discover(id, assign, text).await)
+        Ok(self.discover(profile, id, assign, text).await)
     }
 
     /// Abre el navegador, espera a la persona y guarda la sesión del servidor.
@@ -1079,16 +1097,12 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
 
     /// Descubre las herramientas del servidor, las asigna si la persona lo pidió y agrega el
     /// resumen a `text`.
-    async fn discover(&self, id: String, assign: bool, mut text: String) -> String {
+    async fn discover(&self, profile: &str, id: String, assign: bool, mut text: String) -> String {
         match self.gateway.refresh(id.clone(), &self.stop_token()).await {
             Ok(tools) if tools.is_empty() => text.push_str(" No ofrece herramientas."),
             Ok(tools) => {
                 if assign {
-                    let assigned = self
-                        .db
-                        .assign_item(AGENT_PROFILE_ID, &id, now())
-                        .await
-                        .is_ok();
+                    let assigned = self.db.assign_item(profile, &id, now()).await.is_ok();
                     let mut enabled = 0;
                     if assigned {
                         for tool in &tools {
@@ -1300,9 +1314,13 @@ impl AgentHost for DesktopHost {
         }
     }
 
-    async fn list_mcp_skills(&self, server: Option<&str>) -> String {
+    async fn list_mcp_skills(&self, profile: &str, server: Option<&str>) -> String {
         let cancel = self.stop_token();
-        let assigned = self.gateway.assigned_servers().await.unwrap_or_default();
+        let assigned = self
+            .gateway
+            .assigned_servers(profile)
+            .await
+            .unwrap_or_default();
         let servers = match server {
             Some(query) => match self.find(query).await {
                 Ok((item, _)) => vec![item],
@@ -1319,7 +1337,7 @@ impl AgentHost for DesktopHost {
             // Un servidor sin skills (o anterior a la extensión) no es un error.
             let skills = self
                 .gateway
-                .skills(&item.id, &cancel)
+                .skills(profile, &item.id, &cancel)
                 .await
                 .unwrap_or_default();
             if skills.is_empty() && note.is_empty() {
@@ -1347,6 +1365,7 @@ impl AgentHost for DesktopHost {
 
     async fn load_mcp_skill(
         &self,
+        profile: &str,
         server: &str,
         uri: &str,
         file: Option<&str>,
@@ -1356,7 +1375,7 @@ impl AgentHost for DesktopHost {
         let (item, _) = self.find(server).await?;
         let skill = self
             .gateway
-            .skill(&item.id, uri, cancel)
+            .skill(profile, &item.id, uri, cancel)
             .await
             .map_err(|_| {
                 format!("No pude leer esa skill de «{}»: tiene que estar asignado a vos, publicar skills y conocer esa uri.", item.name)
@@ -1385,6 +1404,7 @@ impl AgentHost for DesktopHost {
             );
             return Ok(self.proposal(
                 Pending::McpSkill {
+                    profile: profile.to_owned(),
                     server: item.id.clone(),
                     uri: skill.uri.clone(),
                     file: file.map(str::to_owned),
@@ -1401,7 +1421,7 @@ impl AgentHost for DesktopHost {
                 },
             ));
         }
-        self.skill_text(&item, &skill, file, cancel)
+        self.skill_text(profile, &item, &skill, file, cancel)
             .await
             .map(Outcome::Done)
     }
@@ -1417,7 +1437,7 @@ impl AgentHost for DesktopHost {
         format!("Abrí la pestaña «{tab}» de Ajustes para la persona.")
     }
 
-    async fn list_mcp_servers(&self) -> String {
+    async fn list_mcp_servers(&self, profile: &str) -> String {
         let servers = match self.servers().await {
             Ok(servers) => servers,
             Err(error) => return error,
@@ -1425,7 +1445,11 @@ impl AgentHost for DesktopHost {
         if servers.is_empty() {
             return "No hay servidores MCP registrados.".into();
         }
-        let assigned = self.gateway.assigned_servers().await.unwrap_or_default();
+        let assigned = self
+            .gateway
+            .assigned_servers(profile)
+            .await
+            .unwrap_or_default();
         let mut lines = Vec::new();
         for (item, definition) in servers {
             let tools = self
@@ -1456,8 +1480,13 @@ impl AgentHost for DesktopHost {
         lines.join("\n")
     }
 
-    async fn list_mcp_tools(&self, server: Option<&str>, tool: Option<&str>) -> String {
-        let tools = match self.gateway.agent_tools().await {
+    async fn list_mcp_tools(
+        &self,
+        profile: &str,
+        server: Option<&str>,
+        tool: Option<&str>,
+    ) -> String {
+        let tools = match self.gateway.agent_tools(profile).await {
             Ok(tools) => tools,
             Err(_) => return "Error de almacenamiento.".into(),
         };
@@ -1526,6 +1555,7 @@ impl AgentHost for DesktopHost {
 
     async fn add_mcp_server(
         &self,
+        profile: &str,
         request: AddServer,
         level: ApprovalLevel,
     ) -> Result<Outcome, String> {
@@ -1592,7 +1622,7 @@ impl AgentHost for DesktopHost {
         // Las claves y el inicio de sesión solo los puede dar la persona.
         if allows(level) && typed_secrets(&definition).is_empty() {
             return self
-                .execute_add(name, definition, &BTreeMap::new(), true)
+                .execute_add(profile, name, definition, &BTreeMap::new(), true)
                 .await
                 .map(Outcome::Done);
         }
@@ -1610,7 +1640,11 @@ impl AgentHost for DesktopHost {
         );
         let secrets = typed_secrets(&definition).to_vec();
         Ok(self.proposal(
-            Pending::McpAdd { name, definition },
+            Pending::McpAdd {
+                profile: profile.to_owned(),
+                name,
+                definition,
+            },
             card,
             secrets,
             Some(false),
@@ -1640,7 +1674,7 @@ impl AgentHost for DesktopHost {
         ))
     }
 
-    async fn sign_in_mcp_server(&self, server: &str) -> Result<Outcome, String> {
+    async fn sign_in_mcp_server(&self, profile: &str, server: &str) -> Result<Outcome, String> {
         let (item, definition) = self.find(server).await?;
         if definition.oauth_scopes.is_empty() {
             return Err(format!("«{}» no usa inicio de sesión.", item.name));
@@ -1651,6 +1685,7 @@ impl AgentHost for DesktopHost {
             .map_or_else(String::new, authority);
         Ok(self.proposal(
             Pending::McpSignIn {
+                profile: profile.to_owned(),
                 id: item.id.clone(),
             },
             cards::mcp_sign_in(english(), &item.name, &domain, &definition.oauth_scopes),
@@ -1702,6 +1737,7 @@ impl AgentHost for DesktopHost {
 
     async fn call_mcp_tool(
         &self,
+        profile: &str,
         server: &str,
         tool: &str,
         arguments: Value,
@@ -1718,7 +1754,7 @@ impl AgentHost for DesktopHost {
         let query = server.trim().to_lowercase();
         let found = self
             .gateway
-            .agent_tools()
+            .agent_tools(profile)
             .await
             .map_err(|_| "Error de almacenamiento.".to_owned())?
             .into_iter()
@@ -1746,6 +1782,7 @@ impl AgentHost for DesktopHost {
         let Verdict::Ask { can_remember } = approval_for(level, effect, found.granted) else {
             return self
                 .run_call(
+                    profile,
                     &found.server.id,
                     &found.server.name,
                     tool,
@@ -1774,6 +1811,7 @@ impl AgentHost for DesktopHost {
         );
         Ok(self.proposal(
             Pending::McpCall {
+                profile: profile.to_owned(),
                 server: found.server.id.clone(),
                 server_name: found.server.name.clone(),
                 tool: tool.to_owned(),
@@ -2017,6 +2055,7 @@ impl AgentHost for DesktopHost {
 
     async fn propose_workflow(
         &self,
+        profile: &str,
         definition: Value,
         summary: &str,
         level: ApprovalLevel,
@@ -2033,6 +2072,17 @@ impl AgentHost for DesktopHost {
             return Err(format!(
                 "La definición no es válida; corregila y proponela de nuevo:\n{list}"
             ));
+        }
+        // Un workflow corre con las herramientas de siempre: un agente con otro perfil solo puede
+        // proponer los que no salen de las suyas.
+        if profile != AGENT_PROFILE_ID {
+            let outside = workflow_grants::outside(&self.db, &self.gateway, &def, profile).await?;
+            if !outside.is_empty() {
+                return Err(format!(
+                    "Tu perfil no incluye esto, así que no podés ponerlo en un workflow: {}.",
+                    outside.join(", ")
+                ));
+            }
         }
         let all = workflow_grants::whole(&self.db, &def).await;
         let grants = workflow_grants::check(&self.db, &self.gateway, &all).await?;

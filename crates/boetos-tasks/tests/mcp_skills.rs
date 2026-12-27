@@ -45,18 +45,26 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
         Some("Usá echo.")
     );
     assert!(matches!(
-        gateway.skills("uno", &token).await,
+        gateway.skills(AGENT_PROFILE_ID, "uno", &token).await,
         Err(GatewayError::Denied)
     ));
     for id in ["uno", "dos"] {
         db.assign_item(AGENT_PROFILE_ID, id, 100).await.unwrap();
     }
 
-    let listed = gateway.skills("uno", &token).await.unwrap();
+    let listed = gateway
+        .skills(AGENT_PROFILE_ID, "uno", &token)
+        .await
+        .unwrap();
     assert_eq!(listed.len(), 1, "la entrada rota se omite");
-    let skill = gateway.skill("uno", URI, &token).await.unwrap();
+    let skill = gateway
+        .skill(AGENT_PROFILE_ID, "uno", URI, &token)
+        .await
+        .unwrap();
     assert!(matches!(
-        gateway.read_skill("uno", &skill, None, true, &token).await,
+        gateway
+            .read_skill(AGENT_PROFILE_ID, "uno", &skill, None, true, &token)
+            .await,
         Err(GatewayError::Denied)
     ));
     gateway
@@ -64,7 +72,7 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
         .await
         .unwrap();
     let text = gateway
-        .read_skill("uno", &skill, None, true, &token)
+        .read_skill(AGENT_PROFILE_ID, "uno", &skill, None, true, &token)
         .await
         .unwrap();
     assert!(text.ends_with("Pasos.\n"));
@@ -80,13 +88,18 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
     // La pasarela lanza los servidores en su directorio de trabajo.
     std::fs::write(dir.path().join("tampered"), "").unwrap();
     assert!(matches!(
-        gateway.read_skill("uno", &skill, None, true, &token).await,
+        gateway
+            .read_skill(AGENT_PROFILE_ID, "uno", &skill, None, true, &token)
+            .await,
         Err(GatewayError::Transport)
     ));
     std::fs::remove_file(dir.path().join("tampered")).unwrap();
 
     std::fs::write(dir.path().join("changed"), "").unwrap();
-    let changed = gateway.skill("uno", URI, &token).await.unwrap();
+    let changed = gateway
+        .skill(AGENT_PROFILE_ID, "uno", URI, &token)
+        .await
+        .unwrap();
     assert!(!gateway.skill_approved("uno", &changed).await.unwrap());
     std::fs::remove_file(dir.path().join("changed")).unwrap();
 
@@ -97,7 +110,9 @@ async fn skills_need_approval_of_the_exact_manifest_and_matching_content() {
         .unwrap();
     assert!(gateway.approved_skills().await.unwrap().is_empty());
     assert!(matches!(
-        gateway.read_skill("uno", &skill, None, true, &token).await,
+        gateway
+            .read_skill(AGENT_PROFILE_ID, "uno", &skill, None, true, &token)
+            .await,
         Err(GatewayError::Denied)
     ));
 }

@@ -21,11 +21,11 @@ Actualizado el 2026-12-23, versión 1.0.3. Qué existe, qué se verificó y qué
 | Workflows | Motor, planificador, editor, trazas, pausas, webhook, carpeta vigilada, archivos, web, MCP, portapapeles y propuestas del agente ([Workflows](WORKFLOWS.md)) | Rust, unitarios, e2e; nativa: la ventana abre, carga, se oculta y recuerda su geometría | Un run en vivo, webhook, carpeta y portapapeles reales; escalas 100/150/200 %; teclado completo en el lienzo |
 | Servidores MCP | Locales y remotos, inicio de sesión, skills publicadas, permisos por herramienta; locales aislados en Windows ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)) | Rust, con servidores de prueba por stdio y HTTP; `npx` y `uvx` reales aislados, aparte y descargando paquetes; nativa: alta, carpetas y baja en la app real, con `uvx` real ([registro](registros/2026-12-27-aislamiento-mcp-windows.md)) | Aislamiento en macOS (hoy, modo de confianza). Tarjetas de aprobación de servidores en la app real. Servidores reales, incluido el correo de Google |
 | Memoria | Categorías, vencimiento, relaciones, mapa y chat de origen | Rust, e2e | Búsqueda por significado (hoy es por texto); exportar e importar |
-| Skills propias | Crear, aprobar y borrar; las aprobadas llegan a todos los agentes | Rust, e2e | Editar; que asignarlas a un perfil tenga efecto |
+| Skills propias | Crear, aprobar y borrar; las aprobadas llegan a todos los agentes o, si se asignan, a los de ese perfil | Rust, e2e | Editar |
 | Proyectos | Carpetas registradas, estado de git y archivos recientes, solo lectura | Rust, e2e | — |
 | Voz | Dictado, escucha activa (también con el panel oculto), push-to-talk, respuestas habladas; motores de OpenAI, Gemini, whisper.cpp, faster-whisper, Windows y Web Speech | Rust; e2e con micrófono falso; whisper.cpp y faster-whisper con audio real; nativa: 6 minutos de escucha con micrófono simulado; a mano: respuestas y avisos hablados | Escucha continua con voz real en uso prolongado; el reconocedor de Windows con un idioma instalado; latencias; voz en streaming |
 | Revisión de cambios | Preparación, validación, reparación, división en grupos, valoraciones y exportación | Rust; evaluación grabada (30 casos); nativa de punta a punta ([registro](registros/2026-12-18-fase-1-windows.md)) | Primera evaluación con proveedor real y su línea base |
-| Perfiles de modelo | Alta, edición, asignaciones y ejecución: cada agente corre con el modelo y el nivel de su perfil | Rust contra servidor falso, e2e | Que el catálogo certifique niveles bajo y alto; proveedor distinto del chat; skills y herramientas por perfil; prueba con proveedor real |
+| Perfiles de modelo | Alta, edición, asignaciones y ejecución: cada agente corre con el modelo y el nivel de su perfil y alcanza solo sus servidores MCP y skills | Rust contra servidor falso, e2e | Que el catálogo certifique niveles bajo y alto; proveedor distinto del chat; prueba con proveedor real |
 | Conectores y paquetes de terceros | Solo el dominio, en memoria | Rust | Todo lo demás: adaptadores, envío, claves y distribución |
 | Instalador | MSI y NSIS con `scripts/build-installer.ps1`; al subir un tag `vX.Y.Z`, [release.yml](../.github/workflows/release.yml) los deja en un release en borrador (solo Windows) | Unitarios: el tag coincide con la versión. A mano: NSIS instalado y desinstalado en un directorio limpio, en una versión anterior | Primera corrida de `release.yml` en GitHub, MSI en un equipo limpio, actualización sobre una versión previa, firma e instalador de macOS |
 | CI | Windows y macOS: tipos, unitarios, documentos, Rust, evaluaciones grabadas, e2e (Windows) y auditoría de dependencias | Los mismos comandos, en local | Desactivado en GitHub hasta tener una corrida en verde (TK #97) |
@@ -42,7 +42,7 @@ Los criterios de salida están en el [Plan de desarrollo](DEVELOPMENT_PLAN.md). 
 | 2. MVP instalable | En curso | Evaluación con proveedor real, instalador firmado y probado en un equipo limpio, presupuestos |
 | 3. Voz y modelos | En curso | Mediciones con equipos reales y un modelo certificado por idioma |
 | 4. Delegación supervisada | En curso | Resultados estructurados con su golden set |
-| 5. Perfiles y catálogo | En curso | Capacidades por perfil y agentes temporales |
+| 5. Perfiles y catálogo | En curso | Agentes temporales |
 | 6. Conectores | Solo dominio | Adaptadores reales |
 | 7. Ecosistema | Solo dominio | Distribución, firma y prueba con terceros |
 
@@ -66,7 +66,6 @@ En cada una hace falta decidir si se cambia el código o el documento.
 | Catálogo de animaciones | `character.json` con segmentos y entradas por animación | Los personajes son [temas](ANIMATION_CATALOG.md#temas-de-personaje) (`theme.json` + `character.svg`). |
 | [Rendimiento](PERFORMANCE.md), PERF-02 | El CI controla bundle, benchmarks y arranque | Solo mide el bundle, y solo informa. |
 | [Arquitectura](ARCHITECTURE.md), TASK-02 | Límites de tiempo configurables | Los de revisión se fijan por código; los de los agentes, en Ajustes › General. |
-| [Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md#diseño-pendiente), CAT-01 | Skills y herramientas asignadas por perfil | Todas las skills aprobadas entran en el prompt de todos los agentes. |
 | [Seguridad](SECURITY_MODEL.md) | Vista previa antes de enviar | Solo en la revisión: el chat, los subagentes y las automatizaciones envían sin vista previa. |
 | [Seguridad](SECURITY_MODEL.md#antes-de-integrar-acciones-o-agentes-externos) | Si no puede comprobarse el alcance efectivo en una plataforma, no habilitar esa acción allí | Los servidores MCP locales están habilitados en macOS y en modo de confianza, con su alcance dicho a la persona. Decidir si alcanza. |
 

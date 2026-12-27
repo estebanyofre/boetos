@@ -65,6 +65,7 @@ async fn the_agent_needs_an_assignment_and_a_grant_that_the_person_can_revoke() 
     // Sin asignar ni habilitar: nada.
     let call = |require_grant: bool| {
         g.agent_call(
+            AGENT_PROFILE_ID,
             "srv".into(),
             "echo".into(),
             echo("hola"),
@@ -77,11 +78,11 @@ async fn the_agent_needs_an_assignment_and_a_grant_that_the_person_can_revoke() 
         .await
         .unwrap();
     assert!(matches!(call(false).await, Err(GatewayError::Denied)));
-    assert!(g.agent_tools().await.unwrap().is_empty());
+    assert!(g.agent_tools(AGENT_PROFILE_ID).await.unwrap().is_empty());
 
     db.assign_item(AGENT_PROFILE_ID, "srv", 100).await.unwrap();
-    assert_eq!(g.assigned_servers().await.unwrap(), ["srv"]);
-    let listed = g.agent_tools().await.unwrap();
+    assert_eq!(g.assigned_servers(AGENT_PROFILE_ID).await.unwrap(), ["srv"]);
+    let listed = g.agent_tools(AGENT_PROFILE_ID).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert!(!listed[0].granted && !listed[0].remote);
 
@@ -90,7 +91,7 @@ async fn the_agent_needs_an_assignment_and_a_grant_that_the_person_can_revoke() 
     assert!(matches!(call(true).await, Err(GatewayError::Denied)));
 
     g.grant_tool("srv".into(), "echo".into()).await.unwrap();
-    assert!(g.agent_tools().await.unwrap()[0].granted);
+    assert!(g.agent_tools(AGENT_PROFILE_ID).await.unwrap()[0].granted);
     assert_eq!(call(true).await.unwrap().text(), "hola");
     assert_eq!(g.grants().await.unwrap().len(), 1);
 
@@ -102,9 +103,16 @@ async fn the_agent_needs_an_assignment_and_a_grant_that_the_person_can_revoke() 
 
     // Argumentos que no son un objeto se rechazan antes de tocar el servidor.
     assert!(
-        g.agent_call("srv".into(), "echo".into(), json!([1]), &token, false)
-            .await
-            .is_err()
+        g.agent_call(
+            AGENT_PROFILE_ID,
+            "srv".into(),
+            "echo".into(),
+            json!([1]),
+            &token,
+            false
+        )
+        .await
+        .is_err()
     );
     // Todo queda en la auditoría con el perfil del agente.
     let log = g.audit(20).await.unwrap();
@@ -130,8 +138,15 @@ async fn a_grant_stops_applying_when_the_server_changes_the_tool() {
     g.refresh("srv".into(), &token).await.unwrap();
     assert!(!g.grants().await.unwrap()[0].valid);
     assert!(matches!(
-        g.agent_call("srv".into(), "echo".into(), echo("x"), &token, true)
-            .await,
+        g.agent_call(
+            AGENT_PROFILE_ID,
+            "srv".into(),
+            "echo".into(),
+            echo("x"),
+            &token,
+            true
+        )
+        .await,
         Err(GatewayError::Denied)
     ));
 }
@@ -252,9 +267,10 @@ async fn a_remote_server_is_discovered_and_called_with_its_token_from_the_keycha
     assert_eq!(tool.name, "echo");
     g.set_enabled("web".into(), tool, true).await.unwrap();
     db.assign_item(AGENT_PROFILE_ID, "web", 100).await.unwrap();
-    assert!(g.agent_tools().await.unwrap()[0].remote);
+    assert!(g.agent_tools(AGENT_PROFILE_ID).await.unwrap()[0].remote);
     let out = g
         .agent_call(
+            AGENT_PROFILE_ID,
             "web".into(),
             "echo".into(),
             echo("desde la red"),
@@ -267,6 +283,7 @@ async fn a_remote_server_is_discovered_and_called_with_its_token_from_the_keycha
     // Un servidor que repite su propia clave no se la entrega al agente.
     let leaked = g
         .agent_call(
+            AGENT_PROFILE_ID,
             "web".into(),
             "echo".into(),
             echo("TOKEN=s3cret"),
@@ -277,7 +294,12 @@ async fn a_remote_server_is_discovered_and_called_with_its_token_from_the_keycha
         .unwrap();
     assert_eq!(leaked.text(), "TOKEN=[clave oculta]");
     let resource = g
-        .read_resource("web".into(), "file:///remoto.md".into(), &token)
+        .read_resource(
+            AGENT_PROFILE_ID,
+            "web".into(),
+            "file:///remoto.md".into(),
+            &token,
+        )
         .await
         .unwrap();
     assert_eq!(resource.text(), "desde la red");
@@ -350,12 +372,19 @@ async fn resources_are_read_only_from_assigned_servers_and_leave_a_trace() {
     let (db, g) = gateway(&dir).await;
     let token = CancellationToken::new();
     g.register(item("srv"), local_server("ok")).await.unwrap();
-    let read = || g.read_resource("srv".into(), "file:///notas.md".into(), &token);
+    let read = || {
+        g.read_resource(
+            AGENT_PROFILE_ID,
+            "srv".into(),
+            "file:///notas.md".into(),
+            &token,
+        )
+    };
     assert!(matches!(read().await, Err(GatewayError::Denied)));
     db.assign_item(AGENT_PROFILE_ID, "srv", 100).await.unwrap();
     assert_eq!(read().await.unwrap().text(), "recurso file:///notas.md");
     assert!(
-        g.read_resource("srv".into(), "con espacio".into(), &token)
+        g.read_resource(AGENT_PROFILE_ID, "srv".into(), "con espacio".into(), &token)
             .await
             .is_err()
     );
