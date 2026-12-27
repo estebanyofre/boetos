@@ -389,6 +389,9 @@ pub enum Action {
         system_prompt: String,
         #[serde(default)]
         model: String,
+        /// Para una sola tarea: admite una ejecución y al terminar deja de figurar.
+        #[serde(default)]
+        temporary: bool,
     },
     /// Crea un schedule.
     Schedule {

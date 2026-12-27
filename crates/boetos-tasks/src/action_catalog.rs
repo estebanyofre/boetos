@@ -483,6 +483,11 @@ static ACTIONS: &[Spec] = &[
                 Kind::Text,
                 "Id del modelo. Sin este dato usa el mismo que la conversación.",
             ),
+            opt(
+                "temporary",
+                Kind::Flag,
+                "true si es para una sola tarea: se le delega una vez y después deja de figurar.",
+            ),
         ],
         example: r#"{"name":"Investigador","system_prompt":"Buscás información, comparás opciones y respondés con un resumen breve."}"#,
     },

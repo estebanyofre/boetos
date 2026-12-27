@@ -14,7 +14,7 @@ Actualizado el 2026-12-23, versión 1.0.3. Qué existe, qué se verificó y qué
 | Avatar y temas | Cinco personajes integrados, temas propios, efectos, sonidos y señales de escucha, herramienta y espera | Rust, e2e | Carpeta de temas y silueta de clic en la app real; firma y distribución de temas |
 | Chat | Streaming, varios chats en paralelo, fijados, Markdown, diagramas, audio por mensaje, errores claros | Unitarios, e2e; nativa: respuesta extensa y chat de 200 mensajes, con tiempos ([registro](registros/2026-12-23-fluidez-chat-windows.md)) | Diagramas en la app real; el prompt no le cuenta al modelo que puede dibujarlos |
 | Proveedores | OpenAI y compatibles, Anthropic, Gemini, Ollama y cuenta de ChatGPT | Rust, con servidores falsos | Cuenta de ChatGPT real; ningún modelo certificado en el catálogo |
-| Agentes y acciones | Principal y subagentes, delegación, correcciones y skills aprendidas, preguntas a la persona, cancelación en cascada | Rust, con un modelo falso; e2e | Resultados con esquema; ver [Diseño pendiente](AGENT_PROTOCOL.md#diseño-pendiente). Que no queden procesos al cancelar o salir con un servidor MCP lento |
+| Agentes y acciones | Principal y subagentes, delegación, correcciones y skills aprendidas, preguntas a la persona, cancelación en cascada, agentes temporales | Rust, con un modelo falso; e2e | Resultados con esquema; ver [Diseño pendiente](AGENT_PROTOCOL.md#diseño-pendiente). Que no queden procesos al cancelar o salir con un servidor MCP lento |
 | Aprobaciones | Tres niveles por chat y por automatización, varias tarjetas a la vez, permisos «siempre» revocables | Rust: tabla completa; e2e; nativa: una tarjeta que sale bien y otra que falla, en inglés | Tarjetas de servidores MCP y de workflows en la app real; evaluación con proveedor real, porque cambiaron las indicaciones al agente |
 | Topes, consumo y retención | Tiempo y tokens por ejecución y respuesta, repeticiones, borrado con vista previa | Rust, e2e | Borrado sobre una copia de datos reales; costo en dinero, fuera de alcance |
 | Automatizaciones | Schedules con cron y hooks, con su nivel | Rust, e2e | Suspensión del equipo a mano |
@@ -42,7 +42,7 @@ Los criterios de salida están en el [Plan de desarrollo](DEVELOPMENT_PLAN.md). 
 | 2. MVP instalable | En curso | Evaluación con proveedor real, instalador firmado y probado en un equipo limpio, presupuestos |
 | 3. Voz y modelos | En curso | Mediciones con equipos reales y un modelo certificado por idioma |
 | 4. Delegación supervisada | En curso | Resultados estructurados con su golden set |
-| 5. Perfiles y catálogo | En curso | Agentes temporales |
+| 5. Perfiles y catálogo | En curso | Modelos certificados con niveles de razonamiento y prueba con proveedor real |
 | 6. Conectores | Solo dominio | Adaptadores reales |
 | 7. Ecosistema | Solo dominio | Distribución, firma y prueba con terceros |
 

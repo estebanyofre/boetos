@@ -115,11 +115,17 @@ impl SqliteRepository {
         .await
     }
 
-    /// Todos los agentes: el principal primero, luego por nombre.
+    /// Los agentes que siguen disponibles: el principal primero, luego por nombre. Un temporal
+    /// deja de estarlo cuando su ejecución termina; su fila queda por el historial.
     pub async fn agents(&self) -> Result<Vec<Agent>, RepositoryError> {
         self.read(|db| {
             db.prepare(&format!(
-                "SELECT {AGENT_COLUMNS} FROM agent ORDER BY role='sub', lower(name)"
+                "SELECT {AGENT_COLUMNS} FROM agent a
+                 WHERE NOT a.temporary
+                    OR NOT EXISTS(SELECT 1 FROM agent_run r WHERE r.agent_id=a.id)
+                    OR EXISTS(SELECT 1 FROM agent_run r WHERE r.agent_id=a.id
+                              AND r.state IN ('queued','running'))
+                 ORDER BY role='sub', lower(name)"
             ))
             .map_err(storage)?
             .query_map([], agent_row)
@@ -137,6 +143,26 @@ impl SqliteRepository {
         draft: AgentDraft,
         now: u64,
     ) -> Result<Agent, RepositoryError> {
+        self.insert_agent(draft, false, now).await
+    }
+
+    /// Crea un subagente para una sola tarea: admite una única ejecución, no admite
+    /// disparadores y al terminar deja de figurar en [`agents`](Self::agents). Mismos errores
+    /// que [`create_agent`](Self::create_agent); el nombre queda ocupado aunque ya no figure.
+    pub async fn create_temporary_agent(
+        &self,
+        draft: AgentDraft,
+        now: u64,
+    ) -> Result<Agent, RepositoryError> {
+        self.insert_agent(draft, true, now).await
+    }
+
+    async fn insert_agent(
+        &self,
+        draft: AgentDraft,
+        temporary: bool,
+        now: u64,
+    ) -> Result<Agent, RepositoryError> {
         if !draft.is_valid() {
             return Err(RepositoryError::InvalidInput);
         }
@@ -145,9 +171,9 @@ impl SqliteRepository {
             let name = draft.name.trim().to_owned();
             let inserted = db
                 .execute(
-                    "INSERT INTO agent(id,name,role,system_prompt,model,max_steps,can_delegate,profile_id,created_at,updated_at)
-                     VALUES(?,?,'sub',?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
-                    params![id, name, draft.system_prompt, draft.model.trim(), draft.max_steps, draft.can_delegate, draft.profile_id, now, now],
+                    "INSERT INTO agent(id,name,role,system_prompt,model,max_steps,can_delegate,profile_id,temporary,created_at,updated_at)
+                     VALUES(?,?,'sub',?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+                    params![id, name, draft.system_prompt, draft.model.trim(), draft.max_steps, draft.can_delegate, draft.profile_id, temporary, now, now],
                 )
                 .map_err(storage)?;
             if inserted == 0 {
@@ -232,7 +258,8 @@ impl SqliteRepository {
     }
 
     /// Crea una ejecución en cola. `goal` no puede estar vacío ni pasar de
-    /// [`MAX_GOAL_CHARS`]. `NotFound` si el agente o el padre no existen.
+    /// [`MAX_GOAL_CHARS`]. `NotFound` si el agente o el padre no existen, o si el agente es
+    /// temporal y ya tuvo su ejecución.
     pub async fn create_run(
         &self,
         agent_id: String,
@@ -247,13 +274,19 @@ impl SqliteRepository {
         }
         self.write(move |db| {
             let id = uuid::Uuid::new_v4().to_string();
-            db.execute(
-                "INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at,conversation_id,approval)
-                 VALUES(?,?,?,?,?,'queued',?,?,?)",
-                params![id, agent_id, parent_run_id, source.as_str(), goal, now,
-                    authority.conversation_id, authority.approval.as_str()],
-            )
-            .map_err(|_| RepositoryError::NotFound)?;
+            let inserted = db
+                .execute(
+                    "INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at,conversation_id,approval)
+                     SELECT ?1,?2,?3,?4,?5,'queued',?6,?7,?8
+                     WHERE NOT EXISTS(SELECT 1 FROM agent a JOIN agent_run r ON r.agent_id=a.id
+                                      WHERE a.id=?2 AND a.temporary)",
+                    params![id, agent_id, parent_run_id, source.as_str(), goal, now,
+                        authority.conversation_id, authority.approval.as_str()],
+                )
+                .map_err(|_| RepositoryError::NotFound)?;
+            if inserted == 0 {
+                return Err(RepositoryError::NotFound);
+            }
             db.query_row(&format!("{RUN_SELECT} WHERE r.id=?"), [&id], run_row)
                 .map_err(storage)
         })
@@ -444,7 +477,8 @@ impl SqliteRepository {
     /// Crea un disparador. Lo creado por la persona queda aprobado; lo creado
     /// por un agente, no. Un schedule parte con su primer disparo en el próximo
     /// instante que cumple su cron después de `now`.
-    /// `InvalidInput` si el borrador no es válido; `NotFound` si el agente no existe.
+    /// `InvalidInput` si el borrador no es válido o el agente es temporal; `NotFound` si el
+    /// agente no existe.
     pub async fn create_trigger(
         &self,
         draft: TriggerDraft,
@@ -461,6 +495,13 @@ impl SqliteRepository {
                     .query_row("SELECT id FROM agent WHERE role='main'", [], |r| r.get(0))
                     .map_err(|_| RepositoryError::NotFound)?,
             };
+            let temporary: Option<bool> = db
+                .query_row("SELECT temporary FROM agent WHERE id=?", [&agent_id], |r| r.get(0))
+                .optional()
+                .map_err(storage)?;
+            if temporary == Some(true) {
+                return Err(RepositoryError::InvalidInput);
+            }
             let id = uuid::Uuid::new_v4().to_string();
             let kind = if draft.kind == TriggerKind::Hook { "hook" } else { "schedule" };
             let next = next_run(draft.cron.as_deref(), now);
