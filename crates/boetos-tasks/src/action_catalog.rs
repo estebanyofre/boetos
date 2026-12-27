@@ -437,6 +437,11 @@ static ACTIONS: &[Spec] = &[
                 Kind::Text,
                 "Qué tiene que lograr, con todo el contexto: el subagente no ve esta conversación.",
             ),
+            opt(
+                "task",
+                Kind::Text,
+                "Solo si vas a usar el resultado en otro paso: \"research\" (investigar y resumir fuentes) o \"project_status\". El subagente entrega un resultado verificado con sus fuentes.",
+            ),
         ],
         example: r#"{"agent":"Investigador","goal":"Compará tres servidores MCP de correo y decime cuál es más simple de instalar en Windows."}"#,
     },

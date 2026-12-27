@@ -315,6 +315,60 @@ impl SqliteRepository {
         .await
     }
 
+    /// Marca que el resultado de la ejecución tiene que cumplir [`crate::RESULT_SCHEMA`].
+    pub async fn require_result(
+        &self,
+        run_id: String,
+        task: crate::ResultTask,
+    ) -> Result<(), RepositoryError> {
+        self.write(move |db| {
+            db.execute(
+                "UPDATE agent_run SET result_task=?,result_schema=? WHERE id=?",
+                params![task.as_str(), crate::RESULT_SCHEMA, run_id],
+            )
+            .map(|_| ())
+            .map_err(storage)
+        })
+        .await
+    }
+
+    /// La tarea con esquema de una ejecución y el informe de su validación, si ya se hizo.
+    /// `None` si no existe o su resultado es texto libre.
+    pub async fn run_result(
+        &self,
+        run_id: String,
+    ) -> Result<Option<(crate::ResultTask, Option<String>)>, RepositoryError> {
+        self.read(move |db| {
+            let row: Option<(Option<String>, Option<String>)> = db
+                .query_row(
+                    "SELECT result_task,result_report FROM agent_run WHERE id=?",
+                    [&run_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(storage)?;
+            Ok(row.and_then(|(task, report)| Some((crate::ResultTask::parse(&task?)?, report))))
+        })
+        .await
+    }
+
+    /// Guarda el informe de validación del resultado.
+    pub async fn set_result_report(
+        &self,
+        run_id: String,
+        report: String,
+    ) -> Result<(), RepositoryError> {
+        self.write(move |db| {
+            db.execute(
+                "UPDATE agent_run SET result_report=? WHERE id=?",
+                params![report, run_id],
+            )
+            .map(|_| ())
+            .map_err(storage)
+        })
+        .await
+    }
+
     /// Pasa una ejecución en cola a `running`; `false` si ya no estaba en cola.
     pub async fn start_run(&self, id: String, now: u64) -> Result<bool, RepositoryError> {
         self.write(move |db| {

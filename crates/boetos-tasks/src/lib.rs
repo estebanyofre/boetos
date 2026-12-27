@@ -1,6 +1,7 @@
 //! Task lifecycle and persistence, independent of the desktop host.
 
 mod action_catalog;
+mod agent_result;
 mod approval;
 mod catalog;
 mod connectors;
@@ -26,6 +27,7 @@ mod sqlite;
 mod tools;
 
 pub use action_catalog::*;
+pub use agent_result::*;
 pub use approval::*;
 pub use boetos_workflows::cron::{CronError, CronSchedule};
 pub use catalog::*;

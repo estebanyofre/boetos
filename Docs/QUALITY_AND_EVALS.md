@@ -86,6 +86,8 @@ evals/
 
 En el repositorio, el set vive en `crates/boetos-review/evals/`. El CI reproduce `recordings/handwritten-v1`: respuestas escritas a mano, sin ningún modelo, que ejercitan preparación, numeración, división, validador, reparación y el runner. No miden la calidad de un modelo; las grabaciones de un proveedor real siguen el esquema `<prompt-version>/<model>/` y las produce la evaluación real.
 
+Los resultados de subagentes (`agent_result@1.0.0`) tienen un set por tipo en `crates/boetos-tasks/evals/agent_results/`, con respuestas escritas a mano que corre `cargo test -p boetos-tasks --test agent_results`: ejercitan validador, reparación y fuentes, no miden a ningún modelo.
+
 `expected.json` declara archivos que deben citarse, temas que deben mencionarse, afirmaciones prohibidas y si se espera omisión o división.
 
 Composición mínima del primer set (≥ 30 casos), solo con código propio o de licencia compatible, nunca código privado de usuarios sin consentimiento:

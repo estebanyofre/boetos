@@ -1,0 +1,88 @@
+[
+  {
+    "name": "respuesta correcta",
+    "sources": [
+      "S1",
+      "S2"
+    ],
+    "replies": [
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"S1\"]}, {\"text\": \"La migración es manual.\", \"sources\": [\"S1\", \"S2\"]}]}"
+    ],
+    "expected": "valid"
+  },
+  {
+    "name": "con cerco de código",
+    "sources": [
+      "S1",
+      "S2"
+    ],
+    "replies": [
+      "```json\n{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"S1\"]}, {\"text\": \"La migración es manual.\", \"sources\": [\"S1\", \"S2\"]}]}\n```"
+    ],
+    "expected": "valid"
+  },
+  {
+    "name": "sin lecturas, todo marcado sin fuente",
+    "sources": [],
+    "replies": [
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": []}]}"
+    ],
+    "expected": "valid"
+  },
+  {
+    "name": "texto libre y después el JSON",
+    "sources": [
+      "S1",
+      "S2"
+    ],
+    "replies": [
+      "Listo, ya lo revisé.",
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"S1\"]}, {\"text\": \"La migración es manual.\", \"sources\": [\"S1\", \"S2\"]}]}"
+    ],
+    "expected": "repaired"
+  },
+  {
+    "name": "cita una fuente que no leyó y se corrige",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"S3\"]}]}",
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"S1\"]}]}"
+    ],
+    "expected": "repaired"
+  },
+  {
+    "name": "insiste con una ruta como fuente",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"README.md\"]}]}",
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"https://ejemplo.test\"]}]}"
+    ],
+    "expected": "invalid"
+  },
+  {
+    "name": "referencia inventada dentro del texto",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\": \"La biblioteca publica una versión estable. [S9]\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja.\", \"sources\": [\"S1\"]}]}",
+      "{\"summary\": \"La biblioteca publica una versión estable.\", \"claims\": [{\"text\": \"La versión 2 quitó la API vieja. [S4]\", \"sources\": []}]}"
+    ],
+    "expected": "invalid"
+  },
+  {
+    "name": "campos de más",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\":\"x\",\"claims\":[{\"text\":\"y\",\"sources\":[]}],\"confidence\":1}",
+      "{\"summary\":\"x\",\"claims\":[]}"
+    ],
+    "expected": "invalid"
+  }
+]

@@ -60,7 +60,7 @@ export const en: Record<MessageKey, string> = {
   'error.context_exceeded': 'The diff does not fit in the context window. Reduce the selection.',
   'error.too_many_groups': 'This review exceeds the 32-group limit. Reduce the selection.',
   'error.content_rejected': 'The provider rejected the content. Review the selection or change provider.',
-  'error.invalid_output': 'The response did not pass verification. You can repeat the review.',
+  'error.invalid_output': 'The response did not pass verification. You can try again.',
   'error.attempt_timeout': 'The attempt exceeded the time limit. Reduce the selection or retry.',
   'error.busy': 'A task is already running. Wait for it to finish or stop it.',
   'error.shutting_down': 'Boetos is shutting down.',

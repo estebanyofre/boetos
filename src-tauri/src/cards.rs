@@ -492,7 +492,7 @@ pub(crate) fn action_rows(en: bool, action: &Action) -> Vec<ProposalRow> {
 /// Qué hace una acción, en una línea: título de su tarjeta y nota en el chat.
 pub(crate) fn action_label(en: bool, action: &Action) -> String {
     match action {
-        Action::Delegate { agent, goal } => {
+        Action::Delegate { agent, goal, .. } => {
             say!(en; "Delegar a {}: {}", "Delegate to {}: {}", agent, clip(goal, 60))
         }
         Action::LoadActions { group } => {
