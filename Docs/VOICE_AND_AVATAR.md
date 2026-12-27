@@ -15,12 +15,12 @@ Diseñar juntos la bandeja, el avatar y el panel: una paleta con buen contraste,
 | Decisión | Detalle |
 |---|---|
 | Personaje del MVP | Propuesta: uno de los robots con cara de pantalla (naranja o azul). Sus expresiones se resuelven cambiando la cara de la pantalla, sin deformar el cuerpo, y son las más baratas de animar. Las criaturas de burbuja (lila y rosa) quedan para paquetes posteriores por su squash & stretch. Elección final en la revisión estética de la fase 0. |
-| Asset de producción | Redibujar el personaje elegido por capas separadas (cuerpo, cabeza, cara o pantalla, ojos, boca, brazos, brillo y partículas) a 2–3× la resolución de uso, para animación por partes o rig según [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md). Eliminar los puntos sueltos del concepto. |
+| Asset de producción | Redibujar el personaje elegido por capas separadas (cuerpo, cabeza, cara o pantalla, ojos, boca, brazos, brillo y partículas) a 2–3× la resolución de uso, para animación por partes en SVG según [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md). Eliminar los puntos sueltos del concepto. |
 | Brillo y partículas | Brillo horneado en una capa propia y partículas animadas por separado; nada de filtros `blur` en vivo. No forman parte de la zona de impacto. |
 | Escritorios claros | El brillo pastel translúcido puede desaparecer sobre fondos blancos: probar sobre escritorios claros, oscuros y fotográficos y añadir un contorno o sombra sutil si hace falta. |
 | Gesto | La pose «colgado» y la caída se diseñan con el propio personaje; en los robots, balanceo rígido con reacción en la pantalla; en las burbujas, estiramiento y rebote. |
 
-El lenguaje de movimiento (tokens, gramática de estados, histéresis, panel y streaming) está en [Movimiento](MOTION.md). La lista de animaciones de cada personaje (Listo, Pensando, Buscando, Escuchando, Analizando, Ejecutando, Hablando, Éxito, En espera y las complementarias) está en el [Catálogo de animaciones](ANIMATION_CATALOG.md). El motor del avatar se decide en [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
+El lenguaje de movimiento (tokens, gramática de estados, histéresis, panel y streaming) está en [Movimiento](MOTION.md). La lista de animaciones de cada personaje (Listo, Pensando, Buscando, Escuchando, Analizando, Ejecutando, Hablando, Éxito, En espera y las complementarias) está en el [Catálogo de animaciones](ANIMATION_CATALOG.md). El motor del avatar se decidió en [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
 
 | Señal observable | Presentación |
 |---|---|

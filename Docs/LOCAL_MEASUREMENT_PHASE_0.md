@@ -1,6 +1,6 @@
 # Medición local fase 0 (PERF-01)
 
-Objetivo: medir las hipótesis de [Rendimiento](PERFORMANCE.md) en equipos identificados para (a) adjuntar mediciones a [ADR-0001](adr/0001-shell-de-escritorio.md) y [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md) cuando se pida su aceptación, y (b) acordar con datos los presupuestos que PERF-02 convertirá en controles de CI. **Este documento no acepta ADR ni fija presupuestos**: registra mediciones y deja las decisiones al flujo de ADR y al acuerdo de presupuestos.
+Objetivo: medir las hipótesis de [Rendimiento](PERFORMANCE.md) en equipos identificados para (a) adjuntar mediciones a [ADR-0001](adr/0001-shell-de-escritorio.md) cuando se pida su aceptación y completar las que [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md) dejó como seguimiento, y (b) acordar con datos los presupuestos que PERF-02 convertirá en controles de CI. **Este documento no acepta ADR ni fija presupuestos**: registra mediciones y deja las decisiones al flujo de ADR y al acuerdo de presupuestos.
 
 Las pruebas visuales y de foco que acompañan cada sesión están en [Pruebas gráficas locales](LOCAL_GRAPHICAL_TESTING.md).
 
@@ -83,7 +83,7 @@ Una sesión genera `Docs/registros/<fecha>-fase-0-<windows|macos>.md` con esta p
 
 ## De la medición al control de CI (PERF-02)
 
-1. Completar el registro y adjuntar su resumen a las propuestas de ADR-0001 y ADR-0002 al solicitar su aceptación. El estado de los ADR no cambia en este paso.
+1. Completar el registro y adjuntar su resumen a la propuesta de ADR-0001 al solicitar su aceptación; lo del avatar queda en `registros/` como seguimiento de ADR-0002. El estado de los ADR no cambia en este paso.
 2. Con las mediciones, **acordar** los presupuestos pendientes de [Rendimiento](PERFORMANCE.md): bundle por ventana, arranque (M4) y los que falten.
 3. Crear `.github/workflows/bundle-budgets.json` con `{ "avatar": <KiB>, "panel": <KiB>, "workflows": <KiB> }`. Desde entonces, [ci.yml](../.github/workflows/ci.yml) advierte al superar el presupuesto y **bloquea** al superar presupuesto + 5 %.
 4. Los benchmarks del núcleo (`crates/boetos-tasks/benchmarks/perf_02.rs`) y el arranque headless (`cargo run --locked -p boetos-tasks --example headless_startup -- 20`; acepta ≥ 5 muestras) ya existen: medirlos localmente y registrar los valores en la plantilla. Se agregan a CI cuando haya presupuesto acordado y baseline de regresión (umbral > 10 % de PERF-02); el control completo llega con el MVP según [Plan de desarrollo](DEVELOPMENT_PLAN.md).

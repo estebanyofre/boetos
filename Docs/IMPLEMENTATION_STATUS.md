@@ -37,7 +37,7 @@ Los criterios de salida están en el [Plan de desarrollo](DEVELOPMENT_PLAN.md). 
 
 | Fase | Estado | Para cerrarla |
 |---|---|---|
-| 0. Prototipo visual | Parcial | Mediciones completas, macOS, aceptar ADR-0001 y ADR-0002 |
+| 0. Prototipo visual | Parcial | Mediciones completas, macOS, aceptar ADR-0001 |
 | 1. Flujo vertical | Cerrada en Windows | Repetir en macOS |
 | 2. MVP instalable | En curso | Evaluación con proveedor real, instalador firmado y probado en un equipo limpio, presupuestos |
 | 3. Voz y modelos | En curso | Mediciones con equipos reales y un modelo certificado por idioma |
@@ -79,4 +79,3 @@ En cada una hace falta decidir si se cambia el código o el documento.
 3. **Activar el CI:** subir una rama, comprobar que pasa y habilitarlo.
 4. **Firma de código:** certificado en Windows; firma y notarización en macOS.
 5. **Presupuestos de PERF-02**, a partir de mediciones repetidas.
-6. **Motor del avatar:** probar Rive o aceptar SVG con Web Animations API ([ADR-0002](adr/0002-motor-de-animacion-del-avatar.md)).
