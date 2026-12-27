@@ -599,6 +599,75 @@ fn alive(pid: u32) -> bool {
 
 #[cfg(windows)]
 #[tokio::test]
+async fn cancelling_an_isolated_call_kills_descendants() {
+    let (_dir, servers) = data();
+    let mut definition = server("ok");
+    // El hijo se anota en el temporal propio del servidor y la llamada no contesta nunca.
+    let script = r#"
+        const cp=require('child_process'),fs=require('fs');
+        require('readline').createInterface({input:process.stdin}).on('line',line=>{
+            const {method,id,params}=JSON.parse(line);
+            const reply=result=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+            if(method==='server/discover')return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32601,message:'no'}}));
+            if(method==='initialize')return reply({protocolVersion:params.protocolVersion,capabilities:{tools:{}}});
+            if(method==='notifications/initialized')return;
+            const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit',detached:true});
+            child.on('error',()=>{});
+            fs.writeFileSync(process.env.TEMP+'/child.pid',String(child.pid)+';');
+        });
+    "#;
+    definition.args = vec!["-e".into(), script.replace('\n', " ")];
+    isolate(&mut definition, false, Vec::new());
+    let token = CancellationToken::new();
+    let client = McpStdio::new(&servers);
+    let input = json!({});
+    let call = client.call_tool(&definition, "hang", &input, &token);
+    let cancel_once_spawned = async {
+        for _ in 0..100 {
+            if let Some(pid) = child_pid(&servers) {
+                token.cancel();
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        token.cancel();
+        panic!("el servidor no abrió el hijo");
+    };
+    let (outcome, pid) = tokio::join!(call, cancel_once_spawned);
+    assert!(outcome.is_err(), "la llamada cancelada no puede salir bien");
+    let mut dead = false;
+    for _ in 0..30 {
+        if !alive(pid) {
+            dead = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    discard(&servers, &definition).await;
+    assert!(dead, "el descendiente {pid} sigue vivo");
+}
+
+/// Busca el `child.pid` que anotó el servidor, ya escrito entero.
+#[cfg(windows)]
+fn child_pid(dir: &std::path::Path) -> Option<u32> {
+    std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            return child_pid(&path);
+        }
+        if path.file_name()? != "child.pid" {
+            return None;
+        }
+        std::fs::read_to_string(path)
+            .ok()?
+            .strip_suffix(';')?
+            .parse()
+            .ok()
+    })
+}
+
+#[cfg(windows)]
+#[tokio::test]
 async fn isolated_session_end_kills_descendants() {
     let (_dir, servers) = data();
     let mut definition = server("ok");
@@ -882,9 +951,21 @@ async fn a_program_file_is_opened_alone_and_closed_with_the_server() {
 #[ignore = "descarga paquetes de npm y PyPI"]
 async fn npx_and_uvx_servers_install_and_answer_isolated() {
     let (_dir, servers) = data();
-    for (launcher, args) in [
-        ("npx", vec!["-y", "@modelcontextprotocol/server-everything"]),
-        ("uvx", vec!["mcp-server-time"]),
+    for (launcher, args, tool, input, expected) in [
+        (
+            "npx",
+            vec!["-y", "@modelcontextprotocol/server-everything"],
+            "echo",
+            json!({"message": "aislado"}),
+            "aislado",
+        ),
+        (
+            "uvx",
+            vec!["mcp-server-time"],
+            "get_current_time",
+            json!({"timezone": "UTC"}),
+            "UTC",
+        ),
     ] {
         let path = find_program(launcher)
             .unwrap()
@@ -903,11 +984,16 @@ async fn npx_and_uvx_servers_install_and_answer_isolated() {
                 .collect();
         }
         isolate(&mut definition, true, Vec::new());
-        let tools = McpStdio::new(&servers)
-            .list_tools(&definition, &CancellationToken::new())
-            .await;
+        let client = McpStdio::new(&servers);
+        let token = CancellationToken::new();
+        let tools = client.list_tools(&definition, &token).await;
+        let outcome = client.call_tool(&definition, tool, &input, &token).await;
         discard(&servers, &definition).await;
         let tools = tools.unwrap_or_else(|error| panic!("{launcher}: {error:?}"));
         assert!(!tools.is_empty(), "{launcher}");
+        let text = outcome
+            .unwrap_or_else(|error| panic!("{launcher}: {error:?}"))
+            .text();
+        assert!(text.contains(expected), "{launcher}: {text}");
     }
 }

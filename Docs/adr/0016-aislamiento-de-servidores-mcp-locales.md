@@ -55,7 +55,7 @@ Opción 5.
 
 En Windows, un servidor de prueba aislado no lee ni escribe fuera de su carpeta y de las carpetas permitidas, recibe sus variables y su clave y ninguna del entorno, y no llega a `localhost` aunque tenga internet. Al cerrar no queda ningún descendiente. Quitar una carpeta o dar de baja el servidor retira el permiso del disco, y la baja borra la carpeta y el contenedor. Un ejecutable suelto y un `.cmd` abren solo su propio archivo. Las tarjetas dicen el modo, internet y las carpetas en los dos idiomas, y el panel cambia el modo.
 
-Aparte, descargando paquetes (`--ignored`): `npx` con `@modelcontextprotocol/server-everything` y `uvx` con `mcp-server-time` se instalan y listan herramientas aislados.
+Aparte, descargando paquetes (`--ignored`): `npx` con `@modelcontextprotocol/server-everything` y `uvx` con `mcp-server-time` se instalan, listan herramientas y responden una llamada aislados.
 
 En la app real, `npm run test:native:mcp` da de alta un servidor desde el panel, le permite y quita una carpeta y lo da de baja, mirando el disco y el registro de contenedores; con `--with-downloads` instala además un servidor real con `uvx` ([registro](../registros/2026-12-27-aislamiento-mcp-windows.md)).
 
