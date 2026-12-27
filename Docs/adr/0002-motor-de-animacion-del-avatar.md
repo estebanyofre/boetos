@@ -1,6 +1,6 @@
 # ADR-0002: Motor de animación del avatar
 
-**Estado:** Propuesta · **Se decide en:** fase 0 · **Requisitos:** UX-02, UX-03, UX-05, PERF-01
+**Estado:** Aceptada (2026-12-27) · **Decide:** el mantenedor · **Se decide en:** fase 0 (TK #146) · **Requisitos:** UX-02, UX-03, UX-05, PERF-01
 
 ## Contexto
 
@@ -15,21 +15,35 @@ El avatar debe expresar estados y etapas reales con transiciones interrumpibles,
 | **Lottie / dotLottie** | Ecosistema amplio de animaciones. | Las máquinas de estado son más recientes y menos maduras; interrupción y blending limitados. |
 | **Spritesheets** | Simple y predecible. | Memoria y peso altos a escalas grandes; transiciones rígidas. |
 
-## Decisión propuesta
+## Decisión
 
-Prototipar el mismo personaje con Rive y con SVG + Web Animations API y elegir según:
+El avatar usa **SVG, animado con CSS y Web Animations API**.
 
-1. Calidad percibida de transiciones e interrupciones en la revisión estética.
-2. Memoria y CPU de la ventana del avatar en reposo y animando.
-3. Tamaño del bundle del avatar y tiempo hasta el primer frame.
-4. Viabilidad de licencias y de un formato de paquete de personaje sin código ejecutable.
-5. Fidelidad al estilo visual elegido ([concepto](../assets/personajes-concepto.png)): gel translúcido con reflejos, brillo y burbujas. Este estilo es difícil de reproducir en SVG puro sin filtros caros. Por eso hay que evaluar también capas raster con deformación de malla o huesos (Rive admite imágenes con malla) y la animación por partes con brillo horneado.
-6. Capacidad de cubrir el [Catálogo de animaciones](../ANIMATION_CATALOG.md): props como capas reutilizables teñidas por personaje, bucles reactivos (ritmo de fragmentos, amplitud de voz), respaldos y prioridades.
-7. Soporte del gesto de agarre: pose «colgado» con balanceo desde el punto de agarre y caída con rebote, interrumpibles y combinables con el estado de la tarea.
-
-El prototipo debe usar el personaje propuesto para el MVP (un robot con cara de pantalla) redibujado por capas, no el concepto de baja resolución.
+La propuesta pedía prototipar el mismo personaje con Rive y con SVG y compararlos (calidad de las transiciones, consumo, bundle y primer cuadro, licencias y formato de paquete, fidelidad al [concepto](../assets/personajes-concepto.png), cobertura del [Catálogo de animaciones](../ANIMATION_CATALOG.md) y gesto). Ese prototipo no se hizo: **Rive no se prototipó ni se midió**, y la decisión no sale de una comparación.
 
 ## Consecuencias
 
-- El contrato entre UI y motor queda abstraído en un adaptador (`AvatarRenderer`: `setInputs`, `setVisible`, `setReducedMotion`) para poder cambiar de motor.
-- El manifiesto de personajes declarará motor, entradas soportadas y licencias de recursos.
+- La proyección (`src/shared/avatar/projection.ts`) elige la pose; `src/shared/avatar/svg-motion.ts` y el CSS la animan. No hay un adaptador independiente del motor: cambiar de motor obliga a rehacer la animación y los personajes.
+- Las transiciones e interrupciones se programan a mano.
+- Un personaje es un tema de datos, sin código: `theme.json` y `character.svg` ([ADR-0006](0006-temas-de-personaje.md)). El manifiesto no declara motor.
+- El estilo de gel translúcido del concepto es difícil de reproducir en SVG sin filtros caros. No se evaluaron capas raster con deformación de malla.
+
+## Evidencia al aceptar
+
+Todo en Windows:
+
+- **Reposo** ([registro](../registros/2026-12-23-reposo-windows.md), release, una corrida por caso): con el avatar dormido, 0,26 % de un núcleo en total y 0,00 % en su ventana; visible y durmiéndose al empezar la muestra, 1,95 % y 160 MB.
+- **Bundle** del avatar: 127,0 KiB sobre `1b722dc`, con `check-bundle-size.mjs`. La [referencia anterior](../registros/2026-12-18-fase-0-referencias.md), con un solo personaje, era de 72,3 KiB.
+- **Gesto** ([registro](../registros/2026-12-18-fase-0-windows-gesto.md), build de depuración, con el robot de entonces): arrastre, colgado, caída y aterrizaje, al 125 y 150 % y entre dos monitores.
+- **Tamaños y clic** ([registro](../registros/2026-12-18-fase-0-windows-tamanos.md)).
+- **Cinco personajes integrados:** `every_builtin_character_meets_the_drawing_contract` y `every_builtin_palette_is_legible` (`src-tauri/src/themes.rs`) comprueban el contrato de dibujo y la legibilidad de las paletas. No hay registro visual.
+
+## Sin medir
+
+Quedan como seguimiento de la fase 0:
+
+- CPU y memoria con el avatar animando.
+- Avatar despierto con el protocolo completo de [Rendimiento](../PERFORMANCE.md).
+- Tiempo hasta el primer cuadro.
+- Fidelidad frente al concepto y registro visual de los cinco personajes.
+- macOS: no hay equipo.

@@ -8,7 +8,7 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html`, `panel.html` y
 
 - Índice de la especificación vigente: [Docs/README.md](Docs/README.md). Estado real (qué existe/qué falta): [Docs/IMPLEMENTATION_STATUS.md](Docs/IMPLEMENTATION_STATUS.md); criterios de salida por fase: [Docs/DEVELOPMENT_PLAN.md](Docs/DEVELOPMENT_PLAN.md); términos del dominio: [GLOSSARY.md](GLOSSARY.md). Donde un doc contradiga el código o el CI, prevalece lo verificable.
 - Toolchains fijados: Node 24.21.0 (`.node-version`) y Rust 1.100.0 con clippy y rustfmt (`rust-toolchain.toml`); el CI los lee de ahí. No subir de canal ni pisarlos con `stable` (el `engines >=22.12` de `package.json` es solo un piso).
-- Estado de cada ADR en [Docs/adr/README.md](Docs/adr/README.md). ADR-0003 está aceptado; ADR-0001 y ADR-0002 siguen en «Propuesta» y se aceptan al cerrar la fase 0, con mediciones adjuntas. Un ADR aceptado no se edita en lo sustancial; se reemplaza con uno nuevo.
+- Estado de cada ADR en [Docs/adr/README.md](Docs/adr/README.md). ADR-0002 y ADR-0003 están aceptados; ADR-0001 sigue en «Propuesta» y se acepta al cerrar la fase 0, con mediciones adjuntas. Un ADR aceptado no se edita en lo sustancial; se reemplaza con uno nuevo.
 
 ## Flujo de trabajo (TK y ramas)
 
@@ -48,7 +48,7 @@ No son las skills del producto (ver [GLOSSARY.md](GLOSSARY.md)): son instruccion
 - Viven en `.agents/skills/` y se versionan con el repo; `skills-lock.json` fija fuente, commit y hash de cada una. Son copias de terceros: no editarlas a mano ni agregar dependencias por su causa.
 - Siempre a nivel proyecto: `npx skills add <owner/repo> --skill <nombre> -y --no-gitignore`, `npx skills update` o `npx skills remove <nombre>`; nunca `-g`.
 - Antes de agregar una: leer su contenido (tiene que funcionar como `SKILL.md` suelto, sin plugins, scripts ni subagentes de otro harness), licencia explícita, auditorías de skills.sh sin alertas críticas y que no repita una existente. Al agregarla o quitarla, actualizar [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (lo comprueba `tests/unit/licenses.test.ts`).
-- Orientan, no mandan: si una skill propone valores o una librería (duraciones, curvas, un motor de animación), prevalecen los docs. `rive` es del proveedor y empuja hacia su motor, y [ADR-0002](Docs/adr/README.md) sigue en propuesta; `better-icons` se usa con `npx` y prefijo `lucide:`, el set de `src/shared/Icon.svelte`.
+- Orientan, no mandan: si una skill propone valores o una librería (duraciones, curvas, un motor de animación), prevalecen los docs. `rive` es del proveedor y empuja hacia su motor, y el avatar es SVG ([ADR-0002](Docs/adr/0002-motor-de-animacion-del-avatar.md)); `better-icons` se usa con `npx` y prefijo `lucide:`, el set de `src/shared/Icon.svelte`.
 
 ## Desarrollo local
 

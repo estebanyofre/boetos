@@ -30,7 +30,7 @@ Con movimiento reducido (preferencia del SO o de la app), las duraciones pasan a
 
 ## Gramática del avatar
 
-Cada estado visual tiene tres segmentos: **entrada → bucle → salida**. El motor del avatar recibe entradas (`state`, `stage`, `attention`, `visible`, `reducedMotion`) y resuelve las transiciones; la UI no secuencia animaciones a mano.
+Cada estado visual tiene tres segmentos: **entrada → bucle → salida**. La proyección del avatar (`src/shared/avatar/projection.ts`) recibe entradas (`state`, `stage`, `attention`, `visible`, `reducedMotion`) y resuelve las transiciones; la UI no secuencia animaciones a mano.
 
 La lista completa de animaciones, con descripción, props, respaldos y prioridades, está en el [Catálogo de animaciones](ANIMATION_CATALOG.md). Resumen de la correspondencia en el MVP:
 
