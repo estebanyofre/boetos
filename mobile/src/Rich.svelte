@@ -4,6 +4,7 @@
    * La interpretación y el Markdown son los del escritorio; acá solo cambian los controles.
    * Las tarjetas de aprobación se ven pero no se deciden desde el teléfono.
    */
+  import Btn from '../../src/shared/Btn.svelte';
   import Markdown from '../../src/shared/Markdown.svelte';
   import type { ProposalStatus } from '../../src/shared/proposals';
   import {
@@ -61,8 +62,9 @@
         </fieldset>
       {/each}
       {#if status === 'pending' && onanswer}
-        <button class="solid" disabled={!segment.block.questions.every((question) => isAnswered(picks[question.id]))}
-          onclick={() => answer(segment.block)}>{t('answer')}</button>
+        <Btn icon="send" label={t('answer')} variant="solid" size={22}
+          disabled={!segment.block.questions.every((question) => isAnswered(picks[question.id]))}
+          onclick={() => answer(segment.block)} />
       {:else}
         <p class="muted">{t(status === 'answered' ? 'answered' : status === 'dismissed' ? 'dismissed' : 'answerOnComputer')}</p>
       {/if}

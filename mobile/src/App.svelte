@@ -4,6 +4,7 @@
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { cancel as cancelScan, checkPermissions, Format, requestPermissions, scan } from '@tauri-apps/plugin-barcode-scanner';
   import { blocksAsText, blockStatuses, proposalStatuses } from '../../src/shared/questions';
+  import Btn from '../../src/shared/Btn.svelte';
   import Rich from './Rich.svelte';
   import * as conversation from './state.ts';
   import type { Message, Progress } from './state.ts';
@@ -280,17 +281,17 @@
     <section class="center">
       <h1>Boetos</h1>
       <p>{t('locked')}</p>
-      <button class="solid" disabled={busy} onclick={unlock}>{t('unlock')}</button>
+      <Btn icon="shield" label={t('unlock')} variant="solid" size={34} disabled={busy} onclick={unlock} />
     </section>
   {:else if screen === 'unpaired'}
     <section class="center">
       <h1>Boetos</h1>
       <p>{t('lead')}</p>
-      <button class="solid" onclick={pair}>{t('scan')}</button>
+      <Btn icon="qr" label={t('scan')} variant="solid" size={34} onclick={pair} />
     </section>
   {:else if screen === 'scanning'}
     <section class="frame">
-      <button class="solid" onclick={stopScanning}>{t('cancel')}</button>
+      <Btn icon="close" label={t('cancel')} variant="solid" size={28} onclick={stopScanning} />
     </section>
   {:else if screen === 'pairing'}
     <section class="center">
@@ -301,11 +302,11 @@
   {:else if screen === 'chats'}
     <header>
       <h1>{t('chats')}</h1>
-      <button onclick={showChats}>{t('refresh')}</button>
-      <button onclick={forget}>{t('forget')}</button>
+      <Btn icon="refresh" label={t('refresh')} variant="outline" size={22} onclick={showChats} />
+      <Btn icon="trash" label={t('forget')} variant="danger" size={22} onclick={forget} />
     </header>
     <div class="scroll">
-      <button class="solid wide" onclick={() => openChat(null)}>{t('newChat')}</button>
+      <Btn icon="plus" label={t('newChat')} variant="solid" size={24} onclick={() => openChat(null)} />
       {#each chats as chat (chat.id)}
         <button class="row" onclick={() => openChat(chat)}>{chat.title}</button>
       {:else}
@@ -314,10 +315,11 @@
     </div>
   {:else}
     <header>
-      <button onclick={showChats}>{t('back')}</button>
+      <Btn icon="back" label={t('back')} variant="outline" size={22} onclick={showChats} />
       <h1>{chats.find((chat) => chat.id === current.chat)?.title ?? t('newChat')}</h1>
       {#if current.chat && !current.sending}
-        <button onclick={() => current.chat && load(current.chat, generation).catch((failure) => { error = errorText(failure); })}>{t('refresh')}</button>
+        <Btn icon="refresh" label={t('refresh')} variant="outline" size={22}
+          onclick={() => current.chat && load(current.chat, generation).catch((failure) => { error = errorText(failure); })} />
       {/if}
     </header>
     <div class="scroll" bind:this={log} role="log">
@@ -327,9 +329,10 @@
           <Rich content={message.content} {proposals} {questions}
             onanswer={writable && !current.sending ? (answers) => send(answers) : undefined} />
           {#if message.role === 'assistant'}
-            <button class="small" onclick={() => (speaking === message.id ? stopVoice() : read(message))}>
-              {speaking === message.id ? t('stop') : t('play')}
-            </button>
+            <span class="listen">
+              <Btn icon={speaking === message.id ? 'stop' : 'volume'} label={speaking === message.id ? t('stop') : t('play')}
+                onclick={() => (speaking === message.id ? stopVoice() : read(message))} />
+            </span>
           {/if}
         </div>
       {/each}
@@ -341,18 +344,19 @@
     </div>
     {#if writable}
       <div class="voice">
-        <label><input type="checkbox" bind:checked={readReplies} onchange={() => remember('readReplies', readReplies)} />{t('readReplies')}</label>
-        <label><input type="checkbox" bind:checked={handsFree} onchange={() => remember('handsFree', handsFree)} />{t('handsFree')}</label>
+        <Btn icon="volume" label={t('readReplies')} variant={readReplies ? 'solid' : 'outline'} size={20} aria-pressed={readReplies}
+          onclick={() => { readReplies = !readReplies; remember('readReplies', readReplies); }} />
+        <Btn icon="listen" label={t('handsFree')} variant={handsFree ? 'solid' : 'outline'} size={20} aria-pressed={handsFree}
+          onclick={() => { handsFree = !handsFree; remember('handsFree', handsFree); }} />
       </div>
       <form onsubmit={(event) => { event.preventDefault(); void send(); }}>
         <textarea bind:value={text} placeholder={t('placeholder')} aria-label={t('placeholder')} rows="2"></textarea>
-        <button type="button" aria-pressed={listening} class={{ solid: listening }} disabled={current.sending} onclick={dictate}>
-          {listening ? t('stop') : t('dictate')}
-        </button>
+        <Btn type="button" icon={listening ? 'stop' : 'mic'} label={listening ? t('stop') : t('dictate')} variant={listening ? 'solid' : 'outline'}
+          size={22} aria-pressed={listening} disabled={current.sending} onclick={dictate} />
         {#if current.sending}
-          <button type="button" onclick={stop} disabled={!current.chat}>{t('stop')}</button>
+          <Btn type="button" icon="stop" label={t('stop')} variant="danger" size={22} disabled={!current.chat} onclick={stop} />
         {:else}
-          <button class="solid" type="submit" disabled={!text.trim()}>{t('send')}</button>
+          <Btn type="submit" icon="send" label={t('send')} variant="solid" size={22} disabled={!text.trim()} />
         {/if}
       </form>
     {:else}

@@ -29,14 +29,20 @@ button {
   min-height: 44px; padding: 8px 14px; font: inherit; color: var(--ink);
   background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
 }
-button.solid { background: var(--aqua); border-color: var(--aqua); color: var(--accent-ink); font-weight: 600; }
+/* Botones de solo icono (Btn del escritorio), al tamaño de un dedo. */
+.icon-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 46px; padding: 8px; }
+.icon-btn.plain { background: transparent; border-color: transparent; }
+.icon-btn.solid { background: var(--aqua); border-color: var(--aqua); color: var(--accent-ink); }
+.icon-btn.danger { color: #ffb4a8; }
+.center .icon-btn { width: 76px; height: 76px; border-radius: 50%; }
+.listen .icon-btn { min-height: 36px; min-width: 36px; padding: 4px; color: var(--muted); }
 button:disabled { opacity: .5; }
 .center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 12px; }
 .center h1 { flex: 0; }
 .frame { flex: 1; display: flex; justify-content: center; align-items: flex-end; }
 .code { font: 700 2.6rem/1.2 monospace; letter-spacing: .2em; margin: 0; }
 .scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-.wide, .row { flex: none; }
+.row { flex: none; }
 .row { text-align: left; overflow-wrap: anywhere; }
 .message { flex: none; min-width: 0; padding: 8px 12px; border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; user-select: text; max-width: 96%; align-self: flex-start; }
 .message.user { align-self: flex-end; background: var(--field); }
@@ -54,7 +60,5 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .option { display: flex; gap: 8px; align-items: flex-start; min-height: 32px; }
 .option small { display: block; color: var(--muted); }
 .free { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
-button.small { min-height: 32px; padding: 4px 10px; font-size: .8rem; margin-top: 6px; }
-.voice { display: flex; gap: 16px; font-size: .9rem; color: var(--muted); }
-.voice label { display: flex; gap: 6px; align-items: center; min-height: 32px; }
+.voice { display: flex; gap: 8px; }
 textarea { min-width: 0; }
