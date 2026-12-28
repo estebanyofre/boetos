@@ -13,7 +13,9 @@ Este documento describe **lo que existe**. Lo que se diseñó y todavía no est�
 - **Prompt de sistema:** instrucciones del agente (o las de la app si están vacías), acciones disponibles, agentes a los que puede delegar, proyectos, memorias recientes y todas las skills aprobadas, hasta 30 000 caracteres de skills.
 - Los resultados de un subagente son texto libre y recortado: no tienen esquema ni validación. El principal los obtiene con `wait_run` o `run_status`.
 
-Un **perfil de modelo** es otra cosa: agrupa proveedor, modelo y nivel de razonamiento, y recibe asignaciones de servidores MCP y skills. No ejecuta modelos ni cambia a los agentes.
+Un **perfil de modelo** es otra cosa: agrupa proveedor, modelo y nivel de razonamiento, y recibe asignaciones de servidores MCP y skills.
+
+A cada agente la persona le puede poner un perfil en Ajustes › Agentes; el agente no puede asignarlo ni crear o cambiar perfiles. Con perfil, el modelo del perfil manda sobre el del agente, y antes de cada respuesta se comprueba que siga en el catálogo evaluado, que admita el nivel y que sea del mismo proveedor y forma de cobro que el chat. Si no, la ejecución falla con `profile_invalid` o `profile_provider` sin llamar al modelo: nunca se usa otro en su lugar. Los niveles bajo y alto se piden con el campo de cada proveedor (`reasoning_effort`; `reasoning.effort` con cuenta de ChatGPT; `output_config.effort` en Anthropic; `thinkingLevel` en Gemini 3 o posterior); el nivel por defecto no envía nada. La ejecución guarda proveedor, modelo, perfil y nivel. Los perfiles temporales traen indicaciones propias y todavía no se pueden asignar. Las asignaciones de herramientas y skills del perfil todavía no cambian lo que recibe un agente.
 
 ## Protocolo de acciones
 
@@ -144,7 +146,7 @@ El coordinador valida cada respuesta y solo usa referencias citadas y verificada
 
 Nada de esta sección existe todavía. Es la dirección acordada; se revisa antes de implementarla.
 
-- **Perfiles que ejecutan.** Que cada agente pueda elegir proveedor, modelo y nivel de razonamiento entre combinaciones válidas, sin cambiar de proveedor ni de modalidad de cobro por su cuenta. Hoy ninguna llamada envía un nivel de razonamiento.
+- **Capacidades por perfil.** Que un agente reciba solo las skills y los servidores MCP asignados a su perfil, y que el Coordinador pueda crear agentes para una sola tarea. Falta además que el catálogo evaluado declare los niveles bajo y alto (hoy solo el de fábrica) y poder usar un proveedor distinto del chat.
 - **Agentes temporales.** Que el Coordinador arme uno para una sola tarea, sin que quede en el catálogo.
 - **Configuración reproducible.** Guardar con cada ejecución la versión de las instrucciones usadas.
 - **Resultados estructurados.** Que lo que un subagente entrega a otra etapa tenga esquema versionado, fuentes citadas y validación antes de consolidarse, y un golden set propio por tipo de tarea ([Calidad](QUALITY_AND_EVALS.md)).

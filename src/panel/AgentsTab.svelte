@@ -1,11 +1,12 @@
 <script lang="ts">
   import { confirmAction } from './confirm.svelte';
   import { onMount } from 'svelte';
+  import { invoke } from '@tauri-apps/api/core';
   import Btn from '../shared/Btn.svelte';
   import ApprovalSelect from './ApprovalSelect.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
   import type { AgentInput, AgentView } from '../shared/ipc.generated';
-  import type { ChatModelView } from '../shared/ipc.generated';
+  import type { ChatModelView, ProfilesView } from '../shared/ipc.generated';
   import { savedChatModels } from './chat-models';
   import { act, orchestra, startOrchestra } from './orchestra.svelte';
 
@@ -19,19 +20,25 @@
   /** Modelos del proveedor del chat; vacío si no hay proveedor o no respondió. */
   let models = $state<ChatModelView[]>([]);
 
+  /** Perfiles asignables: los temporales traen indicaciones propias que un agente todavía no usa. */
+  let profiles = $state<ProfilesView['profiles']>([]);
+
   onMount(() => {
     startOrchestra();
+    invoke<ProfilesView>('list_profiles')
+      .then((view) => { profiles = view.profiles.filter((profile) => profile.kind !== 'temporary'); })
+      .catch(() => {});
     void savedChatModels().then((list) => { models = list; });
   });
 
   function edit(agent: AgentView) {
     main = agent.role === 'main';
-    draft = { id: agent.id, name: agent.name, system_prompt: agent.system_prompt, model: agent.model, max_steps: agent.max_steps, can_delegate: agent.can_delegate };
+    draft = { id: agent.id, name: agent.name, system_prompt: agent.system_prompt, model: agent.model, max_steps: agent.max_steps, can_delegate: agent.can_delegate, profile_id: agent.profile_id };
   }
 
   function create() {
     main = false;
-    draft = { id: null, name: '', system_prompt: '', model: '', max_steps: 6, can_delegate: false };
+    draft = { id: null, name: '', system_prompt: '', model: '', max_steps: 6, can_delegate: false, profile_id: '' };
   }
 
   async function save() {
@@ -99,8 +106,19 @@
       <label>{t('agents.prompt')}
         <textarea rows="9" maxlength="20000" bind:value={draft.system_prompt} data-testid="agent-prompt"></textarea>
       </label>
+      {#if profiles.length || draft.profile_id}
+        <label>{t('agents.profile')}
+          <select bind:value={draft.profile_id} data-testid="agent-profile">
+            <option value="">{t('agents.noProfile')}</option>
+            {#if draft.profile_id && !profiles.some((entry) => entry.id === draft?.profile_id)}<option value={draft.profile_id}>{draft.profile_id}</option>{/if}
+            {#each profiles as entry (entry.id)}<option value={entry.id}>{entry.name} · {entry.model}</option>{/each}
+          </select>
+        </label>
+      {/if}
       <label>{t('agents.model')}
-        {#if models.length}
+        {#if draft.profile_id}
+          <span class="help">{t('agents.profileModel')}</span>
+        {:else if models.length}
           <select bind:value={draft.model} data-testid="agent-model">
             <option value="">{t('agents.modelHint')}</option>
             {#if draft.model && !models.some((entry) => entry.id === draft?.model)}<option value={draft.model}>{draft.model}</option>{/if}

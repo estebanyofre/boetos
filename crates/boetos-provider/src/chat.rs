@@ -487,6 +487,22 @@ fn request(
     }
 }
 
+/// Suma al cuerpo el nivel de razonamiento con el nombre que usa cada familia. Gemini solo lo
+/// admite desde la versión 3.
+fn ask_effort(kind: ProviderKind, body: &mut Value, effort: Effort) {
+    let level = effort.as_str();
+    match kind {
+        ProviderKind::OpenAi | ProviderKind::Compatible | ProviderKind::Ollama => {
+            body["reasoning_effort"] = json!(level);
+        }
+        ProviderKind::ChatGpt => body["reasoning"] = json!({"effort": level}),
+        ProviderKind::Anthropic => body["output_config"] = json!({"effort": level}),
+        ProviderKind::Gemini => {
+            body["generationConfig"]["thinkingConfig"] = json!({"thinkingLevel": level});
+        }
+    }
+}
+
 /// Extrae el texto y el consumo de un evento del stream.
 fn parse_event(
     kind: ProviderKind,
@@ -762,6 +778,7 @@ pub async fn chat_diagnosed(
         base_url,
         credential,
         model,
+        None,
         &turns(messages),
         &[],
         cancel,
@@ -775,10 +792,33 @@ fn turns(messages: &[ChatMessage]) -> Vec<ChatTurn> {
     messages.iter().cloned().map(ChatTurn::from).collect()
 }
 
+/// Nivel de razonamiento que se le pide al modelo en lugar del suyo por defecto. Cada familia lo
+/// nombra distinto; un modelo que no razona puede rechazar el pedido con un 400.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effort {
+    /// Menos razonamiento: más rápido y barato.
+    Low,
+    /// Intermedio.
+    Medium,
+    /// Más razonamiento: más lento y caro.
+    High,
+}
+
+impl Effort {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
 /// Igual que [`chat_diagnosed`], pero le ofrece `tools` al modelo como funciones nativas.
 ///
 /// La respuesta puede traer texto, funciones pedidas (`calls`) o ambas cosas. Con `tools`
 /// vacío, o con una familia que [`supports_tools`] no admite, es una conversación de texto.
+/// Con `effort` en `None` no se manda nada y rige el nivel por defecto del modelo.
 ///
 /// # Errores
 /// Los de [`chat_diagnosed`]. Una llamada que el proveedor descartó por mal formada es
@@ -790,6 +830,7 @@ pub async fn chat_with_tools(
     base_url: Option<&str>,
     credential: Option<&str>,
     model: &str,
+    effort: Option<Effort>,
     turns: &[ChatTurn],
     tools: &[ToolSpec],
     cancel: &CancellationToken,
@@ -803,6 +844,7 @@ pub async fn chat_with_tools(
         base_url,
         credential,
         model,
+        effort,
         turns,
         tools,
         cancel,
@@ -838,6 +880,7 @@ pub async fn chat_bounded(
         base_url,
         credential,
         model,
+        None,
         &turns(messages),
         &[],
         cancel,
@@ -854,6 +897,7 @@ async fn run_chat(
     base_url: Option<&str>,
     credential: Option<&str>,
     model: &str,
+    effort: Option<Effort>,
     turns: &[ChatTurn],
     tools: &[ToolSpec],
     cancel: &CancellationToken,
@@ -886,7 +930,10 @@ async fn run_chat(
         }
         _ => return Err(ProviderError::AuthRequired),
     };
-    let (url, body) = request(kind, &base, model, turns, tools, max_output_tokens)?;
+    let (url, mut body) = request(kind, &base, model, turns, tools, max_output_tokens)?;
+    if let Some(effort) = effort {
+        ask_effort(kind, &mut body, effort);
+    }
     let mut builder = client(IDLE_TIMEOUT)?
         .post(url)
         .header("accept", "text/event-stream")
@@ -1496,6 +1543,7 @@ mod tests {
             Some(&format!("{base}/v1beta")),
             Some("k"),
             "m",
+            None,
             turns,
             tools,
             &CancellationToken::new(),
@@ -1715,5 +1763,51 @@ mod tests {
             request.contains("\"system\":\"Sé breve.\"") && request.contains("\"max_tokens\":4096")
         );
         assert!(!request.contains("\"role\":\"system\""));
+    }
+
+    /// Cada familia recibe el nivel con su nombre; sin nivel no se manda nada.
+    #[tokio::test]
+    async fn effort_uses_each_family_field() {
+        let families = [
+            (ProviderKind::OpenAi, "/reasoning_effort"),
+            (ProviderKind::Compatible, "/reasoning_effort"),
+            (ProviderKind::Ollama, "/reasoning_effort"),
+            (ProviderKind::ChatGpt, "/reasoning/effort"),
+            (ProviderKind::Anthropic, "/output_config/effort"),
+            (
+                ProviderKind::Gemini,
+                "/generationConfig/thinkingConfig/thinkingLevel",
+            ),
+        ];
+        let ask = [ChatMessage {
+            role: ChatRole::User,
+            content: "hola".into(),
+        }];
+        for (kind, field) in families {
+            for effort in [Some(Effort::Low), Some(Effort::High), None] {
+                let (base, seen) = serve(500, String::new()).await;
+                let _ = chat_with_tools(
+                    kind,
+                    Some(&base),
+                    Some("k"),
+                    "m",
+                    effort,
+                    &turns(&ask),
+                    &[],
+                    &CancellationToken::new(),
+                    &mut |_: &str| {},
+                    &mut ChatDiagnostic::default(),
+                )
+                .await;
+                let request = seen.lock().unwrap().clone();
+                let sent: Value =
+                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(
+                    sent.pointer(field).and_then(Value::as_str),
+                    effort.map(Effort::as_str),
+                    "{kind:?} {sent}"
+                );
+            }
+        }
     }
 }

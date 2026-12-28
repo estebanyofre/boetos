@@ -22,18 +22,19 @@ use std::{
 };
 
 use boetos_provider::{
-    CancellationToken, ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, ProviderError,
-    ProviderKind, TokenUsage, ToolSpec, supports_tools,
+    CancellationToken, ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, Effort,
+    ProviderError, ProviderKind, TokenUsage, ToolSpec, supports_tools,
 };
 use boetos_tasks::{
     Action, ActionGrant, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, ApprovalLevel,
     ConversationRepository, DAY_SECS, Effect, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
-    MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, ModelUsage,
-    Origin, Project, ProposalBlock, RepositoryError, Run, RunAuthority, RunSource, RunState,
-    SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect,
-    action_help, action_tools, approval_for, decode_action, git_status, groups_for, lesson,
-    neutralize_reserved_fences, normalize_questions, parse_reply, proposal_fence, questions_fence,
-    recent_files,
+    MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, ModelOption,
+    ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock,
+    ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState, SavedSkill,
+    SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect, action_help,
+    action_tools, approval_for, decode_action, git_status, groups_for, lesson,
+    neutralize_reserved_fences, normalize_questions, parse_reply, predefined_profiles,
+    proposal_fence, questions_fence, recent_files,
 };
 use boetos_workflows::WorkflowStore;
 use futures_util::FutureExt;
@@ -47,8 +48,12 @@ use crate::{
     chat_ipc::{ChatService, Provider, account_code, chat_failure},
     contract::{AGENT_INBOX_EVENT, ORCHESTRA_EVENT, PANEL_LABEL},
     host_text::{Text, english},
+    profile_ipc::load_model_options,
     shell,
 };
+
+/// Lee el catálogo en cada llamada: certificar un modelo no exige reiniciar.
+type ModelsFn = Box<dyn Fn() -> Vec<ModelOption> + Send + Sync>;
 
 /// Ejecuciones de subagentes simultáneas; las demás esperan en cola.
 const CONCURRENT_RUNS: usize = 4;
@@ -95,6 +100,8 @@ struct Inner {
     db: Arc<SqliteRepository>,
     /// Ajustes y MCP del anfitrión; ausente en las pruebas que no los usan.
     host: OnceLock<Arc<dyn AgentHost>>,
+    /// Modelos certificados que puede pedir un perfil; sin cargar, ninguno.
+    models: OnceLock<ModelsFn>,
     /// Avisa al panel que algo cambió.
     notify: Box<dyn Fn() + Send + Sync>,
     /// Aviso del sistema operativo (título, texto) para lo que necesita atención.
@@ -396,6 +403,8 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         },
     );
     if let Ok(dir) = crate::data_dir::resolve(app) {
+        let catalog = dir.join("modelos.json");
+        engine.set_models(Box::new(move || load_model_options(&catalog)));
         // Antes había un interruptor global de autonomía; ahora manda el nivel de cada chat.
         let _ = std::fs::remove_file(dir.join("autonomy.flag"));
     }
@@ -435,6 +444,7 @@ impl Orchestrator {
         Self(Arc::new(Inner {
             db,
             host: OnceLock::new(),
+            models: OnceLock::new(),
             notify,
             alert,
             inbox,
@@ -451,6 +461,10 @@ impl Orchestrator {
         }))
     }
     /// Conecta el puerto de ajustes y MCP del anfitrión. Solo se puede una vez.
+    pub fn set_models(&self, models: ModelsFn) {
+        let _ = self.0.models.set(models);
+    }
+
     pub fn set_host(&self, host: Arc<dyn AgentHost>) {
         let _ = self.0.host.set(host);
     }
@@ -1121,6 +1135,43 @@ impl Orchestrator {
         }
     }
 
+    /// El perfil con el que corre el agente, ya validado contra el catálogo y el proveedor del
+    /// chat; `None` si no tiene. Falla antes de llamar al proveedor, sin usar otro modelo en su
+    /// lugar: `profile_invalid` si el perfil no existe o dejó de ser admisible (o es temporal,
+    /// que trae indicaciones propias y todavía no se ejecutan) y `profile_provider` si es de otro
+    /// proveedor o de otra forma de cobro.
+    async fn profile_for(
+        &self,
+        agent: &Agent,
+        kind: ProviderKind,
+    ) -> Result<Option<Profile>, &'static str> {
+        if agent.profile_id.is_empty() {
+            return Ok(None);
+        }
+        let options = self.0.models.get().map(|load| load()).unwrap_or_default();
+        let predefined = options.first().and_then(|first| {
+            predefined_profiles(first)
+                .into_iter()
+                .find(|profile| profile.id == agent.profile_id)
+        });
+        let profile = match predefined {
+            Some(profile) => profile,
+            None => self
+                .0
+                .db
+                .select_profile(&agent.profile_id, &options, now())
+                .await
+                .map_err(|_| "profile_invalid")?,
+        };
+        if profile.kind == ProfileKind::Temporary {
+            return Err("profile_invalid");
+        }
+        if profile.provider_id != provider_name(kind) {
+            return Err("profile_provider");
+        }
+        Ok(Some(profile))
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn respond(
         &self,
@@ -1134,16 +1185,42 @@ impl Orchestrator {
         spent: &mut ModelUsage,
     ) -> Result<String, &'static str> {
         let provider = (self.0.provider)().await?;
-        let model = if agent.model.trim().is_empty() {
-            provider.model.clone()
-        } else {
-            agent.model.clone()
+        // Con perfil manda su modelo; sin perfil, el del agente o el del chat.
+        let profile = self.profile_for(agent, provider.kind).await?;
+        let model = match &profile {
+            Some(profile) => profile.model.clone(),
+            None if agent.model.trim().is_empty() => provider.model.clone(),
+            None => agent.model.clone(),
         };
         if model.is_empty() {
             return Err("not_configured");
         }
+        // El nivel medio es el del modelo: no se le pide nada.
+        let effort = profile
+            .as_ref()
+            .and_then(|profile| match profile.reasoning {
+                ReasoningLevel::Low => Some(Effort::Low),
+                ReasoningLevel::Medium => None,
+                ReasoningLevel::High => Some(Effort::High),
+            });
         spent.provider = provider_name(provider.kind).into();
         spent.model.clone_from(&model);
+        if let Some(id) = run_id {
+            let saved = self
+                .0
+                .db
+                .set_run_model(
+                    id.to_owned(),
+                    spent.provider.clone(),
+                    model.clone(),
+                    profile.as_ref().map(|p| p.id.clone()),
+                    profile.as_ref().map(|p| p.reasoning.to_string()),
+                )
+                .await;
+            if let Err(error) = saved {
+                log_warn!("orquestación: no se anotó el modelo de la ejecución: {error}");
+            }
+        }
         let mut repeats = Repeats::default();
         let mut replies = 0;
         let mut toolbox = Toolbox {
@@ -1206,6 +1283,7 @@ impl Orchestrator {
                 provider.base.as_deref(),
                 provider.secret.as_ref().map(|s| s.as_str()),
                 &model,
+                effort,
                 &turns,
                 &specs,
                 cancel,
@@ -2035,12 +2113,14 @@ impl Orchestrator {
                 if !caller.can_delegate {
                     return denied();
                 }
+                // Los perfiles los asigna solo la persona, desde Ajustes.
                 let draft = AgentDraft {
                     name,
                     system_prompt,
                     model,
                     max_steps: 6,
                     can_delegate: false,
+                    profile_id: String::new(),
                 };
                 match db.create_agent(draft, now()).await {
                     Ok(agent) => {
@@ -2715,6 +2795,7 @@ mod tests {
                 model: String::new(),
                 max_steps: 3,
                 can_delegate: false,
+                profile_id: String::new(),
             },
             2,
         )
@@ -2817,6 +2898,7 @@ mod tests {
                     model: String::new(),
                     max_steps: 3,
                     can_delegate: false,
+                    profile_id: String::new(),
                 },
                 2,
             )
@@ -4140,6 +4222,7 @@ mod tests {
                 model: String::new(),
                 max_steps: 3,
                 can_delegate: false,
+                profile_id: String::new(),
             },
             2,
         )
@@ -4148,6 +4231,91 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         engine.set_host(host.clone());
         (engine, db, dir, host)
+    }
+
+    /// Le pone al principal un perfil permanente del `provider` dado, pidiendo razonamiento alto,
+    /// con un catálogo que lo admite. Devuelve cuántos pedidos le llegaron al modelo y el último.
+    async fn profiled(
+        provider: &str,
+    ) -> (
+        Orchestrator,
+        Arc<SqliteRepository>,
+        TempDir,
+        Arc<Mutex<Vec<String>>>,
+    ) {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let bodies = Arc::clone(&seen);
+        let base = fake_model(move |body| {
+            bodies.lock().unwrap().push(body.to_owned());
+            "Listo.".into()
+        })
+        .await;
+        let (engine, db, dir) = engine(base).await;
+        let options = vec![ModelOption {
+            provider_id: provider.into(),
+            model: "certificado".into(),
+            reasoning: vec![ReasoningLevel::Medium, ReasoningLevel::High],
+        }];
+        db.add_profile(
+            &Profile {
+                id: "fino".into(),
+                name: "Fino".into(),
+                kind: ProfileKind::Permanent,
+                provider_id: provider.into(),
+                model: "certificado".into(),
+                reasoning: ReasoningLevel::High,
+                prompt: None,
+                expires_at: None,
+            },
+            &options,
+            now(),
+        )
+        .await
+        .unwrap();
+        engine.set_models(Box::new(move || options.clone()));
+        let main = engine.main_agent().await.unwrap();
+        db.update_agent(
+            main.id,
+            AgentDraft {
+                name: main.name,
+                system_prompt: main.system_prompt,
+                model: "otro".into(),
+                max_steps: main.max_steps,
+                can_delegate: true,
+                profile_id: "fino".into(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        (engine, db, dir, seen)
+    }
+
+    #[tokio::test]
+    async fn an_agent_with_a_profile_runs_with_its_model_and_level() {
+        let (engine, db, _dir, seen) = profiled("compatible").await;
+        let run = only_run(&engine, &db).await;
+        assert_eq!(run.error, None);
+        let body = seen.lock().unwrap()[0].clone();
+        assert!(body.contains(r#""model":"certificado""#), "{body}");
+        assert!(body.contains(r#""reasoning_effort":"high""#), "{body}");
+        assert_eq!(run.provider.as_deref(), Some("compatible"));
+        assert_eq!(run.model.as_deref(), Some("certificado"));
+        assert_eq!(run.profile_id.as_deref(), Some("fino"));
+        assert_eq!(run.reasoning.as_deref(), Some("high"));
+    }
+
+    #[tokio::test]
+    async fn a_profile_that_cannot_run_fails_without_calling_the_provider() {
+        // De otro proveedor o forma de cobro.
+        let (engine, _db, _dir, seen) = profiled("openai").await;
+        assert_eq!(ask(&engine, "hola").await, Err("profile_provider"));
+        assert!(seen.lock().unwrap().is_empty());
+        // Retirado del catálogo, o borrado.
+        let (engine, db, _dir, seen) = profiled("compatible").await;
+        db.remove_profile("fino").await.unwrap();
+        assert_eq!(ask(&engine, "hola").await, Err("profile_invalid"));
+        assert!(seen.lock().unwrap().is_empty());
     }
 
     async fn launch(engine: &Orchestrator) -> Run {

@@ -144,8 +144,12 @@ origin: string,
  * Sin aprobar no se inyecta en ningún contexto.
  */
 approved: boolean, };
-export type AgentView = { id: string, name: string, role: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, };
-export type AgentInput = { id: string | null, name: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, };
+export type AgentView = { id: string, name: string, role: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean,
+/**
+ * Perfil con el que corre; vacío, ninguno.
+ */
+profile_id: string, };
+export type AgentInput = { id: string | null, name: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, profile_id: string, };
 export type RunView = { id: string, agent_id: string, agent_name: string, parent_run_id: string | null,
 /**
  * chat|schedule|hook|delegate.
@@ -158,7 +162,11 @@ provider: string | null, model: string | null, input_tokens: number, output_toke
 /**
  * Parte de los tokens se calculó porque el proveedor no los informó.
  */
-tokens_estimated: boolean, };
+tokens_estimated: boolean,
+/**
+ * Perfil y nivel (`low`|`medium`|`high`) con los que corrió; `null` sin perfil.
+ */
+profile_id: string | null, reasoning: string | null, };
 export type LimitsView = {
 /**
  * De 1 a 1440.
