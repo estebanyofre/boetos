@@ -136,6 +136,8 @@ pub struct ActionScope {
     /// Puede dejarle una tarjeta a la persona: está en un chat o es una ejecución registrada. Un
     /// paso de un workflow, no.
     pub can_ask: bool,
+    /// El chat pertenece a un proyecto: hay una carpeta donde trabajar.
+    pub in_project: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -145,6 +147,7 @@ enum Needs {
     /// Poder dejarle una tarjeta a la persona, aunque no esté delante.
     Card,
     Delegation,
+    Project,
 }
 
 /// Forma de un parámetro.
@@ -495,6 +498,113 @@ static ACTIONS: &[Spec] = &[
             ),
         ],
         example: r#"{"name":"Investigador","system_prompt":"Buscás información, comparás opciones y respondés con un resumen breve."}"#,
+    },
+    // ---- Archivos del proyecto del chat ----
+    Spec {
+        name: "list_files",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Read,
+        help: "Lista una carpeta del proyecto.",
+        params: &[opt(
+            "path",
+            Kind::Text,
+            "Carpeta relativa; vacía es la raíz.",
+        )],
+        example: r#"{"path":"src"}"#,
+    },
+    Spec {
+        name: "search_files",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Read,
+        help: "Busca un texto en los archivos del proyecto.",
+        params: &[
+            req(
+                "query",
+                Kind::Text,
+                "Texto a buscar, sin distinguir mayúsculas.",
+            ),
+            opt(
+                "path",
+                Kind::Text,
+                "Dónde buscar; vacío es todo el proyecto.",
+            ),
+        ],
+        example: r#"{"query":"fn main"}"#,
+    },
+    Spec {
+        name: "read_file",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Read,
+        help: "Lee un archivo de texto del proyecto.",
+        params: &[
+            req(
+                "path",
+                Kind::Text,
+                "Ruta relativa a la carpeta del proyecto.",
+            ),
+            opt(
+                "from_line",
+                Kind::Integer,
+                "Primera línea a leer, para archivos largos.",
+            ),
+        ],
+        example: r#"{"path":"README.md"}"#,
+    },
+    Spec {
+        name: "write_file",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Write,
+        help: "Crea un archivo del proyecto o reemplaza todo su contenido. Para cambiar una parte usá edit_file.",
+        params: &[
+            req(
+                "path",
+                Kind::Text,
+                "Ruta relativa a la carpeta del proyecto.",
+            ),
+            req("content", Kind::Text, "Contenido completo."),
+        ],
+        example: r#"{"path":"notas.txt","content":"hola"}"#,
+    },
+    Spec {
+        name: "edit_file",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Write,
+        help: "Cambia un fragmento de un archivo del proyecto. Leelo antes.",
+        params: &[
+            req(
+                "path",
+                Kind::Text,
+                "Ruta relativa a la carpeta del proyecto.",
+            ),
+            req(
+                "old",
+                Kind::Text,
+                "Texto exacto a reemplazar; tiene que aparecer una sola vez.",
+            ),
+            req("new", Kind::Text, "Texto nuevo."),
+        ],
+        example: r#"{"path":"src/main.rs","old":"let x = 1;","new":"let x = 2;"}"#,
+    },
+    Spec {
+        name: "run_command",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Write,
+        help: "Ejecuta un comando en la carpeta del proyecto (PowerShell en Windows, sh en el resto) y devuelve el código de salida y su salida. Para pruebas, compilaciones y git. No sirve para procesos que quedan corriendo.",
+        params: &[
+            req("command", Kind::Text, "Comando completo."),
+            opt(
+                "timeout_secs",
+                Kind::Integer,
+                "Tope en segundos: 120 si falta, 600 como máximo.",
+            ),
+        ],
+        example: r#"{"command":"git status --short"}"#,
     },
     // ---- Proyectos ----
     Spec {
@@ -969,6 +1079,7 @@ fn offered(
                 Needs::Chat => scope.in_chat,
                 Needs::Card => scope.can_ask,
                 Needs::Delegation => scope.can_delegate,
+                Needs::Project => scope.in_project,
             }
     })
 }
@@ -1310,6 +1421,7 @@ mod tests {
         can_delegate: true,
         in_chat: true,
         can_ask: true,
+        in_project: true,
     };
 
     fn all() -> BTreeSet<ActionGroup> {
@@ -1389,6 +1501,7 @@ mod tests {
             can_delegate: false,
             in_chat: false,
             can_ask: true,
+            in_project: false,
         };
         let run = names(sub, &all());
         for offered in [
@@ -1414,6 +1527,24 @@ mod tests {
         for denied in ["add_mcp_server", "change_setting", "propose_workflow"] {
             assert!(!step.contains(&denied), "{denied}");
         }
+    }
+
+    #[test]
+    fn files_and_commands_are_offered_only_in_a_project_chat() {
+        let outside = ActionScope {
+            in_project: false,
+            ..CHAT
+        };
+        for name in ["read_file", "write_file", "run_command"] {
+            let offered = |scope| {
+                action_tools(scope, &BTreeSet::new())
+                    .iter()
+                    .any(|t| t.name == name)
+            };
+            assert!(offered(CHAT) && !offered(outside), "{name}");
+        }
+        assert_eq!(action_effect("run_command"), Effect::Write);
+        assert_eq!(action_effect("read_file"), Effect::Read);
     }
 
     #[test]

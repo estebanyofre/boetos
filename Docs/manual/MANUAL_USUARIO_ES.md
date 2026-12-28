@@ -239,7 +239,9 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 ## 9. Proyectos
 
-**Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas que querés que Boetos pueda mirar.
+**Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas que querés que Boetos pueda usar.
+
+**Chats de proyecto.** Elegí el proyecto debajo del cuadro del chat, o usá **Nuevo chat en este proyecto** en la pestaña. En ese chat el agente lee el `AGENTS.md` de la carpeta y puede listar, buscar, leer, editar archivos y ejecutar comandos ahí. El nivel del chat decide cuándo te pide permiso: en **Semiautomático**, antes de escribir o ejecutar; en **Automático**, nunca. Los archivos no salen de la carpeta, pero **un comando puede hacer cualquier cosa en tu PC**.
 
 Preguntale por un proyecto y te cuenta su **estado de git** y qué **archivos cambiaron** en los últimos 15 minutos. Solo mira: no cambia nada en la carpeta ni ejecuta herramientas en ella.
 

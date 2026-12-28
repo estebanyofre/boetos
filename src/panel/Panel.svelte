@@ -7,6 +7,7 @@
   import RichContent from './RichContent.svelte';
   import AnswerCard from './AnswerCard.svelte';
   import ApprovalSelect from './ApprovalSelect.svelte';
+  import ProjectSelect from './ProjectSelect.svelte';
   import ResolutionCard from './ResolutionCard.svelte';
   import type { ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import { invoke } from '@tauri-apps/api/core';
@@ -426,6 +427,12 @@
     chatField?.focus();
   }
 
+  /** Chat en blanco dentro de un proyecto; se crea al enviar el primer mensaje. */
+  async function openProjectChat(project: string) {
+    await startConversation();
+    await conversations?.setProject(project);
+  }
+
   async function pickConversation(id: string) {
     historyOpen = false;
     convFailure = '';
@@ -715,6 +722,8 @@
         </form>
         {#if native}
           <div class="chat-approval">
+            <ProjectSelect value={conversations?.project ?? null} projects={orchestra.view?.projects ?? []} testid="panel:project"
+              onchange={(project) => void conversations?.setProject(project)} />
             <ApprovalSelect value={approval} hint testid="panel:approval" onchange={(level) => void conversations?.setApproval(level)} />
           </div>
         {/if}
@@ -730,7 +739,7 @@
         {:then module}
           {#if module && review}
             <module.default {review} view={settings} onchange={(view) => settings = view}
-              {visible} {reduced} initialTab={settingsTab} openConversation={pickConversation}>
+              {visible} {reduced} initialTab={settingsTab} openConversation={pickConversation} {openProjectChat}>
               {#snippet reviewTool()}
                 <ReviewPane {review} {sync} {settings} {conversations} onsettings={() => openSettingsTab('review')}/>
               {/snippet}

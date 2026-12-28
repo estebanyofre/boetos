@@ -58,7 +58,7 @@ crates/
     migrations/                     # Migraciones SQLite versionadas
     src/sqlite/                     # Adaptador SQLite (escritor único)
     src/mcp/                        # Transportes de servidores MCP: stdio (aislado en Windows o de confianza), HTTP remoto y carpetas permitidas
-    src/projects.rs, project_watch.rs   # Proyectos: carpetas registradas, solo lectura
+    src/projects.rs, project_watch.rs   # Proyectos: carpetas registradas; project_files.rs obra dentro de ellas desde sus chats
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
   boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones

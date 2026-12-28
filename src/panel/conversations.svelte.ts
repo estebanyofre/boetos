@@ -45,6 +45,8 @@ export class ConversationSync {
   finished = $state<Finished>();
   /** Nivel elegido sin un chat abierto: lo recibe el próximo que se cree. */
   nextApproval = $state<ApprovalLevel>();
+  /** Proyecto que va a tener el próximo chat, si se eligió antes de crearlo. */
+  nextProject = $state<string | null>(null);
   /** Decisiones ya aplicadas, para que la tarjeta cambie al instante. */
   decided = $state<Record<string, Resolution>>({});
 
@@ -198,6 +200,7 @@ export class ConversationSync {
   startNew() {
     this.#clear();
     this.nextApproval = undefined;
+    this.nextProject = null;
     this.#fail(undefined);
   }
 
@@ -218,7 +221,9 @@ export class ConversationSync {
       if (this.nextApproval && this.nextApproval !== created.approval) {
         created = await this.#api.approve(created.id, this.nextApproval);
       }
+      if (this.nextProject) created = await this.#api.setProject(created.id, this.nextProject);
       this.nextApproval = undefined;
+      this.nextProject = null;
       const firstUnpinned = this.items.findIndex((item) => !item.pinned);
       const at = firstUnpinned < 0 ? this.items.length : firstUnpinned;
       this.items = [...this.items.slice(0, at), created, ...this.items.slice(at)];
@@ -251,6 +256,28 @@ export class ConversationSync {
     } catch (failure) {
       this.#fail(conversationId, errorCode(failure) ?? 'storage');
       // Vuelve a dibujar el selector con el nivel que de verdad rige.
+      this.items = [...this.items];
+    }
+  }
+
+  /** Proyecto del chat elegido o, sin uno, el que va a tener el próximo. */
+  get project(): string | null {
+    return this.selected ? (this.items.find((item) => item.id === this.selected)?.project_id ?? null) : this.nextProject;
+  }
+
+  /** Cambia el proyecto del chat elegido; sin chat, lo recuerda para el próximo. */
+  async setProject(projectId: string | null): Promise<void> {
+    const conversationId = this.selected;
+    if (!conversationId) {
+      this.nextProject = projectId;
+      return;
+    }
+    try {
+      const updated = await this.#api.setProject(conversationId, projectId);
+      this.items = this.items.map((item) => item.id === conversationId ? updated : item);
+      this.#fail(conversationId);
+    } catch (failure) {
+      this.#fail(conversationId, errorCode(failure) ?? 'storage');
       this.items = [...this.items];
     }
   }

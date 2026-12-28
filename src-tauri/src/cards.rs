@@ -484,6 +484,12 @@ pub(crate) fn action_rows(en: bool, action: &Action) -> Vec<ProposalRow> {
                 "model" => say!(en; "Modelo", "Model"),
                 "query" => say!(en; "Búsqueda", "Search"),
                 "project" => say!(en; "Proyecto", "Project"),
+                "path" => say!(en; "Archivo", "File"),
+                "command" => say!(en; "Comando", "Command"),
+                "old" => say!(en; "Antes", "Before"),
+                "new" => say!(en; "Después", "After"),
+                "from_line" => say!(en; "Desde la línea", "From line"),
+                "timeout_secs" => say!(en; "Tope en segundos", "Time limit (seconds)"),
                 "inputs" => say!(en; "Entradas", "Inputs"),
                 "limit" => say!(en; "Máximo", "Maximum"),
                 "server" => say!(en; "Servidor", "Server"),
@@ -528,6 +534,19 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
             say!(en; "Crear hook «{}» ({})", "Create hook “{}” ({})", name, event)
         }
         Action::ListProjects => say!(en; "Listar proyectos", "List projects"),
+        Action::ListFiles { path } if path.is_empty() => {
+            say!(en; "Listar el proyecto", "List the project")
+        }
+        Action::ListFiles { path } => say!(en; "Listar {path}", "List {path}"),
+        Action::SearchFiles { query, .. } => {
+            say!(en; "Buscar «{query}» en el proyecto", "Search the project for “{query}”")
+        }
+        Action::ReadFile { path, .. } => say!(en; "Leer {path}", "Read {path}"),
+        Action::WriteFile { path, .. } => say!(en; "Escribir {path}", "Write {path}"),
+        Action::EditFile { path, .. } => say!(en; "Editar {path}", "Edit {path}"),
+        Action::RunCommand { command, .. } => {
+            say!(en; "Ejecutar: {command}", "Run: {command}")
+        }
         Action::ProjectStatus { project } => {
             say!(en; "Estado del proyecto {}", "Status of project {}", project)
         }

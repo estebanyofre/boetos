@@ -361,10 +361,42 @@ pub fn cron_is_acceptable(expr: &str) -> bool {
         .is_some_and(|gap| gap >= MIN_INTERVAL_SECS)
 }
 
-/// Acciones que un modelo puede pedir. Ninguna sale del proceso.
+/// Acciones que un modelo puede pedir. Las de archivos y comandos obran en la carpeta del
+/// proyecto del chat; el resto no sale del proceso.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
+    /// Archivos de la carpeta del proyecto del chat (un nivel).
+    ListFiles {
+        #[serde(default)]
+        path: String,
+    },
+    /// Busca un texto en los archivos del proyecto del chat.
+    SearchFiles {
+        query: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// Lee un archivo del proyecto del chat.
+    ReadFile {
+        path: String,
+        #[serde(default)]
+        from_line: Option<u32>,
+    },
+    /// Crea o reemplaza un archivo del proyecto del chat.
+    WriteFile { path: String, content: String },
+    /// Reemplaza un fragmento de un archivo del proyecto del chat.
+    EditFile {
+        path: String,
+        old: String,
+        new: String,
+    },
+    /// Ejecuta un comando en la carpeta del proyecto del chat.
+    RunCommand {
+        command: String,
+        #[serde(default)]
+        timeout_secs: Option<u32>,
+    },
     /// Pide que se le ofrezca otro grupo de acciones ([`crate::ActionGroup`]). Sin efectos.
     LoadActions { group: String },
     /// Encarga un objetivo a un subagente (por nombre) y devuelve el id de la ejecución.
