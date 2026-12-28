@@ -21,7 +21,8 @@ android {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "app.boetos.mobile"
         minSdk = 30
-        targetSdk = 37
+        // Con 37, Android pide un permiso aparte para llegar a la PC por la red local.
+        targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }

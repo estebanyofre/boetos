@@ -31,3 +31,7 @@ tauri-plugin-barcode-scanner = "2"
 lto = true
 codegen-units = 1
 strip = true
+
+# Sin símbolos: con ellos el APK de desarrollo pesa más de 300 MB.
+[profile.dev]
+strip = true
