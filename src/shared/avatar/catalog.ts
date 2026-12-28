@@ -38,6 +38,17 @@ export type AnimationId = keyof typeof catalog;
 export const animationIds = Object.keys(catalog) as AnimationId[];
 export const animation = (id: AnimationId): Animation => catalog[id];
 
+/** Etapa de lo delegado desde un chat; la publica el host a partir de hechos observados. */
+export type DelegationStage = 'planning' | 'delegating' | 'waiting_for_tool' | 'consolidating';
+
+export const delegationAnimation: Record<DelegationStage, AnimationId> = {
+  planning: 'thinking',
+  // Respaldo de `delegating`, igual que en las tareas.
+  delegating: 'executing',
+  waiting_for_tool: 'tooling',
+  consolidating: 'analyzing',
+};
+
 export function animationFor(activity: DemoActivity): AnimationId {
   switch (activity.state) {
     case 'queued': return 'thinking';

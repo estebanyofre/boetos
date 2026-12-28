@@ -62,6 +62,8 @@ El avatar cambia de animación según lo que pasa:
 | Éxito / aviso / error | Terminó bien, hay algo que mirar o falló |
 | Dormido | Llevás un rato sin interactuar |
 
+Cuando delega en otro agente desde el chat, el avatar muestra en qué anda: pensando (el otro agente planifica), trabajando, esperando una herramienta y analizando lo que volvió.
+
 - **Insignia roja de micrófono** (abajo a la derecha): se ve a simple vista cuando el micrófono está activo. Un clic en ella lo apaga.
 - **Frase de activación oída**: el avatar hace una reacción corta, suena un aviso y dice «Te estoy escuchando».
 - **Sonidos y efectos**: hay sonidos al cambiar de animación y al aparecer o desaparecer. Se apagan o regulan en [Ajustes › General](#15-ajustes-generales-inicio-tamaño-límites-y-sonidos).

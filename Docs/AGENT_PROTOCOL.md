@@ -13,6 +13,7 @@ Este documento describe **lo que existe**. Lo que se diseñó y todavía no est�
 - **Prompt de sistema:** instrucciones del agente (o las de la app si están vacías), acciones disponibles, agentes a los que puede delegar, proyectos, memorias recientes y las skills aprobadas que le tocan por su perfil, hasta 30 000 caracteres de skills.
 - El principal obtiene el resultado de un subagente con `wait_run` o `run_status`. Por defecto es texto libre y recortado, sin validación.
 - **Resultado con esquema.** Si va a alimentar otra etapa, se delega con `task` (`research` o `project_status`) y la ejecución exige `agent_result@1.0.0` (`crates/boetos-tasks/schemas/`): resumen y afirmaciones que citan fuentes por identificador. El anfitrión numera (`S1`, `S2`…) cada lectura que salió bien con `call_mcp_tool`, `project_status` o `recall`; una afirmación sin fuentes se muestra como «sin fuente» y un identificador que no existe, en `sources` o escrito como `[S9]`, invalida la respuesta. Hay una sola reparación; si sigue mal, la ejecución queda `failed` con `invalid_output` y sin resultado. El informe de validación, con la versión del esquema, se guarda en la ejecución. El esquema no comprueba que la fuente diga lo que se le atribuye ni revisa direcciones escritas dentro del texto.
+- **Etapas hacia el avatar.** Solo para lo delegado desde un chat, el anfitrión publica `delegation_stage` con hechos observados: `planning` (el subagente espera su primera respuesta del modelo), `delegating` (ya respondió y sigue trabajando), `waiting_for_tool` (espera un `call_mcp_tool`) y `consolidating` (el chat leyó un resultado terminado y sigue respondiendo). Con varias a la vez gana la herramienta, después el trabajo y la planificación. No todas aparecen siempre: un subagente que contesta de una pasa de `planning` a `consolidating`. No se persisten ni se repiten si el avatar se recarga.
 
 Un **perfil de modelo** es otra cosa: agrupa proveedor, modelo y nivel de razonamiento, y recibe asignaciones de servidores MCP y skills.
 
@@ -152,5 +153,4 @@ Nada de esta sección existe todavía. Es la dirección acordada; se revisa ante
 - **Modelos por perfil.** Falta que el catálogo evaluado declare los niveles bajo y alto (hoy solo el de fábrica) y poder usar un proveedor distinto del chat.
 - **Agentes temporales.** Que el Coordinador arme uno para una sola tarea, sin que quede en el catálogo.
 - **Configuración reproducible.** Guardar con cada ejecución la versión de las instrucciones usadas.
-- **Etapas visibles.** Que la delegación emita `planning`, `delegating`, `waiting_for_tool` y `consolidating` hacia el avatar. Hoy solo lo hace la revisión dividida.
 - **Capacidades por subtarea.** Skills y herramientas asignadas por agente, con el mínimo necesario.

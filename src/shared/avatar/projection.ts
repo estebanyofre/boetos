@@ -1,4 +1,4 @@
-import { animation, animationFor, type AnimationId } from './catalog';
+import { animation, animationFor, delegationAnimation, type AnimationId, type DelegationStage } from './catalog';
 import { idle, type ChatPhase, type DemoActivity, type GestureEvent } from '../visual-host';
 
 const work = new Set<AnimationId>(['thinking', 'analyzing', 'executing', 'tooling', 'stopping']);
@@ -28,6 +28,7 @@ export function avatarProjection(update: (visual: Visual) => void) {
   let listening = false;
   let approval = false;
   let chat: ChatPhase = 'idle';
+  let delegated: DelegationStage | null = null;
 
   function draw(pose: AnimationId, greeting = false, badge = motion.badge) {
     if (pose === motion.pose && greeting === motion.greeting && badge === motion.badge) return;
@@ -49,9 +50,11 @@ export function avatarProjection(update: (visual: Visual) => void) {
       draw('approval', false, false);
       return;
     }
-    // Sin trabajo de tareas, la respuesta del chat dicta la pose: razonando, escribiendo o con una herramienta.
+    // Sin trabajo de tareas dicta lo delegado y, si no hay, la respuesta del chat: razonando,
+    // escribiendo o con una herramienta.
     let target = animationFor(activity);
-    if (target === 'ready' && chat !== 'idle') {
+    if (target === 'ready' && delegated) target = delegationAnimation[delegated];
+    else if (target === 'ready' && chat !== 'idle') {
       target = chat === 'thinking' ? 'thinking' : chat === 'writing' ? 'executing' : 'tooling';
     }
     if (work.has(target)) {
@@ -150,6 +153,14 @@ export function avatarProjection(update: (visual: Visual) => void) {
       chat = value;
       lastInteraction = changedAt = performance.now();
       if (value !== 'idle') resultSeen = false;
+      if (!interaction) resolve();
+    },
+    /** Etapa de lo delegado desde un chat (la manda el host); `null` si no hay nada en curso. */
+    delegation(value: DelegationStage | null) {
+      if (delegated === value) return;
+      delegated = value;
+      lastInteraction = changedAt = performance.now();
+      if (value) resultSeen = false;
       if (!interaction) resolve();
     },
     /** Se oyó la frase de activación: una reacción corta, salvo que ya haya otra o haya movimiento reducido. */

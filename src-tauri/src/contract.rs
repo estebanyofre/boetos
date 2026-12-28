@@ -1107,6 +1107,9 @@ pub const PUSH_TO_TALK_EVENT: &str = "push_to_talk";
 pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
 /// Al avatar: si hay alguna pausa de workflow esperando (`true`/`false`).
 pub const WORKFLOW_WAITING_EVENT: &str = "workflow_waiting";
+/// Al avatar: etapa de lo delegado desde un chat (`"planning"`, `"delegating"`,
+/// `"waiting_for_tool"`, `"consolidating"`) o `null` si no queda nada.
+pub const DELEGATION_STAGE_EVENT: &str = "delegation_stage";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]

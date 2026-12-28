@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use crate::contract::{AVATAR_LABEL, DELEGATION_STAGE_EVENT};
+use crate::delegation_stage::{DelegationStage, Delegations};
 use boetos_provider::{
     CancellationToken, ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, Effort,
     ProviderError, ProviderKind, TokenUsage, ToolSpec, supports_tools,
@@ -60,6 +62,8 @@ use crate::{
 type ModelsFn = Box<dyn Fn() -> Vec<ModelOption> + Send + Sync>;
 
 /// Ejecuciones de subagentes simultáneas; las demás esperan en cola.
+/// Recibe la etapa de lo delegado desde un chat; `None` si no queda nada.
+type StageFn = Box<dyn Fn(Option<&'static str>) + Send + Sync>;
 const CONCURRENT_RUNS: usize = 4;
 /// Ejecuciones vivas (en cola o corriendo) que se admiten a la vez.
 const MAX_LIVE_RUNS: usize = 12;
@@ -97,6 +101,9 @@ type Boxed = Pin<Box<dyn Future<Output = ()> + Send>>;
 type ProviderFuture = Pin<Box<dyn Future<Output = Result<Provider, &'static str>> + Send>>;
 
 struct Inner {
+    /// Lo delegado desde un chat y dónde publicar su etapa.
+    delegations: Mutex<Delegations>,
+    stage: OnceLock<StageFn>,
     /// Lo leído por cada ejecución que exige un resultado con esquema, numerado por el anfitrión.
     sources: Mutex<HashMap<String, Vec<Source>>>,
     /// Acciones que esperan la decisión de la persona, por id de tarjeta.
@@ -414,6 +421,12 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         // Antes había un interruptor global de autonomía; ahora manda el nivel de cada chat.
         let _ = std::fs::remove_file(dir.join("autonomy.flag"));
     }
+    engine.set_stage_sink({
+        let app = app.clone();
+        Box::new(move |stage| {
+            shell::report(app.emit_to(AVATAR_LABEL, DELEGATION_STAGE_EVENT, stage));
+        })
+    });
     app.manage(engine.clone());
     let ticker = engine.clone();
     tauri::async_runtime::spawn(async move {
@@ -456,6 +469,8 @@ impl Orchestrator {
             inbox,
             provider,
             sources: Mutex::default(),
+            delegations: Mutex::default(),
+            stage: OnceLock::new(),
             live: Mutex::default(),
             automatic: Mutex::default(),
             permits: Arc::new(Semaphore::new(CONCURRENT_RUNS)),
@@ -470,6 +485,27 @@ impl Orchestrator {
     /// Conecta el puerto de ajustes y MCP del anfitrión. Solo se puede una vez.
     pub fn set_models(&self, models: ModelsFn) {
         let _ = self.0.models.set(models);
+    }
+
+    /// Quién recibe la etapa de lo delegado desde un chat cada vez que cambia.
+    pub fn set_stage_sink(&self, sink: StageFn) {
+        let _ = self.0.stage.set(sink);
+    }
+
+    /// Aplica un hecho a lo delegado y publica la etapa si cambió.
+    fn stage(&self, apply: impl FnOnce(&mut Delegations)) {
+        let Ok(mut all) = self.0.delegations.lock() else {
+            return;
+        };
+        let before = all.stage();
+        apply(&mut all);
+        let after = all.stage();
+        // Con el candado puesto: dos cambios no llegan cruzados.
+        if before != after
+            && let Some(sink) = self.0.stage.get()
+        {
+            sink(after.map(DelegationStage::as_str));
+        }
     }
 
     pub fn set_host(&self, host: Arc<dyn AgentHost>) {
@@ -714,6 +750,10 @@ impl Orchestrator {
                 .await;
             return Err("storage");
         }
+        let from_chat = source == RunSource::Delegate && run.parent_run_id.is_none();
+        if from_chat && run.conversation_id.is_some() {
+            self.stage(|all| all.start(&run.id));
+        }
         // Se registra antes de lanzarla: desde que se ve, se puede cancelar. Si la cancelaron en
         // el instante anterior, ya quedó cerrada y no llega a arrancar.
         let token = owner.child_token();
@@ -794,6 +834,7 @@ impl Orchestrator {
         if let Ok(mut live) = self.0.live.lock() {
             live.remove(id);
         }
+        self.stage(|all| all.finish(id));
         self.0.finished.notify_waiters();
         self.changed();
         closed
@@ -1119,6 +1160,27 @@ impl Orchestrator {
     /// pasarse se detiene además lo que haya delegado.
     #[allow(clippy::too_many_arguments)]
     pub async fn converse_counting(
+        &self,
+        agent: &Agent,
+        messages: Vec<ChatMessage>,
+        run_id: Option<&str>,
+        conversation: Option<&str>,
+        cancel: &CancellationToken,
+        sink: &mut (dyn FnMut(&str) + Send),
+        spent: &mut ModelUsage,
+    ) -> Result<String, &'static str> {
+        let reply = self
+            .limited(agent, messages, run_id, conversation, cancel, sink, spent)
+            .await;
+        if let (None, Some(chat)) = (run_id, conversation) {
+            self.stage(|all| all.answered(chat));
+        }
+        reply
+    }
+
+    /// Una respuesta completa dentro de los topes de tiempo y tokens.
+    #[allow(clippy::too_many_arguments)]
+    async fn limited(
         &self,
         agent: &Agent,
         messages: Vec<ChatMessage>,
@@ -1513,6 +1575,9 @@ impl Orchestrator {
                     .map(|result| neutralize_reserved_fences(&result.render()))
                     .map_err(|_| "invalid_output");
             }
+            if let Some(id) = run_id {
+                self.stage(|all| all.step(id, DelegationStage::Delegating));
+            }
             // La última respuesta vale aunque se haya pasado; empezar algo más, no.
             if spent.total() >= max_tokens {
                 return Err("run_tokens");
@@ -1627,9 +1692,16 @@ impl Orchestrator {
                 let from_host = is_host_action(&action);
                 let reads_runs =
                     matches!(action, Action::WaitRun { .. } | Action::RunStatus { .. });
+                let tool_of = run_id.filter(|_| matches!(action, Action::CallMcpTool { .. }));
+                if let Some(id) = tool_of {
+                    self.stage(|all| all.step(id, DelegationStage::WaitingForTool));
+                }
                 let (outcome, block) = self
                     .attempt(action, agent, run_id, conversation, cancel)
                     .await;
+                if let Some(id) = tool_of {
+                    self.stage(|all| all.step(id, DelegationStage::Delegating));
+                }
                 if let Some((fence, cuts)) = block {
                     sink(&format!("\n\n{fence}\n"));
                     visible.push(fence);
@@ -2175,7 +2247,10 @@ impl Orchestrator {
                 Err(_) => return Err("Error de almacenamiento.".into()),
             },
             Action::RunStatus { id } => match db.run(id).await {
-                Ok(run) => self.describe_run(&run).await,
+                Ok(run) => {
+                    self.note_read(&run.id, run_id, conversation).await;
+                    self.describe_run(&run).await
+                }
                 Err(_) => return Err("No existe esa ejecución.".into()),
             },
             Action::WaitRun { id, timeout_secs } => {
@@ -2183,6 +2258,7 @@ impl Orchestrator {
                 // Quien espera no ocupa un lugar: puede ser el que le falta a la que espera.
                 let yielded = run_id.filter(|run| self.set_permit(run, None));
                 let text = self.wait_run(&id, limit, cancel).await;
+                self.note_read(&id, run_id, conversation).await;
                 if let Some(run) = yielded {
                     let permit = self.permit(cancel).await;
                     self.set_permit(run, permit);
@@ -2644,6 +2720,20 @@ impl Orchestrator {
                     .join("\n")
             }
             _ => "La conversación de origen ya no existe.".into(),
+        }
+    }
+
+    /// El chat acaba de leer una ejecución que delegó: si ya terminó, está consolidando.
+    async fn note_read(&self, id: &str, run_id: Option<&str>, conversation: Option<&str>) {
+        let (None, Some(chat)) = (run_id, conversation) else {
+            return;
+        };
+        if let Ok(run) = self.0.db.run(id.to_owned()).await
+            && run.state.is_terminal()
+            && run.source == RunSource::Delegate
+            && run.conversation_id.as_deref() == Some(chat)
+        {
+            self.stage(|all| all.consolidate(chat));
         }
     }
 
@@ -4662,6 +4752,89 @@ mod tests {
         assert_eq!(sub.error.as_deref(), Some("invalid_output"));
         assert_eq!(sub.result, None);
         assert_eq!(report["valid"], false);
+    }
+
+    #[tokio::test]
+    async fn a_delegation_from_a_chat_goes_through_its_observed_stages() {
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        let (engine, db, _dir, _host) =
+            delegating(
+                move || match step.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                    0 => call("t"),
+                    _ => "hecho-x".into(),
+                },
+            )
+            .await;
+        let seen: Arc<Mutex<Vec<Option<&'static str>>>> = Arc::default();
+        let stages = Arc::clone(&seen);
+        engine.set_stage_sink(Box::new(move |stage| stages.lock().unwrap().push(stage)));
+        let main = engine.main_agent().await.unwrap();
+        let chat = db.create_conversation("Charla").await.unwrap();
+        db.set_conversation_approval(&chat.id, ApprovalLevel::Automatic)
+            .await
+            .unwrap();
+        engine
+            .converse_in(
+                &main,
+                user("delegá"),
+                None,
+                Some(&chat.id),
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+        let seen: Vec<&str> = seen.lock().unwrap().iter().flatten().copied().collect();
+        assert_eq!(
+            seen,
+            [
+                "planning",
+                "delegating",
+                "waiting_for_tool",
+                "delegating",
+                "consolidating"
+            ]
+        );
+        assert_eq!(engine.0.delegations.lock().unwrap().stage(), None);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_delegation_leaves_no_stage_and_no_late_result() {
+        let (engine, db, _dir, _host) = delegating(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            "tarde".into()
+        })
+        .await;
+        let main = engine.main_agent().await.unwrap();
+        let chat = db.create_conversation("Charla").await.unwrap();
+        db.set_conversation_approval(&chat.id, ApprovalLevel::Automatic)
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        engine.set_stage_sink(Box::new(move |stage| {
+            if stage == Some("planning") {
+                stop.cancel();
+            }
+        }));
+        let reply = engine
+            .converse_in(
+                &main,
+                user("delegá"),
+                None,
+                Some(&chat.id),
+                &cancel,
+                &mut |_| {},
+            )
+            .await;
+        assert_eq!(reply, Err("cancelled"));
+        let runs = all_closed(&db).await;
+        assert!(
+            runs.iter()
+                .all(|r| r.state == RunState::Cancelled && r.result.is_none()),
+            "{runs:?}"
+        );
+        assert_eq!(engine.0.delegations.lock().unwrap().stage(), None);
     }
 
     async fn launch(engine: &Orchestrator) -> Run {
