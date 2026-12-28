@@ -10,6 +10,7 @@ mod conversation_ipc;
 mod credential_ipc;
 mod credentials;
 mod data_dir;
+mod delegation_stage;
 mod desktop_host;
 mod desktop_open;
 mod export_case_ipc;

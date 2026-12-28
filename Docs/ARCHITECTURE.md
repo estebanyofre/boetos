@@ -116,7 +116,7 @@ flowchart LR
 
 ## Etapas
 
-El estado del intento rige las transiciones; la **etapa** describe qué ocurre dentro de `running` y alimenta al avatar y al panel. El contrato define ocho etapas: `preparing_input`, `sending`, `streaming`, `verifying` y `repairing` en el recorrido directo, y `planning`, `delegating` y `consolidating` en la revisión dividida ([UML](UML.md#etapas-dentro-de-running)). Solo el servicio de tareas emite etapas, a partir de hechos observados. Un cambio de etapa se persiste como evento con su mensaje localizable; no admite porcentajes. `waiting_for_tool` y `waiting_for_approval` todavía no existen en el contrato: la orquestación registra esos momentos como pasos de ejecución, no como etapas ([Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md)).
+El estado del intento rige las transiciones; la **etapa** describe qué ocurre dentro de `running` y alimenta al avatar y al panel. El contrato define ocho etapas: `preparing_input`, `sending`, `streaming`, `verifying` y `repairing` en el recorrido directo, y `planning`, `delegating` y `consolidating` en la revisión dividida ([UML](UML.md#etapas-dentro-de-running)). En las tareas solo el servicio de tareas emite etapas, a partir de hechos observados; lo delegado desde un chat tiene las suyas, efímeras, que publica el orquestador ([protocolo](AGENT_PROTOCOL.md)). Un cambio de etapa se persiste como evento con su mensaje localizable; no admite porcentajes. `waiting_for_tool` y `waiting_for_approval` no son etapas de tarea: la orquestación registra esos momentos como pasos de ejecución ([Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md)).
 
 ## Ejecución, cancelación y recuperación
 

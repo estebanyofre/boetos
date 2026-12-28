@@ -62,6 +62,8 @@ The avatar changes animation depending on what is happening:
 | Success / warning / error | It finished well, something needs a look, or it failed |
 | Asleep | You have not interacted for a while |
 
+When it delegates to another agent from the chat, the avatar shows what is going on: thinking (the other agent is planning), working, waiting for a tool and analyzing what came back.
+
 - **Red microphone badge** (bottom right): clearly visible whenever the microphone is active. Click it to turn the microphone off.
 - **Wake phrase heard**: the avatar makes a short reaction, a chime plays and it says "I'm listening to you".
 - **Sounds and effects**: there are sounds when the animation changes and when it appears or disappears. Turn them off or adjust them in [Settings › General](#15-general-settings-startup-size-limits-and-sounds).
