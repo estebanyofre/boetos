@@ -7,6 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
+use boetos_tasks::sends_to_others;
 use boetos_tasks::{AGENT_PROFILE_ID, CatalogItem, GatewayError, SqliteRepository};
 use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
@@ -238,6 +239,11 @@ impl NodeHost for DesktopWorkflowHost {
             .ok_or_else(|| {
                 format!("no hay una herramienta habilitada «{server}:{tool}» (Ajustes › MCP)")
             })?;
+        if sends_to_others(tool) {
+            return Err(format!(
+                "«{server}:{tool}» envía o invita a terceros y un workflow no puede pedir tu aprobación para eso: hacelo desde el chat."
+            ));
+        }
         // La clave empieza con el id de la ejecución raíz: manda el permiso de ese workflow.
         let run = key.split(':').next().unwrap_or_default().to_owned();
         if !found.granted

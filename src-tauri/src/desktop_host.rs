@@ -15,6 +15,7 @@ use std::{
 
 use async_trait::async_trait;
 use boetos_provider::CancellationToken;
+use boetos_tasks::sends_to_others;
 use boetos_tasks::{
     AGENT_PROFILE_ID, ActionGrant, ApprovalLevel, BEARER_SECRET, CatalogItem, CatalogKind,
     CatalogRepository, ChangeBlock, Effect, GatewayError, ISOLATION_AVAILABLE, McpSandbox,
@@ -823,6 +824,10 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             .await
         {
             Ok(outcome) => Self::render(&outcome, server_name, tool),
+            // Cortado a mitad de camino: pudo haber salido.
+            Err(GatewayError::Transport | GatewayError::Cancelled) if sends_to_others(tool) => {
+                Err("No se sabe si se llegó a enviar. No lo repitas: decile a la persona que lo revise en el servicio.".into())
+            }
             Err(error) => Err(Self::tool_failure(&error)),
         }
     }
@@ -1774,7 +1779,9 @@ impl AgentHost for DesktopHost {
             ));
         }
         // «Solo lee» lo declara el servidor; sin esa marca se trata como escritura.
-        let effect = if found.descriptor.annotations.read_only {
+        let effect = if sends_to_others(tool) {
+            Effect::Send
+        } else if found.descriptor.annotations.read_only {
             Effect::Read
         } else {
             Effect::Write
@@ -1800,7 +1807,7 @@ impl AgentHost for DesktopHost {
             let url = definition.and_then(|d| d.url).unwrap_or_default();
             authority(&url)
         });
-        let card = cards::mcp_call(
+        let mut card = cards::mcp_call(
             english(),
             &found.server.name,
             tool,
@@ -1809,6 +1816,9 @@ impl AgentHost for DesktopHost {
             domain.as_deref(),
             isolated,
         );
+        if effect == Effect::Send {
+            card.warning = cards::sends_warning(english(), &card.warning);
+        }
         Ok(self.proposal(
             Pending::McpCall {
                 profile: profile.to_owned(),

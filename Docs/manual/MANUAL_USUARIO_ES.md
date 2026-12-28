@@ -108,7 +108,7 @@ Al final ves un **resumen**: tocá una respuesta para cambiarla y después **Env
 
 ### Cuándo te pide permiso
 
-Debajo del campo de texto elegís **cuándo te pide permiso** en ese chat: **Manual** (siempre, también para leer), **Semiautomático** (lee sin preguntar y te pide permiso para lo que cambia algo; es el nivel inicial) o **Automático** (no te pide permiso). El cambio rige desde la próxima acción. En Ajustes › Agentes definís el nivel de los chats nuevos y retirás lo que hayas permitido siempre. Usá Automático con cuidado: un texto ajeno, como una web o un correo, podría hacerlo actuar sin que lo revises.
+Debajo del campo de texto elegís **cuándo te pide permiso** en ese chat: **Manual** (siempre, también para leer), **Semiautomático** (lee sin preguntar y te pide permiso para lo que cambia algo; es el nivel inicial) o **Automático** (no te pide permiso). Hay una excepción: **enviar o invitar a otras personas** (un correo, una invitación) te pide permiso siempre, en cualquier nivel, mostrándote qué se va a enviar, y no se puede permitir «siempre»; un workflow no puede hacerlo. El cambio rige desde la próxima acción. En Ajustes › Agentes definís el nivel de los chats nuevos y retirás lo que hayas permitido siempre. Usá Automático con cuidado: un texto ajeno, como una web o un correo, podría hacerlo actuar sin que lo revises.
 
 ## 5. Elegir el modelo: clave o cuenta de ChatGPT
 
