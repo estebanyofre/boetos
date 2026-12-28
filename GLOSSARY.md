@@ -19,6 +19,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Preferencia | Ajuste del host guardado por clave (idioma, proveedor, shell, retención, chat). Un valor ausente o inválido se lee como el predeterminado. |
 | Agente | Agente configurable: nombre, prompt de sistema, modelo, límite de vueltas por ejecución y permiso para delegar. Su rol es `main` o `sub`. |
 | Agente principal | El único agente con rol `main`; habla con la persona y coordina. |
+| Agente temporal | Subagente que Boetos crea para una sola tarea: admite una ejecución y al terminar deja de listarse; su historial se conserva. No confundir con perfil temporal, que es un perfil de modelo con vencimiento. |
 | Coordinador | Agente principal y único punto de entrada de las solicitudes del usuario. Resuelve o delega en subagentes y consolida resultados. No confundir con el servicio de tareas ni con el coordinador de revisión, que es código: reparte una revisión por grupos dentro de un mismo intento. |
 | Subagente | Agente con rol `sub`: ejecuta lo que le delega otro agente, registrado como ejecución hija. |
 | Ejecución | Una vuelta de un agente sobre un objetivo, con estado propio (`queued`, `running`, `completed`, `failed`, `cancelled`) y origen (`chat`, `schedule`, `hook`, `delegate`). No pasa por el servicio de tareas; una delegación crea una ejecución hija. |

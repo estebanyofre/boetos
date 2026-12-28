@@ -161,3 +161,71 @@ async fn an_assigned_skill_reaches_only_its_profiles() {
     db.revoke_item("fino", &ids[1]).await.unwrap();
     assert_eq!(names(AGENT_PROFILE_ID).await, ["Fina", "Libre", "Rápida"]);
 }
+
+fn draft(name: &str) -> AgentDraft {
+    AgentDraft {
+        name: name.into(),
+        system_prompt: "Ayuda.".into(),
+        model: String::new(),
+        max_steps: 4,
+        can_delegate: false,
+        profile_id: "fino".into(),
+    }
+}
+
+fn authority() -> RunAuthority {
+    RunAuthority {
+        conversation_id: None,
+        approval: ApprovalLevel::Automatic,
+    }
+}
+
+#[tokio::test]
+async fn a_temporary_agent_runs_once_and_leaves_its_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open(&dir).await;
+    let listed = async || {
+        let agents = db.agents().await.unwrap();
+        agents.into_iter().map(|a| a.name).collect::<Vec<_>>()
+    };
+    let agent = db
+        .create_temporary_agent(draft("Fugaz"), 100)
+        .await
+        .unwrap();
+    assert_eq!(listed().await, ["Fugaz"]);
+    let trigger = TriggerDraft {
+        kind: TriggerKind::Schedule,
+        name: "Diario".into(),
+        agent_id: Some(agent.id.clone()),
+        prompt: "x".into(),
+        cron: Some("0 9 * * *".into()),
+        event: None,
+        approval: ApprovalLevel::Automatic,
+    };
+    assert!(matches!(
+        db.create_trigger(trigger, Origin::User, 100).await,
+        Err(RepositoryError::InvalidInput)
+    ));
+    let run = async || {
+        db.create_run(
+            agent.id.clone(),
+            None,
+            RunSource::Delegate,
+            "una tarea".into(),
+            authority(),
+            100,
+        )
+        .await
+    };
+    let first = run().await.unwrap();
+    // Mientras corre sigue figurando, pero no admite otra.
+    assert_eq!(listed().await, ["Fugaz"]);
+    assert!(matches!(run().await, Err(RepositoryError::NotFound)));
+    db.start_run(first.id.clone(), 101).await.unwrap();
+    db.finish_run(first.id.clone(), RunState::Completed, None, None, 102)
+        .await
+        .unwrap();
+    assert!(listed().await.is_empty());
+    assert!(matches!(run().await, Err(RepositoryError::NotFound)));
+    assert_eq!(db.run(first.id).await.unwrap().agent_name, "Fugaz");
+}

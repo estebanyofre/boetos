@@ -168,7 +168,7 @@ Mientras Boetos habla o responde, no te escucha (para no oírse a sí mismo).
 **Ajustes › Agentes.** *Boetos* es el agente con el que conversás: coordina a los demás, les encarga tareas y las supervisa. Podés:
 
 - Cambiar sus **instrucciones**, su **modelo** (se elige de la lista del proveedor) y su máximo de vueltas.
-- Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los puede crear Boetos.
+- Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los puede crear Boetos, incluso **temporales**, para una sola tarea: cuando terminan salen de la lista, y lo que hicieron queda en Actividad.
 - Elegir la **aprobación en los chats nuevos** y retirar lo que hayas **permitido siempre** ([cuándo te pide permiso](#cuándo-te-pide-permiso)).
 
 **Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado, los **tokens** que consumió y el **registro paso a paso**. «≈» indica que el número es aproximado porque el proveedor no informó todo. Podés detener una ejecución.

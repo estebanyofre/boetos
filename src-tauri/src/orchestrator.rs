@@ -2100,6 +2100,11 @@ impl Orchestrator {
                     Err("busy") => {
                         return Err("Hay demasiadas ejecuciones en curso; esperá a que terminen.".into());
                     }
+                    Err("not_found") => {
+                        return Err(format!(
+                            "«{agent}» es de una sola tarea y ya la tiene: creá otro."
+                        ));
+                    }
                     Err(code) => return Err(format!("No se pudo delegar ({code}).")),
                 }
             }
@@ -2116,6 +2121,7 @@ impl Orchestrator {
                 name,
                 system_prompt,
                 model,
+                temporary,
             } => {
                 if !caller.can_delegate {
                     return denied();
@@ -2130,7 +2136,12 @@ impl Orchestrator {
                     can_delegate: false,
                     profile_id: caller.profile_id.clone(),
                 };
-                match db.create_agent(draft, now()).await {
+                let created = if temporary {
+                    db.create_temporary_agent(draft, now()).await
+                } else {
+                    db.create_agent(draft, now()).await
+                };
+                match created {
                     Ok(agent) => {
                         self.changed();
                         format!("Agente «{}» creado.", agent.name)
@@ -4405,6 +4416,27 @@ mod tests {
         let agents = db.agents().await.unwrap();
         let new = agents.iter().find(|a| a.name == "Nuevo").expect("creado");
         assert_eq!(new.profile_id, AGENT_PROFILE_ID);
+    }
+
+    #[tokio::test]
+    async fn a_temporary_agent_is_gone_once_its_task_ends() {
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        let base = fake_model(move |_| {
+            let action = match step.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => r#"{"action":"create_agent","name":"Fugaz","system_prompt":"Tarea puntual.","temporary":true}"#,
+                1 => r#"{"action":"delegate","agent":"Fugaz","goal":"ayudar"}"#,
+                _ => return "Listo.".into(),
+            };
+            format!("```boetos-action\n{action}\n```")
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        launch(&engine).await;
+        let runs = all_closed(&db).await;
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert!(runs.iter().any(|r| r.agent_name == "Fugaz"));
+        let agents = db.agents().await.unwrap();
+        assert!(agents.iter().all(|a| a.name != "Fugaz"));
     }
 
     async fn launch(engine: &Orchestrator) -> Run {

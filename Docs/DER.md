@@ -30,7 +30,7 @@ La migración 0020 (TK #94) agrega el nivel de aprobación (`manual`, `semi_auto
 
 La migración 0021 (TK #98) registra el consumo y los topes. `agent_run` suma proveedor, modelo, tokens de entrada y salida, y `tokens_estimated` si el proveedor no informó alguna llamada y se calculó por el texto (cuatro caracteres por token). `message_usage` guarda lo mismo por respuesta del chat y se borra con su mensaje. `run_limit` tiene una sola fila con los topes por ejecución (30 minutos y un millón de tokens de fábrica). La retención sigue en la preferencia `retention` (`{"keep_days": n}`, sin esa clave se conserva todo).
 
-La migración 0022 (TK #147) guarda en `agent` el perfil con el que corre (`profile_id`, vacío sin perfil; no es clave foránea: un perfil borrado deja al agente sin poder correr hasta que la persona elija otro) y en `agent_run` el perfil y el nivel de razonamiento usados.
+La migración 0022 (TK #147) guarda en `agent` el perfil con el que corre (`profile_id`, vacío sin perfil; no es clave foránea: un perfil borrado deja al agente sin poder correr hasta que la persona elija otro) y en `agent_run` el perfil y el nivel de razonamiento usados. La 0023 marca los agentes temporales (`agent.temporary`): admiten una ejecución, no admiten disparadores y, al terminar, dejan de listarse sin borrarse.
 
 ```mermaid
 erDiagram
@@ -263,6 +263,7 @@ erDiagram
       INTEGER max_steps
       INTEGER can_delegate
       TEXT profile_id
+      INTEGER temporary
       INTEGER created_at
       INTEGER updated_at
     }

@@ -503,6 +503,13 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         Action::RunStatus { .. } => say!(en; "Consultar una ejecución", "Check a run"),
         Action::WaitRun { .. } => say!(en; "Esperar una ejecución", "Wait for a run"),
         Action::CancelRun { .. } => say!(en; "Cancelar una ejecución", "Cancel a run"),
+        Action::CreateAgent {
+            name,
+            temporary: true,
+            ..
+        } => {
+            say!(en; "Crear agente temporal {}", "Create temporary agent {}", name)
+        }
         Action::CreateAgent { name, .. } => {
             say!(en; "Crear agente {}", "Create agent {}", name)
         }
