@@ -20,5 +20,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0014](0014-claves-atadas-a-su-destino.md) | Claves atadas a su destino y que no se vuelven a ver | Aceptada | TK #100 |
 | [0015](0015-cambios-sin-la-persona-delante.md) | Lo que cambia la app sin la persona delante siempre deja una tarjeta | Aceptada | TK #120 |
 | [0016](0016-aislamiento-de-servidores-mcp-locales.md) | Servidores MCP locales aislados en Windows con un AppContainer por servidor | Aceptada | TK #145 |
+| [0017](0017-conectores-por-mcp-y-envio-con-aprobacion.md) | Correo y calendario por MCP; enviar o invitar siempre pregunta | Propuesta | TK #149 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

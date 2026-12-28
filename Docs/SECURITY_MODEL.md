@@ -38,7 +38,8 @@ Esta es la única tabla de aprobaciones; los demás documentos enlazan acá. La 
 |---|---|---|---|
 | Nada sobre datos ni servicios (buscar un componente, cargar acciones, preguntarle a la persona) | Libre | Libre | Libre |
 | Leer (memoria, proyectos, ajustes, herramienta MCP declarada de solo lectura) | Pregunta cada vez | Libre | Libre |
-| Cambiar, avisar, gastar o enviar | Pregunta cada vez | Pregunta: esta vez, siempre o rechazar | Libre |
+| Cambiar, avisar o gastar | Pregunta cada vez | Pregunta: esta vez, siempre o rechazar | Libre |
+| Enviar o invitar a terceros con una herramienta MCP ([ADR-0017](adr/0017-conectores-por-mcp-y-envio-con-aprobacion.md); se reconoce por el nombre) | Pregunta cada vez | Pregunta cada vez, sin «siempre» | **Pregunta cada vez, sin «siempre»**; un workflow no puede |
 | Agregar, quitar o cambiar servidores y herramientas MCP; cambiar la dirección del proveedor | Pregunta cada vez | Pregunta cada vez, sin «siempre» | Libre |
 | Proponer un workflow | Tarjeta con resumen y permisos | Tarjeta, sin «siempre» | Se activa solo |
 | Usar una skill publicada por un servidor MCP | Pregunta cada vez | Una vez, y de nuevo si cambia | Libre |

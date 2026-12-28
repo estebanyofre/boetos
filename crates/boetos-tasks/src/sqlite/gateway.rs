@@ -545,8 +545,12 @@ impl ToolGateway {
     }
 
     /// Deja «permitir siempre» para una herramienta habilitada, atado al descriptor actual.
-    /// `NotFound` si la herramienta no existe o no está habilitada.
+    /// `NotFound` si la herramienta no existe o no está habilitada; `InvalidInput` si envía o
+    /// invita a terceros ([`crate::sends_to_others`]).
     pub async fn grant_tool(&self, item: String, tool: String) -> Result<(), RepositoryError> {
+        if crate::sends_to_others(&tool) {
+            return Err(RepositoryError::InvalidInput);
+        }
         let now = (self.clock)();
         self.db
             .write(move |db| {
@@ -637,6 +641,8 @@ impl ToolGateway {
         let profile = profile.to_owned();
         let (key, item_key, tool_key) = (id.clone(), item.clone(), tool.clone());
         let holder = profile.clone();
+        // Enviar solo corre con una aprobación recién dada, nunca con un permiso guardado.
+        let sends = crate::sends_to_others(&tool);
         let prepared = self
             .db
             .write(move |db| {
@@ -652,7 +658,7 @@ impl ToolGateway {
                     )
                     .optional()
                     .map_err(storage)?;
-                let allowed = found.as_ref().is_some_and(|(_, granted)| *granted || !require_grant);
+                let allowed = found.as_ref().is_some_and(|(_, granted)| (*granted && !sends) || !require_grant);
                 db.execute(
                     "INSERT INTO tool_call(id,profile_id,item_id,version,tool,approved,state,started_at,finished_at)
                      VALUES(?,?,?,coalesce((SELECT version FROM catalog_item WHERE id=?),''),?,?,?,?,?)",

@@ -44,8 +44,37 @@ pub enum Effect {
     None,
     /// Lee datos de la persona o de un servicio.
     Read,
-    /// Cambia algo, avisa, gasta o envía.
+    /// Cambia algo, avisa o gasta.
     Write,
+    /// Envía o invita a terceros: se pregunta siempre, con lo que se va a enviar a la vista.
+    Send,
+}
+
+/// Si una herramienta MCP envía o invita a terceros, a juzgar por su nombre. No se confía en lo
+/// que el servidor declare de ella: una que envía con otro nombre no se reconoce.
+pub fn sends_to_others(tool: &str) -> bool {
+    // `sendMessage`, `send-message` y `send_message` son la misma.
+    let mut name = String::new();
+    for (index, c) in tool.chars().enumerate() {
+        if c.is_uppercase() && index > 0 && !name.ends_with('_') {
+            name.push('_');
+        }
+        name.extend(if c == '-' { '_' } else { c }.to_lowercase());
+    }
+    const NAMES: [&str; 8] = [
+        "send",
+        "reply",
+        "reply_all",
+        "forward",
+        "create_event",
+        "update_event",
+        "delete_event",
+        "respond_to_event",
+    ];
+    NAMES.contains(&name.as_str())
+        || name.starts_with("send_")
+        || name.ends_with("_send")
+        || name.ends_with("_send_message")
 }
 
 /// Qué hacer con una acción.
@@ -60,10 +89,14 @@ pub enum Verdict {
 
 /// Decide si una acción corre o pide permiso.
 ///
+/// [`Effect::Send`] pregunta en los tres niveles y no admite «siempre».
 /// `remembered` dice si la persona ya eligió «Permitir siempre» para exactamente esto; en
 /// [`ApprovalLevel::Manual`] no cuenta, porque ahí se pregunta cada vez.
 pub fn approval_for(level: ApprovalLevel, effect: Effect, remembered: bool) -> Verdict {
     match (level, effect) {
+        (_, Effect::Send) => Verdict::Ask {
+            can_remember: false,
+        },
         (_, Effect::None) | (ApprovalLevel::Automatic, _) => Verdict::Allow,
         (ApprovalLevel::Manual, _) => Verdict::Ask {
             can_remember: false,
@@ -95,6 +128,9 @@ mod tests {
             (Automatic, Effect::None, Verdict::Allow, Verdict::Allow),
             (Automatic, Effect::Read, Verdict::Allow, Verdict::Allow),
             (Automatic, Effect::Write, Verdict::Allow, Verdict::Allow),
+            (Manual, Effect::Send, ONCE, ONCE),
+            (SemiAutomatic, Effect::Send, ONCE, ONCE),
+            (Automatic, Effect::Send, ONCE, ONCE),
         ] {
             assert_eq!(
                 approval_for(level, effect, false),

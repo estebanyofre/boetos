@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use boetos_tasks::{AGENT_PROFILE_ID, AgentTool, SqliteRepository, ToolGateway};
+use boetos_tasks::{AGENT_PROFILE_ID, AgentTool, SqliteRepository, ToolGateway, sends_to_others};
 use boetos_workflows::{Workflow, WorkflowLookup, WorkflowStore, split_kind, with_sub_workflows};
 
 /// Sub-workflows ya cargados (el análisis es síncrono).
@@ -100,6 +100,26 @@ pub async fn check(
 ) -> Result<Grants, String> {
     if def.permissions.mcp.is_empty() {
         return Ok(Grants::default());
+    }
+    // Un workflow corre solo: lo que envía o invita no puede quedar aprobado de antemano.
+    let sending: Vec<&str> = def
+        .permissions
+        .mcp
+        .iter()
+        .filter(|label| {
+            sends_to_others(
+                label
+                    .split_once(':')
+                    .map_or(label.as_str(), |(_, tool)| tool),
+            )
+        })
+        .map(String::as_str)
+        .collect();
+    if !sending.is_empty() {
+        return Err(format!(
+            "un workflow no puede enviar ni invitar a terceros: {}",
+            sending.join(", ")
+        ));
     }
     let failed = |_| "no se pudieron leer las herramientas MCP".to_owned();
     let tools = gateway

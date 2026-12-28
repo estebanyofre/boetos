@@ -26,7 +26,7 @@ Actualizado el 2026-12-23, versión 1.0.3. Qué existe, qué se verificó y qué
 | Voz | Dictado, escucha activa (también con el panel oculto), push-to-talk, respuestas habladas; motores de OpenAI, Gemini, whisper.cpp, faster-whisper, Windows y Web Speech | Rust; e2e con micrófono falso; whisper.cpp y faster-whisper con audio real; nativa: 6 minutos de escucha con micrófono simulado; a mano: respuestas y avisos hablados | Escucha continua con voz real en uso prolongado; el reconocedor de Windows con un idioma instalado; latencias; voz en streaming |
 | Revisión de cambios | Preparación, validación, reparación, división en grupos, valoraciones y exportación | Rust; evaluación grabada (30 casos); nativa de punta a punta ([registro](registros/2026-12-18-fase-1-windows.md)) | Primera evaluación con proveedor real y su línea base |
 | Perfiles de modelo | Alta, edición, asignaciones y ejecución: cada agente corre con el modelo y el nivel de su perfil y alcanza solo sus servidores MCP y skills | Rust contra servidor falso, e2e | Que el catálogo certifique niveles bajo y alto; proveedor distinto del chat; prueba con proveedor real |
-| Conectores y paquetes de terceros | Solo el dominio, en memoria | Rust | Todo lo demás: adaptadores, envío, claves y distribución |
+| Conectores y paquetes de terceros | Enviar o invitar con una herramienta MCP pide aprobación siempre ([ADR-0017](adr/0017-conectores-por-mcp-y-envio-con-aprobacion.md)); paquetes, solo el dominio en memoria | Rust | Alta de Gmail y Calendar, envío de correo, prueba con cuentas reales y distribución |
 | Instalador | MSI y NSIS con `scripts/build-installer.ps1`; al subir un tag `vX.Y.Z`, [release.yml](../.github/workflows/release.yml) los deja en un release en borrador (solo Windows) | Unitarios: el tag coincide con la versión. A mano: NSIS instalado y desinstalado en un directorio limpio, en una versión anterior | Primera corrida de `release.yml` en GitHub, MSI en un equipo limpio, actualización sobre una versión previa, firma e instalador de macOS |
 | CI | Windows y macOS: tipos, unitarios, documentos, Rust, evaluaciones grabadas, e2e (Windows) y auditoría de dependencias | Los mismos comandos, en local | Desactivado en GitHub hasta tener una corrida en verde (TK #97) |
 | Rendimiento | Benchmarks y scripts de medición | Valores de [referencia](registros/2026-12-18-fase-0-referencias.md) de pasadas cortas | Presupuestos acordados y mediciones repetidas |
@@ -43,7 +43,7 @@ Los criterios de salida están en el [Plan de desarrollo](DEVELOPMENT_PLAN.md). 
 | 3. Voz y modelos | En curso | Mediciones con equipos reales y un modelo certificado por idioma |
 | 4. Delegación supervisada | En curso | Resultados estructurados con su golden set |
 | 5. Perfiles y catálogo | En curso | Modelos certificados con niveles de razonamiento y prueba con proveedor real |
-| 6. Conectores | Solo dominio | Adaptadores reales |
+| 6. Conectores | Candado de envío | Alta de correo y calendario, envío y cuentas reales |
 | 7. Ecosistema | Solo dominio | Distribución, firma y prueba con terceros |
 
 ## Limitaciones conocidas

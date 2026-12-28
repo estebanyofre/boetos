@@ -108,7 +108,7 @@ At the end you see a **summary**: tap an answer to change it, then **Send answer
 
 ### When it asks for permission
 
-Below the text field you choose **when it asks for your permission** in that chat: **Manual** (always, even to read), **Semi-automatic** (reads without asking and asks before changing anything; the starting level) or **Automatic** (never asks). The change applies from the next action. In Settings › Agents you set the level for new chats and take back anything you always allowed. Use Automatic with care: outside text, such as a web page or an email, could make it act without your review.
+Below the text field you choose **when it asks for your permission** in that chat: **Manual** (always, even to read), **Semi-automatic** (reads without asking and asks before changing anything; the starting level) or **Automatic** (never asks). One exception: **sending to or inviting other people** (an email, an invitation) always asks, at any level, showing what is about to be sent, and cannot be allowed “always”; a workflow cannot do it. The change applies from the next action. In Settings › Agents you set the level for new chats and take back anything you always allowed. Use Automatic with care: outside text, such as a web page or an email, could make it act without your review.
 
 ## 5. Choosing the model: key or ChatGPT account
 

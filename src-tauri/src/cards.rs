@@ -304,6 +304,14 @@ pub(crate) fn mcp_tool(
     }
 }
 
+/// El aviso de una llamada que envía o invita a terceros, delante del que ya tenía.
+pub(crate) fn sends_warning(en: bool, rest: &str) -> String {
+    let sends = say!(en;
+        "Envía o invita a otras personas: revisá destinatarios, asunto y texto.",
+        "It sends to or invites other people: check recipients, subject and text.");
+    format!("{sends} {rest}")
+}
+
 /// Llamar a una herramienta MCP con `arguments` (JSON ya legible); `domain` si es remota y
 /// `isolated` si es de un servidor local aislado.
 pub(crate) fn mcp_call(
