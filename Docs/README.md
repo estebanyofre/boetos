@@ -20,6 +20,7 @@ La investigación y visión original (`proyecto_brujula_investigacion_y_base_de_
 | [Seguridad](SECURITY_MODEL.md) | Qué puede tocar un agente, tabla única de aprobaciones y privacidad |
 | [Experiencia visual y voz](VOICE_AND_AVATAR.md) | Dirección visual, señales del avatar, accesibilidad y audio |
 | [Plan de desarrollo](DEVELOPMENT_PLAN.md) | Entregas, dependencias, TDD y preparación de releases |
+| [App del teléfono](../mobile/README.md) | Cómo se compila, instala y está armada la app Android |
 | [Pruebas gráficas locales](LOCAL_GRAPHICAL_TESTING.md) | Procedimiento manual con sesión gráfica, checklist por plataforma y política de evidencia |
 | [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md) | Protocolo PERF-01, plantillas de registro y activación de los controles PERF-02 en CI |
 | [Registros](registros/2026-12-18-fase-0-referencias.md) | Mediciones, sesiones de prueba e [investigación de agentes por CLI](registros/2026-12-21-interfaces-cli.md). Son de su fecha: no se actualizan |
