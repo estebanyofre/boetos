@@ -168,7 +168,7 @@ While Boetos is speaking or replying it does not listen (so it does not hear its
 **Settings › Agents.** *Boetos* is the agent you talk to: it coordinates the others, hands them tasks and supervises them. You can:
 
 - Change its **instructions**, its **model** (picked from the provider's list) and its maximum number of turns.
-- Create specialized **sub-agents** (for example an "Investigator") with their own instructions and model. Boetos can create them too, including **temporary** ones for a single task: once they finish they leave the list, and what they did stays in Activity.
+- Create specialized **sub-agents** (for example an "Investigator") with their own instructions and model. Boetos can create them too, including **temporary** ones for a single task: once they finish they leave the list, and what they did stays in Activity. When a result is going to be used in another step, the sub-agent has to cite where each claim came from (**S1**, **S2**…); what it did not read is marked “sin fuente” (no source), and if it cannot produce a valid result the run fails instead of handing it over.
 - Choose the **approval in new chats** and take back anything **always allowed** ([when it asks for permission](#when-it-asks-for-permission)).
 
 **Agent activity** (icon with a counter, at the top). It shows live runs: who started them, the goal, the state, the **tokens** used and the **step-by-step log**. “≈” means the number is approximate because the provider did not report everything. You can stop a run.

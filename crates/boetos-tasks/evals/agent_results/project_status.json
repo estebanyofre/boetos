@@ -1,0 +1,88 @@
+[
+  {
+    "name": "respuesta correcta",
+    "sources": [
+      "S1",
+      "S2"
+    ],
+    "replies": [
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"S1\"]}, {\"text\": \"La última prueba falló.\", \"sources\": [\"S2\"]}]}"
+    ],
+    "expected": "valid"
+  },
+  {
+    "name": "con cerco de código",
+    "sources": [
+      "S1",
+      "S2"
+    ],
+    "replies": [
+      "```json\n{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"S1\"]}, {\"text\": \"La última prueba falló.\", \"sources\": [\"S2\"]}]}\n```"
+    ],
+    "expected": "valid"
+  },
+  {
+    "name": "sin lecturas, todo marcado sin fuente",
+    "sources": [],
+    "replies": [
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": []}]}"
+    ],
+    "expected": "valid"
+  },
+  {
+    "name": "texto libre y después el JSON",
+    "sources": [
+      "S1",
+      "S2"
+    ],
+    "replies": [
+      "Listo, ya lo revisé.",
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"S1\"]}, {\"text\": \"La última prueba falló.\", \"sources\": [\"S2\"]}]}"
+    ],
+    "expected": "repaired"
+  },
+  {
+    "name": "cita una fuente que no leyó y se corrige",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"S3\"]}]}",
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"S1\"]}]}"
+    ],
+    "expected": "repaired"
+  },
+  {
+    "name": "insiste con una ruta como fuente",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"README.md\"]}]}",
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"https://ejemplo.test\"]}]}"
+    ],
+    "expected": "invalid"
+  },
+  {
+    "name": "referencia inventada dentro del texto",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar. [S9]\", \"claims\": [{\"text\": \"Hay dos ramas abiertas.\", \"sources\": [\"S1\"]}]}",
+      "{\"summary\": \"El proyecto tiene trabajo sin integrar.\", \"claims\": [{\"text\": \"Hay dos ramas abiertas. [S4]\", \"sources\": []}]}"
+    ],
+    "expected": "invalid"
+  },
+  {
+    "name": "campos de más",
+    "sources": [
+      "S1"
+    ],
+    "replies": [
+      "{\"summary\":\"x\",\"claims\":[{\"text\":\"y\",\"sources\":[]}],\"confidence\":1}",
+      "{\"summary\":\"x\",\"claims\":[]}"
+    ],
+    "expected": "invalid"
+  }
+]

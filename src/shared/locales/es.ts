@@ -58,7 +58,7 @@ export const es = {
   'error.context_exceeded': 'El diff no entra en la ventana de contexto. Reducí la selección.',
   'error.too_many_groups': 'La revisión supera el límite de 32 grupos. Reducí la selección.',
   'error.content_rejected': 'El proveedor rechazó el contenido. Revisá la selección o cambiá de proveedor.',
-  'error.invalid_output': 'La respuesta no superó la verificación. Podés repetir la revisión.',
+  'error.invalid_output': 'La respuesta no superó la verificación. Podés intentarlo de nuevo.',
   'error.attempt_timeout': 'El intento superó el tiempo máximo. Reducí la selección o reintentá.',
   'error.busy': 'Ya hay una tarea en curso. Esperá a que termine o detenela.',
   'error.shutting_down': 'Boetos se está cerrando.',

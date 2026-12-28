@@ -368,7 +368,13 @@ pub enum Action {
     /// Pide que se le ofrezca otro grupo de acciones ([`crate::ActionGroup`]). Sin efectos.
     LoadActions { group: String },
     /// Encarga un objetivo a un subagente (por nombre) y devuelve el id de la ejecución.
-    Delegate { agent: String, goal: String },
+    Delegate {
+        agent: String,
+        goal: String,
+        /// Si el resultado alimenta otra etapa, su tipo ([`crate::ResultTask`]).
+        #[serde(default)]
+        task: Option<String>,
+    },
     /// Lista los agentes disponibles.
     ListAgents,
     /// Lista las ejecuciones recientes.
@@ -1130,7 +1136,8 @@ mod tests {
             parsed.actions,
             vec![Action::Delegate {
                 agent: "Investigador".into(),
-                goal: "buscar".into()
+                goal: "buscar".into(),
+                task: None,
             }]
         );
     }
