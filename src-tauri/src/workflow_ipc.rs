@@ -7,7 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
-use boetos_tasks::{CatalogItem, GatewayError, SqliteRepository};
+use boetos_tasks::{AGENT_PROFILE_ID, CatalogItem, GatewayError, SqliteRepository};
 use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
     WorkflowStatus, WorkflowStore,
@@ -226,7 +226,7 @@ impl NodeHost for DesktopWorkflowHost {
         let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
         let wanted = server.trim().to_lowercase();
         let found = gateway
-            .agent_tools()
+            .agent_tools(AGENT_PROFILE_ID)
             .await
             .map_err(|_| "error de almacenamiento al buscar la herramienta".to_owned())?
             .into_iter()
@@ -258,6 +258,7 @@ impl NodeHost for DesktopWorkflowHost {
         }
         let outcome = gateway
             .agent_call(
+                AGENT_PROFILE_ID,
                 found.server.id.clone(),
                 tool.to_owned(),
                 arguments,
@@ -291,7 +292,10 @@ impl NodeHost for DesktopWorkflowHost {
     ) -> Result<McpReply, String> {
         let gateway = self.0.state::<crate::mcp_ipc::McpService>().gateway();
         let storage = |_| "error de almacenamiento al buscar el servidor".to_owned();
-        let assigned = gateway.assigned_servers().await.map_err(storage)?;
+        let assigned = gateway
+            .assigned_servers(AGENT_PROFILE_ID)
+            .await
+            .map_err(storage)?;
         let wanted = server.trim().to_lowercase();
         let found = gateway
             .servers()
@@ -307,6 +311,7 @@ impl NodeHost for DesktopWorkflowHost {
             })?;
         let outcome = gateway
             .read_resource(
+                AGENT_PROFILE_ID,
                 found.0.id.clone(),
                 uri.to_owned(),
                 &CancellationToken::new(),

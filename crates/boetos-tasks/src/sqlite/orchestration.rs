@@ -655,7 +655,29 @@ impl SqliteRepository {
         .await
     }
 
-    /// Skills aprobadas, que el orquestador suma al contexto de sus agentes.
+    /// Las skills aprobadas que le tocan a un agente con `profile` como perfil efectivo: las
+    /// asignadas a él y las que no están asignadas a ningún perfil.
+    pub async fn skills_for(&self, profile: &str) -> Result<Vec<SkillContext>, RepositoryError> {
+        let profile = profile.to_owned();
+        let elsewhere: std::collections::HashSet<String> = self
+            .read(move |db| {
+                db.prepare(
+                    "SELECT item_id FROM catalog_assignment GROUP BY item_id
+                     HAVING sum(profile_id=?)=0",
+                )
+                .map_err(storage)?
+                .query_map([&profile], |r| r.get(0))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+            })
+            .await?;
+        let mut skills = self.approved_skills().await?;
+        skills.retain(|skill| !elsewhere.contains(&skill.id));
+        Ok(skills)
+    }
+
+    /// Skills aprobadas.
     pub async fn approved_skills(&self) -> Result<Vec<SkillContext>, RepositoryError> {
         Ok(self
             .skills()

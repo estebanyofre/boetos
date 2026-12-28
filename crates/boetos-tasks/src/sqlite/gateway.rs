@@ -60,7 +60,17 @@ pub const AGENT_PROFILE_ID: &str = PREDEFINED_FAST_ID;
 /// Resuelve el secreto `(id del servidor, posición en `secret_env`)` guardado fuera de la base.
 pub type SecretResolver = Arc<dyn Fn(&str, usize) -> Option<String> + Send + Sync>;
 
-/// Herramienta habilitada de un servidor asignado al agente principal.
+/// El perfil cuyas capacidades rigen para un agente: el suyo o, sin perfil,
+/// [`AGENT_PROFILE_ID`].
+pub fn capability_profile(agent_profile: &str) -> &str {
+    if agent_profile.is_empty() {
+        AGENT_PROFILE_ID
+    } else {
+        agent_profile
+    }
+}
+
+/// Herramienta habilitada de un servidor asignado a un perfil.
 #[derive(Debug, Clone)]
 pub struct AgentTool {
     pub server: CatalogItem,
@@ -484,11 +494,12 @@ impl ToolGateway {
             .await
     }
 
-    /// Herramientas habilitadas de los servidores asignados al agente principal
-    /// ([`AGENT_PROFILE_ID`]), con si ya tienen el permiso «siempre» vigente. No inicia procesos.
-    pub async fn agent_tools(&self) -> Result<Vec<AgentTool>, RepositoryError> {
+    /// Herramientas habilitadas de los servidores asignados a `profile`
+    /// ([`capability_profile`]), con si ya tienen el permiso «siempre» vigente. No inicia procesos.
+    pub async fn agent_tools(&self, profile: &str) -> Result<Vec<AgentTool>, RepositoryError> {
+        let profile = profile.to_owned();
         self.db
-            .read(|db| {
+            .read(move |db| {
                 db.prepare(
                     "SELECT c.id,c.name,c.kind,c.version,c.read_only,t.descriptor,
                             EXISTS(SELECT 1 FROM mcp_grant g WHERE g.item_id=t.item_id
@@ -499,7 +510,7 @@ impl ToolGateway {
                      WHERE t.enabled=1 ORDER BY c.name,c.id,t.name",
                 )
                 .map_err(storage)?
-                .query_map([AGENT_PROFILE_ID], |r| {
+                .query_map([&profile], |r| {
                     let definition: McpServerDefinition = read_json(r, 7)?;
                     Ok(AgentTool {
                         server: read_catalog_item(r)?,
@@ -515,16 +526,17 @@ impl ToolGateway {
             .await
     }
 
-    /// Ids de los servidores asignados al agente principal ([`AGENT_PROFILE_ID`]).
-    pub async fn assigned_servers(&self) -> Result<Vec<String>, RepositoryError> {
+    /// Ids de los servidores asignados a `profile`.
+    pub async fn assigned_servers(&self, profile: &str) -> Result<Vec<String>, RepositoryError> {
+        let profile = profile.to_owned();
         self.db
-            .read(|db| {
+            .read(move |db| {
                 db.prepare(
                     "SELECT item_id FROM catalog_assignment WHERE profile_id=?
                      AND item_id IN (SELECT item_id FROM mcp_server)",
                 )
                 .map_err(storage)?
-                .query_map([AGENT_PROFILE_ID], |r| r.get(0))
+                .query_map([&profile], |r| r.get(0))
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)
@@ -594,10 +606,10 @@ impl ToolGateway {
             .await
     }
 
-    /// Ejecuta una herramienta por pedido del agente principal, después de que la persona la
+    /// Ejecuta una herramienta por pedido de un agente con el perfil `profile`, después de que la persona la
     /// aprobó en el chat (o la dejó en «siempre»). No pasa por el perfil con modelo evaluado:
     /// el chat usa su propio proveedor. Sí exige, en el momento de la llamada y de nuevo justo
-    /// antes de enviar los argumentos, que el servidor siga asignado a [`AGENT_PROFILE_ID`], que
+    /// antes de enviar los argumentos, que el servidor siga asignado a ese perfil, que
     /// la herramienta siga habilitada y con el mismo descriptor, y, si `require_grant`, que el
     /// permiso «siempre» siga vigente. Revocar cualquiera de ellos mientras corre la corta.
     /// Deja un registro en la auditoría (`tool_call`) con el perfil del agente.
@@ -606,6 +618,7 @@ impl ToolGateway {
     /// `Denied` si algo de lo anterior falla; `Cancelled`; `Transport`; `Store`.
     pub async fn agent_call(
         &self,
+        profile: &str,
         item: String,
         tool: String,
         args: Value,
@@ -621,7 +634,9 @@ impl ToolGateway {
         }
         let id = Uuid::new_v4().to_string();
         let now = (self.clock)();
+        let profile = profile.to_owned();
         let (key, item_key, tool_key) = (id.clone(), item.clone(), tool.clone());
+        let holder = profile.clone();
         let prepared = self
             .db
             .write(move |db| {
@@ -632,7 +647,7 @@ impl ToolGateway {
                                        AND g.tool=t.name AND g.descriptor=t.descriptor)
                          FROM mcp_tool t JOIN catalog_assignment a ON a.item_id=t.item_id
                          WHERE a.profile_id=? AND t.item_id=? AND t.name=? AND t.enabled=1",
-                        params![AGENT_PROFILE_ID, item_key, tool_key],
+                        params![holder, item_key, tool_key],
                         |r| Ok((read_json(r, 0)?, r.get(1)?)),
                     )
                     .optional()
@@ -643,7 +658,7 @@ impl ToolGateway {
                      VALUES(?,?,?,coalesce((SELECT version FROM catalog_item WHERE id=?),''),?,?,?,?,?)",
                     params![
                         key,
-                        AGENT_PROFILE_ID,
+                        holder,
                         item_key,
                         item_key,
                         tool_key,
@@ -667,6 +682,7 @@ impl ToolGateway {
         let definition = self.resolved(&item, &definition);
         let still_allowed = async || -> bool {
             let (call, item, tool) = (id.clone(), item.clone(), tool.clone());
+            let profile = profile.clone();
             self.db
                 .read(move |db| {
                     db.query_row(
@@ -675,7 +691,7 @@ impl ToolGateway {
                                        WHERE a.profile_id=?2 AND t.item_id=?3 AND t.name=?4 AND t.enabled=1)
                             AND (?5=0 OR EXISTS(SELECT 1 FROM mcp_grant g JOIN mcp_tool t ON t.item_id=g.item_id AND t.name=g.tool
                                        WHERE g.item_id=?3 AND g.tool=?4 AND g.descriptor=t.descriptor))",
-                        params![call, AGENT_PROFILE_ID, item, tool, require_grant],
+                        params![call, profile, item, tool, require_grant],
                         |r| r.get(0),
                     )
                     .map_err(storage)
@@ -717,7 +733,7 @@ impl ToolGateway {
         result
     }
 
-    /// Lee el recurso `uri` de un servidor **asignado al agente principal**. Los
+    /// Lee el recurso `uri` de un servidor **asignado a `profile`**. Los
     /// permisos «siempre» son por herramienta, así que acá la autorización es la
     /// asignación; quien llama debe haber comprobado además que la persona aprobó
     /// esa URI concreta. Revocar la asignación corta la lectura en curso, y cada
@@ -728,6 +744,7 @@ impl ToolGateway {
     /// no está asignado; los de transporte y cancelación.
     pub async fn read_resource(
         &self,
+        profile: &str,
         item: String,
         uri: String,
         cancel: &CancellationToken,
@@ -742,6 +759,7 @@ impl ToolGateway {
         let id = Uuid::new_v4().to_string();
         let now = (self.clock)();
         let (key, item_key) = (id.clone(), item.clone());
+        let profile = profile.to_owned();
         let definition = self
             .db
             .write(move |db| {
@@ -750,7 +768,7 @@ impl ToolGateway {
                         "SELECT EXISTS(SELECT 1 FROM catalog_assignment a
                              JOIN mcp_server s ON s.item_id=a.item_id
                              WHERE a.profile_id=? AND a.item_id=?)",
-                        params![AGENT_PROFILE_ID, item_key],
+                        params![profile, item_key],
                         |r| r.get(0),
                     )
                     .map_err(storage)?;
@@ -759,7 +777,7 @@ impl ToolGateway {
                      VALUES(?,?,?,coalesce((SELECT version FROM catalog_item WHERE id=?),''),'resources/read',?,?,?,?)",
                     params![
                         key,
-                        AGENT_PROFILE_ID,
+                        profile,
                         item_key,
                         item_key,
                         allowed,
@@ -849,12 +867,18 @@ impl ToolGateway {
 
     async fn skill_request(
         &self,
+        profile: &str,
         item: &str,
         method: &str,
         params: Value,
         cancel: &CancellationToken,
     ) -> Result<Value, GatewayError> {
-        if !self.assigned_servers().await?.iter().any(|id| id == item) {
+        if !self
+            .assigned_servers(profile)
+            .await?
+            .iter()
+            .any(|id| id == item)
+        {
             return Err(GatewayError::Denied);
         }
         let key = item.to_owned();
@@ -879,6 +903,7 @@ impl ToolGateway {
     /// `Denied` si el servidor no está asignado al agente; `Transport` si no publica skills.
     pub async fn skills(
         &self,
+        profile: &str,
         item: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<SkillEntry>, GatewayError> {
@@ -886,7 +911,7 @@ impl ToolGateway {
         let mut params = serde_json::json!({});
         for _ in 0..16 {
             let page = self
-                .skill_request(item, "skills/list", params, cancel)
+                .skill_request(profile, item, "skills/list", params, cancel)
                 .await?;
             found.extend(
                 page["skills"]
@@ -908,12 +933,19 @@ impl ToolGateway {
     /// La entrada vigente de una skill, aunque no figure en la lista.
     pub async fn skill(
         &self,
+        profile: &str,
         item: &str,
         uri: &str,
         cancel: &CancellationToken,
     ) -> Result<SkillEntry, GatewayError> {
         let reply = self
-            .skill_request(item, "skills/get", serde_json::json!({"uri": uri}), cancel)
+            .skill_request(
+                profile,
+                item,
+                "skills/get",
+                serde_json::json!({"uri": uri}),
+                cancel,
+            )
             .await?;
         SkillEntry::parse(&reply["skill"])
             .ok()
@@ -1002,6 +1034,7 @@ impl ToolGateway {
     /// servidor no está asignado; `Transport` si el contenido no coincide.
     pub async fn read_skill(
         &self,
+        profile: &str,
         item: &str,
         entry: &SkillEntry,
         reference: Option<&str>,
@@ -1014,6 +1047,7 @@ impl ToolGateway {
         let file = entry.file(reference).map_err(|_| GatewayError::Denied)?;
         let reply = self
             .skill_request(
+                profile,
                 item,
                 "resources/read",
                 serde_json::json!({"uri": file.uri}),

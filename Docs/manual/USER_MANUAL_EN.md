@@ -254,7 +254,7 @@ You can add, relate and delete. Boetos can also save, search and forget memories
 
 ## 11. Skills
 
-**Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can save new ones too, asking for permission according to the chat's level. Approved ones are used by every agent. They run nothing and grant no permissions.
+**Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can save new ones too, asking for permission according to the chat's level. Every agent uses an approved one unless you assign it to a [profile](#13-model-profiles): then only agents with that profile use it. They run nothing and grant no permissions.
 
 If the model builds an action incorrectly, Boetos explains the failure and gives it up to two more attempts. Once it gets it right, what it learned is saved in a skill named “Cómo usar …”, and if it fails again that same skill is improved. The chat tells you when this happens; you can delete it at any time.
 
@@ -280,7 +280,7 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ## 13. Model profiles
 
-**Settings › Model profiles.** A profile groups provider, model and reasoning level, and you assign MCP servers and skills to it. There are predefined profiles and you can create your own, permanent or temporary; that needs an evaluated model. In **Settings › Agents** you can give each agent a profile: it runs with that profile's model and level, and Activity shows which one it used. The profile must belong to the same provider as the chat; otherwise, or if its model is no longer certified, the agent tells you and calls no model. **The tools and skills assigned to a profile do not yet change what an agent receives**: they are for trying tools by hand.
+**Settings › Model profiles.** A profile groups provider, model and reasoning level, and you assign MCP servers and skills to it. There are predefined profiles and you can create your own, permanent or temporary; that needs an evaluated model. In **Settings › Agents** you can give each agent a profile: it runs with that profile's model and level, and Activity shows which one it used. The profile must belong to the same provider as the chat; otherwise, or if its model is no longer certified, the agent tells you and calls no model. The profile also decides what the agent uses: only the MCP servers assigned to it, and the skills assigned to it plus those you assigned to none. An agent without a profile uses the servers and skills of the **Fast** profile (where servers you add from the chat end up). An agent that Boetos creates inherits the profile of its creator. Note: if an agent may delegate, the delegated work uses the capabilities of the agent that receives it.
 
 ## 14. Change review
 

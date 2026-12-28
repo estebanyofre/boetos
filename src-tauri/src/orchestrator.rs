@@ -32,7 +32,7 @@ use boetos_tasks::{
     ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock,
     ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState, SavedSkill,
     SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect, action_help,
-    action_tools, approval_for, decode_action, git_status, groups_for, lesson,
+    action_tools, approval_for, capability_profile, decode_action, git_status, groups_for, lesson,
     neutralize_reserved_fences, normalize_questions, parse_reply, predefined_profiles,
     proposal_fence, questions_fence, recent_files,
 };
@@ -969,7 +969,12 @@ impl Orchestrator {
                 prompt.push_str(&format!("- {}: {}\n", p.name, p.path));
             }
         }
-        if let Ok(skills) = self.0.db.approved_skills().await {
+        if let Ok(skills) = self
+            .0
+            .db
+            .skills_for(capability_profile(&agent.profile_id))
+            .await
+        {
             let mut used = 0;
             for skill in skills {
                 used += skill.instructions.chars().count();
@@ -1717,7 +1722,8 @@ impl Orchestrator {
             {
                 return (CARD_WAITING.into(), None);
             }
-            let done = self.perform_host(action, level, cancel).await;
+            let profile = capability_profile(&caller.profile_id);
+            let done = self.perform_host(action, profile, level, cancel).await;
             if let (Some(seen), Some((_, true))) = (seen, &done.1)
                 && let Ok(mut left) = self.0.left.lock()
             {
@@ -1777,8 +1783,9 @@ impl Orchestrator {
         cancel: &CancellationToken,
     ) -> (Result<String, String>, Option<(String, bool)>) {
         if is_host_action(&action) {
+            let profile = capability_profile(&caller.profile_id);
             return self
-                .perform_host(action, ApprovalLevel::Automatic, cancel)
+                .perform_host(action, profile, ApprovalLevel::Automatic, cancel)
                 .await;
         }
         let result = self
@@ -2113,14 +2120,15 @@ impl Orchestrator {
                 if !caller.can_delegate {
                     return denied();
                 }
-                // Los perfiles los asigna solo la persona, desde Ajustes.
+                // Los perfiles los asigna solo la persona. El nuevo hereda el de quien lo crea:
+                // así un agente no obtiene, por medio de otro, más de lo que tiene.
                 let draft = AgentDraft {
                     name,
                     system_prompt,
                     model,
                     max_steps: 6,
                     can_delegate: false,
-                    profile_id: String::new(),
+                    profile_id: caller.profile_id.clone(),
                 };
                 match db.create_agent(draft, now()).await {
                     Ok(agent) => {
@@ -2284,7 +2292,7 @@ impl Orchestrator {
             | Action::WorkflowRuns { .. }
             | Action::PauseWorkflow { .. } => {
                 // Las atiende `execute`; acá solo llegan por otra vía.
-                self.perform_host(action, ApprovalLevel::Automatic, cancel)
+                self.perform_host(action, capability_profile(&caller.profile_id), ApprovalLevel::Automatic, cancel)
                     .await
                     .0?
             }
@@ -2316,6 +2324,7 @@ impl Orchestrator {
     async fn perform_host(
         &self,
         action: Action,
+        profile: &str,
         level: ApprovalLevel,
         cancel: &CancellationToken,
     ) -> (Result<String, String>, Option<(String, bool)>) {
@@ -2329,9 +2338,9 @@ impl Orchestrator {
             Action::GetSettings { ids } => Ok(Outcome::Done(host.get_settings(&ids).await)),
             Action::ChangeSetting { id, value } => host.change_setting(&id, value, level).await,
             Action::OpenSettings { tab } => Ok(Outcome::Done(host.open_settings(tab.trim()))),
-            Action::ListMcpServers => Ok(Outcome::Done(host.list_mcp_servers().await)),
+            Action::ListMcpServers => Ok(Outcome::Done(host.list_mcp_servers(profile).await)),
             Action::ListMcpTools { server, tool } => Ok(Outcome::Done(
-                host.list_mcp_tools(server.as_deref(), tool.as_deref())
+                host.list_mcp_tools(profile, server.as_deref(), tool.as_deref())
                     .await,
             )),
             Action::AddMcpServer {
@@ -2348,6 +2357,7 @@ impl Orchestrator {
                 why,
             } => {
                 host.add_mcp_server(
+                    profile,
                     AddServer {
                         name,
                         command,
@@ -2366,12 +2376,12 @@ impl Orchestrator {
                 .await
             }
             Action::RemoveMcpServer { id } => host.remove_mcp_server(&id, level).await,
-            Action::SignInMcpServer { id } => host.sign_in_mcp_server(&id).await,
-            Action::ListMcpSkills { server } => {
-                Ok(Outcome::Done(host.list_mcp_skills(server.as_deref()).await))
-            }
+            Action::SignInMcpServer { id } => host.sign_in_mcp_server(profile, &id).await,
+            Action::ListMcpSkills { server } => Ok(Outcome::Done(
+                host.list_mcp_skills(profile, server.as_deref()).await,
+            )),
             Action::LoadMcpSkill { server, uri, file } => {
-                host.load_mcp_skill(&server, &uri, file.as_deref(), level, cancel)
+                host.load_mcp_skill(profile, &server, &uri, file.as_deref(), level, cancel)
                     .await
             }
             Action::SetMcpTool {
@@ -2384,7 +2394,7 @@ impl Orchestrator {
                 tool,
                 arguments,
             } => {
-                host.call_mcp_tool(&server, &tool, arguments, level, cancel)
+                host.call_mcp_tool(profile, &server, &tool, arguments, level, cancel)
                     .await
             }
             Action::FindComponents {
@@ -2413,7 +2423,10 @@ impl Orchestrator {
             Action::ProposeWorkflow {
                 definition,
                 summary,
-            } => host.propose_workflow(definition, &summary, level).await,
+            } => {
+                host.propose_workflow(profile, definition, &summary, level)
+                    .await
+            }
             Action::ListWorkflows => Ok(Outcome::Done(host.list_workflows().await)),
             Action::RunWorkflow { id, inputs } => host
                 .run_workflow(&id, inputs, cancel)
@@ -2618,6 +2631,7 @@ fn is_host_action(action: &Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use boetos_tasks::{AGENT_PROFILE_ID, CatalogRepository as _};
     use boetos_tasks::{AgentDraft, RunLimits};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -3248,14 +3262,20 @@ mod tests {
         fn open_settings(&self, _tab: &str) -> String {
             "pestaña-del-fake".into()
         }
-        async fn list_mcp_servers(&self) -> String {
+        async fn list_mcp_servers(&self, _profile: &str) -> String {
             "servidores-del-fake".into()
         }
-        async fn list_mcp_tools(&self, _server: Option<&str>, _tool: Option<&str>) -> String {
+        async fn list_mcp_tools(
+            &self,
+            _profile: &str,
+            _server: Option<&str>,
+            _tool: Option<&str>,
+        ) -> String {
             "herramientas-del-fake".into()
         }
         async fn add_mcp_server(
             &self,
+            _profile: &str,
             _request: AddServer,
             level: ApprovalLevel,
         ) -> Result<Outcome, String> {
@@ -3265,11 +3285,12 @@ mod tests {
             }
             Ok(Outcome::Done("alta-del-fake".into()))
         }
-        async fn list_mcp_skills(&self, _server: Option<&str>) -> String {
+        async fn list_mcp_skills(&self, _profile: &str, _server: Option<&str>) -> String {
             String::new()
         }
         async fn load_mcp_skill(
             &self,
+            _profile: &str,
             _server: &str,
             _uri: &str,
             _file: Option<&str>,
@@ -3282,7 +3303,11 @@ mod tests {
             }
             Ok(Outcome::Done("skill-del-fake".into()))
         }
-        async fn sign_in_mcp_server(&self, _server: &str) -> Result<Outcome, String> {
+        async fn sign_in_mcp_server(
+            &self,
+            _profile: &str,
+            _server: &str,
+        ) -> Result<Outcome, String> {
             Err("no disponible".into())
         }
         async fn remove_mcp_server(
@@ -3303,6 +3328,7 @@ mod tests {
         }
         async fn call_mcp_tool(
             &self,
+            _profile: &str,
             _server: &str,
             tool: &str,
             arguments: Value,
@@ -3357,6 +3383,7 @@ mod tests {
         }
         async fn propose_workflow(
             &self,
+            _profile: &str,
             _definition: Value,
             _summary: &str,
             _level: ApprovalLevel,
@@ -4316,6 +4343,68 @@ mod tests {
         db.remove_profile("fino").await.unwrap();
         assert_eq!(ask(&engine, "hola").await, Err("profile_invalid"));
         assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_skill_of_another_profile_is_not_in_the_prompt() {
+        let (engine, db, _dir, seen) = profiled("compatible").await;
+        for (name, profile) in [
+            ("Skill libre", None),
+            ("Skill propia", Some("fino")),
+            ("Skill ajena", Some(AGENT_PROFILE_ID)),
+        ] {
+            let id = db
+                .propose_skill(name.into(), "Texto.".into(), Origin::User, now())
+                .await
+                .unwrap();
+            if let Some(profile) = profile {
+                db.assign_item(profile, &id, now()).await.unwrap();
+            }
+        }
+        only_run(&engine, &db).await;
+        let body = seen.lock().unwrap()[0].clone();
+        assert!(body.contains("Skill libre") && body.contains("Skill propia"));
+        assert!(!body.contains("Skill ajena"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_new_agent_inherits_the_profile_of_its_creator() {
+        let asked = std::sync::atomic::AtomicBool::new(false);
+        let base = fake_model(move |_| {
+            if asked.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                "Listo.".into()
+            } else {
+                "```boetos-action\n{\"action\":\"create_agent\",\"name\":\"Nuevo\",\"system_prompt\":\"Ayuda.\"}\n```".into()
+            }
+        })
+        .await;
+        let (engine, db, _dir) = engine(base).await;
+        let main = engine.main_agent().await.unwrap();
+        db.update_agent(
+            main.id,
+            AgentDraft {
+                name: main.name,
+                system_prompt: main.system_prompt,
+                model: main.model,
+                max_steps: main.max_steps,
+                can_delegate: true,
+                profile_id: AGENT_PROFILE_ID.into(),
+            },
+            now(),
+        )
+        .await
+        .unwrap();
+        engine.set_models(Box::new(|| {
+            vec![ModelOption {
+                provider_id: "compatible".into(),
+                model: "certificado".into(),
+                reasoning: vec![ReasoningLevel::Medium],
+            }]
+        }));
+        only_run(&engine, &db).await;
+        let agents = db.agents().await.unwrap();
+        let new = agents.iter().find(|a| a.name == "Nuevo").expect("creado");
+        assert_eq!(new.profile_id, AGENT_PROFILE_ID);
     }
 
     async fn launch(engine: &Orchestrator) -> Run {

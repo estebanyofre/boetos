@@ -254,7 +254,7 @@ Podés agregar, relacionar y borrar. Boetos también puede guardar, buscar y olv
 
 ## 11. Skills
 
-**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes también pueden guardar skills nuevas, y te piden permiso según el nivel del chat. Las aprobadas las usan todos los agentes. No ejecutan nada ni dan permisos.
+**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes también pueden guardar skills nuevas, y te piden permiso según el nivel del chat. Una aprobada la usan todos los agentes, salvo que la asignes a un [perfil](#13-perfiles-de-modelo): entonces solo la usan los agentes con ese perfil. No ejecutan nada ni dan permisos.
 
 Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos intentos más. Cuando lo resuelve, guarda lo aprendido en una skill «Cómo usar …», y si vuelve a fallar mejora esa misma. El chat te avisa cuando lo hace; podés borrarla cuando quieras.
 
@@ -280,7 +280,7 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 
 ## 13. Perfiles de modelo
 
-**Ajustes › Perfiles de modelo.** Un perfil agrupa proveedor, modelo y nivel de razonamiento, y le asignás servidores MCP y skills. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales; para eso hace falta un modelo evaluado. En **Ajustes › Agentes** podés ponerle un perfil a cada agente: corre con el modelo y el nivel de ese perfil, y en Actividad ves con cuál corrió. El perfil tiene que ser del mismo proveedor que el chat; si no, o si su modelo dejó de estar certificado, el agente avisa y no llama a ningún modelo. **Las herramientas y skills asignadas a un perfil todavía no cambian lo que recibe un agente**: sirven para probar herramientas a mano.
+**Ajustes › Perfiles de modelo.** Un perfil agrupa proveedor, modelo y nivel de razonamiento, y le asignás servidores MCP y skills. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales; para eso hace falta un modelo evaluado. En **Ajustes › Agentes** podés ponerle un perfil a cada agente: corre con el modelo y el nivel de ese perfil, y en Actividad ves con cuál corrió. El perfil tiene que ser del mismo proveedor que el chat; si no, o si su modelo dejó de estar certificado, el agente avisa y no llama a ningún modelo. El perfil también decide qué usa el agente: solo los servidores MCP asignados a él, y las skills asignadas a él más las que no asignaste a ninguno. Un agente sin perfil usa los servidores y skills del perfil **Rápido** (ahí quedan los servidores que agregás desde el chat). Un agente que Boetos crea hereda el perfil de quien lo creó. Ojo: si un agente puede delegar, el trabajo delegado usa las capacidades del que lo recibe.
 
 ## 14. Revisión de cambios
 
