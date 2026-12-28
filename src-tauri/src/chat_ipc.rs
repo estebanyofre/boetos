@@ -70,12 +70,16 @@ pub struct ChatService {
 }
 
 /// Libera la respuesta en curso aunque el runtime descarte el futuro.
-struct Lease<'a>(&'a Mutex<HashMap<String, CancellationToken>>, &'a str);
+pub(crate) struct Lease<'a> {
+    active: &'a Mutex<HashMap<String, CancellationToken>>,
+    conversation_id: String,
+    cancel: CancellationToken,
+}
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.0.lock() {
-            active.remove(self.1);
+        if let Ok(mut active) = self.active.lock() {
+            active.remove(&self.conversation_id);
         }
     }
 }
@@ -574,11 +578,7 @@ pub fn chat_cancel(
     conversation_id: String,
 ) -> Reply<()> {
     panel(window.label())?;
-    if let Ok(active) = service.active.lock()
-        && let Some(token) = active.get(&conversation_id)
-    {
-        token.cancel();
-    }
+    service.cancel(&conversation_id);
     Ok(())
 }
 
@@ -598,100 +598,139 @@ pub async fn chat_reply(
     fragments: Channel<ChatFragment>,
 ) -> Reply<boetos_tasks::Message> {
     panel(window.label())?;
-    let cancel = orchestrator.token();
-    {
-        let mut active = service.active.lock().map_err(|_| "unavailable")?;
-        if active.contains_key(&conversation_id) {
+    let lease = service.claim(&orchestrator, &conversation_id)?;
+    service
+        .answer(&app, &orchestrator, lease, &|fragment| {
+            shell::report(fragments.send(fragment));
+        })
+        .await
+}
+
+impl ChatService {
+    /// Reserva el chat para una respuesta; se libera al soltar lo devuelto.
+    ///
+    /// # Errores
+    /// `busy` si ya se está respondiendo en ese chat.
+    pub(crate) fn claim(
+        &self,
+        orchestrator: &Orchestrator,
+        conversation_id: &str,
+    ) -> Reply<Lease<'_>> {
+        let cancel = orchestrator.token();
+        let mut active = self.active.lock().map_err(|_| "unavailable")?;
+        if active.contains_key(conversation_id) {
             return Err("busy");
         }
-        active.insert(conversation_id.clone(), cancel.clone());
-    }
-    let _lease = Lease(&service.active, &conversation_id);
-    let history = service
-        .db
-        .messages(&conversation_id)
-        .await
-        .map_err(|_| "not_found")?;
-    let skip = history.len().saturating_sub(HISTORY_LIMIT);
-    let messages: Vec<ChatMessage> = history
-        .iter()
-        .skip(skip)
-        .filter_map(|m| {
-            let role = match m.role {
-                MessageRole::User => ChatRole::User,
-                MessageRole::Assistant => ChatRole::Assistant,
-                MessageRole::System => return None,
-            };
-            Some(ChatMessage {
-                role,
-                content: m.content.clone(),
-            })
+        active.insert(conversation_id.to_owned(), cancel.clone());
+        Ok(Lease {
+            active: &self.active,
+            conversation_id: conversation_id.to_owned(),
+            cancel,
         })
-        .collect();
-    let Some(last) = messages.last().filter(|m| m.role == ChatRole::User) else {
-        return Err("invalid_input");
-    };
-    let content = last.content.clone();
-    let agent = orchestrator.main_agent().await?;
-    let notifier = orchestrator.inner().clone();
-    tauri::async_runtime::spawn(async move { notifier.notify_message(&content).await });
-    let buffer = Mutex::new(String::new());
-    let flush = || {
-        let text = buffer.lock().map(|mut b| std::mem::take(&mut *b));
-        if let Ok(text) = text
-            && !text.is_empty()
+    }
+
+    /// Detiene la respuesta en curso de ese chat, si la hay.
+    pub(crate) fn cancel(&self, conversation_id: &str) {
+        if let Ok(active) = self.active.lock()
+            && let Some(token) = active.get(conversation_id)
         {
-            shell::report(fragments.send(ChatFragment { text, detail: None }));
+            token.cancel();
         }
-    };
-    let mut sink = |text: &str| {
-        if let Ok(mut buffer) = buffer.lock() {
-            buffer.push_str(text);
-        }
-    };
-    let mut spent = ModelUsage::default();
-    let text = {
-        let work = orchestrator.converse_counting(
-            &agent,
-            messages,
-            None,
-            Some(&conversation_id),
-            &cancel,
-            &mut sink,
-            &mut spent,
-        );
-        tokio::pin!(work);
-        let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
-        loop {
-            tokio::select! {
-                done = &mut work => break done,
-                _ = tick.tick() => flush(),
+    }
+
+    /// Lo que hace [`chat_reply`] para quien lo pida: el panel o un celular vinculado. El
+    /// mensaje guardado se avisa además al panel.
+    pub(crate) async fn answer(
+        &self,
+        app: &AppHandle,
+        orchestrator: &Orchestrator,
+        lease: Lease<'_>,
+        fragments: &(dyn Fn(ChatFragment) + Send + Sync),
+    ) -> Reply<boetos_tasks::Message> {
+        let conversation_id = lease.conversation_id.clone();
+        let cancel = lease.cancel.clone();
+        let history = self
+            .db
+            .messages(&conversation_id)
+            .await
+            .map_err(|_| "not_found")?;
+        let skip = history.len().saturating_sub(HISTORY_LIMIT);
+        let messages: Vec<ChatMessage> = history
+            .iter()
+            .skip(skip)
+            .filter_map(|m| {
+                let role = match m.role {
+                    MessageRole::User => ChatRole::User,
+                    MessageRole::Assistant => ChatRole::Assistant,
+                    MessageRole::System => return None,
+                };
+                Some(ChatMessage {
+                    role,
+                    content: m.content.clone(),
+                })
+            })
+            .collect();
+        let Some(last) = messages.last().filter(|m| m.role == ChatRole::User) else {
+            return Err("invalid_input");
+        };
+        let content = last.content.clone();
+        let agent = orchestrator.main_agent().await?;
+        let notifier = orchestrator.clone();
+        tauri::async_runtime::spawn(async move { notifier.notify_message(&content).await });
+        let buffer = Mutex::new(String::new());
+        let flush = || {
+            let text = buffer.lock().map(|mut b| std::mem::take(&mut *b));
+            if let Ok(text) = text
+                && !text.is_empty()
+            {
+                fragments(ChatFragment { text, detail: None });
             }
+        };
+        let mut sink = |text: &str| {
+            if let Ok(mut buffer) = buffer.lock() {
+                buffer.push_str(text);
+            }
+        };
+        let mut spent = ModelUsage::default();
+        let text = {
+            let work = orchestrator.converse_counting(
+                &agent,
+                messages,
+                None,
+                Some(&conversation_id),
+                &cancel,
+                &mut sink,
+                &mut spent,
+            );
+            tokio::pin!(work);
+            let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
+            loop {
+                tokio::select! {
+                    done = &mut work => break done,
+                    _ = tick.tick() => flush(),
+                }
+            }
+        };
+        flush();
+        let detail = orchestrator.take_failure(&conversation_id);
+        if text.is_err() && detail.is_some() {
+            let text = String::new();
+            fragments(ChatFragment { text, detail });
         }
-    };
-    flush();
-    let detail = orchestrator.take_failure(&conversation_id);
-    if text.is_err() && detail.is_some() {
-        let text = String::new();
-        shell::report(fragments.send(ChatFragment { text, detail }));
+        let text = text?;
+        log_info!("chat: respuesta de {} caracteres", text.chars().count());
+        let message = self
+            .db
+            .append_message(&conversation_id, MessageRole::Assistant, &text)
+            .await
+            .map_err(|_| "storage")?;
+        // La respuesta ya está a salvo: sin el registro del consumo igual vale.
+        if let Err(error) = self.db.save_message_usage(message.id.clone(), spent).await {
+            log_warn!("chat: no se guardó el consumo: {error}");
+        }
+        shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()));
+        Ok(message)
     }
-    let text = text?;
-    log_info!("chat: respuesta de {} caracteres", text.chars().count());
-    let message = service
-        .db
-        .append_message(&conversation_id, MessageRole::Assistant, &text)
-        .await
-        .map_err(|_| "storage")?;
-    // La respuesta ya está a salvo: sin el registro del consumo igual vale.
-    if let Err(error) = service
-        .db
-        .save_message_usage(message.id.clone(), spent)
-        .await
-    {
-        log_warn!("chat: no se guardó el consumo: {error}");
-    }
-    shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()));
-    Ok(message)
 }
 #[cfg(test)]
 mod tests {

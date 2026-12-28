@@ -337,6 +337,24 @@ window.__TAURI_INTERNALS__ = {
         list.push(message);
         return clone(message);
       }
+      case 'remote_manage': {
+        const remote = (window.backend.remote ??= {enabled: false, running: false, pairing: {state: 'idle'}, devices: []});
+        const request = args.request;
+        if (request.action === 'enable') {
+          remote.enabled = remote.running = request.enabled;
+          remote.pairing = {state: 'idle'};
+        } else if (request.action === 'pair') {
+          remote.pairing = {state: 'offered', qr_svg: '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>', seconds_left: 120};
+        } else if (request.action === 'cancel_pairing') {
+          remote.pairing = {state: 'idle'};
+        } else if (request.action === 'confirm') {
+          if (request.accept) remote.devices.push({id: 'k1', name: remote.pairing.name, added_at: 1766000000});
+          remote.pairing = {state: 'idle'};
+        } else if (request.action === 'forget') {
+          remote.devices = remote.devices.filter((d) => d.id !== request.id);
+        }
+        return clone(remote);
+      }
       case 'skill_manage': {
         const skills = window.backend.skills;
         if (args.request.action === 'install') {
@@ -2571,6 +2589,28 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-delete").last.click()
     page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("agent-list")).not_to_contain_text("Revisor")
+
+    settings_tab(page, "devices")
+    box = page.get_by_test_id("remote-enabled")
+    expect(box).not_to_be_checked()
+    expect(page.get_by_test_id("remote-pair")).to_have_count(0)
+    box.check()
+    page.get_by_test_id("remote-pair").click()
+    expect(page.get_by_test_id("remote-qr")).to_be_visible()
+    page.screenshot(path=shots / "devices-qr.png")
+    page.get_by_test_id("remote-pair-cancel").click()
+    page.evaluate("window.backend.remote.pairing = {state: 'confirm', name: 'Teléfono', code: '042917'}")
+    settings_tab(page, "system")
+    settings_tab(page, "devices")
+    expect(page.get_by_test_id("remote-code")).to_have_text("042917")
+    page.screenshot(path=shots / "devices-confirm.png")
+    page.get_by_test_id("remote-accept").click()
+    expect(page.get_by_test_id("remote-devices")).to_contain_text("Teléfono")
+    page.get_by_test_id("remote-forget").click()
+    page.get_by_test_id("confirm-yes").click()
+    expect(page.get_by_test_id("remote-empty")).to_be_visible()
+    box.uncheck()
+    expect(box).not_to_be_checked()
 
     settings_tab(page, "system")
     box = page.get_by_test_id("autostart")

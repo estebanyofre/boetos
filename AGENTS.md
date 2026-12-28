@@ -2,7 +2,7 @@
 
 Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (queda en el nombre de la investigación original, `proyecto_brujula_investigacion_y_base_de_diseno.md`).
 
-La raíz del repo **es** el proyecto npm (entradas `avatar.html`, `panel.html` y `workflows.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en cinco crates (`boetos-tasks`, `boetos-review`, `boetos-provider`, `boetos-voice`, `boetos-workflows`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
+La raíz del repo **es** el proyecto npm (entradas `avatar.html`, `panel.html` y `workflows.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en seis crates (`boetos-tasks`, `boetos-review`, `boetos-provider`, `boetos-voice`, `boetos-workflows`, `boetos-remote`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
 
 ## Fuentes de verdad
 
@@ -21,6 +21,7 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html`, `panel.html` y
 
 - `npm ci` (nunca instalar sin lock); `npm run check` (svelte-check); `npm run build` (check + `vite build` → `dist/`). **El frontend va primero**: `tauri-build` exige que exista `frontendDist` (`../dist`); sin `dist/`, buildeá el frontend antes que Rust.
 - `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --release --workspace --locked --features boetos/custom-protocol` (incluye el frontend empaquetado). Los `cargo` que resuelven dependencias llevan `--locked`: un `Cargo.lock` desactualizado debe fallar, no resolverse contra la red.
+- Acceso desde el celular por los relays públicos reales (usa internet, llaves al azar, sin datos de la persona): `cargo test -p boetos-remote --locked -- --ignored`. Las demás pruebas del crate usan solo loopback.
 - Un solo paquete/prueba: `cargo test -p boetos-tasks --test migrations --locked`.
 - Instalador MSI (solo Windows, necesita red la primera vez para WiX): `pwsh -File scripts\build-installer.ps1` (`-SkipFrontend` reutiliza `dist/`); deja el `.msi` y su SHA-256 en `installer/` (gitignored). Incluye los avisos de licencias de terceros y falla si un paquete no trae el suyo (`scripts/third-party-licenses.mjs`). Desde PowerShell, `.\scripts\build-installer.ps1 -Bundles msi, nsis` genera también el NSIS.
 - Publicar una versión (solo el mantenedor): subir la versión en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`; integrarla en `main`; crear y subir el tag `vX.Y.Z`. [release.yml](.github/workflows/release.yml) corre las pruebas y deja el MSI y el NSIS, sin firmar, en un release **en borrador** que se revisa y publica a mano. Solo Windows; no depende de `ci.yml`. Comprobar las versiones antes del tag: `node .github/workflows/scripts/check-release-tag.mjs vX.Y.Z`.

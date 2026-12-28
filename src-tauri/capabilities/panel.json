@@ -53,6 +53,7 @@
     "allow-chatgpt-logout",
     "allow-chatgpt-open-usage",
     "allow-skill-manage",
+    "allow-remote-manage",
     "allow-get-autostart",
     "allow-set-autostart",
     "allow-get-active-theme",

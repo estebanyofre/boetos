@@ -6,6 +6,7 @@
   import { getReducedMotion, native, publishActivity, setReducedMotion } from '../shared/visual-host';
   import { scenarios } from './demo';
   import AgentsTab from './AgentsTab.svelte';
+  import DevicesTab from './DevicesTab.svelte';
   import ChatProvider from './ChatProvider.svelte';
   import Gallery from './Gallery.svelte';
   import ThemePicker from './ThemePicker.svelte';
@@ -20,7 +21,7 @@
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
 
-  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles' | 'devices';
 
   let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool, openConversation = undefined }: {
     review: ReviewApi;
@@ -50,6 +51,7 @@
     { id: 'avatar', icon: 'smile', native: false },
     { id: 'review', icon: 'review', native: false },
     { id: 'profiles', icon: 'users', native: true },
+    { id: 'devices', icon: 'phone', native: true },
   ];
   const tabs = all.filter((tab) => native || !tab.native);
 
@@ -140,6 +142,8 @@
       <TriggersTab />
     {:else if tab === 'profiles'}
       <Profiles />
+    {:else if tab === 'devices'}
+      <DevicesTab />
     {:else if tab === 'mcp'}
       <McpTab />
     {:else}
