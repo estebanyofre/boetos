@@ -308,7 +308,7 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ### Access from your phone
 
-In Settings > Phones you can let your own phone chat with Boetos. It is off by default. **The phone app is not published yet**, so for now there is nothing to scan the QR code with.
+In Settings > Phones you can let your own phone chat with Boetos. It is off by default. **The Android app is not published yet**: it is built from the repository ([how](../../mobile/README.md)). In it you can dictate, listen to replies or talk hands-free, and answer the agent's questions.
 
 - To pair: turn access on, press “Pair a phone”, scan the QR with the app and accept only if the phone shows the same 6-digit number.
 - The phone can see the chats, write and stop a reply. It cannot touch settings or keys, or approve actions: cards are decided on the computer.

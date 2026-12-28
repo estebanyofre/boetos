@@ -308,7 +308,7 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 
 ### Acceso desde el celular
 
-En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. **La app para el teléfono todavía no está publicada**, así que por ahora no hay con qué leer el código QR.
+En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. **La app para Android todavía no está publicada**: se compila desde el repositorio ([cómo](../../mobile/README.md)). En ella podés dictar, escuchar las respuestas o conversar manos libres, y contestar las preguntas del agente.
 
 - Para vincular: activá el acceso, tocá «Vincular un celular», leé el QR con la app y aceptá solo si el teléfono muestra el mismo número de 6 dígitos.
 - El teléfono puede ver los chats, escribir y detener una respuesta. No puede tocar ajustes ni claves, ni aprobar acciones: las tarjetas se deciden en la computadora.
