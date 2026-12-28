@@ -70,7 +70,8 @@ pub struct RemoteMessage {
     /// `user`, `assistant` o `system`.
     pub role: String,
     pub content: String,
-    pub created_at: String,
+    /// Posición dentro del chat, desde 1.
+    pub ordinal: u32,
 }
 
 /// Escribe una trama.

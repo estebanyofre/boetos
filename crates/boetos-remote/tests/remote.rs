@@ -18,7 +18,7 @@ fn message(chat: &str, role: &str, content: &str) -> RemoteMessage {
         chat: chat.into(),
         role: role.into(),
         content: content.into(),
-        created_at: String::new(),
+        ordinal: 1,
     }
 }
 
@@ -237,5 +237,33 @@ async fn the_reply_finishes_even_if_the_phone_leaves() {
         .await
         .expect("la respuesta se completa sin el celular");
     assert_eq!(*host.received.lock().unwrap(), ["sigue"]);
+    server.shutdown().await;
+}
+
+/// Los relays y el directorio reales de n0. A mano, con internet: `-- --ignored`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "usa internet"]
+async fn it_connects_through_the_public_network() {
+    let store = Arc::new(Store::default());
+    let server = Server::start(
+        &new_secret(),
+        Network::Internet,
+        Arc::new(Host::default()),
+        store,
+        Vec::new(),
+    )
+    .await
+    .unwrap();
+    let secret = new_secret();
+    let payload = server.offer().await.expect("hay un relay al alcance");
+    let phone = Client::new(&secret, Network::Internet, Offer::parse(&payload).unwrap())
+        .await
+        .unwrap();
+    let (result, ()) = tokio::join!(phone.pair("Prueba"), async {
+        assert!(server.confirm(&waiting_code(&server).await, true));
+    });
+    result.unwrap();
+    assert_eq!(phone.chats().await.unwrap().len(), 1);
+    phone.close().await;
     server.shutdown().await;
 }
