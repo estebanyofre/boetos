@@ -1,0 +1,55 @@
+/** Estado de la conversación abierta en el teléfono, sin DOM ni IPC. */
+
+export interface Message {
+  id: string;
+  chat: string;
+  role: string;
+  content: string;
+  ordinal: number;
+}
+
+/** Lo que manda la PC mientras contesta. */
+export type Progress = { kind: 'accepted'; message: Message } | { kind: 'text'; text: string };
+
+export interface Conversation {
+  /** `null` es un chat nuevo que la PC todavía no creó. */
+  chat: string | null;
+  messages: Message[];
+  /** Respuesta en curso. */
+  draft: string;
+  sending: boolean;
+}
+
+export function open(chat: string | null, messages: Message[] = []): Conversation {
+  return { chat, messages, draft: '', sending: false };
+}
+
+/** Suma un mensaje una sola vez y lo deja en su posición. */
+function withMessage(messages: Message[], message: Message): Message[] {
+  return [...messages.filter((item) => item.id !== message.id), message].sort((a, b) => a.ordinal - b.ordinal);
+}
+
+export function start(state: Conversation): Conversation {
+  return { ...state, sending: true, draft: '' };
+}
+
+export function progress(state: Conversation, event: Progress): Conversation {
+  if (event.kind === 'text') return { ...state, draft: state.draft + event.text };
+  return { ...state, chat: event.message.chat, messages: withMessage(state.messages, event.message) };
+}
+
+export function done(state: Conversation, reply: Message): Conversation {
+  return { chat: reply.chat, messages: withMessage(state.messages, reply), draft: '', sending: false };
+}
+
+/** El envío falló o se cortó: lo parcial se descarta; la PC tiene la versión buena. */
+export function failed(state: Conversation): Conversation {
+  return { ...state, draft: '', sending: false };
+}
+
+/** Si la app estuvo en segundo plano más de esto, pide huella o PIN otra vez. */
+export const LOCK_AFTER_MS = 60_000;
+
+export function mustLock(hiddenAt: number | null, now: number): boolean {
+  return hiddenAt !== null && now - hiddenAt > LOCK_AFTER_MS;
+}

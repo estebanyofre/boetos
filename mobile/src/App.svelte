@@ -1,0 +1,262 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import { Channel, invoke } from '@tauri-apps/api/core';
+  import { onBackButtonPress } from '@tauri-apps/api/app';
+  import { cancel as cancelScan, checkPermissions, Format, requestPermissions, scan } from '@tauri-apps/plugin-barcode-scanner';
+  import * as conversation from './state.ts';
+  import type { Message, Progress } from './state.ts';
+  import { errorText, language, t } from './texts.ts';
+
+  interface Chat { id: string; title: string; writable: boolean }
+
+  let screen = $state<'locked' | 'unpaired' | 'scanning' | 'pairing' | 'chats' | 'chat'>('locked');
+  let error = $state('');
+  let busy = $state(false);
+  let code = $state('');
+  let chats = $state<Chat[]>([]);
+  let current = $state(conversation.open(null));
+  let writable = $state(true);
+  let earlier = $state(false);
+  let text = $state('');
+  let log = $state<HTMLElement>();
+  /** Cambia al bloquear o salir de un chat: lo que llegue tarde se ignora. */
+  let generation = 0;
+  let hiddenAt: number | null = null;
+
+  async function scrollDown() {
+    await tick();
+    log?.scrollTo(0, log.scrollHeight);
+  }
+
+  async function unlock() {
+    if (busy) return;
+    busy = true;
+    error = '';
+    try {
+      const paired = await invoke<boolean>('unlock', { title: t('unlock') });
+      if (paired) await showChats();
+      else screen = 'unpaired';
+    } catch (failure) {
+      error = errorText(failure);
+    }
+    busy = false;
+  }
+
+  async function lock() {
+    generation++;
+    screen = 'locked';
+    chats = [];
+    current = conversation.open(null);
+    text = code = error = '';
+    await invoke('lock');
+  }
+
+  async function showChats() {
+    const mine = ++generation;
+    screen = 'chats';
+    error = '';
+    try {
+      const list = await invoke<Chat[]>('chats');
+      if (mine === generation) chats = list;
+    } catch (failure) {
+      if (mine === generation) error = errorText(failure);
+    }
+  }
+
+  async function load(chat: string, mine: number) {
+    const [messages, more] = await invoke<[Message[], boolean]>('messages', { chat });
+    if (mine !== generation) return;
+    current = conversation.open(chat, messages);
+    earlier = more;
+    await scrollDown();
+  }
+
+  async function openChat(chat: Chat | null) {
+    const mine = ++generation;
+    screen = 'chat';
+    error = text = '';
+    earlier = false;
+    writable = chat?.writable ?? true;
+    current = conversation.open(chat?.id ?? null);
+    if (!chat) return;
+    try {
+      await load(chat.id, mine);
+    } catch (failure) {
+      if (mine === generation) error = errorText(failure);
+    }
+  }
+
+  async function send() {
+    const content = text.trim();
+    if (!content || current.sending) return;
+    const mine = generation;
+    error = '';
+    text = '';
+    let accepted = false;
+    current = conversation.start(current);
+    const channel = new Channel<Progress>();
+    channel.onmessage = (event) => {
+      if (mine !== generation) return;
+      if (event.kind === 'accepted') accepted = true;
+      current = conversation.progress(current, event);
+      void scrollDown();
+    };
+    try {
+      const reply = await invoke<Message>('send', { chat: current.chat, text: content, progress: channel });
+      if (mine !== generation) return;
+      current = conversation.done(current, reply);
+      await scrollDown();
+    } catch (failure) {
+      if (mine !== generation) return;
+      current = conversation.failed(current);
+      // Lo que la PC no guardó vuelve al cuadro de texto.
+      if (!accepted) text = content;
+      error = errorText(failure);
+    }
+  }
+
+  async function stop() {
+    if (current.chat) await invoke('cancel', { chat: current.chat }).catch((failure) => { error = errorText(failure); });
+  }
+
+  /** La cámara se ve detrás de la página, que queda transparente mientras tanto. */
+  async function pair() {
+    error = '';
+    try {
+      let permission = await checkPermissions();
+      if (permission !== 'granted') permission = await requestPermissions();
+      if (permission !== 'granted') {
+        error = errorText('camera');
+        return;
+      }
+      screen = 'scanning';
+      const found = await scan({ windowed: true, formats: [Format.QRCode] });
+      if (screen !== 'scanning') return;
+      code = await invoke<string>('prepare_pairing', { qr: found.content });
+      screen = 'pairing';
+      await invoke('confirm_pairing', { name: deviceName() });
+      await showChats();
+    } catch (failure) {
+      // Cancelar la lectura también termina acá: no es un error.
+      if (screen === 'scanning' || screen === 'pairing') {
+        screen = 'unpaired';
+        error = errorText(failure);
+      }
+    }
+  }
+
+  async function stopScanning() {
+    screen = 'unpaired';
+    await cancelScan().catch(() => {});
+  }
+
+  function deviceName() {
+    const model = navigator.userAgent.match(/Android [^;]+; ([^;)]+)/)?.[1]?.replace(/ Build.*/, '');
+    return model && model !== 'K' ? model : 'Android';
+  }
+
+  async function forget() {
+    if (!window.confirm(t('forgetAsk'))) return;
+    await invoke('forget');
+    generation++;
+    chats = [];
+    screen = 'unpaired';
+  }
+
+  $effect(() => {
+    document.documentElement.classList.toggle('scanning', screen === 'scanning');
+  });
+
+  async function visibility() {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      return;
+    }
+    const lockNow = conversation.mustLock(hiddenAt, Date.now());
+    hiddenAt = null;
+    if (screen === 'locked') return;
+    if (lockNow) {
+      await lock();
+      await unlock();
+    } else if (screen === 'chat' && current.chat && !current.sending) {
+      await load(current.chat, generation).catch(() => {});
+    }
+  }
+
+  onMount(() => {
+    document.documentElement.lang = language;
+    const back = onBackButtonPress(() => {
+      if (screen === 'chat') void showChats();
+      else if (screen === 'scanning') void stopScanning();
+    });
+    void unlock();
+    return () => void back.then((listener) => listener.unregister());
+  });
+</script>
+
+<svelte:document onvisibilitychange={visibility} />
+
+<main>
+  {#if screen === 'locked'}
+    <section class="center">
+      <h1>Boetos</h1>
+      <p>{t('locked')}</p>
+      <button class="solid" disabled={busy} onclick={unlock}>{t('unlock')}</button>
+    </section>
+  {:else if screen === 'unpaired'}
+    <section class="center">
+      <h1>Boetos</h1>
+      <p>{t('lead')}</p>
+      <button class="solid" onclick={pair}>{t('scan')}</button>
+    </section>
+  {:else if screen === 'scanning'}
+    <section class="frame">
+      <button class="solid" onclick={stopScanning}>{t('cancel')}</button>
+    </section>
+  {:else if screen === 'pairing'}
+    <section class="center">
+      <p class="code">{code}</p>
+      <p>{t('compare')}</p>
+      <p class="muted" role="status">{t('waiting')}</p>
+    </section>
+  {:else if screen === 'chats'}
+    <header>
+      <h1>{t('chats')}</h1>
+      <button onclick={showChats}>{t('refresh')}</button>
+      <button onclick={forget}>{t('forget')}</button>
+    </header>
+    <div class="scroll">
+      <button class="solid wide" onclick={() => openChat(null)}>{t('newChat')}</button>
+      {#each chats as chat (chat.id)}
+        <button class="row" onclick={() => openChat(chat)}>{chat.title}</button>
+      {:else}
+        {#if !error}<p class="muted">{t('noChats')}</p>{/if}
+      {/each}
+    </div>
+  {:else}
+    <header>
+      <button onclick={showChats}>{t('back')}</button>
+      <h1>{chats.find((chat) => chat.id === current.chat)?.title ?? t('newChat')}</h1>
+    </header>
+    <div class="scroll" bind:this={log} role="log">
+      {#if earlier}<p class="muted">{t('earlier')}</p>{/if}
+      {#each current.messages as message (message.id)}
+        <p class="message {message.role}">{message.content}</p>
+      {/each}
+      {#if current.sending}<p class="message assistant" aria-busy="true">{current.draft || '…'}</p>{/if}
+    </div>
+    {#if writable}
+      <form onsubmit={(event) => { event.preventDefault(); void send(); }}>
+        <textarea bind:value={text} placeholder={t('placeholder')} aria-label={t('placeholder')} rows="2"></textarea>
+        {#if current.sending}
+          <button type="button" onclick={stop} disabled={!current.chat}>{t('stop')}</button>
+        {:else}
+          <button class="solid" type="submit" disabled={!text.trim()}>{t('send')}</button>
+        {/if}
+      </form>
+    {:else}
+      <p class="muted">{t('readOnly')}</p>
+    {/if}
+  {/if}
+  {#if error && screen !== 'scanning'}<p class="error" role="alert">{error}</p>{/if}
+</main>
