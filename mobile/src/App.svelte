@@ -3,6 +3,8 @@
   import { Channel, invoke } from '@tauri-apps/api/core';
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { cancel as cancelScan, checkPermissions, Format, requestPermissions, scan } from '@tauri-apps/plugin-barcode-scanner';
+  import { blockStatuses, proposalStatuses } from '../../src/shared/questions';
+  import Rich from './Rich.svelte';
   import * as conversation from './state.ts';
   import type { Message, Progress } from './state.ts';
   import { errorText, language, t } from './texts.ts';
@@ -19,6 +21,8 @@
   let earlier = $state(false);
   let text = $state('');
   let log = $state<HTMLElement>();
+  const proposals = $derived(proposalStatuses(current.messages));
+  const questions = $derived(blockStatuses(current.messages));
   /** Cambia al bloquear o salir de un chat: lo que llegue tarde se ignora. */
   let generation = 0;
   let hiddenAt: number | null = null;
@@ -86,12 +90,13 @@
     }
   }
 
-  async function send() {
-    const content = text.trim();
+  /** Envía lo escrito o, si viene `answers`, las respuestas a unas preguntas. */
+  async function send(answers?: string) {
+    const content = answers ?? text.trim();
     if (!content || current.sending) return;
     const mine = generation;
     error = '';
-    text = '';
+    if (!answers) text = '';
     let accepted = false;
     current = conversation.start(current);
     const channel = new Channel<Progress>();
@@ -113,7 +118,7 @@
       error = errorText(failure);
       // Lo que la PC no guardó vuelve al cuadro de texto; si lo guardó, pudo terminar la
       // respuesta aunque se haya cortado la conexión.
-      if (!accepted) text = content;
+      if (!accepted && !answers) text = content;
       else if (current.chat) await load(current.chat, mine).catch(() => {});
     }
   }
@@ -246,13 +251,23 @@
     <header>
       <button onclick={showChats}>{t('back')}</button>
       <h1>{chats.find((chat) => chat.id === current.chat)?.title ?? t('newChat')}</h1>
+      {#if current.chat && !current.sending}
+        <button onclick={() => current.chat && load(current.chat, generation).catch((failure) => { error = errorText(failure); })}>{t('refresh')}</button>
+      {/if}
     </header>
     <div class="scroll" bind:this={log} role="log">
       {#if earlier}<p class="muted">{t('earlier')}</p>{/if}
       {#each current.messages as message (message.id)}
-        <p class="message {message.role}">{message.content}</p>
+        <div class="message {message.role}">
+          <Rich content={message.content} {proposals} {questions}
+            onanswer={writable && !current.sending ? (answers) => send(answers) : undefined} />
+        </div>
       {/each}
-      {#if current.sending}<p class="message assistant" aria-busy="true">{current.draft || '…'}</p>{/if}
+      {#if current.sending}
+        <div class="message assistant" aria-busy="true">
+          <Rich content={conversation.visibleDraft(current.draft) || '…'} {proposals} {questions} />
+        </div>
+      {/if}
     </div>
     {#if writable}
       <form onsubmit={(event) => { event.preventDefault(); void send(); }}>

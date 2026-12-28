@@ -30,3 +30,5 @@ El APK es de desarrollo, firmado con la llave de depuración de esta máquina. S
 | `src-tauri/gen/android/.../VaultPlugin.kt` | Huella o PIN y la llave cifrada con Android Keystore |
 
 La llave privada del teléfono solo pasa por Rust: la parte web no la recibe. La app vuelve a pedir huella o PIN tras un minuto en segundo plano.
+
+Los mensajes se interpretan y el Markdown se dibuja con el código del escritorio (`../src/shared`), así que antes de compilar la app hay que tener `npm ci` hecho también en la raíz.

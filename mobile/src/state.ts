@@ -47,6 +47,11 @@ export function failed(state: Conversation): Conversation {
   return { ...state, draft: '', sending: false };
 }
 
+/** Mientras llega la respuesta, un bloque del agente sin cerrar no se muestra a medias. */
+export function visibleDraft(draft: string): string {
+  return draft.replace(/```boetos-[a-z]+(?![\s\S]*?```)[\s\S]*$/, '').trimEnd();
+}
+
 /** Si la app estuvo en segundo plano más de esto, pide huella o PIN otra vez. */
 export const LOCK_AFTER_MS = 60_000;
 

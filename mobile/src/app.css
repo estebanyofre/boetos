@@ -9,6 +9,8 @@
   --aqua: #a9f4dd;
   --accent-ink: #0f3440;
   --field: #132f3a;
+  --outline: #3b5c67;
+  --raised: #1b3641;
   color: var(--ink);
   font: 16px/1.45 system-ui, sans-serif;
 }
@@ -36,9 +38,19 @@ button:disabled { opacity: .5; }
 .scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .wide, .row { flex: none; }
 .row { text-align: left; overflow-wrap: anywhere; }
-.message { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; max-width: 92%; align-self: flex-start; }
+.message { flex: none; min-width: 0; padding: 8px 12px; border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; user-select: text; max-width: 96%; align-self: flex-start; }
 .message.user { align-self: flex-end; background: var(--field); }
 form { display: flex; gap: 8px; align-items: flex-end; }
 textarea { flex: 1; resize: none; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }
 .error { margin: 0; color: #ffb4a8; }
+.message > p { margin: 0 0 .4em; }
+.message > :last-child { margin-bottom: 0; }
+.tool { font-size: .8rem; color: var(--muted); border-left: 2px solid var(--outline); padding-left: 8px; }
+.card { display: grid; gap: 8px; border: 1px solid var(--outline); border-radius: 10px; padding: 10px; margin: .4em 0; }
+.row-line { margin: 0; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.option { display: flex; gap: 8px; align-items: flex-start; min-height: 32px; }
+.option small { display: block; color: var(--muted); }
+.free { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
