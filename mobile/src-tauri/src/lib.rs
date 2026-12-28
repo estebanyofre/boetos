@@ -2,6 +2,7 @@
 //! guardada en el almacén de Android (ADR-0018). La parte web nunca ve la llave.
 
 mod vault;
+mod voice;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -185,6 +186,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .manage(Session::default())
         .plugin(vault::init())
+        .plugin(voice::init())
         .invoke_handler(tauri::generate_handler![
             unlock,
             lock,
@@ -194,7 +196,11 @@ pub fn run() {
             chats,
             messages,
             send,
-            cancel
+            cancel,
+            voice::listen,
+            voice::stop_listening,
+            voice::speak,
+            voice::stop_speaking
         ]);
     // El DNS de iroh lee la configuración del sistema por `ndk-context`, que Tauri ya inicializa:
     // hacerlo de nuevo aborta el proceso.

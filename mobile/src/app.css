@@ -54,3 +54,7 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 .option { display: flex; gap: 8px; align-items: flex-start; min-height: 32px; }
 .option small { display: block; color: var(--muted); }
 .free { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+button.small { min-height: 32px; padding: 4px 10px; font-size: .8rem; margin-top: 6px; }
+.voice { display: flex; gap: 16px; font-size: .9rem; color: var(--muted); }
+.voice label { display: flex; gap: 6px; align-items: center; min-height: 32px; }
+textarea { min-width: 0; }

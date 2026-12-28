@@ -32,3 +32,7 @@ El APK es de desarrollo, firmado con la llave de depuración de esta máquina. S
 La llave privada del teléfono solo pasa por Rust: la parte web no la recibe. La app vuelve a pedir huella o PIN tras un minuto en segundo plano.
 
 Los mensajes se interpretan y el Markdown se dibuja con el código del escritorio (`../src/shared`), así que antes de compilar la app hay que tener `npm ci` hecho también en la raíz.
+
+## Voz
+
+El dictado y la lectura en voz alta usan los motores del teléfono (`VoicePlugin.kt`): el audio no pasa por la PC ni usa su proveedor. El reconocedor de Android puede mandar el audio a su fabricante (en general Google), según su configuración. No hay escucha con palabra de activación.

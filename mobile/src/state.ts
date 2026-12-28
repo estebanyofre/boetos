@@ -52,6 +52,27 @@ export function visibleDraft(draft: string): string {
   return draft.replace(/```boetos-[a-z]+(?![\s\S]*?```)[\s\S]*$/, '').trimEnd();
 }
 
+/** El texto de una respuesta para leer en voz alta: sin herramientas, código ni signos de Markdown. */
+export function speakable(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^> ⚙ .*$/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, '')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\|/g, ', ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+}
+
+/** Suma lo dictado a lo que ya estaba escrito. */
+export function dictated(before: string, heard: string): string {
+  return [before.trim(), heard.trim()].filter(Boolean).join(' ');
+}
+
 /** Si la app estuvo en segundo plano más de esto, pide huella o PIN otra vez. */
 export const LOCK_AFTER_MS = 60_000;
 

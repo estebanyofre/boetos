@@ -3,7 +3,7 @@
   import { Channel, invoke } from '@tauri-apps/api/core';
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { cancel as cancelScan, checkPermissions, Format, requestPermissions, scan } from '@tauri-apps/plugin-barcode-scanner';
-  import { blockStatuses, proposalStatuses } from '../../src/shared/questions';
+  import { blocksAsText, blockStatuses, proposalStatuses } from '../../src/shared/questions';
   import Rich from './Rich.svelte';
   import * as conversation from './state.ts';
   import type { Message, Progress } from './state.ts';
@@ -21,6 +21,11 @@
   let earlier = $state(false);
   let text = $state('');
   let log = $state<HTMLElement>();
+  let listening = $state(false);
+  /** Id del mensaje que se está leyendo. */
+  let speaking = $state<string | null>(null);
+  let readReplies = $state(localStorage.getItem('readReplies') === 'true');
+  let handsFree = $state(localStorage.getItem('handsFree') === 'true');
   const proposals = $derived(proposalStatuses(current.messages));
   const questions = $derived(blockStatuses(current.messages));
   /** Cambia al bloquear o salir de un chat: lo que llegue tarde se ignora. */
@@ -30,6 +35,59 @@
   async function scrollDown() {
     await tick();
     log?.scrollTo(0, log.scrollHeight);
+  }
+
+  /** Lee un mensaje; devuelve si llegó al final sin que lo cortaran. */
+  async function read(message: Message): Promise<boolean> {
+    const content = conversation.speakable(blocksAsText(message.content));
+    if (!content) return true;
+    speaking = message.id;
+    try {
+      return await invoke<boolean>('speak', { language: navigator.language, text: content });
+    } catch (failure) {
+      error = errorText(failure);
+      return false;
+    } finally {
+      if (speaking === message.id) speaking = null;
+    }
+  }
+
+  async function stopVoice() {
+    speaking = null;
+    await Promise.all([invoke('stop_listening'), invoke('stop_speaking')]).catch(() => {});
+  }
+
+  /** Dicta al cuadro de texto; en manos libres, lo dicho se envía solo. */
+  async function dictate() {
+    if (listening) {
+      await invoke('stop_listening').catch(() => {});
+      return;
+    }
+    const mine = generation;
+    listening = true;
+    error = '';
+    await invoke('stop_speaking').catch(() => {});
+    const before = text;
+    const partial = new Channel<{ text: string }>();
+    partial.onmessage = (heard) => {
+      if (listening && mine === generation) text = conversation.dictated(before, heard.text);
+    };
+    let heard = '';
+    try {
+      heard = await invoke<string>('listen', { language: navigator.language, partial });
+    } catch (failure) {
+      if (mine === generation) error = errorText(failure);
+    }
+    listening = false;
+    if (mine !== generation) return;
+    text = conversation.dictated(before, heard);
+    // Un silencio corta la conversación manos libres: no se envía lo que ya estaba escrito.
+    if (handsFree && heard.trim()) await send();
+  }
+
+  function remember(key: 'readReplies' | 'handsFree', value: boolean) {
+    localStorage.setItem(key, String(value));
+    if (!value) void stopVoice();
   }
 
   async function unlock() {
@@ -48,6 +106,7 @@
 
   async function lock() {
     generation++;
+    void stopVoice();
     screen = 'locked';
     chats = [];
     current = conversation.open(null);
@@ -57,6 +116,7 @@
 
   async function showChats() {
     const mine = ++generation;
+    void stopVoice();
     screen = 'chats';
     error = '';
     try {
@@ -111,6 +171,10 @@
       if (mine !== generation) return;
       current = conversation.done(current, reply);
       await scrollDown();
+      if ((readReplies || handsFree) && document.visibilityState === 'visible') {
+        const finished = await read(reply);
+        if (finished && handsFree && mine === generation && writable) void dictate();
+      }
     } catch (failure) {
       if (mine !== generation) return;
       current = conversation.failed(current);
@@ -189,6 +253,7 @@
   async function visibility() {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
+      void stopVoice();
       return;
     }
     const lockNow = conversation.mustLock(hiddenAt, Date.now());
@@ -261,6 +326,11 @@
         <div class="message {message.role}">
           <Rich content={message.content} {proposals} {questions}
             onanswer={writable && !current.sending ? (answers) => send(answers) : undefined} />
+          {#if message.role === 'assistant'}
+            <button class="small" onclick={() => (speaking === message.id ? stopVoice() : read(message))}>
+              {speaking === message.id ? t('stop') : t('play')}
+            </button>
+          {/if}
         </div>
       {/each}
       {#if current.sending}
@@ -270,8 +340,15 @@
       {/if}
     </div>
     {#if writable}
+      <div class="voice">
+        <label><input type="checkbox" bind:checked={readReplies} onchange={() => remember('readReplies', readReplies)} />{t('readReplies')}</label>
+        <label><input type="checkbox" bind:checked={handsFree} onchange={() => remember('handsFree', handsFree)} />{t('handsFree')}</label>
+      </div>
       <form onsubmit={(event) => { event.preventDefault(); void send(); }}>
         <textarea bind:value={text} placeholder={t('placeholder')} aria-label={t('placeholder')} rows="2"></textarea>
+        <button type="button" aria-pressed={listening} class={{ solid: listening }} disabled={current.sending} onclick={dictate}>
+          {listening ? t('stop') : t('dictate')}
+        </button>
         {#if current.sending}
           <button type="button" onclick={stop} disabled={!current.chat}>{t('stop')}</button>
         {:else}
