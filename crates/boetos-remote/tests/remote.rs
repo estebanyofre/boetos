@@ -1,0 +1,241 @@
+//! Dos extremos reales sobre loopback: sin relay, sin directorio y sin red externa.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use boetos_remote::{
+    ChatSummary, Client, ClientError, Device, DeviceStore, Network, Offer, PairingStatus, Progress,
+    RemoteHost, RemoteMessage, Server, new_secret, pairing_code,
+};
+use tokio::sync::{Notify, mpsc};
+
+fn message(chat: &str, role: &str, content: &str) -> RemoteMessage {
+    RemoteMessage {
+        id: format!("{role}-{content}"),
+        chat: chat.into(),
+        role: role.into(),
+        content: content.into(),
+        created_at: String::new(),
+    }
+}
+
+#[derive(Default)]
+struct Host {
+    received: Mutex<Vec<String>>,
+    /// Si está puesto, la respuesta espera este aviso después de aceptar el mensaje.
+    hold: Option<Arc<Notify>>,
+    finished: Arc<Notify>,
+}
+
+#[async_trait]
+impl RemoteHost for Host {
+    async fn chats(&self) -> Result<Vec<ChatSummary>, String> {
+        Ok(vec![ChatSummary {
+            id: "c1".into(),
+            title: "Uno".into(),
+            writable: true,
+        }])
+    }
+
+    async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String> {
+        if chat != "c1" {
+            return Err("not_found".into());
+        }
+        Ok((vec![message(chat, "user", "hola")], false))
+    }
+
+    async fn send(
+        &self,
+        chat: Option<String>,
+        text: String,
+        progress: mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String> {
+        let chat = chat.unwrap_or_else(|| "nuevo".into());
+        let _ = progress.send(Progress::Accepted(message(&chat, "user", &text)));
+        if let Some(hold) = &self.hold {
+            hold.notified().await;
+        }
+        self.received.lock().unwrap().push(text);
+        for piece in ["bue", "nas"] {
+            let _ = progress.send(Progress::Text(piece.into()));
+        }
+        self.finished.notify_one();
+        Ok(message(&chat, "assistant", "buenas"))
+    }
+
+    async fn cancel(&self, _chat: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn changed(&self) {}
+}
+
+#[derive(Default)]
+struct Store(Mutex<Vec<Device>>);
+
+impl DeviceStore for Store {
+    fn save(&self, devices: &[Device]) -> Result<(), String> {
+        *self.0.lock().unwrap() = devices.to_vec();
+        Ok(())
+    }
+}
+
+async fn server(host: Arc<Host>, store: Arc<Store>) -> Server {
+    Server::start(&new_secret(), Network::Loopback, host, store, Vec::new())
+        .await
+        .unwrap()
+}
+
+async fn client(secret: &[u8; 32], payload: &str) -> Client {
+    Client::new(secret, Network::Loopback, Offer::parse(payload).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn waiting_code(server: &Server) -> String {
+    for _ in 0..500 {
+        if let PairingStatus::Confirm { code, .. } = server.pairing() {
+            return code;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nadie pidió vincularse");
+}
+
+/// Vincula un celular nuevo confirmando su código.
+async fn paired(server: &Server) -> (Client, [u8; 32], String) {
+    let secret = new_secret();
+    let payload = server.offer().await.unwrap();
+    let phone = client(&secret, &payload).await;
+    let expected = pairing_code(&Offer::parse(&payload).unwrap(), &secret);
+    let (result, ()) = tokio::join!(phone.pair("Teléfono"), async {
+        let code = waiting_code(server).await;
+        assert_eq!(code, expected, "las dos pantallas muestran lo mismo");
+        assert!(server.confirm(&code, true));
+    });
+    result.unwrap();
+    (phone, secret, payload)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_phone_reads_and_writes() {
+    let (host, store) = (Arc::new(Host::default()), Arc::new(Store::default()));
+    let server = server(host.clone(), store.clone()).await;
+    let (phone, _, _) = paired(&server).await;
+    assert_eq!(store.0.lock().unwrap()[0].name, "Teléfono");
+    assert_eq!(server.devices().len(), 1);
+    assert_eq!(server.pairing(), PairingStatus::Idle);
+
+    assert_eq!(phone.chats().await.unwrap()[0].title, "Uno");
+    assert_eq!(phone.messages("c1").await.unwrap().0[0].content, "hola");
+    assert_eq!(
+        phone.messages("otro").await.unwrap_err(),
+        ClientError::Refused("not_found".into())
+    );
+    let mut seen = Vec::new();
+    let reply = phone
+        .send(None, "buen día", |progress| {
+            seen.push(match progress {
+                Progress::Accepted(message) => message.content,
+                Progress::Text(text) => text,
+            });
+        })
+        .await
+        .unwrap();
+    assert_eq!(seen, ["buen día", "bue", "nas"]);
+    assert_eq!(reply.content, "buenas");
+    phone.cancel("c1").await.unwrap();
+    for text in [" ", &"x".repeat(boetos_remote::MAX_TEXT_BYTES + 1)] {
+        assert_eq!(
+            phone.send(None, text, |_| {}).await.unwrap_err(),
+            ClientError::Refused("invalid_input".into())
+        );
+    }
+    phone.close().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unpaired_key_gets_nothing_and_a_qr_is_used_once() {
+    let (host, store) = (Arc::new(Host::default()), Arc::new(Store::default()));
+    let server = server(host, store.clone()).await;
+    let (first, _, payload) = paired(&server).await;
+
+    // Otro aparato con el mismo QR, ya gastado.
+    let intruder = client(&new_secret(), &payload).await;
+    assert!(intruder.pair("Intruso").await.is_err());
+    assert!(intruder.chats().await.is_err());
+
+    // Con un QR a la vista, un desconocido tampoco puede pedir otra cosa que vincularse.
+    let fresh = server.offer().await.unwrap();
+    let stranger = client(&new_secret(), &fresh).await;
+    assert!(stranger.chats().await.is_err());
+    assert_eq!(store.0.lock().unwrap().len(), 1);
+    first.close().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_or_wrong_code_pairs_nothing() {
+    let (host, store) = (Arc::new(Host::default()), Arc::new(Store::default()));
+    let server = server(host, store.clone()).await;
+    let phone = client(&new_secret(), &server.offer().await.unwrap()).await;
+    let (result, ()) = tokio::join!(phone.pair("Teléfono"), async {
+        let code = waiting_code(&server).await;
+        assert!(!server.confirm("no-es", true));
+        assert!(server.confirm(&code, false));
+    });
+    assert_eq!(
+        result.unwrap_err(),
+        ClientError::Refused("pairing_rejected".into())
+    );
+    assert!(store.0.lock().unwrap().is_empty());
+    assert!(phone.chats().await.is_err());
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forgetting_a_phone_cuts_its_access() {
+    let (host, store) = (Arc::new(Host::default()), Arc::new(Store::default()));
+    let server = server(host, store.clone()).await;
+    let (phone, _, _) = paired(&server).await;
+    phone.chats().await.unwrap();
+    let id = server.devices()[0].id.clone();
+    server.forget(&id).unwrap();
+    assert!(store.0.lock().unwrap().is_empty());
+    assert!(phone.chats().await.is_err());
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reply_finishes_even_if_the_phone_leaves() {
+    let hold = Arc::new(Notify::new());
+    let host = Arc::new(Host {
+        hold: Some(hold.clone()),
+        ..Host::default()
+    });
+    let server = server(host.clone(), Arc::new(Store::default())).await;
+    let (phone, _, _) = paired(&server).await;
+    let phone = Arc::new(phone);
+    let accepted = Arc::new(Notify::new());
+    let sending = tokio::spawn({
+        let (phone, accepted) = (phone.clone(), accepted.clone());
+        async move {
+            phone
+                .send(Some("c1"), "sigue", |_| accepted.notify_one())
+                .await
+        }
+    });
+    accepted.notified().await;
+    sending.abort();
+    phone.close().await;
+    hold.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), host.finished.notified())
+        .await
+        .expect("la respuesta se completa sin el celular");
+    assert_eq!(*host.received.lock().unwrap(), ["sigue"]);
+    server.shutdown().await;
+}
