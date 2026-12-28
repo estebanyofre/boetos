@@ -110,8 +110,11 @@
       if (mine !== generation) return;
       current = conversation.failed(current);
       // Lo que la PC no guardó vuelve al cuadro de texto.
-      if (!accepted) text = content;
       error = errorText(failure);
+      // Lo que la PC no guardó vuelve al cuadro de texto; si lo guardó, pudo terminar la
+      // respuesta aunque se haya cortado la conexión.
+      if (!accepted) text = content;
+      else if (current.chat) await load(current.chat, mine).catch(() => {});
     }
   }
 
@@ -134,7 +137,7 @@
       if (screen !== 'scanning') return;
       code = await invoke<string>('prepare_pairing', { qr: found.content });
       screen = 'pairing';
-      await invoke('confirm_pairing', { name: deviceName() });
+      await invoke('confirm_pairing', { name: deviceName(), title: t('unlock') });
       await showChats();
     } catch (failure) {
       // Cancelar la lectura también termina acá: no es un error.
@@ -167,6 +170,17 @@
     document.documentElement.classList.toggle('scanning', screen === 'scanning');
   });
 
+  // Escuchar el botón atrás le quita a Android el salir de la app: solo donde hay a dónde volver.
+  const canGoBack = $derived(screen === 'chat' || screen === 'scanning');
+  $effect(() => {
+    if (!canGoBack) return;
+    const back = onBackButtonPress(() => {
+      if (screen === 'chat') void showChats();
+      else void stopScanning();
+    });
+    return () => void back.then((listener) => listener.unregister());
+  });
+
   async function visibility() {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
@@ -185,12 +199,7 @@
 
   onMount(() => {
     document.documentElement.lang = language;
-    const back = onBackButtonPress(() => {
-      if (screen === 'chat') void showChats();
-      else if (screen === 'scanning') void stopScanning();
-    });
     void unlock();
-    return () => void back.then((listener) => listener.unregister());
   });
 </script>
 

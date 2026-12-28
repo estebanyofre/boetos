@@ -121,11 +121,19 @@ async fn confirm_pairing(
     app: AppHandle,
     session: State<'_, Session>,
     name: String,
+    title: String,
 ) -> Reply<()> {
     let (saved, client) = session.pending.lock().await.take().ok_or("bad_qr")?;
     within(PAIR_TIMEOUT, client.pair(&name)).await?;
     let text = serde_json::to_string(&saved).map_err(|_| "storage")?;
-    vault::seal(&app, text).await?;
+    // La PC ya lo aceptó: si la huella o el PIN vencieron mientras tanto, se piden de nuevo.
+    if let Err(code) = vault::seal(&app, text.clone()).await {
+        if code != "auth" {
+            return Err(code);
+        }
+        vault::authenticate(&app, title).await?;
+        vault::seal(&app, text).await?;
+    }
     *session.client.lock().await = Some(client);
     Ok(())
 }
@@ -143,10 +151,7 @@ async fn chats(session: State<'_, Session>) -> Reply<Vec<ChatSummary>> {
 }
 
 #[tauri::command]
-async fn messages(
-    session: State<'_, Session>,
-    chat: String,
-) -> Reply<(Vec<RemoteMessage>, bool)> {
+async fn messages(session: State<'_, Session>, chat: String) -> Reply<(Vec<RemoteMessage>, bool)> {
     within(REQUEST_TIMEOUT, session.client().await?.messages(&chat)).await
 }
 
@@ -191,51 +196,12 @@ pub fn run() {
             send,
             cancel
         ]);
+    // El DNS de iroh lee la configuración del sistema por `ndk-context`, que Tauri ya inicializa:
+    // hacerlo de nuevo aborta el proceso.
     #[cfg(target_os = "android")]
-    let builder = builder
-        .plugin(tauri_plugin_barcode_scanner::init())
-        .setup(|app| {
-            android_context(app)?;
-            Ok(())
-        });
+    let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     #[allow(clippy::expect_used)]
     builder
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar la app");
-}
-
-/// El DNS de iroh lee los servidores del sistema por JNI: necesita la máquina virtual y el
-/// contexto de la aplicación antes de abrir la red.
-#[cfg(target_os = "android")]
-fn android_context(app: &tauri::App) -> tauri::Result<()> {
-    use tauri::Manager;
-
-    let Some(window) = app.get_webview_window("main") else {
-        return Ok(());
-    };
-    window.with_webview(|webview| {
-        webview.jni_handle().exec(|env, activity, _| {
-            let context = env
-                .call_method(
-                    activity,
-                    "getApplicationContext",
-                    "()Landroid/content/Context;",
-                    &[],
-                )
-                .and_then(|value| value.l())
-                .and_then(|context| env.new_global_ref(context));
-            let (Ok(context), Ok(vm)) = (context, env.get_java_vm()) else {
-                return;
-            };
-            // SAFETY: la máquina virtual vive lo que el proceso y la referencia global se
-            // filtra a propósito, así que los dos punteros valen hasta la salida.
-            unsafe {
-                iroh::dns::install_android_jni_context(
-                    vm.get_java_vm_pointer().cast(),
-                    context.as_obj().as_raw().cast(),
-                );
-            }
-            std::mem::forget(context);
-        });
-    })
 }

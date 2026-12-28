@@ -3,7 +3,9 @@ package app.boetos.mobile
 import android.app.Activity
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import android.util.Base64
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -17,6 +19,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -86,13 +89,16 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
       cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, decode(iv)))
       result.put("value", String(cipher.doFinal(decode(data)), Charsets.UTF_8))
       invoke.resolve(result)
-    } catch (error: android.security.keystore.UserNotAuthenticatedException) {
+    } catch (error: UserNotAuthenticatedException) {
       invoke.reject(error.message, "auth")
+    } catch (error: KeyPermanentlyInvalidatedException) {
+      discard(invoke, result)
+    } catch (error: AEADBadTagException) {
+      // Lo guardado no corresponde a la clave actual.
+      discard(invoke, result)
     } catch (error: Exception) {
-      // La clave se invalidó (por ejemplo, se quitó el bloqueo): hay que vincular de nuevo.
-      forget()
-      result.put("value", null as String?)
-      invoke.resolve(result)
+      // Un fallo pasajero no puede costar la vinculación.
+      invoke.reject(error.message, "storage")
     }
   }
 
@@ -105,6 +111,8 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
       val data = cipher.doFinal(args.value.toByteArray(Charsets.UTF_8))
       preferences.edit().putString("iv", encode(cipher.iv)).putString("data", encode(data)).apply()
       invoke.resolve()
+    } catch (error: UserNotAuthenticatedException) {
+      invoke.reject(error.message, "auth")
     } catch (error: Exception) {
       invoke.reject(error.message, "storage")
     }
@@ -114,6 +122,13 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
   fun clear(invoke: Invoke) {
     forget()
     invoke.resolve()
+  }
+
+  /** La clave ya no sirve (por ejemplo, se quitó el bloqueo): hay que vincular de nuevo. */
+  private fun discard(invoke: Invoke, result: JSObject) {
+    forget()
+    result.put("value", null as String?)
+    invoke.resolve(result)
   }
 
   private fun forget() {
