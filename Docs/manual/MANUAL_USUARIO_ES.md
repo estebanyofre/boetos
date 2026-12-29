@@ -310,7 +310,7 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 
 ### Acceso desde el celular
 
-En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. **La app para Android todavía no está publicada**: se compila desde el repositorio ([cómo](../../mobile/README.md)). En ella podés dictar, escuchar las respuestas o conversar manos libres, contestar las preguntas del agente, cambiar el nivel y el proyecto del chat y aprobar lo que pide el agente.
+En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. La app para Android es el archivo `.apk` de la [página de versiones](https://github.com/estebanyofre/boetos/releases): descargalo en el teléfono (Android 11 o más nuevo), abrilo y permití instalar apps de ese origen. Usá la misma versión que en la PC. En ella podés dictar, escuchar las respuestas o conversar manos libres, contestar las preguntas del agente, cambiar el nivel y el proyecto del chat y aprobar lo que pide el agente.
 
 - Para vincular: activá el acceso, tocá «Vincular un celular», leé el QR con la app y aceptá solo si el teléfono muestra el mismo número de 6 dígitos.
 - Para un recordatorio, pedíselo al agente («avisame mañana a las 9 para ir al trámite»): suena en la computadora y en el teléfono. Si lo creás en la computadora, abrí la app antes de esa hora para que el teléfono lo tome.

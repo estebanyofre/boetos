@@ -48,3 +48,10 @@ test('el instalador genera los avisos y los incluye', () => {
   assert.match(script, /third-party-licenses\.mjs src-tauri\/gen\/THIRD_PARTY_LICENSES\.txt/);
   assert.match(script, /--config src-tauri\/tauri\.bundle\.conf\.json/);
 });
+
+test('el APK genera los avisos, los incluye y no se publica con rutas personales', () => {
+  const script = readFileSync(new URL('../../scripts/build-apk.ps1', import.meta.url), 'utf8');
+  assert.match(script, /third-party-licenses\.mjs'\) \(Join-Path \$assets 'THIRD_PARTY_LICENSES\.txt'\) android/);
+  assert.match(script, /GetEntry\("assets\/\$notice"\)/);
+  assert.match(script, /--remap-path-prefix=\$HOME=home/);
+});

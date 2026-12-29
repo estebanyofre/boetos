@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "boetos-mobile"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "boetos-remote",
  "serde",

@@ -149,4 +149,4 @@ La voz usa los motores del teléfono: el audio no pasa por la PC. El reconocedor
 - La app pide huella o PIN al abrirla y después de un minuto en segundo plano.
 - Las llaves autentican **aparatos, no personas**. Un teléfono vinculado y desbloqueado en manos ajenas puede leer tus chats, aprobar acciones y, en un chat de proyecto en «Automático», hacer que el agente escriba archivos y ejecute comandos. Si perdés el teléfono: **Ajustes › Celulares › Olvidar este celular**.
 - Los relays públicos no garantizan servicio; alcanzan para uso personal.
-- Todavía no hay avisos en el teléfono ni APK publicado. Qué se probó a mano y qué no: [Estado](IMPLEMENTATION_STATUS.md).
+- Todavía no hay avisos en el teléfono. El APK publicado es de desarrollo, firmado con una llave de depuración, y no está en Google Play. Qué se probó a mano y qué no: [Estado](IMPLEMENTATION_STATUS.md).

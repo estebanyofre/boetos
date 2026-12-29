@@ -1039,7 +1039,7 @@ export const en: Record<MessageKey, string> = {
   'wf.widening.title': 'Widens permissions',
   'tab.devices': 'Phones',
   'devices.lead': 'Chat with Boetos from your phone. The connection is end-to-end encrypted and only the devices you pair here get in. The computer must be on with Boetos open.',
-  'devices.noApp': 'The Android app is not published yet: for now it is built from the repository (mobile folder).',
+  'devices.noApp': 'The Android app is the .apk file on the Boetos releases page on GitHub. Use the same version on the PC and the phone.',
   'devices.enable': 'Allow access from a paired phone',
   'devices.notRunning': 'It is turned on, but the connection could not be opened. Turn it off and on again.',
   'devices.pair': 'Pair a phone',

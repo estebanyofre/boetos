@@ -310,7 +310,7 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ### Access from your phone
 
-In Settings > Phones you can let your own phone chat with Boetos. It is off by default. **The Android app is not published yet**: it is built from the repository ([how](../../mobile/README.md)). In it you can dictate, listen to replies or talk hands-free, answer the agent's questions, change the chat's level and project, and approve what the agent asks for.
+In Settings > Phones you can let your own phone chat with Boetos. It is off by default. The Android app is the `.apk` file on the [releases page](https://github.com/estebanyofre/boetos/releases): download it on the phone (Android 11 or newer), open it and allow installing apps from that source. Use the same version as on the PC. In it you can dictate, listen to replies or talk hands-free, answer the agent's questions, change the chat's level and project, and approve what the agent asks for.
 
 - To pair: turn access on, press “Pair a phone”, scan the QR with the app and accept only if the phone shows the same 6-digit number.
 - For a reminder, ask the agent (“remind me tomorrow at 9 to run that errand”): it rings on the computer and on the phone. If you create it on the computer, open the app before that time so the phone picks it up.
