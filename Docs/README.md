@@ -18,6 +18,7 @@ La investigación y visión original (`proyecto_brujula_investigacion_y_base_de_
 | [Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md) | Agentes, acciones, topes, servidores MCP y skills; al final, el diseño pendiente |
 | [Workflows](WORKFLOWS.md) | Disparadores, ejecución, editor y propuestas del agente |
 | [Seguridad](SECURITY_MODEL.md) | Qué puede tocar un agente, tabla única de aprobaciones y privacidad |
+| [Política de seguridad](../SECURITY.md) | Versiones con soporte y cómo reportar una vulnerabilidad en privado |
 | [Experiencia visual y voz](VOICE_AND_AVATAR.md) | Dirección visual, señales del avatar, accesibilidad y audio |
 | [Plan de desarrollo](DEVELOPMENT_PLAN.md) | Entregas, dependencias, TDD y preparación de releases |
 | [La app del teléfono](MOBILE.md) | Arquitectura de la app Android, vinculación, cómo trabaja con el agente y sus límites |

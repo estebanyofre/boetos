@@ -21,7 +21,7 @@
 
 Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Ahora además tiene una [app para Android](#app-para-android) para hablar desde el teléfono con el agente de tu computadora. El escritorio está hecho para Windows y macOS, pero solo se probó en Windows ([Estado](Docs/IMPLEMENTATION_STATUS.md)).
 
-> Estado: implementación en curso (v1.0.3). Nombre anterior: «Brújula».
+> Estado: implementación en curso (v1.0.3).
 
 ## Índice
 
