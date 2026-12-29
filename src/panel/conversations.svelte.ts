@@ -388,6 +388,8 @@ export class ConversationSync {
   #announced(message: Message) {
     const draft = this.drafts[message.conversation_id];
     if (message.role === 'assistant' && draft && draft.trim() === message.content.trim()) return;
+    // Un chat que el panel no conoce lo abrió un agente o un celular vinculado.
+    if (!this.items.some((item) => item.id === message.conversation_id)) void this.refresh();
     this.#receive(message);
   }
 

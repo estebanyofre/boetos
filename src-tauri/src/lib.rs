@@ -27,6 +27,7 @@ mod orchestrator;
 mod picker_ipc;
 mod placement;
 mod profile_ipc;
+mod remote_ipc;
 pub mod review_executor;
 mod review_ipc;
 mod settings;

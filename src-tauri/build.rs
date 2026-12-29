@@ -47,6 +47,7 @@ fn main() {
         "chatgpt_logout",
         "chatgpt_open_usage",
         "skill_manage",
+        "remote_manage",
         "get_autostart",
         "set_autostart",
         "get_active_theme",

@@ -1,0 +1,105 @@
+//! Lo que viaja entre el celular y la PC: un flujo por pedido, con tramas de longitud (u32
+//! big-endian) y JSON. El celular manda un [`Request`] y recibe una o más [`Response`].
+
+use iroh::endpoint::{RecvStream, SendStream};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+/// Un cambio incompatible del protocolo cambia el número.
+pub(crate) const ALPN: &[u8] = b"boetos/remote/1";
+/// Tope de una trama en cualquier sentido.
+pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
+/// Tope del pedido de un aparato todavía sin vincular.
+pub(crate) const MAX_PAIR_FRAME: usize = 4 * 1024;
+/// Tope del texto que el celular puede escribir, igual que el del panel.
+pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+
+/// Lo único que un celular puede pedir. Claves, ajustes, servidores MCP y aprobaciones no
+/// tienen pedido a propósito.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub(crate) enum Request {
+    Pair { token: String, name: String },
+    Chats,
+    Messages { chat: String },
+    Send { chat: Option<String>, text: String },
+    Cancel { chat: String },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub(crate) enum Response {
+    Paired,
+    Chats {
+        chats: Vec<ChatSummary>,
+    },
+    Messages {
+        messages: Vec<RemoteMessage>,
+        earlier: bool,
+    },
+    /// El mensaje del celular quedó guardado; la respuesta sigue aunque se corte la conexión.
+    Accepted {
+        message: RemoteMessage,
+    },
+    Fragment {
+        text: String,
+    },
+    Done {
+        message: RemoteMessage,
+    },
+    Cancelled,
+    /// `code` es un código estable para que la app lo traduzca.
+    Error {
+        code: String,
+    },
+}
+
+/// Un chat en la lista.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSummary {
+    pub id: String,
+    pub title: String,
+    /// `false` si no admite mensajes desde el celular.
+    pub writable: bool,
+}
+
+/// Un mensaje de un chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteMessage {
+    pub id: String,
+    pub chat: String,
+    /// `user`, `assistant` o `system`.
+    pub role: String,
+    pub content: String,
+    /// Posición dentro del chat, desde 1.
+    pub ordinal: u32,
+}
+
+/// Escribe una trama.
+pub(crate) async fn write<T: Serialize>(stream: &mut SendStream, value: &T) -> Result<(), ()> {
+    let body = serde_json::to_vec(value).map_err(|_| ())?;
+    if body.len() > MAX_FRAME {
+        return Err(());
+    }
+    let length = u32::try_from(body.len()).map_err(|_| ())?;
+    stream
+        .write_all(&length.to_be_bytes())
+        .await
+        .map_err(|_| ())?;
+    stream.write_all(&body).await.map_err(|_| ())
+}
+
+/// Lee una trama de hasta `limit` bytes; falla sin reservar memoria si anuncia más.
+pub(crate) async fn read<T: DeserializeOwned>(
+    stream: &mut RecvStream,
+    limit: usize,
+) -> Result<T, ()> {
+    let mut length = [0; 4];
+    stream.read_exact(&mut length).await.map_err(|_| ())?;
+    let length = u32::from_be_bytes(length) as usize;
+    if length > limit {
+        return Err(());
+    }
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await.map_err(|_| ())?;
+    serde_json::from_slice(&body).map_err(|_| ())
+}

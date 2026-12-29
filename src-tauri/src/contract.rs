@@ -98,6 +98,8 @@ pub const WINDOW_VISIBILITY_EVENT: &str = "window_visibility";
 pub const TASK_ACTIVITY_EVENT: &str = "task_activity";
 pub const TASK_ACTIVITY_RESYNC: &str = "task_activity_resync";
 pub const CONVERSATION_MESSAGE_EVENT: &str = "conversation_message";
+/// Cambió el acceso desde el celular: el panel vuelve a pedirlo.
+pub const REMOTE_CHANGED_EVENT: &str = "remote_changed";
 pub const AVATAR_SCALE_EVENT: &str = "avatar_scale";
 pub const GESTURE_CLICK: &str = "gesture_click";
 pub const GESTURE_DRAG_STARTED: &str = "gesture_drag_started";
@@ -780,6 +782,62 @@ pub enum MemoryAction {
         to_id: String,
         relation: String,
     },
+}
+
+/// Acceso desde el celular (ADR-0018). Solo el panel: el agente no tiene ninguna.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum RemoteAction {
+    Get,
+    Enable {
+        enabled: bool,
+    },
+    /// Muestra un QR nuevo.
+    Pair,
+    /// Respuesta de la persona sobre el código que está viendo.
+    Confirm {
+        code: String,
+        accept: bool,
+    },
+    CancelPairing,
+    Forget {
+        id: String,
+    },
+}
+
+/// Estado del acceso desde el celular.
+#[derive(Debug, Serialize, TS)]
+pub struct RemoteView {
+    pub enabled: bool,
+    /// Encendido y con la red abierta.
+    pub running: bool,
+    pub pairing: RemotePairingView,
+    pub devices: Vec<RemoteDeviceView>,
+}
+
+/// En qué está la vinculación.
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RemotePairingView {
+    Idle,
+    /// `qr_svg` es el dibujo del QR: es un permiso de un solo uso, no se guarda ni se registra.
+    Offered {
+        qr_svg: String,
+        seconds_left: u32,
+    },
+    Confirm {
+        name: String,
+        code: String,
+    },
+}
+
+/// Un celular vinculado.
+#[derive(Debug, Serialize, TS)]
+pub struct RemoteDeviceView {
+    pub id: String,
+    pub name: String,
+    /// Segundos desde 1970.
+    pub added_at: u32,
 }
 
 /// Operaciones sobre skills de solo instrucciones; instalar no ejecuta nada.

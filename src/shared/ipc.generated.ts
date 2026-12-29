@@ -14,6 +14,7 @@ import type { StepRecord } from './workflow-ipc/StepRecord';
 import type { SchedulerConfig } from './workflow-ipc/SchedulerConfig';
 import type { WorkflowTriggerView } from './workflow-ipc/WorkflowTriggerView';
 export const WORKFLOW_CHANGED_EVENT = "workflow_changed";
+export const REMOTE_CHANGED_EVENT = "remote_changed";
 export const SCHEMA_VERSION = 1;
 export const TASK_SCHEMA_VERSION = 1;
 export const TASK_ACTIVITY_EVENT = "task_activity";
@@ -80,6 +81,18 @@ export type ChatFragment = { text: string,
  */
 detail?: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
+export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, };
+export type RemoteView = { enabled: boolean,
+/**
+ * Encendido y con la red abierta.
+ */
+running: boolean, pairing: RemotePairingView, devices: Array<RemoteDeviceView>, };
+export type RemotePairingView = { "state": "idle" } | { "state": "offered", qr_svg: string, seconds_left: number, } | { "state": "confirm", name: string, code: string, };
+export type RemoteDeviceView = { id: string, name: string,
+/**
+ * Segundos desde 1970.
+ */
+added_at: number, };
 export type ThemeEffectView = {
 /**
  * `ring`, `burst`, `bubbles`, `glitch` o `fade`.

@@ -65,6 +65,15 @@ Un intento con efectos se registra antes de delegar al host. Un reintento puede 
 
 **Archivos, red y MCP en workflows (TK #59).** Las rutas de `file.*` se canonicalizan antes de compararlas con `permissions.fs` (sin `..`, sin enlaces que escapen; leer vale en carpetas de lectura o escritura, escribir solo en las de escritura; tope de 1 MiB; `file.delete` es destructivo y no borra carpetas con contenido). `http.request` y `rss.read` exigen el dominio de cada URL en `permissions.net` (exacto o `*.dominio`), sin credenciales en la URL; las redirecciones se siguen a mano y cada destino se vuelve a comprobar, y `Authorization`/`Cookie` no viajan a otro dominio. Plazo de 60 s como máximo, 1 MiB de respuesta, sin proxy del sistema. `mcp.call` y `mcp.query` fijan servidor y herramienta en la definición (una expresión se rechaza al validar), exigen el par `servidor:herramienta` en `permissions.mcp` y pasan por la misma `ToolGateway` del agente: la herramienta debe estar habilitada y permitida para ese workflow al activarlo, o con «siempre» del agente (si el descriptor cambió, deja de valer). `mcp.query` además solo acepta herramientas que el servidor declara de solo lectura (una pista, no una garantía: por eso es lo único permitido como sonda). Todo lo que vuelve de la red, de MCP o de `file.read` se marca como no confiable. El webhook local (TK #62) escucha solo en `127.0.0.1:47821` y exige el token del workflow (en el almacén del SO; se genera y se reemplaza desde la ventana, que lo muestra una sola vez; sin token generado responde 401 y el cuerpo se valida contra los `inputs`). La carpeta vigilada solo mira rutas declaradas en `permissions.fs`. El permiso de un workflow con MCP (TK #67 y #94) se da al activarlo y vale solo para él: no le da «siempre» al agente. Las pausas `human.*` (TK #66) solo se responden desde la ventana de workflows o la tarjeta del panel (`workflow_answer`; el avatar solo sabe si hay alguna): el agente no puede contestarlas, y vencidas siguen por `expired`, nunca por el puerto de aprobación.
 
+## Acceso desde el celular
+
+Apagado de fábrica; decisión y riesgos en [ADR-0018](adr/0018-acceso-desde-el-celular.md).
+
+- Solo entran las llaves vinculadas con el QR y el código de 6 dígitos confirmado en la PC. La llave privada de la PC queda en el almacén de credenciales del SO; `<datos>\remote.json` guarda las llaves públicas de los teléfonos.
+- Un teléfono solo puede listar chats, leerlos, enviar texto y cancelar. **No puede** ver ni cambiar claves, ajustes o servidores MCP, ni aprobar tarjetas.
+- **No puede escribir en un chat en «Automático»**, y los chats que abre nunca nacen en ese nivel. Lo que necesite aprobación queda en la tarjeta de la PC.
+- Un teléfono vinculado y desbloqueado en manos ajenas puede leer las conversaciones y pedir lecturas al agente. Se corta con «Olvidar este celular» en Ajustes > Celulares.
+
 ## Antes de integrar acciones o agentes externos
 
 - Una aprobación se vincula al agente, acción, recurso, destino y argumentos revisados. Especificar vigencia y uso; cualquier cambio relevante requiere reevaluación. El modelo no concede permisos.

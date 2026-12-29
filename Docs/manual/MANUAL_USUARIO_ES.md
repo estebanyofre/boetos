@@ -306,6 +306,17 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 - **Qué puede tocar un agente**: solo lo que le dan sus acciones, tus workflows y los servidores MCP que agregues. Los servidores locales corren [aislados en Windows; sin aislamiento, con tus permisos](#12-servidores-mcp).
 - El registro de la app (`boetos.log`) no guarda secretos ni el contenido de tus conversaciones.
 
+### Acceso desde el celular
+
+En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. **La app para el teléfono todavía no está publicada**, así que por ahora no hay con qué leer el código QR.
+
+- Para vincular: activá el acceso, tocá «Vincular un celular», leé el QR con la app y aceptá solo si el teléfono muestra el mismo número de 6 dígitos.
+- El teléfono puede ver los chats, escribir y detener una respuesta. No puede tocar ajustes ni claves, ni aprobar acciones: las tarjetas se deciden en la computadora.
+- En un chat en «Automático» no puede escribir.
+- La computadora tiene que estar encendida y con Boetos abierto.
+- La conexión va cifrada de punta a punta. Para encontrarse, usa los servidores públicos de iroh (n0), que ven direcciones IP y cantidad de datos, no el contenido.
+- Si perdés el teléfono, tocá «Olvidar este celular».
+
 ## 17. Atajos y variables de entorno
 
 | Acción | Windows | macOS |
