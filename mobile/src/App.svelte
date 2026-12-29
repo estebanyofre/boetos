@@ -4,6 +4,7 @@
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { cancel as cancelScan, checkPermissions, Format, requestPermissions, scan } from '@tauri-apps/plugin-barcode-scanner';
   import { blocksAsText, blockStatuses, proposalStatuses } from '../../src/shared/questions';
+  import AppMark from '../../src/shared/AppMark.svelte';
   import Btn from '../../src/shared/Btn.svelte';
   import Rich from './Rich.svelte';
   import * as conversation from './state.ts';
@@ -279,12 +280,14 @@
 <main>
   {#if screen === 'locked'}
     <section class="center">
+      <AppMark size={96} />
       <h1>Boetos</h1>
       <p>{t('locked')}</p>
       <Btn icon="shield" label={t('unlock')} variant="solid" size={34} disabled={busy} onclick={unlock} />
     </section>
   {:else if screen === 'unpaired'}
     <section class="center">
+      <AppMark size={96} />
       <h1>Boetos</h1>
       <p>{t('lead')}</p>
       <Btn icon="qr" label={t('scan')} variant="solid" size={34} onclick={pair} />

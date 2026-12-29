@@ -51,8 +51,7 @@ p { max-width: 65ch; }
 }
 .brand { display: flex; align-items: center; gap: 8px; font-size: .9rem; font-weight: 700; letter-spacing: -.01em; }
 .brand-mark {
-  display: grid; place-items: center; width: 22px; height: 22px;
-  color: var(--accent-ink); background: var(--aqua); border-radius: 8px 8px 8px 2px;
+  display: grid; place-items: center; width: 26px; height: 26px;
 }
 .tools { display: flex; align-items: center; gap: 2px; }
 
