@@ -18,8 +18,8 @@ use crate::{
     Network, Route,
     pairing::{Offer, code},
     protocol::{
-        self, ALPN, ChatSummary, MAX_TEXT_BYTES, Overview, RemoteMessage, Request, Response,
-        ThemeSummary,
+        self, ALPN, ChatSummary, MAX_TEXT_BYTES, Overview, Reminder, RemoteMessage, Request,
+        Response, ThemeSummary,
     },
 };
 
@@ -74,6 +74,9 @@ pub trait RemoteHost: Send + Sync + 'static {
 
     /// El tema elegido en la PC.
     async fn theme(&self) -> Result<ThemeSummary, String>;
+
+    /// Los recordatorios que todavía no sonaron.
+    async fn reminders(&self) -> Result<Vec<Reminder>, String>;
 
     /// Crea un chat con ese nivel y proyecto (vacío: ninguno).
     async fn create(
@@ -510,6 +513,11 @@ async fn answer(
         Request::Pair { .. } => Err("invalid_input".to_owned()),
         Request::Chats => inner.host.chats().await.map(Response::Chats),
         Request::Theme => inner.host.theme().await.map(Response::Theme),
+        Request::Reminders => inner
+            .host
+            .reminders()
+            .await
+            .map(|items| Response::Reminders { items }),
         Request::Messages { chat } => inner
             .host
             .messages(&chat)

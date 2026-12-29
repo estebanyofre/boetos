@@ -137,3 +137,24 @@ export const LOCK_AFTER_MS = 60_000;
 export function mustLock(hiddenAt: number | null, now: number): boolean {
   return hiddenAt !== null && now - hiddenAt > LOCK_AFTER_MS;
 }
+
+/** Un recordatorio pendiente de la PC. */
+export interface Reminder {
+  id: number;
+  text: string;
+  /** Segundos Unix. */
+  at: number;
+}
+
+/**
+ * Qué alarmas quitar y cuáles dejar programadas, dado lo que había y lo que dice la PC. `now` en
+ * milisegundos. Una que está por sonar (menos de un minuto) no se quita: la PC pudo darla por
+ * sonada un instante antes que el teléfono.
+ */
+export function reminderChanges(had: Reminder[], wanted: Reminder[], now: number) {
+  const upcoming = wanted.filter((item) => item.at * 1000 > now);
+  const stale = had
+    .filter((old) => old.at * 1000 > now + 60_000 && !upcoming.some((item) => item.id === old.id))
+    .map((old) => old.id);
+  return { stale, upcoming };
+}

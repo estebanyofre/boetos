@@ -7,8 +7,8 @@ mod voice;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use boetos_remote::{
-    ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, RemoteMessage, Route,
-    ThemeSummary, pairing_code,
+    ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, Reminder, RemoteMessage,
+    Route, ThemeSummary, pairing_code,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, ipc::Channel};
@@ -153,6 +153,12 @@ async fn chats(session: State<'_, Session>) -> Reply<Overview> {
     within(REQUEST_TIMEOUT, session.client().await?.chats()).await
 }
 
+/// Los recordatorios pendientes de la PC.
+#[tauri::command]
+async fn reminders(session: State<'_, Session>) -> Reply<Vec<Reminder>> {
+    within(REQUEST_TIMEOUT, session.client().await?.reminders()).await
+}
+
 /// El tema elegido en la PC.
 #[tauri::command]
 async fn theme(session: State<'_, Session>) -> Reply<ThemeSummary> {
@@ -264,6 +270,7 @@ pub fn run() {
         .manage(Session::default())
         .plugin(vault::init())
         .plugin(voice::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             unlock,
             lock,
@@ -272,6 +279,7 @@ pub fn run() {
             forget,
             chats,
             theme,
+            reminders,
             messages,
             create_chat,
             configure_chat,

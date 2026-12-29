@@ -31,6 +31,7 @@ pub mod limits;
 pub mod memories;
 pub mod orchestration;
 pub mod projects;
+mod reminders;
 pub mod skills;
 pub mod workflow_runs;
 pub mod workflow_scheduler;
@@ -62,6 +63,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0023_temporary_agent.sql"),
     include_str!("../migrations/0024_agent_result.sql"),
     include_str!("../migrations/0025_conversation_project.sql"),
+    include_str!("../migrations/0026_reminder.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "

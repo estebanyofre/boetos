@@ -12,7 +12,7 @@ use crate::{
     Network, Route,
     pairing::Offer,
     protocol::{
-        self, ALPN, ChatSummary, MAX_FRAME, Overview, RemoteMessage, Request, Response,
+        self, ALPN, ChatSummary, MAX_FRAME, Overview, Reminder, RemoteMessage, Request, Response,
         ThemeSummary,
     },
     server::Progress,
@@ -182,6 +182,14 @@ impl Client {
     pub async fn theme(&self) -> Result<ThemeSummary, ClientError> {
         match self.ask(Request::Theme).await? {
             Response::Theme(theme) => Ok(theme),
+            _ => Err(ClientError::Unreachable),
+        }
+    }
+
+    /// Los recordatorios pendientes de la PC.
+    pub async fn reminders(&self) -> Result<Vec<Reminder>, ClientError> {
+        match self.ask(Request::Reminders).await? {
+            Response::Reminders { items } => Ok(items),
             _ => Err(ClientError::Unreachable),
         }
     }

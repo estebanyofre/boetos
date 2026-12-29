@@ -15,7 +15,7 @@ use iroh::endpoint::presets;
 pub use client::{Client, ClientError};
 pub use pairing::{Offer, OfferError, pairing_code};
 pub use protocol::{
-    ChatSummary, MAX_TEXT_BYTES, Overview, ProjectSummary, RemoteMessage, ThemeSummary,
+    ChatSummary, MAX_TEXT_BYTES, Overview, ProjectSummary, Reminder, RemoteMessage, ThemeSummary,
 };
 pub use server::{Device, DeviceStore, PairingStatus, Progress, RemoteHost, Server};
 

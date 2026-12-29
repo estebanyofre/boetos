@@ -322,6 +322,40 @@ static ACTIONS: &[Spec] = &[
         example: r#"{"title":"Informe listo","body":"Terminé el resumen que pediste."}"#,
     },
     Spec {
+        name: "remind",
+        group: ActionGroup::Core,
+        needs: Needs::Nothing,
+        effect: Effect::Write,
+        help: "Programa un recordatorio de una sola vez: a esa hora suena un aviso en la computadora y en el teléfono vinculado. Usalo para «avisame a las 9». Calculá la fecha con la hora local de tus instrucciones; si la hora de hoy ya pasó, preguntá si es mañana. Para algo que se repite hace falta un workflow.",
+        params: &[
+            req(
+                "at",
+                Kind::Text,
+                "Fecha y hora local, como 2026-12-31 09:00.",
+            ),
+            req("text", Kind::Text, "Qué recordar, hasta 240 caracteres."),
+        ],
+        example: r#"{"at":"2026-12-31 09:00","text":"Ir a hacer el trámite"}"#,
+    },
+    Spec {
+        name: "list_reminders",
+        group: ActionGroup::Core,
+        needs: Needs::Nothing,
+        effect: Effect::Read,
+        help: "Lista los recordatorios que todavía no sonaron, con su número.",
+        params: &[],
+        example: "{}",
+    },
+    Spec {
+        name: "cancel_reminder",
+        group: ActionGroup::Core,
+        needs: Needs::Nothing,
+        effect: Effect::Write,
+        help: "Cancela un recordatorio pendiente por su número. El teléfono lo quita la próxima vez que se abre la app.",
+        params: &[req("id", Kind::Integer, "Número del recordatorio.")],
+        example: r#"{"id":3}"#,
+    },
+    Spec {
         name: "new_chat",
         group: ActionGroup::Core,
         needs: Needs::Nothing,
@@ -1582,13 +1616,21 @@ mod tests {
         ] {
             assert_eq!(action_effect(name), Effect::None, "{name}");
         }
-        for name in ["recall", "get_settings", "project_status", "workflow_runs"] {
+        for name in [
+            "recall",
+            "get_settings",
+            "project_status",
+            "workflow_runs",
+            "list_reminders",
+        ] {
             assert_eq!(action_effect(name), Effect::Read, "{name}");
         }
         for name in [
             "remember",
             "delegate",
             "notify",
+            "remind",
+            "cancel_reminder",
             "save_skill",
             "schedule",
             "hook",
