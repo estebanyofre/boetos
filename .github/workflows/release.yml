@@ -1,6 +1,7 @@
 # Instaladores de Windows (MSI y NSIS) al subir un tag vX.Y.Z.
 #
 # - Quedan en un release en BORRADOR: lo revisa y publica el mantenedor.
+# - Publicado, el release es inmutable: el APK se sube antes, con el release en borrador.
 # - No depende de ci.yml: corre sus propias pruebas antes de empaquetar.
 # - Lanzado a mano (workflow_dispatch) genera los instaladores como artefacto, sin release.
 # - Sin firma de código y sin macOS por ahora.
