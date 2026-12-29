@@ -12,7 +12,21 @@ const es = {
   refresh: 'Actualizar',
   noChats: 'Todavía no hay chats.',
   back: 'Volver',
-  readOnly: 'Este chat está en «Automático»: desde el teléfono solo se puede leer.',
+  project: 'Proyecto',
+  'project.none': 'Sin proyecto',
+  'project.help': 'Con un proyecto, el agente lee su AGENTS.md y trabaja en esa carpeta.',
+  level: 'Nivel de aprobación',
+  'level.manual': 'Manual',
+  'level.semi_automatic': 'Semiautomático',
+  'level.automatic': 'Automático',
+  'level.manual.help': 'Pide permiso para todo, también para leer.',
+  'level.semi_automatic.help': 'Lee sin preguntar; pide permiso antes de cambiar algo.',
+  'level.automatic.help': 'No pide permiso. Cuidado: un texto ajeno podría hacer que el agente ejecute algo.',
+  newChatIn: 'Nuevo chat en {name}',
+  noProjectGroup: 'Sin proyecto',
+  noChatsIn: 'Todavía no hay chats en este proyecto.',
+  noProjects: 'Para trabajar en una carpeta, registrá un proyecto en Ajustes > Proyectos de la computadora.',
+  thinking: 'Pensando…',
   earlier: 'Hay mensajes anteriores: miralos en la computadora.',
   placeholder: 'Escribí un mensaje',
   send: 'Enviar',
@@ -21,8 +35,11 @@ const es = {
   forgetAsk: '¿Desvincular este teléfono? Para volver a usarlo hay que leer otro QR.',
   play: 'Escuchar',
   dictate: 'Dictar',
-  readReplies: 'Leer respuestas',
-  handsFree: 'Manos libres',
+  'voice.off': 'Voz desactivada',
+  'voice.read': 'Lee las respuestas en voz alta',
+  'voice.free': 'Manos libres: dicta y se envía solo',
+  allow: 'Permitir',
+  reject: 'Rechazar',
   'error.microphone': 'Sin permiso para usar el micrófono. Habilitalo en los ajustes del teléfono.',
   'error.no_recognizer': 'Este teléfono no tiene un reconocedor de voz activo.',
   'error.no_voice': 'Este teléfono no tiene un motor de voz activo.',
@@ -40,7 +57,9 @@ const es = {
   'error.pairing_rejected': 'La computadora rechazó la vinculación o el código venció. Generá otro.',
   'error.camera': 'Sin permiso para usar la cámara. Habilitalo en los ajustes del teléfono.',
   'error.busy': 'Boetos todavía está contestando en ese chat.',
-  'error.approval_automatic': 'Ese chat está en «Automático» y no admite mensajes desde el teléfono.',
+  'error.on_computer': 'Esa tarjeta se decide en la computadora.',
+  'error.expired': 'Esa tarjeta ya venció o ya se decidió.',
+  'error.not_found': 'Ese chat o proyecto ya no existe en la computadora.',
   'error.other': 'La computadora no pudo completar el pedido ({code}).',
 };
 
@@ -57,7 +76,21 @@ const en: typeof es = {
   refresh: 'Refresh',
   noChats: 'No chats yet.',
   back: 'Back',
-  readOnly: 'This chat is set to “Automatic”: from the phone you can only read it.',
+  project: 'Project',
+  'project.none': 'No project',
+  'project.help': 'With a project, the agent reads its AGENTS.md and works in that folder.',
+  level: 'Approval level',
+  'level.manual': 'Manual',
+  'level.semi_automatic': 'Semi-automatic',
+  'level.automatic': 'Automatic',
+  'level.manual.help': 'Asks permission for everything, including reading.',
+  'level.semi_automatic.help': 'Reads without asking; asks before changing anything.',
+  'level.automatic.help': 'Asks no permission. Careful: outside text could make the agent run something.',
+  newChatIn: 'New chat in {name}',
+  noProjectGroup: 'No project',
+  noChatsIn: 'No chats in this project yet.',
+  noProjects: 'To work inside a folder, register a project in Settings > Projects on the computer.',
+  thinking: 'Thinking…',
   earlier: 'There are earlier messages: see them on the computer.',
   placeholder: 'Write a message',
   send: 'Send',
@@ -66,8 +99,11 @@ const en: typeof es = {
   forgetAsk: 'Unpair this phone? You will need to scan another QR to use it again.',
   play: 'Listen',
   dictate: 'Dictate',
-  readReplies: 'Read replies',
-  handsFree: 'Hands-free',
+  'voice.off': 'Voice off',
+  'voice.read': 'Reads replies aloud',
+  'voice.free': 'Hands-free: dictates and sends on its own',
+  allow: 'Allow',
+  reject: 'Reject',
   'error.microphone': 'No permission to use the microphone. Allow it in the phone settings.',
   'error.no_recognizer': 'This phone has no active speech recognizer.',
   'error.no_voice': 'This phone has no active voice engine.',
@@ -83,17 +119,20 @@ const en: typeof es = {
   'error.no_screen_lock': 'Set a screen lock (PIN or fingerprint) on the phone to use Boetos.',
   'error.bad_qr': 'That code is not a Boetos pairing.',
   'error.pairing_rejected': 'The computer rejected the pairing or the code expired. Create another one.',
+  'error.on_computer': 'That card is decided on the computer.',
+  'error.expired': 'That card already expired or was already decided.',
+  'error.not_found': 'That chat or project no longer exists on the computer.',
   'error.camera': 'No permission to use the camera. Allow it in the phone settings.',
   'error.busy': 'Boetos is still replying in that chat.',
-  'error.approval_automatic': 'That chat is set to “Automatic” and takes no messages from the phone.',
   'error.other': 'The computer could not complete the request ({code}).',
 };
 
 export const language = navigator.language.startsWith('es') ? 'es' : 'en';
 const texts = language === 'es' ? es : en;
 
-export function t(key: keyof typeof es): string {
-  return texts[key];
+/** El texto de una clave; `{name}` se reemplaza por `name`. */
+export function t(key: keyof typeof es, name = ''): string {
+  return texts[key].replace('{name}', name);
 }
 
 /** El mensaje para un código de error de la app o de la PC. */

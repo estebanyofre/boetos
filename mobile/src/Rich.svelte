@@ -2,7 +2,6 @@
   /**
    * Un mensaje como lo muestra el panel: Markdown, herramientas usadas, preguntas y tarjetas.
    * La interpretación y el Markdown son los del escritorio; acá solo cambian los controles.
-   * Las tarjetas de aprobación se ven pero no se deciden desde el teléfono.
    */
   import Btn from '../../src/shared/Btn.svelte';
   import Markdown from '../../src/shared/Markdown.svelte';
@@ -12,14 +11,17 @@
     type BlockStatus, type Pick, type QuestionBlock,
   } from '../../src/shared/questions';
   import { splitToolNotes } from '../../src/shared/tool-notes';
+  import { phoneDecidable } from './state.ts';
   import { t } from './texts.ts';
 
-  let { content, proposals, questions, onanswer }: {
+  let { content, proposals, questions, onanswer, ondecide }: {
     content: string;
     proposals: Map<string, ProposalStatus>;
     questions: Map<string, BlockStatus>;
     /** Ausente si no se puede contestar desde acá. */
     onanswer?: (message: string) => void;
+    /** Ausente si no se puede decidir desde acá. */
+    ondecide?: (card: string, decision: 'once' | 'reject') => void;
   } = $props();
 
   let picks = $state<Record<string, Pick>>({});
@@ -71,11 +73,21 @@
     </div>
   {:else if segment.kind === 'proposal'}
     {const status = $derived(proposals.get(segment.block.id))}
+    {const decidable = $derived(status?.status !== 'resolved' && !!ondecide && phoneDecidable(segment.block))}
     <div class="card">
       <strong>{segment.block.title}</strong>
       {#each segment.block.rows as row, r (r)}<p class="row-line"><span class="muted">{row.label}:</span> {row.value}</p>{/each}
       {#if segment.block.warning}<p class="error">{segment.block.warning}</p>{/if}
-      <p class="muted">{status?.status === 'resolved' ? status.resolution.text : t('decideOnComputer')}</p>
+      {#if decidable}
+        <div class="decide">
+          <Btn icon="check" label={t('allow')} variant="solid" size={22}
+            onclick={() => ondecide?.(segment.block.id, 'once')} />
+          <Btn icon="close" label={t('reject')} variant="danger" size={22}
+            onclick={() => ondecide?.(segment.block.id, 'reject')} />
+        </div>
+      {:else}
+        <p class="muted">{status?.status === 'resolved' ? status.resolution.text : t('decideOnComputer')}</p>
+      {/if}
     </div>
   {:else if segment.kind === 'change'}
     <div class="card">

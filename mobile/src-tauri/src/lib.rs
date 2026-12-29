@@ -7,7 +7,8 @@ mod voice;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use boetos_remote::{
-    ChatSummary, Client, ClientError, Network, Offer, Progress, RemoteMessage, pairing_code,
+    ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, RemoteMessage,
+    pairing_code,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, ipc::Channel};
@@ -147,7 +148,7 @@ async fn forget(app: AppHandle, session: State<'_, Session>) -> Reply<()> {
 }
 
 #[tauri::command]
-async fn chats(session: State<'_, Session>) -> Reply<Vec<ChatSummary>> {
+async fn chats(session: State<'_, Session>) -> Reply<Overview> {
     within(REQUEST_TIMEOUT, session.client().await?.chats()).await
 }
 
@@ -156,21 +157,76 @@ async fn messages(session: State<'_, Session>, chat: String) -> Reply<(Vec<Remot
     within(REQUEST_TIMEOUT, session.client().await?.messages(&chat)).await
 }
 
+/// Crea un chat en la PC con su nivel y su proyecto (vacío: ninguno).
+#[tauri::command]
+async fn create_chat(
+    session: State<'_, Session>,
+    title: String,
+    approval: String,
+    project: String,
+) -> Reply<ChatSummary> {
+    within(
+        REQUEST_TIMEOUT,
+        session.client().await?.create(&title, &approval, &project),
+    )
+    .await
+}
+
+/// Cambia el nivel o el proyecto de un chat; `None` deja como está.
+#[tauri::command]
+async fn configure_chat(
+    session: State<'_, Session>,
+    chat: String,
+    approval: Option<String>,
+    project: Option<String>,
+) -> Reply<ChatSummary> {
+    within(
+        REQUEST_TIMEOUT,
+        session
+            .client()
+            .await?
+            .configure(&chat, approval.as_deref(), project.as_deref()),
+    )
+    .await
+}
+
+fn forwarded(event: Progress) -> Event {
+    match event {
+        Progress::Accepted(message) => Event::Accepted { message },
+        Progress::Text(text) => Event::Text { text },
+    }
+}
+
 /// Sin plazo total: una respuesta puede tardar minutos y la conexión detecta sola su corte.
 #[tauri::command]
 async fn send(
     session: State<'_, Session>,
-    chat: Option<String>,
+    chat: String,
     text: String,
     progress: Channel<Event>,
 ) -> Reply<RemoteMessage> {
     let client = session.client().await?;
     client
-        .send(chat.as_deref(), &text, |event| {
-            let _ = progress.send(match event {
-                Progress::Accepted(message) => Event::Accepted { message },
-                Progress::Text(text) => Event::Text { text },
-            });
+        .send(&chat, &text, |event| {
+            let _ = progress.send(forwarded(event));
+        })
+        .await
+        .map_err(code)
+}
+
+/// Decide una tarjeta del chat (`once` o `reject`) y sigue como `send`.
+#[tauri::command]
+async fn resolve(
+    session: State<'_, Session>,
+    chat: String,
+    card: String,
+    decision: String,
+    progress: Channel<Event>,
+) -> Reply<RemoteMessage> {
+    let client = session.client().await?;
+    client
+        .resolve(&chat, &card, &decision, |event| {
+            let _ = progress.send(forwarded(event));
         })
         .await
         .map_err(code)
@@ -195,7 +251,10 @@ pub fn run() {
             forget,
             chats,
             messages,
+            create_chat,
+            configure_chat,
             send,
+            resolve,
             cancel,
             voice::listen,
             voice::stop_listening,

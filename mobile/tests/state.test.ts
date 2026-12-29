@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dictated, speakable, done, failed, LOCK_AFTER_MS, mustLock, open, progress, start, visibleDraft, type Message } from '../src/state.ts';
+import { dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, LOCK_AFTER_MS, mustLock, open, progress, start, visibleDraft, type Chat } from '../src/state.ts';
 
 const message = (id: string, ordinal: number, role = 'user', chat = 'c1'): Message =>
   ({ id, ordinal, role, chat, content: id });
@@ -58,4 +58,29 @@ test('el dictado se suma a lo escrito', () => {
   assert.equal(dictated('', ' hola '), 'hola');
   assert.equal(dictated('che', 'hola'), 'che hola');
   assert.equal(dictated('che', ''), 'che');
+});
+
+test('la lista junta cada proyecto con sus chats y deja al final los que no tienen', () => {
+  const chat = (id: string, project = ''): Chat => ({ id, title: id, approval: 'semi_automatic', project });
+  const groups = grouped({
+    chats: [chat('a', 'p1'), chat('b'), chat('c', 'p2'), chat('d', 'p1')],
+    projects: [{ id: 'p1', name: 'Uno' }, { id: 'p2', name: 'Dos' }],
+    default_approval: 'semi_automatic',
+  });
+  assert.deepEqual(groups.map((group) => [group.id, group.chats.map((item) => item.id)]), [['p1', ['a', 'd']], ['p2', ['c']], ['', ['b']]]);
+});
+
+test('desde el teléfono se deciden las tarjetas de acciones y herramientas, sin claves ni siempre', () => {
+  const card = (kind: string, secrets: string[], buttons: string[]) =>
+    ({ id: 'x', kind, title: 't', rows: [], warning: '', secrets, assign: null, buttons }) as never;
+  assert.ok(phoneDecidable(card('action', [], ['once', 'reject'])));
+  assert.ok(phoneDecidable(card('mcp_call', [], ['once', 'always', 'reject'])));
+  assert.ok(!phoneDecidable(card('setting', [], ['once', 'reject'])));
+  assert.ok(!phoneDecidable(card('mcp_add', ['TOKEN'], ['apply', 'reject'])));
+  assert.ok(!phoneDecidable(card('action', [], ['apply'])));
+});
+
+test('el título de un chat nuevo sale de la primera línea del mensaje', () => {
+  assert.equal(titleOf('  Hola, ¿cómo estás?\nY más texto  '), 'Hola, ¿cómo estás?');
+  assert.equal(titleOf('x'.repeat(80)).length, 60);
 });
