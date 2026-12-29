@@ -13,7 +13,7 @@ use std::{
 use async_trait::async_trait;
 use boetos_remote::{
     ChatSummary, Device, DeviceStore, Network, Overview, PairingStatus, Progress, ProjectSummary,
-    RemoteHost, RemoteMessage, Server,
+    RemoteHost, RemoteMessage, Route, Server,
 };
 use boetos_tasks::{
     ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, SqliteRepository,
@@ -431,6 +431,14 @@ impl RemoteHost for Host {
 
     fn changed(&self) {
         shell::report(self.app.emit_to(PANEL_LABEL, REMOTE_CHANGED_EVENT, ()));
+    }
+
+    fn route(&self, device: &str, route: Route) {
+        let route = match route {
+            Route::Direct => "directa",
+            Route::Relay => "por relay",
+        };
+        log_info!("acceso remoto: teléfono {device} conectado, ruta {route}");
     }
 }
 

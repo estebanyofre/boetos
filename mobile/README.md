@@ -8,18 +8,18 @@ App Android que se vincula con la PC por QR y conversa con el agente. Su arquite
 - `rustup target add aarch64-linux-android` (desde la raíz del repo, para el toolchain fijado).
 - Un teléfono con Android 11 o más nuevo, con bloqueo de pantalla.
 
-## Comandos
+## Generar e instalar el APK
 
-Desde `mobile/`:
+Desde la raíz del repo:
 
 ```powershell
-npm ci
-npm test
-npm run tauri android build -- --debug --apk --target aarch64
-adb install -r src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-universal-debug.apk
+pwsh -File scripts\build-apk.ps1     # deja el APK y su SHA-256 en installer\
+pwsh -File scripts\install-apk.ps1   # lo instala en el teléfono conectado por USB y lo abre
 ```
 
-El APK es de desarrollo, firmado con la llave de depuración de esta máquina. Si pesa cientos de MB, borrá `src-tauri\gen\android\app\build\outputs` y volvé a compilar: el empaquetado incremental deja espacio muerto.
+El primero no necesita el teléfono; instala las dependencias de npm si faltan y busca el JDK, el SDK y el NDK en `C:\Android` si las variables no están definidas. El segundo usa el APK más nuevo de `installer\` (`-Apk` elige otro y `-Serial`, el teléfono).
+
+El APK es de desarrollo, firmado con la llave de depuración de esta máquina: uno compilado en otra no se instala encima. Las pruebas de la app son `npm test` en `mobile/`.
 
 ## Probarla con la PC
 
@@ -28,6 +28,17 @@ El APK es de desarrollo, firmado con la llave de depuración de esta máquina. S
 3. En la app, escaneá el QR y confirmá en la PC si el código de 6 dígitos coincide.
 
 Con `BOETOS_DATA_DIR` la PC usa otra llave y otra lista de teléfonos, así que hay que vincular de nuevo.
+
+## Prueba en el teléfono
+
+Con la PC y la app compiladas desde el mismo código:
+
+1. Con Wi-Fi: abrí la app. Debajo de la lista aparece «Conexión directa» o «Conexión por relay» (puede cambiar a directa a los pocos segundos).
+2. Apagá el Wi-Fi, tocá «actualizar» y mandá un mensaje con datos móviles. Anotá la ruta que dice.
+3. En la PC, `<datos>\logs\boetos.log` tiene la misma información: `acceso remoto: teléfono 1a2b3c4d conectado, ruta por relay`.
+4. Cancelá una respuesta en curso con el botón de detener.
+5. En la PC, **Ajustes › Celulares › Olvidar**. Al tocar «actualizar», la app tiene que volver a la pantalla del QR y decir que la computadora ya no reconoce el teléfono.
+6. Vinculá de nuevo con un QR.
 
 ## Qué hay en cada lado
 
