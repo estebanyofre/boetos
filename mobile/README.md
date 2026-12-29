@@ -59,6 +59,7 @@ Los mensajes se interpretan y el Markdown se dibuja con el código del escritori
 - Chats agrupados por proyecto; abre chats nuevos de un proyecto con su botón `+`.
 - En el chat, las fichas debajo del título cambian el nivel de aprobación y el proyecto. Un chat nuevo se crea en la PC con el primer mensaje.
 - Las tarjetas de acciones y de herramientas se aprueban o rechazan con los botones de la tarjeta. Las demás se deciden en la PC.
+- Usa el tema elegido en la PC (colores, saludo y personaje).
 - La barra de escritura tiene una sola acción: dictar (sin texto), enviar (con texto) o detener (mientras responde). El icono de voz del encabezado alterna entre nada, leer las respuestas y manos libres.
 
 ## Voz

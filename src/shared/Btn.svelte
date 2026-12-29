@@ -14,4 +14,4 @@
   } = $props();
 </script>
 
-<button {...rest} class={`icon-btn ${variant}`} title={label} aria-label={label}><Icon name={icon} {size} /></button>
+<button {...rest} class={['icon-btn', variant, rest.class]} title={label} aria-label={label}><Icon name={icon} {size} /></button>

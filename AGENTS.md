@@ -71,7 +71,7 @@ No son las skills del producto (ver [GLOSSARY.md](GLOSSARY.md)): son instruccion
 
 ## Teléfono
 
-- La app no tiene agente: cada pedido pasa por `boetos-remote` y `src-tauri/src/remote_ipc.rs`, que usa el mismo `ChatService` y `resolve_proposal` que el panel. Lo que el teléfono puede pedir es una lista cerrada ([ADR-0020](Docs/adr/0020-el-telefono-decide-y-usa-los-niveles.md)): ampliarla necesita ADR, y los permisos los comprueba la PC, no la app.
+- La app no tiene agente: cada pedido pasa por `boetos-remote` y `src-tauri/src/remote_ipc.rs`, que usa el mismo `ChatService` y `resolve_proposal` que el panel. Lo que el teléfono puede pedir es una lista cerrada ([ADR-0020](Docs/adr/0020-el-telefono-decide-y-usa-los-niveles.md), [ADR-0021](Docs/adr/0021-el-telefono-usa-el-tema-de-la-pc.md)): ampliarla necesita ADR, y los permisos los comprueba la PC, no la app.
 - Un cambio incompatible del protocolo sube el número de `ALPN` en `crates/boetos-remote/src/protocol.rs`.
 
 ## Documentación (se mantiene junto con el código)

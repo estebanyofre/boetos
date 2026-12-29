@@ -1,6 +1,8 @@
 //! Lo que viaja entre el celular y la PC: un flujo por pedido, con tramas de longitud (u32
 //! big-endian) y JSON. El celular manda un [`Request`] y recibe una o más [`Response`].
 
+use std::collections::BTreeMap;
+
 use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -24,6 +26,8 @@ pub(crate) enum Request {
         name: String,
     },
     Chats,
+    /// El tema elegido en la PC, para verse igual.
+    Theme,
     Messages {
         chat: String,
     },
@@ -57,6 +61,7 @@ pub(crate) enum Request {
 pub(crate) enum Response {
     Paired,
     Chats(Overview),
+    Theme(ThemeSummary),
     Chat {
         chat: ChatSummary,
     },
@@ -106,6 +111,18 @@ pub struct Overview {
     pub projects: Vec<ProjectSummary>,
     /// Nivel con el que nacen los chats.
     pub default_approval: String,
+}
+
+/// El tema elegido en la PC (ADR-0021): solo datos, ya validados por ella.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThemeSummary {
+    pub id: String,
+    /// Colores por nombre (`base`, `accent`…); los opcionales pueden faltar.
+    pub palette: BTreeMap<String, String>,
+    /// Saludo por idioma (`es`, `en`); puede estar vacío.
+    pub greeting: BTreeMap<String, String>,
+    /// El dibujo del personaje; `None` para el robot integrado.
+    pub svg: Option<String>,
 }
 
 /// Un mensaje de un chat.

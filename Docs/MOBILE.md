@@ -114,6 +114,10 @@ La app muestra los botones, pero **quien decide qué se puede es la PC** (`phone
 
 Un chat vinculado a un proyecto hace que el agente lea su `AGENTS.md` y pueda listar, buscar, leer y editar archivos, y ejecutar comandos en esa carpeta de la PC ([ADR-0019](adr/0019-chats-de-proyecto.md)). Desde el teléfono ves los chats agrupados por proyecto, abrís uno nuevo y cambiás el proyecto de un chat. Al teléfono solo viaja el nombre del proyecto y su identificador, no la carpeta.
 
+## Tema
+
+La app se ve con el [tema](ANIMATION_CATALOG.md#temas-de-personaje) elegido en la PC: mismos colores, saludo y personaje, dibujado con el código del escritorio. Lo pide al mostrar la lista y al volver a primer plano, y recuerda el último para la pantalla de bloqueo. Se elige solo en la PC ([ADR-0021](adr/0021-el-telefono-usa-el-tema-de-la-pc.md)); el icono de la app no cambia.
+
 ## Qué puede y qué no
 
 | Desde el teléfono | Solo en la PC |

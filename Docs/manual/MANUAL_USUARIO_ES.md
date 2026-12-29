@@ -313,6 +313,7 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. **La app para Android todavía no está publicada**: se compila desde el repositorio ([cómo](../../mobile/README.md)). En ella podés dictar, escuchar las respuestas o conversar manos libres, contestar las preguntas del agente, cambiar el nivel y el proyecto del chat y aprobar lo que pide el agente.
 
 - Para vincular: activá el acceso, tocá «Vincular un celular», leé el QR con la app y aceptá solo si el teléfono muestra el mismo número de 6 dígitos.
+- La app usa el tema que elijas en la computadora (colores y personaje); tocá «actualizar» si lo cambiaste con la app abierta.
 - El teléfono ve los chats agrupados por proyecto y abre chats nuevos de uno. Debajo del título elegís el nivel de aprobación y el proyecto del chat.
 - Puede aprobar o rechazar desde el teléfono las acciones del agente y las llamadas a herramientas. Lo que pide claves o cambia ajustes, servidores o permisos «siempre» se decide en la computadora.
 - Cuidado con un chat en «Automático» desde el teléfono: nadie revisa lo que el agente hace, y si el chat tiene un proyecto, escribe archivos y ejecuta comandos ahí sin preguntar.
