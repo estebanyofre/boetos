@@ -8,7 +8,7 @@ use std::{
 use async_trait::async_trait;
 use boetos_remote::{
     ChatSummary, Client, ClientError, Device, DeviceStore, Network, Offer, Overview, PairingStatus,
-    Progress, ProjectSummary, RemoteHost, RemoteMessage, Server, new_secret, pairing_code,
+    Progress, ProjectSummary, RemoteHost, RemoteMessage, Route, Server, new_secret, pairing_code,
 };
 use tokio::sync::{Notify, mpsc};
 
@@ -30,6 +30,8 @@ struct Host {
     /// Si está puesto, la respuesta espera este aviso después de aceptar el mensaje.
     hold: Option<Arc<Notify>>,
     finished: Arc<Notify>,
+    /// Rutas avisadas: (aparato, ruta).
+    routes: Mutex<Vec<(String, Route)>>,
 }
 
 #[async_trait]
@@ -130,6 +132,10 @@ impl RemoteHost for Host {
     }
 
     fn changed(&self) {}
+
+    fn route(&self, device: &str, route: Route) {
+        self.routes.lock().unwrap().push((device.into(), route));
+    }
 }
 
 #[derive(Default)]
@@ -319,8 +325,39 @@ async fn forgetting_a_phone_cuts_its_access() {
     let id = server.devices()[0].id.clone();
     server.forget(&id).unwrap();
     assert!(store.0.lock().unwrap().is_empty());
-    assert!(phone.chats().await.is_err());
+    for _ in 0..2 {
+        assert_eq!(phone.chats().await.unwrap_err(), ClientError::Unlinked);
+    }
+    assert_eq!(
+        phone.send("c1", "hola", |_| {}).await.unwrap_err(),
+        ClientError::Unlinked
+    );
+    phone.close().await;
     server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_sides_know_the_route_and_a_closed_computer_is_not_a_forgotten_phone() {
+    let host = Arc::new(Host::default());
+    let server = server(host.clone(), Arc::new(Store::default())).await;
+    let (phone, _, _) = paired(&server).await;
+    phone.chats().await.unwrap();
+    assert_eq!(phone.route().await, Some(Route::Direct));
+    for _ in 0..500 {
+        if !host.routes.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let id = server.devices()[0].id.clone();
+    assert_eq!(
+        *host.routes.lock().unwrap(),
+        [(id[..8].to_owned(), Route::Direct)]
+    );
+    server.shutdown().await;
+    let after = tokio::time::timeout(Duration::from_secs(60), phone.chats()).await;
+    assert!(!matches!(after, Ok(Err(ClientError::Unlinked) | Ok(_))));
+    phone.close().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -373,6 +410,8 @@ async fn it_connects_through_the_public_network() {
     });
     result.unwrap();
     assert_eq!(phone.chats().await.unwrap().chats.len(), 1);
+    println!("ruta: {:?}", phone.route().await);
+    assert!(phone.route().await.is_some());
     phone.close().await;
     server.shutdown().await;
 }

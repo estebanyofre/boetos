@@ -17,6 +17,25 @@ pub use pairing::{Offer, OfferError, pairing_code};
 pub use protocol::{ChatSummary, MAX_TEXT_BYTES, Overview, ProjectSummary, RemoteMessage};
 pub use server::{Device, DeviceStore, PairingStatus, Progress, RemoteHost, Server};
 
+/// Por dónde viajan hoy los datos de una conexión. Suele empezar por relay y pasar a directa
+/// cuando las dos redes lo permiten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Direct,
+    Relay,
+}
+
+/// La ruta elegida de una conexión; `None` mientras no hay ninguna elegida.
+pub(crate) fn route_of(connection: &iroh::endpoint::Connection) -> Option<Route> {
+    let paths = connection.paths();
+    let selected = paths.iter().find(|path| path.is_selected())?;
+    Some(if selected.is_relay() {
+        Route::Relay
+    } else {
+        Route::Direct
+    })
+}
+
 /// Por dónde se conectan los aparatos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Network {

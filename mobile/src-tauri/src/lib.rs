@@ -7,7 +7,7 @@ mod voice;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use boetos_remote::{
-    ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, RemoteMessage,
+    ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, RemoteMessage, Route,
     pairing_code,
 };
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,7 @@ enum Event {
 fn code(error: ClientError) -> String {
     match error {
         ClientError::Unreachable => "unreachable".into(),
+        ClientError::Unlinked => "unlinked".into(),
         ClientError::Refused(code) => code,
     }
 }
@@ -190,6 +191,20 @@ async fn configure_chat(
     .await
 }
 
+/// Por dónde va la conexión con la PC: `direct`, `relay` o nada si todavía no se sabe.
+#[tauri::command]
+async fn route(session: State<'_, Session>) -> Reply<Option<&'static str>> {
+    Ok(session
+        .client()
+        .await?
+        .route()
+        .await
+        .map(|route| match route {
+            Route::Direct => "direct",
+            Route::Relay => "relay",
+        }))
+}
+
 fn forwarded(event: Progress) -> Event {
     match event {
         Progress::Accepted(message) => Event::Accepted { message },
@@ -256,6 +271,7 @@ pub fn run() {
             send,
             resolve,
             cancel,
+            route,
             voice::listen,
             voice::stop_listening,
             voice::speak,

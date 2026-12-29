@@ -14,6 +14,7 @@
 
   let screen = $state<'locked' | 'unpaired' | 'scanning' | 'pairing' | 'chats' | 'chat'>('locked');
   let error = $state('');
+  let route = $state<'direct' | 'relay' | null>(null);
   /** Aviso corto de algo que cambió (por ejemplo, el modo de voz). */
   let notice = $state('');
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -147,8 +148,18 @@
     try {
       const list = await invoke<Overview>('chats');
       if (mine === generation) overview = list;
+      void showRoute(mine);
     } catch (failure) {
       if (mine === generation) error = errorText(failure);
+    }
+  }
+
+  /** Muestra por dónde va la conexión; vuelve a mirar porque suele pasar de relay a directa. */
+  async function showRoute(mine: number) {
+    for (const wait of [0, 4000, 8000]) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (mine !== generation) return;
+      route = await invoke<typeof route>('route').catch(() => null);
     }
   }
 
@@ -388,6 +399,7 @@
       <Btn icon="trash" label={t('forget')} variant="danger" onclick={forget} />
     </header>
     <div class="scroll with-fab">
+      {#if route && !error}<p class="muted hint" role="status">{t(`route.${route}`)}</p>{/if}
       {#each groups as group (group.id || 'none')}
         <section class="group">
           {#if group.id}

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::{
-    Network,
+    Network, Route,
     pairing::{Offer, code},
     protocol::{
         self, ALPN, ChatSummary, MAX_TEXT_BYTES, Overview, RemoteMessage, Request, Response,
@@ -35,6 +35,8 @@ const MAX_STRANGERS: usize = 4;
 const MAX_NAME_CHARS: usize = 60;
 /// Aparatos vinculados como máximo.
 const MAX_DEVICES: usize = 10;
+/// Cada cuánto se mira por dónde va una conexión abierta.
+const ROUTE_EVERY: Duration = Duration::from_secs(2);
 
 /// Un celular vinculado. `id` es su llave pública.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +116,10 @@ pub trait RemoteHost: Send + Sync + 'static {
 
     /// Cambió la vinculación o la lista de aparatos.
     fn changed(&self);
+
+    /// Un aparato vinculado quedó conectado por `route`, o cambió de ruta. `device` son los
+    /// primeros 8 caracteres de su llave pública: sirve para distinguirlo sin nombrarlo.
+    fn route(&self, _device: &str, _route: Route) {}
 }
 
 /// En qué está la vinculación.
@@ -366,12 +372,30 @@ async fn serve(inner: Arc<Inner>, connection: Connection) {
             return;
         }
     }
+    tokio::spawn(watch_route(Arc::clone(&inner), connection.clone()));
     while let Ok((send, recv)) = connection.accept_bi().await {
         if !inner.known(&peer) {
             connection.close(1u32.into(), b"forgotten");
             return;
         }
         tokio::spawn(answer(Arc::clone(&inner), connection.clone(), send, recv));
+    }
+}
+
+/// Avisa la ruta de una conexión y cada cambio, hasta que se cierre.
+async fn watch_route(inner: Arc<Inner>, connection: Connection) {
+    let device: String = connection.remote_id().to_string().chars().take(8).collect();
+    let mut last = None;
+    loop {
+        let now = crate::route_of(&connection);
+        if let Some(route) = now.filter(|_| now != last) {
+            inner.host.route(&device, route);
+            last = now;
+        }
+        tokio::select! {
+            _ = connection.closed() => break,
+            () = tokio::time::sleep(ROUTE_EVERY) => {}
+        }
     }
 }
 

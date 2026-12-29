@@ -76,7 +76,7 @@ flowchart LR
 
 Claves, ajustes y servidores MCP solo se tocan en la PC. Ojo: un chat de proyecto en «Automático» escribe archivos y ejecuta comandos sin preguntar, también desde el teléfono.
 
-> **Todavía no está publicada** ni entra en los instaladores de la 1.0.3: el soporte está en el código de `main`. Hay que compilar la PC desde el código y el APK de desarrollo según [mobile/README.md](mobile/README.md).
+> **Todavía no está publicada** ni entra en los instaladores de la 1.0.3: el soporte está en el código de `main`. Hay que compilar la PC desde el código y el APK de desarrollo (`scripts\build-apk.ps1` y `scripts\install-apk.ps1`, ver [mobile/README.md](mobile/README.md)).
 
 Cómo está armada y cómo trabaja con el agente: [La app del teléfono](Docs/MOBILE.md).
 
