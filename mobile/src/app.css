@@ -1,0 +1,64 @@
+/* La paleta de fábrica del panel (src/panel). */
+:root {
+  color-scheme: dark;
+  --base: #0b1a24;
+  --surface: #10252f;
+  --line: #28414c;
+  --ink: #edfaf8;
+  --muted: #a4bfca;
+  --aqua: #a9f4dd;
+  --accent-ink: #0f3440;
+  --field: #132f3a;
+  --outline: #3b5c67;
+  --raised: #1b3641;
+  color: var(--ink);
+  font: 16px/1.45 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--base); }
+html.scanning, html.scanning body { background: transparent; }
+main {
+  height: 100%; display: flex; flex-direction: column; gap: 8px;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+}
+h1 { margin: 0; font-size: 1.2rem; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+header { display: flex; align-items: center; gap: 8px; }
+button {
+  min-height: 44px; padding: 8px 14px; font: inherit; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+}
+/* Botones de solo icono (Btn del escritorio), al tamaño de un dedo. */
+.icon-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 46px; padding: 8px; }
+.icon-btn.plain { background: transparent; border-color: transparent; }
+.icon-btn.solid { background: var(--aqua); border-color: var(--aqua); color: var(--accent-ink); }
+.icon-btn.danger { color: #ffb4a8; }
+.center .icon-btn { width: 76px; height: 76px; border-radius: 50%; }
+.listen .icon-btn { min-height: 36px; min-width: 36px; padding: 4px; color: var(--muted); }
+button:disabled { opacity: .5; }
+.center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 12px; }
+.center h1 { flex: 0; }
+.frame { flex: 1; display: flex; justify-content: center; align-items: flex-end; }
+.code { font: 700 2.6rem/1.2 monospace; letter-spacing: .2em; margin: 0; }
+.scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.row { flex: none; }
+.row { text-align: left; overflow-wrap: anywhere; }
+.message { flex: none; min-width: 0; padding: 8px 12px; border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; user-select: text; max-width: 96%; align-self: flex-start; }
+.message.user { align-self: flex-end; background: var(--field); }
+form { display: flex; gap: 8px; align-items: flex-end; }
+textarea { flex: 1; resize: none; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.muted { color: var(--muted); margin: 0; font-size: .9rem; }
+.error { margin: 0; color: #ffb4a8; }
+.message > p { margin: 0 0 .4em; }
+.message > :last-child { margin-bottom: 0; }
+.tool { font-size: .8rem; color: var(--muted); border-left: 2px solid var(--outline); padding-left: 8px; }
+.card { display: grid; gap: 8px; border: 1px solid var(--outline); border-radius: 10px; padding: 10px; margin: .4em 0; }
+.row-line { margin: 0; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.option { display: flex; gap: 8px; align-items: flex-start; min-height: 32px; }
+.option small { display: block; color: var(--muted); }
+.free { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.voice { display: flex; gap: 8px; }
+textarea { min-width: 0; }

@@ -66,6 +66,7 @@ crates/
   boetos-remote/                    # Acceso desde el celular: protocolo, vinculación y túnel iroh, lado PC y lado teléfono; sin Tauri (ADR-0018)
   boetos-workflows/                 # Workflows: modelo, validación y catálogo puros; módulo engine/ asíncrono sobre Tokio (ADR-0008)
     src/bin/export-types.rs         # Genera los tipos TypeScript de workflows
+mobile/                             # App Android: proyecto Tauri aparte sobre el cliente de boetos-remote (mobile/README.md)
 tests/e2e/                          # Humo de frontend (Edge headless) y flujo nativo
 scripts/                            # Medición y pruebas locales por script
 Docs/                               # Especificación, ADR y registros de medición (la evidencia gráfica es local)

@@ -1033,7 +1033,7 @@ export const es = {
   'wf.widening.title': 'Amplía permisos',
   'tab.devices': 'Celulares',
   'devices.lead': 'Chateá con Boetos desde tu teléfono. La conexión va cifrada de punta a punta y solo entran los aparatos que vincules acá. La computadora tiene que estar encendida y con Boetos abierto.',
-  'devices.noApp': 'La app para el teléfono todavía no está publicada: por ahora no hay con qué leer el código QR.',
+  'devices.noApp': 'La app para Android todavía no está publicada: por ahora se compila desde el repositorio (carpeta mobile).',
   'devices.enable': 'Permitir el acceso desde un celular vinculado',
   'devices.notRunning': 'Está activado, pero no se pudo abrir la conexión. Desactivalo y volvé a activarlo.',
   'devices.pair': 'Vincular un celular',

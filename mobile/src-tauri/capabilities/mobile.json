@@ -1,0 +1,13 @@
+{
+  "identifier": "mobile",
+  "description": "La única ventana de la app del teléfono: eventos, botón atrás y cámara para el QR.",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": [
+    "core:default",
+    "barcode-scanner:allow-scan",
+    "barcode-scanner:allow-cancel",
+    "barcode-scanner:allow-check-permissions",
+    "barcode-scanner:allow-request-permissions"
+  ]
+}
