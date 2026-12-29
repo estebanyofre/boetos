@@ -1,6 +1,6 @@
 # Boetos en el teléfono
 
-App Android que se vincula con la PC por QR y conversa con el agente ([ADR-0018](../Docs/adr/0018-acceso-desde-el-celular.md), [ADR-0020](../Docs/adr/0020-el-telefono-decide-y-usa-los-niveles.md)). Es un proyecto aparte, con su `package.json` y su `Cargo.lock`: no entra en las compilaciones de escritorio. iOS no se compila ni se probó.
+App Android que se vincula con la PC por QR y conversa con el agente. Su arquitectura y cómo trabaja con él están en [La app del teléfono](../Docs/MOBILE.md); acá, cómo compilarla. Es un proyecto aparte, con su `package.json` y su `Cargo.lock`: no entra en las compilaciones de escritorio. iOS no se compila ni se probó.
 
 ## Requisitos
 
@@ -20,6 +20,14 @@ adb install -r src-tauri\gen\android\app\build\outputs\apk\universal\debug\app-u
 ```
 
 El APK es de desarrollo, firmado con la llave de depuración de esta máquina. Si pesa cientos de MB, borrá `src-tauri\gen\android\app\build\outputs` y volvé a compilar: el empaquetado incremental deja espacio muerto.
+
+## Probarla con la PC
+
+1. En la PC, compilá y abrí Boetos desde este código (la 1.0.3 publicada no trae la pestaña Celulares).
+2. **Ajustes › Celulares:** activá el acceso y tocá «Vincular un celular».
+3. En la app, escaneá el QR y confirmá en la PC si el código de 6 dígitos coincide.
+
+Con `BOETOS_DATA_DIR` la PC usa otra llave y otra lista de teléfonos, así que hay que vincular de nuevo.
 
 ## Qué hay en cada lado
 

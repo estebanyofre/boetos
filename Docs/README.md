@@ -20,12 +20,13 @@ La investigación y visión original (`proyecto_brujula_investigacion_y_base_de_
 | [Seguridad](SECURITY_MODEL.md) | Qué puede tocar un agente, tabla única de aprobaciones y privacidad |
 | [Experiencia visual y voz](VOICE_AND_AVATAR.md) | Dirección visual, señales del avatar, accesibilidad y audio |
 | [Plan de desarrollo](DEVELOPMENT_PLAN.md) | Entregas, dependencias, TDD y preparación de releases |
-| [App del teléfono](../mobile/README.md) | Cómo se compila, instala y está armada la app Android |
+| [La app del teléfono](MOBILE.md) | Arquitectura de la app Android, vinculación, cómo trabaja con el agente y sus límites |
+| [Compilar la app Android](../mobile/README.md) | Requisitos, comandos y archivos del proyecto `mobile/` |
 | [Pruebas gráficas locales](LOCAL_GRAPHICAL_TESTING.md) | Procedimiento manual con sesión gráfica, checklist por plataforma y política de evidencia |
 | [Medición local fase 0](LOCAL_MEASUREMENT_PHASE_0.md) | Protocolo PERF-01, plantillas de registro y activación de los controles PERF-02 en CI |
 | [Registros](registros/2026-12-18-fase-0-referencias.md) | Mediciones, sesiones de prueba e [investigación de agentes por CLI](registros/2026-12-21-interfaces-cli.md). Son de su fecha: no se actualizan |
 | [Manual de usuario (español)](manual/MANUAL_USUARIO_ES.md) / [User manual (English)](manual/USER_MANUAL_EN.md) | Cómo usar todas las funciones de la app, para quien la usa |
 | [Estado de la implementación](IMPLEMENTATION_STATUS.md) | Qué existe, qué se verificó y qué falta por área y por fase, con las decisiones pendientes |
-| [Decisiones (ADR)](adr/README.md) | Shell de escritorio, motor de animación, acceso a SQLite, voz, temas de personaje, agente con ajustes y MCP, y workflows |
+| [Decisiones (ADR)](adr/README.md) | Shell de escritorio, motor de animación, acceso a SQLite, voz, temas de personaje, agente con ajustes y MCP, workflows, chats de proyecto y acceso desde el teléfono |
 
 `npm run check:docs` comprueba enlaces, anclas, que el DER tenga todas las tablas y columnas y que los dos manuales tengan las mismas secciones. El DER y los estados de UML describen lo implementado. Los valores de rendimiento, tiempos y umbrales de calidad son hipótesis iniciales que deben medirse y acordarse.

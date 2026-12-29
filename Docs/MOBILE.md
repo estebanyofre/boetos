@@ -1,0 +1,142 @@
+# La app del teléfono y cómo trabaja con el agente
+
+La app Android **no tiene un agente propio**: es un control remoto del Boetos de tu computadora. El modelo, las herramientas, las claves, los archivos y el historial siguen en la PC; el teléfono escribe, muestra y decide. Por eso la PC tiene que estar encendida, con Boetos abierto y con el acceso activado.
+
+Decisiones: [ADR-0018](adr/0018-acceso-desde-el-celular.md) (túnel y vinculación) y [ADR-0020](adr/0020-el-telefono-decide-y-usa-los-niveles.md) (niveles y tarjetas). Compilar e instalar: [mobile/README.md](../mobile/README.md). Solo Android (11 o más nuevo); iOS no se compila.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+  subgraph Phone["Teléfono Android (mobile/)"]
+    UI["Pantallas Svelte"] --> Cmd["Comandos Tauri"]
+    Cmd --> Client["boetos-remote: Client"]
+    Cmd --> Vault["Huella o PIN + Android Keystore"]
+    Cmd --> Voice["Dictado y lectura del teléfono"]
+  end
+  Client <-->|"iroh: conexión cifrada, directa o por relay"| Server
+  subgraph PC["Computadora (Boetos abierto)"]
+    Server["boetos-remote: Server"] --> Host["remote_ipc.rs: qué puede pedir un teléfono"]
+    Panel["Panel de escritorio"] --> Chat
+    Host --> Chat["ChatService: una respuesta por chat"]
+    Host --> Cards["resolve_proposal: decidir tarjetas"]
+    Panel --> Cards
+    Chat --> Orq["Orquestador: el agente"]
+    Orq --> Model["Proveedor del modelo"]
+    Orq --> Tools["Herramientas: memoria, proyectos, MCP, workflows"]
+    Chat --> DB[("SQLite")]
+    Host --> DB
+  end
+```
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Pantallas | `mobile/src/` | Lista de chats por proyecto, conversación, tarjetas y voz. `state.ts` es el estado sin DOM; el Markdown y los bloques del agente se interpretan con el código del escritorio (`src/shared`) |
+| Comandos | `mobile/src-tauri/src/lib.rs` | Lo único que la parte web puede pedir: desbloquear, vincular, olvidar, listar, leer, crear, configurar, enviar, decidir y cancelar, más la voz |
+| Protocolo y túnel | `crates/boetos-remote/` | Los dos extremos, sin Tauri ni SQLite. Protocolo `boetos/remote/2` |
+| Puerta de entrada en la PC | `src-tauri/src/remote_ipc.rs` | Implementa `RemoteHost`: traduce cada pedido a las mismas operaciones que usa el panel y aplica los límites del teléfono |
+| Agente | `src-tauri/src/chat_ipc.rs`, `orchestrator.rs` | El mismo del escritorio: no distingue de dónde vino el mensaje |
+
+## Vincular
+
+La PC abre la red solo si activás **Ajustes › Celulares**. Cada aparato tiene su propio par de llaves; la privada no sale de él.
+
+```mermaid
+sequenceDiagram
+  actor P as Persona
+  participant PC as Boetos (PC)
+  participant T as App Android
+  P->>PC: Vincular un celular
+  PC-->>P: QR (llave pública, direcciones y permiso de un uso, 2 minutos)
+  P->>T: Escanea el QR
+  T->>PC: Pide vincularse, por el túnel cifrado
+  PC-->>P: Muestra un código de 6 dígitos
+  T-->>P: Muestra el mismo código
+  P->>PC: Confirma que coinciden (hasta 60 s)
+  PC-->>T: Vinculado
+  T->>T: Guarda su llave con Android Keystore
+```
+
+El código depende de las dos llaves: quien fotografíe el QR y se adelante produce un código distinto del que muestra tu teléfono.
+
+## Un mensaje, de punta a punta
+
+```mermaid
+sequenceDiagram
+  participant T as Teléfono
+  participant H as remote_ipc (PC)
+  participant C as ChatService
+  participant A as Agente
+  participant D as SQLite
+  participant P as Panel
+  T->>H: Send(chat, texto)
+  H->>C: Reserva el chat (si ya responde: busy)
+  H->>D: Guarda el mensaje
+  H-->>P: Aparece en el panel
+  H-->>T: Accepted
+  H->>C: answer()
+  C->>A: Historial, nivel y proyecto del chat
+  loop mientras responde
+    A-->>C: Texto
+    C-->>T: Fragment
+  end
+  C->>D: Guarda la respuesta
+  C-->>P: Aparece en el panel
+  H-->>T: Done
+```
+
+La respuesta corre en la PC en su propia tarea: **si el teléfono se desconecta, termina igual** y queda guardada. Al volver, la app la lee del historial.
+
+## Cuando el agente pide permiso
+
+El [nivel de aprobación](SECURITY_MODEL.md#aprobaciones) es de cada chat y se elige desde el panel o desde el teléfono. Si una acción necesita permiso, la respuesta trae una tarjeta.
+
+```mermaid
+sequenceDiagram
+  participant T as Teléfono
+  participant H as remote_ipc (PC)
+  participant A as Agente
+  A-->>T: Respuesta con una tarjeta
+  T->>H: Resolve(chat, tarjeta, once o reject)
+  H->>H: ¿Es una tarjeta que el teléfono puede decidir?
+  alt acción o llamada a herramienta, sin claves
+    H->>H: resolve_proposal (lo mismo que el botón del panel)
+    H->>A: Si no quedan tarjetas, sigue la respuesta
+    A-->>T: Continúa en vivo
+  else claves, ajustes, servidores MCP o «siempre»
+    H-->>T: on_computer: se decide en la PC
+  end
+```
+
+La app muestra los botones, pero **quien decide qué se puede es la PC** (`phone_card` en `remote_ipc.rs`). Una tarjeta ya decidida devuelve `expired`.
+
+## Proyectos
+
+Un chat vinculado a un proyecto hace que el agente lea su `AGENTS.md` y pueda listar, buscar, leer y editar archivos, y ejecutar comandos en esa carpeta de la PC ([ADR-0019](adr/0019-chats-de-proyecto.md)). Desde el teléfono ves los chats agrupados por proyecto, abrís uno nuevo y cambiás el proyecto de un chat. Al teléfono solo viaja el nombre del proyecto y su identificador, no la carpeta.
+
+## Qué puede y qué no
+
+| Desde el teléfono | Solo en la PC |
+|---|---|
+| Listar, leer y crear chats; escribir y detener respuestas | Claves e inicios de sesión |
+| Cambiar el nivel y el proyecto de un chat | Ajustes y servidores MCP |
+| Aprobar una vez o rechazar acciones y herramientas; contestar preguntas del agente | Permisos «siempre» |
+| Dictar, escuchar las respuestas, manos libres | Registrar proyectos, vincular y olvidar teléfonos |
+
+La voz usa los motores del teléfono: el audio no pasa por la PC. El reconocedor de Android puede enviarlo a su fabricante, según su configuración.
+
+## Conexión
+
+- [iroh](https://www.iroh.computer) intenta una conexión directa y, si la red no lo permite, pasa por un relay público. Va cifrada entre los dos aparatos: el relay ve direcciones IP y volumen, no el contenido.
+- Una conexión que se cortó sin aviso (cambió la red o se reinició la PC) se descarta a los 6 segundos y las lecturas se repiten solas. Enviar o decidir nunca se repite: antes se comprueba la conexión.
+- La app no recibe avisos: ve lo que pasó en la PC al abrir un chat, al volver a primer plano o al tocar «actualizar».
+- El historial llega recortado a los últimos 200 mensajes o 1 MiB.
+- Un cambio incompatible del protocolo cambia su número: una app vieja no habla con una PC nueva, ni al revés.
+
+## Seguridad y límites
+
+- Apagado de fábrica. Una llave sin vincular no puede pedir nada. Hasta 10 teléfonos.
+- La app pide huella o PIN al abrirla y después de un minuto en segundo plano.
+- Las llaves autentican **aparatos, no personas**. Un teléfono vinculado y desbloqueado en manos ajenas puede leer tus chats, aprobar acciones y, en un chat de proyecto en «Automático», hacer que el agente escriba archivos y ejecute comandos. Si perdés el teléfono: **Ajustes › Celulares › Olvidar este celular**.
+- Los relays públicos no garantizan servicio; alcanzan para uso personal.
+- Todavía no hay avisos en el teléfono ni APK publicado. Qué se probó a mano y qué no: [Estado](IMPLEMENTATION_STATUS.md).

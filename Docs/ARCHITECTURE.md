@@ -7,6 +7,7 @@ flowchart LR
   Avatar["Svelte: ventana avatar"] --> Shell["Tauri: IPC, bandeja, atajo y ventanas"]
   Panel["Svelte: ventana panel"] --> Shell
   Tray["Bandeja del SO"] --> Shell
+  Phone["App Android (mobile/)"] -->|"boetos-remote sobre iroh"| Shell
   Workflows["Svelte: ventana workflows"] --> Shell
   Shell --> App["Servicio de tareas (casos de uso Rust)"]
   Shell --> Orq["Orquestador: agentes y acciones"]
@@ -73,7 +74,11 @@ Docs/                               # Especificación, ADR y registros de medici
 .agents/skills/, skills-lock.json   # Skills para agentes de código: no son código del producto
 ```
 
-Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. Los procesos que lanza la app son los servidores MCP locales que la persona registró, aislados en Windows o en modo de confianza ([Seguridad](SECURITY_MODEL.md#qué-puede-tocar-un-agente)), y consultas o utilidades fijas, como `git status` en un proyecto o el motor de voz local; ninguno pasa por un intérprete de comandos, salvo `npx` y `uvx` en modo de confianza, que Windows corre con `cmd.exe`. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
+Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC) ni una terminal. Los procesos que lanza la app son los servidores MCP locales que la persona registró, aislados en Windows o en modo de confianza ([Seguridad](SECURITY_MODEL.md#qué-puede-tocar-un-agente)), y consultas o utilidades fijas, como `git status` en un proyecto o el motor de voz local; ninguno de esos pasa por un intérprete de comandos, salvo `npx` y `uvx` en modo de confianza, que Windows corre con `cmd.exe`. Aparte, en un chat de proyecto el agente ejecuta comandos en PowerShell (`sh` fuera de Windows), sujetos al nivel del chat ([ADR-0019](adr/0019-chats-de-proyecto.md)). El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
+
+## Teléfono
+
+La app Android no ejecuta nada del agente: por `boetos-remote` pide a la PC listar, escribir y decidir, y `src-tauri/src/remote_ipc.rs` lo traduce a las mismas operaciones del panel (`ChatService` y `resolve_proposal`). Diagramas, pedidos permitidos y límites en [La app del teléfono](MOBILE.md).
 
 ## Piezas intercambiables
 
