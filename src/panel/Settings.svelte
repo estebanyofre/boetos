@@ -6,6 +6,7 @@
   import { getReducedMotion, native, publishActivity, setReducedMotion } from '../shared/visual-host';
   import { scenarios } from './demo';
   import AgentsTab from './AgentsTab.svelte';
+  import DevicesTab from './DevicesTab.svelte';
   import ChatProvider from './ChatProvider.svelte';
   import Gallery from './Gallery.svelte';
   import ThemePicker from './ThemePicker.svelte';
@@ -20,9 +21,9 @@
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
 
-  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles';
+  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles' | 'devices';
 
-  let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool, openConversation = undefined }: {
+  let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool, openConversation = undefined, openProjectChat = undefined }: {
     review: ReviewApi;
     view: AppSettingsView | undefined;
     onchange: (view: AppSettingsView) => void;
@@ -33,6 +34,8 @@
     reviewTool: Snippet;
     /** Abre una conversación en el chat (para ver de dónde salió una memoria). */
     openConversation?: (id: string) => void;
+    /** Abre un chat en blanco de un proyecto. */
+    openProjectChat?: (project: string) => void;
   } = $props();
 
   type TabInfo = { id: Tab; icon: IconName; native: boolean };
@@ -50,6 +53,7 @@
     { id: 'avatar', icon: 'smile', native: false },
     { id: 'review', icon: 'review', native: false },
     { id: 'profiles', icon: 'users', native: true },
+    { id: 'devices', icon: 'phone', native: true },
   ];
   const tabs = all.filter((tab) => native || !tab.native);
 
@@ -135,11 +139,13 @@
     {:else if tab === 'memory'}
       <MemoryTab {openConversation} />
     {:else if tab === 'projects'}
-      <ProjectsTab />
+      <ProjectsTab onchat={openProjectChat} />
     {:else if tab === 'triggers'}
       <TriggersTab />
     {:else if tab === 'profiles'}
       <Profiles />
+    {:else if tab === 'devices'}
+      <DevicesTab />
     {:else if tab === 'mcp'}
       <McpTab />
     {:else}

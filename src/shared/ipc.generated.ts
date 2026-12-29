@@ -14,6 +14,7 @@ import type { StepRecord } from './workflow-ipc/StepRecord';
 import type { SchedulerConfig } from './workflow-ipc/SchedulerConfig';
 import type { WorkflowTriggerView } from './workflow-ipc/WorkflowTriggerView';
 export const WORKFLOW_CHANGED_EVENT = "workflow_changed";
+export const REMOTE_CHANGED_EVENT = "remote_changed";
 export const SCHEMA_VERSION = 1;
 export const TASK_SCHEMA_VERSION = 1;
 export const TASK_ACTIVITY_EVENT = "task_activity";
@@ -80,6 +81,18 @@ export type ChatFragment = { text: string,
  */
 detail?: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
+export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, };
+export type RemoteView = { enabled: boolean,
+/**
+ * Encendido y con la red abierta.
+ */
+running: boolean, pairing: RemotePairingView, devices: Array<RemoteDeviceView>, };
+export type RemotePairingView = { "state": "idle" } | { "state": "offered", qr_svg: string, seconds_left: number, } | { "state": "confirm", name: string, code: string, };
+export type RemoteDeviceView = { id: string, name: string,
+/**
+ * Segundos desde 1970.
+ */
+added_at: number, };
 export type ThemeEffectView = {
 /**
  * `ring`, `burst`, `bubbles`, `glitch` o `fade`.
@@ -144,8 +157,12 @@ origin: string,
  * Sin aprobar no se inyecta en ningún contexto.
  */
 approved: boolean, };
-export type AgentView = { id: string, name: string, role: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, };
-export type AgentInput = { id: string | null, name: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, };
+export type AgentView = { id: string, name: string, role: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean,
+/**
+ * Perfil con el que corre; vacío, ninguno.
+ */
+profile_id: string, };
+export type AgentInput = { id: string | null, name: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean, profile_id: string, };
 export type RunView = { id: string, agent_id: string, agent_name: string, parent_run_id: string | null,
 /**
  * chat|schedule|hook|delegate.
@@ -158,7 +175,11 @@ provider: string | null, model: string | null, input_tokens: number, output_toke
 /**
  * Parte de los tokens se calculó porque el proveedor no los informó.
  */
-tokens_estimated: boolean, };
+tokens_estimated: boolean,
+/**
+ * Perfil y nivel (`low`|`medium`|`high`) con los que corrió; `null` sin perfil.
+ */
+profile_id: string | null, reasoning: string | null, };
 export type LimitsView = {
 /**
  * De 1 a 1440.
@@ -281,15 +302,33 @@ url: string | null,
 /**
  * Token Bearer del servidor remoto; va solo al almacén del SO, nunca vuelve a la UI.
  */
-token: string | null, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
+token: string | null,
+/**
+ * Aislamiento de uno local; `null` en remotos y en modo de confianza.
+ */
+sandbox: McpSandboxView | null, } | { "action": "isolate", id: string, sandbox: McpSandboxView | null, } | { "action": "discover", id: string, } | { "action": "enable", id: string, descriptor: string, enabled: boolean, } | { "action": "remove", id: string, };
+export type McpFolderView = { path: string,
+/**
+ * También crear, modificar y borrar; si no, solo leer.
+ */
+write: boolean, };
+export type McpSandboxView = { network: boolean, folders: Array<McpFolderView>, };
 export type McpToolView = { name: string, description: string, schema: string, descriptor: string, enabled: boolean, };
 export type McpServerView = { id: string, name: string, version: string, command: string, args: Array<string>,
 /**
  * Dirección del servidor si es remoto.
  */
-url: string | null, tools: Array<McpToolView>, };
+url: string | null,
+/**
+ * `null` en remotos y en locales en modo de confianza.
+ */
+sandbox: McpSandboxView | null, tools: Array<McpToolView>, };
 export type McpAuditView = { id: string, profile_id: string, item_id: string, version: string, tool: string, state: string, approved: boolean, started_at: number, };
-export type McpView = { servers: Array<McpServerView>, audit: Array<McpAuditView>, };
+export type McpView = {
+/**
+ * Este sistema puede aislar un servidor local.
+ */
+isolation: boolean, servers: Array<McpServerView>, audit: Array<McpAuditView>, };
 export type McpApproval = { token: string, profile_id: string, name: string, version: string, command: string, args: Array<string>, tool: string, arguments: string, };
 export type McpResult = { text: string, is_error: boolean, };
 export type ProposalResult = { ok: boolean, text: string, };
@@ -439,7 +478,11 @@ pinned: boolean,
 /**
  * Cuándo pide permiso el agente en este chat.
  */
-approval: ApprovalLevel, };
+approval: ApprovalLevel,
+/**
+ * Proyecto al que pertenece: el agente trabaja en su carpeta.
+ */
+project_id: string | null, };
 export type MessageRole = "user" | "assistant" | "system";
 export type Message = { id: string, conversation_id: string,
 /**

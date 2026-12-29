@@ -68,6 +68,8 @@ pub struct Agent {
     pub max_steps: u32,
     /// Si puede delegar en otros agentes (el principal siempre).
     pub can_delegate: bool,
+    /// Perfil con el que corre; vacío, ninguno. Con perfil, su modelo manda sobre `model`.
+    pub profile_id: String,
 }
 
 /// Datos editables de un agente.
@@ -78,6 +80,8 @@ pub struct AgentDraft {
     pub model: String,
     pub max_steps: u32,
     pub can_delegate: bool,
+    /// Vacío o el id de un perfil. Que exista y sea admisible se comprueba al ejecutar.
+    pub profile_id: String,
 }
 
 impl AgentDraft {
@@ -92,6 +96,7 @@ impl AgentDraft {
             && self.model.chars().count() <= 200
             && !self.model.chars().any(char::is_control)
             && (1..=20).contains(&self.max_steps)
+            && (self.profile_id.is_empty() || crate::is_profile_id(&self.profile_id))
     }
 }
 
@@ -195,6 +200,9 @@ pub struct Run {
     pub output_tokens: u64,
     /// Parte de los tokens se calculó porque el proveedor no los informó.
     pub tokens_estimated: bool,
+    /// Perfil y nivel de razonamiento con los que corrió; `None` sin perfil.
+    pub profile_id: Option<String>,
+    pub reasoning: Option<String>,
 }
 
 /// Línea del registro observable de una ejecución.
@@ -353,14 +361,52 @@ pub fn cron_is_acceptable(expr: &str) -> bool {
         .is_some_and(|gap| gap >= MIN_INTERVAL_SECS)
 }
 
-/// Acciones que un modelo puede pedir. Ninguna sale del proceso.
+/// Acciones que un modelo puede pedir. Las de archivos y comandos obran en la carpeta del
+/// proyecto del chat; el resto no sale del proceso.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
+    /// Archivos de la carpeta del proyecto del chat (un nivel).
+    ListFiles {
+        #[serde(default)]
+        path: String,
+    },
+    /// Busca un texto en los archivos del proyecto del chat.
+    SearchFiles {
+        query: String,
+        #[serde(default)]
+        path: String,
+    },
+    /// Lee un archivo del proyecto del chat.
+    ReadFile {
+        path: String,
+        #[serde(default)]
+        from_line: Option<u32>,
+    },
+    /// Crea o reemplaza un archivo del proyecto del chat.
+    WriteFile { path: String, content: String },
+    /// Reemplaza un fragmento de un archivo del proyecto del chat.
+    EditFile {
+        path: String,
+        old: String,
+        new: String,
+    },
+    /// Ejecuta un comando en la carpeta del proyecto del chat.
+    RunCommand {
+        command: String,
+        #[serde(default)]
+        timeout_secs: Option<u32>,
+    },
     /// Pide que se le ofrezca otro grupo de acciones ([`crate::ActionGroup`]). Sin efectos.
     LoadActions { group: String },
     /// Encarga un objetivo a un subagente (por nombre) y devuelve el id de la ejecución.
-    Delegate { agent: String, goal: String },
+    Delegate {
+        agent: String,
+        goal: String,
+        /// Si el resultado alimenta otra etapa, su tipo ([`crate::ResultTask`]).
+        #[serde(default)]
+        task: Option<String>,
+    },
     /// Lista los agentes disponibles.
     ListAgents,
     /// Lista las ejecuciones recientes.
@@ -381,6 +427,9 @@ pub enum Action {
         system_prompt: String,
         #[serde(default)]
         model: String,
+        /// Para una sola tarea: admite una ejecución y al terminar deja de figurar.
+        #[serde(default)]
+        temporary: bool,
     },
     /// Crea un schedule.
     Schedule {
@@ -482,6 +531,15 @@ pub enum Action {
         /// Permisos OAuth de un remoto que pide iniciar sesión.
         #[serde(default)]
         oauth_scopes: Vec<String>,
+        /// Uno local puede conectarse a internet; sin indicarlo, sí.
+        #[serde(default)]
+        internet: Option<bool>,
+        /// Carpetas que uno local puede leer.
+        #[serde(default)]
+        read_folders: Vec<String>,
+        /// Carpetas que uno local puede leer y modificar.
+        #[serde(default)]
+        write_folders: Vec<String>,
         /// Para qué lo quiere el agente (se muestra a la persona).
         #[serde(default)]
         why: String,
@@ -1110,7 +1168,8 @@ mod tests {
             parsed.actions,
             vec![Action::Delegate {
                 agent: "Investigador".into(),
-                goal: "buscar".into()
+                goal: "buscar".into(),
+                task: None,
             }]
         );
     }
@@ -1286,6 +1345,7 @@ mod tests {
             model: String::new(),
             max_steps: 6,
             can_delegate: false,
+            profile_id: String::new(),
         };
         assert!(draft.is_valid());
         assert!(

@@ -41,10 +41,16 @@ pub struct AddServer {
     pub secrets: Vec<String>,
     pub url: Option<String>,
     pub oauth_scopes: Vec<String>,
+    /// Aislamiento de uno local: internet y carpetas. En un remoto no se usan.
+    pub internet: bool,
+    pub read_folders: Vec<String>,
+    pub write_folders: Vec<String>,
     pub why: String,
 }
 
 /// Puerto del anfitrión hacia ajustes y MCP. Los `Err` son textos en español para el modelo.
+/// `profile` es el perfil efectivo del agente que pide ([`boetos_tasks::capability_profile`]):
+/// solo alcanza los servidores asignados a él.
 #[async_trait]
 pub trait AgentHost: Send + Sync {
     /// Ajustes con su valor actual y lo que admiten (todos si `ids` está vacío).
@@ -59,14 +65,20 @@ pub trait AgentHost: Send + Sync {
     /// Pide al panel abrir una pestaña de Ajustes.
     fn open_settings(&self, tab: &str) -> String;
     /// Servidores MCP registrados con su estado.
-    async fn list_mcp_servers(&self) -> String;
+    async fn list_mcp_servers(&self, profile: &str) -> String;
     /// Herramientas MCP que el agente puede usar (de un servidor o de todos), una por línea.
     /// Con `tool` (nombre exacto) devuelve su ficha completa.
-    async fn list_mcp_tools(&self, server: Option<&str>, tool: Option<&str>) -> String;
+    async fn list_mcp_tools(
+        &self,
+        profile: &str,
+        server: Option<&str>,
+        tool: Option<&str>,
+    ) -> String;
     /// Registra un servidor o lo propone, según `level`. Si pide claves o iniciar sesión siempre
     /// deja la tarjeta: eso solo lo puede hacer la persona.
     async fn add_mcp_server(
         &self,
+        profile: &str,
         request: AddServer,
         level: ApprovalLevel,
     ) -> Result<Outcome, String>;
@@ -77,13 +89,14 @@ pub trait AgentHost: Send + Sync {
         level: ApprovalLevel,
     ) -> Result<Outcome, String>;
     /// Propone iniciar sesión en un servidor remoto que la pide.
-    async fn sign_in_mcp_server(&self, server: &str) -> Result<Outcome, String>;
+    async fn sign_in_mcp_server(&self, profile: &str, server: &str) -> Result<Outcome, String>;
     /// Skills que publican los servidores asignados (o el indicado), con su origen.
-    async fn list_mcp_skills(&self, server: Option<&str>) -> String;
+    async fn list_mcp_skills(&self, profile: &str, server: Option<&str>) -> String;
     /// Entrega una skill, o uno de sus archivos, verificados; si `level` pide permiso y no está
     /// aprobada tal como está, propone aprobarla.
     async fn load_mcp_skill(
         &self,
+        profile: &str,
         server: &str,
         uri: &str,
         file: Option<&str>,
@@ -102,6 +115,7 @@ pub trait AgentHost: Send + Sync {
     /// dejó «siempre».
     async fn call_mcp_tool(
         &self,
+        profile: &str,
         server: &str,
         tool: &str,
         arguments: Value,
@@ -131,6 +145,7 @@ pub trait AgentHost: Send + Sync {
     /// propuesto sobre uno que ya corre no lo detiene: se guarda recién al aprobarlo.
     async fn propose_workflow(
         &self,
+        profile: &str,
         definition: Value,
         summary: &str,
         level: ApprovalLevel,

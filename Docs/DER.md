@@ -30,6 +30,8 @@ La migración 0020 (TK #94) agrega el nivel de aprobación (`manual`, `semi_auto
 
 La migración 0021 (TK #98) registra el consumo y los topes. `agent_run` suma proveedor, modelo, tokens de entrada y salida, y `tokens_estimated` si el proveedor no informó alguna llamada y se calculó por el texto (cuatro caracteres por token). `message_usage` guarda lo mismo por respuesta del chat y se borra con su mensaje. `run_limit` tiene una sola fila con los topes por ejecución (30 minutos y un millón de tokens de fábrica). La retención sigue en la preferencia `retention` (`{"keep_days": n}`, sin esa clave se conserva todo).
 
+La migración 0022 (TK #147) guarda en `agent` el perfil con el que corre (`profile_id`, vacío sin perfil; no es clave foránea: un perfil borrado deja al agente sin poder correr hasta que la persona elija otro) y en `agent_run` el perfil y el nivel de razonamiento usados. La 0023 marca los agentes temporales (`agent.temporary`): admiten una ejecución, no admiten disparadores y, al terminar, dejan de listarse sin borrarse. La 0024 (TK #148) suma a `agent_run` la tarea que exige resultado con esquema (`result_task`), su versión (`result_schema`) y el informe de validación en JSON (`result_report`). La 0025 (TK #165) agrega `conversation.project_id`, el proyecto en cuya carpeta trabaja el agente en ese chat ([ADR-0019](adr/0019-chats-de-proyecto.md)).
+
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context
@@ -45,6 +47,7 @@ erDiagram
       TEXT title
       INTEGER pinned
       TEXT approval
+      TEXT project_id FK
       TEXT created_at
     }
     MESSAGE {
@@ -260,6 +263,8 @@ erDiagram
       TEXT model
       INTEGER max_steps
       INTEGER can_delegate
+      TEXT profile_id
+      INTEGER temporary
       INTEGER created_at
       INTEGER updated_at
     }
@@ -280,9 +285,14 @@ erDiagram
       INTEGER input_tokens
       INTEGER output_tokens
       INTEGER tokens_estimated
+      TEXT profile_id
+      TEXT reasoning
       INTEGER created_at
       INTEGER started_at
       INTEGER finished_at
+      TEXT result_task
+      TEXT result_schema
+      TEXT result_report
     }
     MESSAGE_USAGE {
       TEXT message_id PK, FK
@@ -417,6 +427,7 @@ erDiagram
 | `task_event.attempt_id`, `task_result.attempt_id` → `attempt` | `CASCADE` |
 | `feedback.task_id` → `task`, `feedback.attempt_id` → `attempt` | `CASCADE` |
 | `message.conversation_id` → `conversation` | `CASCADE` |
+| `conversation.project_id` → `project` | `SET NULL` |
 | `message_usage.message_id` → `message` | `CASCADE` |
 | `catalog_assignment.item_id` → `catalog_item` | `CASCADE` (`profile_id` no tiene clave foránea) |
 | `mcp_server.item_id` → `catalog_item` | `CASCADE` |

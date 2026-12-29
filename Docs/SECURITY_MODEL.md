@@ -19,16 +19,17 @@ En el MVP, el host Rust media toda operación sensible. En la revisión, el mode
 
 ## Qué puede tocar un agente
 
-Un agente no tiene terminal, sistema de archivos ni red propios. Todo efecto pasa por una de estas vías:
+Un agente no tiene terminal, sistema de archivos ni red propios, salvo en un chat de proyecto. Todo efecto pasa por una de estas vías:
 
 | Vía | Alcance real |
 |---|---|
 | Acciones de Boetos ([protocolo](AGENT_PROTOCOL.md#protocolo-de-acciones)) | Lista cerrada: memoria, avisos, otros agentes, automatizaciones, ajustes y lectura de proyectos. |
-| Servidor MCP local | **Sin aislamiento.** Es un programa que corre con los permisos de la persona: puede leer y modificar sus archivos y usar la red, más allá de lo que declaren sus herramientas. Boetos controla qué herramienta se llama, no qué hace el programa. |
+| Chat de proyecto ([ADR-0019](adr/0019-chats-de-proyecto.md)) | Archivos: solo dentro de la carpeta. **Comandos: todo lo que puede hacer la persona**; el único freno es el nivel del chat (escribir y ejecutar piden permiso en Manual y Semiautomático). |
+| Servidor MCP local | **Aislado** (predeterminado en Windows): solo ve su carpeta propia, su propio archivo, los programas que lo ejecutan y las carpetas que la persona permitió; internet solo si lo permite, y nunca `localhost` ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)). **De confianza:** un programa que corre con los permisos de la persona: puede leer y modificar sus archivos y usar la red, más allá de lo que declaren sus herramientas. Boetos controla qué herramienta se llama, no qué hace el programa. |
 | Servidor MCP remoto | Lo que haga el servicio con los argumentos recibidos y la sesión iniciada. |
 | Workflow | Lo declarado en sus permisos, que el motor aplica ([Workflows](#workflows)). Sus herramientas MCP tienen el mismo alcance que en las filas anteriores. |
 
-Asignar un servidor, habilitar una herramienta o exigir aprobación reduce **cuándo** se usa, pero no encierra al proceso. Por eso el alta muestra el comando exacto y advierte que corre con los permisos de la persona: conviene instalar solo servidores de confianza. Existe un lanzador aislado para Windows ([detalle](AGENT_PROTOCOL.md#aislamiento-de-servidores-mcp)), pero ninguna vía de la app lo usa.
+Asignar un servidor, habilitar una herramienta o exigir aprobación reduce **cuándo** se usa; el aislamiento reduce **qué puede tocar** el proceso mientras corre. En modo de confianza nada encierra al proceso: el alta muestra el comando exacto y advierte que corre con los permisos de la persona, así que conviene instalar solo servidores de confianza. Quedan en ese modo los servidores guardados antes del aislamiento, los de macOS y los que la persona pase a mano. Cómo funciona y sus límites: [Protocolo de agentes](AGENT_PROTOCOL.md#aislamiento-de-servidores-mcp).
 
 ## Aprobaciones
 
@@ -38,7 +39,8 @@ Esta es la única tabla de aprobaciones; los demás documentos enlazan acá. La 
 |---|---|---|---|
 | Nada sobre datos ni servicios (buscar un componente, cargar acciones, preguntarle a la persona) | Libre | Libre | Libre |
 | Leer (memoria, proyectos, ajustes, herramienta MCP declarada de solo lectura) | Pregunta cada vez | Libre | Libre |
-| Cambiar, avisar, gastar o enviar | Pregunta cada vez | Pregunta: esta vez, siempre o rechazar | Libre |
+| Cambiar, avisar o gastar | Pregunta cada vez | Pregunta: esta vez, siempre o rechazar | Libre |
+| Enviar o invitar a terceros con una herramienta MCP ([ADR-0017](adr/0017-conectores-por-mcp-y-envio-con-aprobacion.md); se reconoce por el nombre) | Pregunta cada vez | Pregunta cada vez, sin «siempre» | **Pregunta cada vez, sin «siempre»**; un workflow no puede |
 | Agregar, quitar o cambiar servidores y herramientas MCP; cambiar la dirección del proveedor | Pregunta cada vez | Pregunta cada vez, sin «siempre» | Libre |
 | Proponer un workflow | Tarjeta con resumen y permisos | Tarjeta, sin «siempre» | Se activa solo |
 | Usar una skill publicada por un servidor MCP | Pregunta cada vez | Una vez, y de nuevo si cambia | Libre |
@@ -64,6 +66,16 @@ Un intento con efectos se registra antes de delegar al host. Un reintento puede 
 
 **Archivos, red y MCP en workflows (TK #59).** Las rutas de `file.*` se canonicalizan antes de compararlas con `permissions.fs` (sin `..`, sin enlaces que escapen; leer vale en carpetas de lectura o escritura, escribir solo en las de escritura; tope de 1 MiB; `file.delete` es destructivo y no borra carpetas con contenido). `http.request` y `rss.read` exigen el dominio de cada URL en `permissions.net` (exacto o `*.dominio`), sin credenciales en la URL; las redirecciones se siguen a mano y cada destino se vuelve a comprobar, y `Authorization`/`Cookie` no viajan a otro dominio. Plazo de 60 s como máximo, 1 MiB de respuesta, sin proxy del sistema. `mcp.call` y `mcp.query` fijan servidor y herramienta en la definición (una expresión se rechaza al validar), exigen el par `servidor:herramienta` en `permissions.mcp` y pasan por la misma `ToolGateway` del agente: la herramienta debe estar habilitada y permitida para ese workflow al activarlo, o con «siempre» del agente (si el descriptor cambió, deja de valer). `mcp.query` además solo acepta herramientas que el servidor declara de solo lectura (una pista, no una garantía: por eso es lo único permitido como sonda). Todo lo que vuelve de la red, de MCP o de `file.read` se marca como no confiable. El webhook local (TK #62) escucha solo en `127.0.0.1:47821` y exige el token del workflow (en el almacén del SO; se genera y se reemplaza desde la ventana, que lo muestra una sola vez; sin token generado responde 401 y el cuerpo se valida contra los `inputs`). La carpeta vigilada solo mira rutas declaradas en `permissions.fs`. El permiso de un workflow con MCP (TK #67 y #94) se da al activarlo y vale solo para él: no le da «siempre» al agente. Las pausas `human.*` (TK #66) solo se responden desde la ventana de workflows o la tarjeta del panel (`workflow_answer`; el avatar solo sabe si hay alguna): el agente no puede contestarlas, y vencidas siguen por `expired`, nunca por el puerto de aprobación.
 
+## Acceso desde el celular
+
+Apagado de fábrica; decisión y riesgos en [ADR-0018](adr/0018-acceso-desde-el-celular.md) y [ADR-0020](adr/0020-el-telefono-decide-y-usa-los-niveles.md).
+
+- Solo entran las llaves vinculadas con el QR y el código de 6 dígitos confirmado en la PC. La llave privada de la PC queda en el almacén de credenciales del SO; `<datos>\remote.json` guarda las llaves públicas de los teléfonos.
+- Un teléfono puede listar chats, leerlos, crearlos, cambiar su nivel y su proyecto, enviar texto y cancelar. **No puede** ver ni cambiar claves, ajustes o servidores MCP.
+- Decide las tarjetas de acciones y de llamadas a herramientas («una vez» o «rechazar»). Las que piden claves, cambian ajustes o servidores MCP, o quedan «siempre», se deciden en la PC.
+- Los chats nuevos nacen en el nivel de fábrica de la PC; la persona puede pasarlos a «Automático» también desde el teléfono.
+- Un teléfono vinculado y desbloqueado en manos ajenas puede leer las conversaciones, pedir lecturas, aprobar acciones y, en un chat de proyecto en «Automático», hacer que el agente escriba archivos y ejecute comandos. Se corta con «Olvidar este celular» en Ajustes > Celulares.
+
 ## Antes de integrar acciones o agentes externos
 
 - Una aprobación se vincula al agente, acción, recurso, destino y argumentos revisados. Especificar vigencia y uso; cualquier cambio relevante requiere reevaluación. El modelo no concede permisos.
@@ -78,8 +90,8 @@ Qué controles están aplicados hoy, para que la tabla anterior no se lea como s
 
 | Integración | Aislamiento efectivo |
 |---|---|
-| Servidores MCP desde el panel | Modo de confianza: corren con los permisos de la persona. Cada llamada se aprueba una sola vez, con un token que vence a los 90 segundos; la pasarela vuelve a verificar perfil, asignación y habilitación cada 100 ms y antes de entregar el resultado. Solo se termina el proceso directo. |
-| Servidores MCP pedidos por el agente (TK #48 a #51) | Modo de confianza. Qué pide permiso está en [Aprobaciones](#aprobaciones). La tarjeta muestra el comando exacto (o el dominio remoto) y su advertencia. Los tokens y secretos van al almacén del SO y no pasan por el modelo, SQLite ni el registro. Un remoto exige https (o loopback), sin redirecciones y con respuesta acotada. El resultado de una herramienta vuelve al modelo marcado como contenido externo. |
+| Servidores MCP desde el panel | **Aislados por defecto en Windows** ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)); en macOS y en los pasados a modo de confianza, corren con los permisos de la persona. Cada llamada se aprueba una sola vez, con un token que vence a los 90 segundos; la pasarela vuelve a verificar perfil, asignación y habilitación cada 100 ms y antes de entregar el resultado. Al cerrar termina el árbol entero si está aislado; en modo de confianza, solo el proceso directo. |
+| Servidores MCP pedidos por el agente (TK #48 a #51) | **Aislados en Windows**, siempre: el agente no puede quitar el aislamiento ni cambiar el modo de un servidor existente. Puede pedir internet y carpetas de lectura o de escritura, y la tarjeta las muestra (en Automático no hay tarjeta si no faltan claves). En macOS, modo de confianza. Qué pide permiso está en [Aprobaciones](#aprobaciones). La tarjeta muestra el comando exacto (o el dominio remoto) y su advertencia. Los tokens y secretos van al almacén del SO y no pasan por el modelo, SQLite ni el registro. Un remoto exige https (o loopback), sin redirecciones y con respuesta acotada. El resultado de una herramienta vuelve al modelo marcado como contenido externo. |
 | Inicio de sesión OAuth en MCP remotos (TK #88) | PKCE y vuelta a `127.0.0.1`; la página de inicio de sesión debe estar en el dominio del emisor; claves y sesión en el almacén del SO, sin llegar a la UI, SQLite, el modelo ni el registro; el navegador solo se abre tras aprobar una tarjeta ([ADR-0011](adr/0011-inicio-de-sesion-mcp.md)). |
 | Skills publicadas por servidores MCP (TK #86) | Solo de servidores asignados; la persona aprueba el manifiesto completo y cada lectura se verifica (tamaño, SHA-256, encabezado); el texto llega marcado como externo, sin permisos ni ejecución. Riesgo que queda: un texto aprobado puede influir en lo que el agente proponga ([ADR-0012](adr/0012-skills-de-servidores-mcp.md)). |
 | Portapapeles y apertura (workflows) | Portapapeles solo con `permissions.clipboard` (lo leído es no confiable y queda en la traza, hasta 100.000 caracteres); `url.open` solo `http(s)` en dominios declarados; `app.open` solo rutas declaradas, sin argumentos ni intérprete. Los cuatro exigen aprobación de la persona. |

@@ -15,6 +15,9 @@ pub struct Conversation {
     /// Cuándo pide permiso el agente en este chat.
     #[serde(default)]
     pub approval: ApprovalLevel,
+    /// Proyecto al que pertenece: el agente trabaja en su carpeta.
+    #[serde(default)]
+    pub project_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -72,6 +75,13 @@ pub trait ConversationRepository: Send + Sync {
         &self,
         conversation_id: &str,
         level: ApprovalLevel,
+    ) -> Result<Conversation, RepositoryError>;
+    /// Vincula un chat a un proyecto, o lo desvincula con `None`. `NotFound` si el chat o el
+    /// proyecto no existen. Solo por una decisión de la persona.
+    async fn set_conversation_project(
+        &self,
+        conversation_id: &str,
+        project_id: Option<String>,
     ) -> Result<Conversation, RepositoryError>;
     /// Messages by ascending ordinal; `NotFound` if the conversation does not exist.
     async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError>;

@@ -1,10 +1,11 @@
-//! Pasarela de servidores locales de confianza. No ofrece aislamiento por ruta.
+//! Pasarela de servidores MCP: decide qué se puede llamar. Lo que el proceso de un servidor local
+//! puede tocar lo limita su aislamiento (`mcp/sandbox.rs`), no este módulo.
 use super::*;
 use crate::skills::SkillEntry;
 use crate::{
-    CatalogKind, McpHttp, McpServerDefinition, McpStdio, PREDEFINED_FAST_ID, ToolDescriptor,
-    ToolOutcome, ToolTransport, TransportError, is_item_id, is_profile_id, is_tool_name,
-    predefined_profiles,
+    CatalogKind, ISOLATION_AVAILABLE, McpHttp, McpSandbox, McpServerDefinition, McpStdio,
+    PREDEFINED_FAST_ID, SandboxFolder, ToolDescriptor, ToolOutcome, ToolTransport, TransportError,
+    is_item_id, is_profile_id, is_tool_name, predefined_profiles,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -59,7 +60,17 @@ pub const AGENT_PROFILE_ID: &str = PREDEFINED_FAST_ID;
 /// Resuelve el secreto `(id del servidor, posición en `secret_env`)` guardado fuera de la base.
 pub type SecretResolver = Arc<dyn Fn(&str, usize) -> Option<String> + Send + Sync>;
 
-/// Herramienta habilitada de un servidor asignado al agente principal.
+/// El perfil cuyas capacidades rigen para un agente: el suyo o, sin perfil,
+/// [`AGENT_PROFILE_ID`].
+pub fn capability_profile(agent_profile: &str) -> &str {
+    if agent_profile.is_empty() {
+        AGENT_PROFILE_ID
+    } else {
+        agent_profile
+    }
+}
+
+/// Herramienta habilitada de un servidor asignado a un perfil.
 #[derive(Debug, Clone)]
 pub struct AgentTool {
     pub server: CatalogItem,
@@ -147,10 +158,11 @@ impl ToolGateway {
         self
     }
 
-    /// Copia la definición con los secretos resueltos para esta única llamada. Un secreto
+    /// Copia la definición con su id y los secretos resueltos para esta única llamada. Un secreto
     /// ausente no es un error acá: el servidor lo notará (típicamente, `401` o un fallo propio).
     fn resolved(&self, item_id: &str, definition: &McpServerDefinition) -> McpServerDefinition {
         let mut out = definition.clone();
+        out.item = item_id.to_owned();
         if let Some(resolve) = &self.secrets {
             out.secrets = definition
                 .secret_env
@@ -197,14 +209,17 @@ impl ToolGateway {
         }
     }
 
-    /// Registra en una transacción un ejecutable de confianza sin secretos. No lo lanza.
-    /// Rechaza duplicados y rutas relativas; el ítem no concede permisos de ejecución.
+    /// Registra en una transacción un ejecutable sin secretos. No lo lanza. Sus carpetas
+    /// permitidas quedan abiertas en el disco desde el alta. Rechaza duplicados, rutas relativas,
+    /// carpetas que no se pueden permitir ni abrir, y aislamiento donde no existe; el ítem no
+    /// concede permisos de ejecución.
     pub async fn register(
         &self,
         item: CatalogItem,
-        definition: McpServerDefinition,
+        mut definition: McpServerDefinition,
     ) -> Result<(), RepositoryError> {
         validate_item(&item)?;
+        self.settle(definition.sandbox.as_mut())?;
         let path = Path::new(&definition.command);
         let launchable = definition.is_remote()
             || (path.is_absolute()
@@ -215,24 +230,139 @@ impl ToolGateway {
         if item.kind != CatalogKind::McpServer || definition.validate().is_err() || !launchable {
             return Err(RepositoryError::InvalidInput);
         }
+        let (id, sandbox) = (item.id.clone(), definition.sandbox.clone());
+        let mut opened = definition.clone();
+        opened.item = id.clone();
         self.db.write(move |db|{
             let inserted=db.execute("INSERT INTO catalog_item(id,name,kind,version,read_only) VALUES(?,?,'mcp_server',?,?) ON CONFLICT(id) DO NOTHING",params![item.id,item.name,item.version,item.read_only]).map_err(storage)?;
             if inserted==0{return Err(RepositoryError::RequestConflict)}
             db.execute("INSERT INTO mcp_server VALUES(?,?,?)",params![item.id,Uuid::new_v4().to_string(),serde_json::to_string(&definition).map_err(storage)?]).map_err(storage)?;
             Ok(())
-        }).await
+        }).await?;
+        // Si una carpeta no se puede abrir, no queda registrado prometiendo lo que no puede usar.
+        if let Some(sandbox) = sandbox
+            && self.client.grant_folders(&opened, &sandbox).await.is_err()
+        {
+            let _ = self.remove(id).await;
+            return Err(RepositoryError::InvalidInput);
+        }
+        Ok(())
     }
 
-    /// Da de baja el servidor y revoca sus asignaciones; conserva el historial.
+    /// Da de baja el servidor y revoca sus asignaciones; conserva el historial. Si es local,
+    /// borra también su carpeta, su contenedor y el acceso que tuviera a otras.
     pub async fn remove(&self, id: String) -> Result<(), RepositoryError> {
-        self.db
+        let key = id.clone();
+        let mut definition = self
+            .db
             .write(move |db| {
-                server(db, &id)?;
-                db.execute("DELETE FROM catalog_item WHERE id=?", [id])
+                let (_, _, definition) = server(db, &key)?;
+                db.execute("DELETE FROM catalog_item WHERE id=?", [key])
                     .map_err(storage)?;
+                Ok(definition)
+            })
+            .await?;
+        if !definition.is_remote() {
+            definition.item = id;
+            self.client.forget(&definition).await;
+        }
+        Ok(())
+    }
+
+    /// Comprueba que las carpetas se puedan permitir, deja su ruta real y junta las repetidas: la
+    /// misma carpeta por dos rutas, o pedida para leer y para escribir, queda una sola vez y vale
+    /// el permiso más amplio. El alta y el cambio ya lo hacen; por separado sirve para explicarle
+    /// a la persona (o al agente) que el problema es una carpeta.
+    ///
+    /// # Errors
+    /// `InvalidInput` si alguna no se puede permitir o si este sistema no puede aislar.
+    pub fn settle(&self, sandbox: Option<&mut McpSandbox>) -> Result<(), RepositoryError> {
+        match sandbox {
+            Some(_) if !ISOLATION_AVAILABLE => Err(RepositoryError::InvalidInput),
+            Some(sandbox) => {
+                self.client
+                    .settle(sandbox)
+                    .map_err(|_| RepositoryError::InvalidInput)?;
+                let mut unique: Vec<SandboxFolder> = Vec::new();
+                for folder in sandbox.folders.drain(..) {
+                    match unique
+                        .iter_mut()
+                        .find(|seen| seen.path.to_lowercase() == folder.path.to_lowercase())
+                    {
+                        Some(seen) => seen.write |= folder.write,
+                        None => unique.push(folder),
+                    }
+                }
+                sandbox.folders = unique;
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Cambia el aislamiento de un servidor local; `None` es el modo de confianza. Lo que se
+    /// permite queda aplicado en el disco desde ya, y lo que se quita, retirado; el modo rige
+    /// desde la próxima vez que se abra. No toca herramientas ni permisos: es una decisión de la
+    /// persona sobre el mismo programa.
+    ///
+    /// Primero retira lo que deja de estar permitido, después abre lo nuevo y al final guarda.
+    /// Si algo falla, vuelve a dejar el disco como estaba y devuelve `Storage`, para no mostrar
+    /// como abierta una carpeta que no lo está.
+    pub async fn set_sandbox(
+        &self,
+        id: String,
+        mut sandbox: Option<McpSandbox>,
+    ) -> Result<(), RepositoryError> {
+        self.settle(sandbox.as_mut())?;
+        let key = id.clone();
+        let (registration, _, mut definition) = self.db.read(move |db| server(db, &key)).await?;
+        definition.item = id.clone();
+        let old = std::mem::replace(&mut definition.sandbox, sandbox).unwrap_or_default();
+        let kept = definition.sandbox.clone().unwrap_or_default();
+        let dropped = old
+            .folders
+            .iter()
+            .filter(|folder| !kept.folders.contains(folder))
+            .cloned()
+            .collect();
+        if definition.validate().is_err() {
+            return Err(RepositoryError::InvalidInput);
+        }
+        self.client
+            .revoke_folders(&definition, dropped, definition.sandbox.is_none())
+            .await
+            .map_err(|error| RepositoryError::Storage(error.to_string()))?;
+        let granted = self.client.grant_folders(&definition, &kept).await;
+        if granted.is_err() {
+            // No se pudo abrir lo nuevo: el disco vuelve a lo que la base todavía dice.
+            let _ = self.client.grant_folders(&definition, &old).await;
+        }
+        granted.map_err(|error| RepositoryError::Storage(error.to_string()))?;
+        let rollback = definition.clone();
+        let written = self
+            .db
+            .write(move |db| {
+                let changed = db
+                    .execute(
+                        "UPDATE mcp_server SET definition=? WHERE item_id=? AND registration=?",
+                        params![
+                            serde_json::to_string(&definition).map_err(storage)?,
+                            id,
+                            registration
+                        ],
+                    )
+                    .map_err(storage)?;
+                if changed == 0 {
+                    return Err(RepositoryError::NotFound);
+                }
                 Ok(())
             })
-            .await
+            .await;
+        if written.is_err() {
+            // No quedó guardado: el disco vuelve a lo que la base todavía dice.
+            let _ = self.client.grant_folders(&rollback, &old).await;
+        }
+        written
     }
 
     /// Descubre herramientas sin habilitarlas. Un cambio, desaparición o nueva alta
@@ -364,11 +494,12 @@ impl ToolGateway {
             .await
     }
 
-    /// Herramientas habilitadas de los servidores asignados al agente principal
-    /// ([`AGENT_PROFILE_ID`]), con si ya tienen el permiso «siempre» vigente. No inicia procesos.
-    pub async fn agent_tools(&self) -> Result<Vec<AgentTool>, RepositoryError> {
+    /// Herramientas habilitadas de los servidores asignados a `profile`
+    /// ([`capability_profile`]), con si ya tienen el permiso «siempre» vigente. No inicia procesos.
+    pub async fn agent_tools(&self, profile: &str) -> Result<Vec<AgentTool>, RepositoryError> {
+        let profile = profile.to_owned();
         self.db
-            .read(|db| {
+            .read(move |db| {
                 db.prepare(
                     "SELECT c.id,c.name,c.kind,c.version,c.read_only,t.descriptor,
                             EXISTS(SELECT 1 FROM mcp_grant g WHERE g.item_id=t.item_id
@@ -379,7 +510,7 @@ impl ToolGateway {
                      WHERE t.enabled=1 ORDER BY c.name,c.id,t.name",
                 )
                 .map_err(storage)?
-                .query_map([AGENT_PROFILE_ID], |r| {
+                .query_map([&profile], |r| {
                     let definition: McpServerDefinition = read_json(r, 7)?;
                     Ok(AgentTool {
                         server: read_catalog_item(r)?,
@@ -395,16 +526,17 @@ impl ToolGateway {
             .await
     }
 
-    /// Ids de los servidores asignados al agente principal ([`AGENT_PROFILE_ID`]).
-    pub async fn assigned_servers(&self) -> Result<Vec<String>, RepositoryError> {
+    /// Ids de los servidores asignados a `profile`.
+    pub async fn assigned_servers(&self, profile: &str) -> Result<Vec<String>, RepositoryError> {
+        let profile = profile.to_owned();
         self.db
-            .read(|db| {
+            .read(move |db| {
                 db.prepare(
                     "SELECT item_id FROM catalog_assignment WHERE profile_id=?
                      AND item_id IN (SELECT item_id FROM mcp_server)",
                 )
                 .map_err(storage)?
-                .query_map([AGENT_PROFILE_ID], |r| r.get(0))
+                .query_map([&profile], |r| r.get(0))
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)
@@ -413,8 +545,12 @@ impl ToolGateway {
     }
 
     /// Deja «permitir siempre» para una herramienta habilitada, atado al descriptor actual.
-    /// `NotFound` si la herramienta no existe o no está habilitada.
+    /// `NotFound` si la herramienta no existe o no está habilitada; `InvalidInput` si envía o
+    /// invita a terceros ([`crate::sends_to_others`]).
     pub async fn grant_tool(&self, item: String, tool: String) -> Result<(), RepositoryError> {
+        if crate::sends_to_others(&tool) {
+            return Err(RepositoryError::InvalidInput);
+        }
         let now = (self.clock)();
         self.db
             .write(move |db| {
@@ -474,10 +610,10 @@ impl ToolGateway {
             .await
     }
 
-    /// Ejecuta una herramienta por pedido del agente principal, después de que la persona la
+    /// Ejecuta una herramienta por pedido de un agente con el perfil `profile`, después de que la persona la
     /// aprobó en el chat (o la dejó en «siempre»). No pasa por el perfil con modelo evaluado:
     /// el chat usa su propio proveedor. Sí exige, en el momento de la llamada y de nuevo justo
-    /// antes de enviar los argumentos, que el servidor siga asignado a [`AGENT_PROFILE_ID`], que
+    /// antes de enviar los argumentos, que el servidor siga asignado a ese perfil, que
     /// la herramienta siga habilitada y con el mismo descriptor, y, si `require_grant`, que el
     /// permiso «siempre» siga vigente. Revocar cualquiera de ellos mientras corre la corta.
     /// Deja un registro en la auditoría (`tool_call`) con el perfil del agente.
@@ -486,6 +622,7 @@ impl ToolGateway {
     /// `Denied` si algo de lo anterior falla; `Cancelled`; `Transport`; `Store`.
     pub async fn agent_call(
         &self,
+        profile: &str,
         item: String,
         tool: String,
         args: Value,
@@ -501,7 +638,11 @@ impl ToolGateway {
         }
         let id = Uuid::new_v4().to_string();
         let now = (self.clock)();
+        let profile = profile.to_owned();
         let (key, item_key, tool_key) = (id.clone(), item.clone(), tool.clone());
+        let holder = profile.clone();
+        // Enviar solo corre con una aprobación recién dada, nunca con un permiso guardado.
+        let sends = crate::sends_to_others(&tool);
         let prepared = self
             .db
             .write(move |db| {
@@ -512,18 +653,18 @@ impl ToolGateway {
                                        AND g.tool=t.name AND g.descriptor=t.descriptor)
                          FROM mcp_tool t JOIN catalog_assignment a ON a.item_id=t.item_id
                          WHERE a.profile_id=? AND t.item_id=? AND t.name=? AND t.enabled=1",
-                        params![AGENT_PROFILE_ID, item_key, tool_key],
+                        params![holder, item_key, tool_key],
                         |r| Ok((read_json(r, 0)?, r.get(1)?)),
                     )
                     .optional()
                     .map_err(storage)?;
-                let allowed = found.as_ref().is_some_and(|(_, granted)| *granted || !require_grant);
+                let allowed = found.as_ref().is_some_and(|(_, granted)| (*granted && !sends) || !require_grant);
                 db.execute(
                     "INSERT INTO tool_call(id,profile_id,item_id,version,tool,approved,state,started_at,finished_at)
                      VALUES(?,?,?,coalesce((SELECT version FROM catalog_item WHERE id=?),''),?,?,?,?,?)",
                     params![
                         key,
-                        AGENT_PROFILE_ID,
+                        holder,
                         item_key,
                         item_key,
                         tool_key,
@@ -547,6 +688,7 @@ impl ToolGateway {
         let definition = self.resolved(&item, &definition);
         let still_allowed = async || -> bool {
             let (call, item, tool) = (id.clone(), item.clone(), tool.clone());
+            let profile = profile.clone();
             self.db
                 .read(move |db| {
                     db.query_row(
@@ -555,7 +697,7 @@ impl ToolGateway {
                                        WHERE a.profile_id=?2 AND t.item_id=?3 AND t.name=?4 AND t.enabled=1)
                             AND (?5=0 OR EXISTS(SELECT 1 FROM mcp_grant g JOIN mcp_tool t ON t.item_id=g.item_id AND t.name=g.tool
                                        WHERE g.item_id=?3 AND g.tool=?4 AND g.descriptor=t.descriptor))",
-                        params![call, AGENT_PROFILE_ID, item, tool, require_grant],
+                        params![call, profile, item, tool, require_grant],
                         |r| r.get(0),
                     )
                     .map_err(storage)
@@ -597,7 +739,7 @@ impl ToolGateway {
         result
     }
 
-    /// Lee el recurso `uri` de un servidor **asignado al agente principal**. Los
+    /// Lee el recurso `uri` de un servidor **asignado a `profile`**. Los
     /// permisos «siempre» son por herramienta, así que acá la autorización es la
     /// asignación; quien llama debe haber comprobado además que la persona aprobó
     /// esa URI concreta. Revocar la asignación corta la lectura en curso, y cada
@@ -608,6 +750,7 @@ impl ToolGateway {
     /// no está asignado; los de transporte y cancelación.
     pub async fn read_resource(
         &self,
+        profile: &str,
         item: String,
         uri: String,
         cancel: &CancellationToken,
@@ -622,6 +765,7 @@ impl ToolGateway {
         let id = Uuid::new_v4().to_string();
         let now = (self.clock)();
         let (key, item_key) = (id.clone(), item.clone());
+        let profile = profile.to_owned();
         let definition = self
             .db
             .write(move |db| {
@@ -630,7 +774,7 @@ impl ToolGateway {
                         "SELECT EXISTS(SELECT 1 FROM catalog_assignment a
                              JOIN mcp_server s ON s.item_id=a.item_id
                              WHERE a.profile_id=? AND a.item_id=?)",
-                        params![AGENT_PROFILE_ID, item_key],
+                        params![profile, item_key],
                         |r| r.get(0),
                     )
                     .map_err(storage)?;
@@ -639,7 +783,7 @@ impl ToolGateway {
                      VALUES(?,?,?,coalesce((SELECT version FROM catalog_item WHERE id=?),''),'resources/read',?,?,?,?)",
                     params![
                         key,
-                        AGENT_PROFILE_ID,
+                        profile,
                         item_key,
                         item_key,
                         allowed,
@@ -729,12 +873,18 @@ impl ToolGateway {
 
     async fn skill_request(
         &self,
+        profile: &str,
         item: &str,
         method: &str,
         params: Value,
         cancel: &CancellationToken,
     ) -> Result<Value, GatewayError> {
-        if !self.assigned_servers().await?.iter().any(|id| id == item) {
+        if !self
+            .assigned_servers(profile)
+            .await?
+            .iter()
+            .any(|id| id == item)
+        {
             return Err(GatewayError::Denied);
         }
         let key = item.to_owned();
@@ -759,6 +909,7 @@ impl ToolGateway {
     /// `Denied` si el servidor no está asignado al agente; `Transport` si no publica skills.
     pub async fn skills(
         &self,
+        profile: &str,
         item: &str,
         cancel: &CancellationToken,
     ) -> Result<Vec<SkillEntry>, GatewayError> {
@@ -766,7 +917,7 @@ impl ToolGateway {
         let mut params = serde_json::json!({});
         for _ in 0..16 {
             let page = self
-                .skill_request(item, "skills/list", params, cancel)
+                .skill_request(profile, item, "skills/list", params, cancel)
                 .await?;
             found.extend(
                 page["skills"]
@@ -788,12 +939,19 @@ impl ToolGateway {
     /// La entrada vigente de una skill, aunque no figure en la lista.
     pub async fn skill(
         &self,
+        profile: &str,
         item: &str,
         uri: &str,
         cancel: &CancellationToken,
     ) -> Result<SkillEntry, GatewayError> {
         let reply = self
-            .skill_request(item, "skills/get", serde_json::json!({"uri": uri}), cancel)
+            .skill_request(
+                profile,
+                item,
+                "skills/get",
+                serde_json::json!({"uri": uri}),
+                cancel,
+            )
             .await?;
         SkillEntry::parse(&reply["skill"])
             .ok()
@@ -882,6 +1040,7 @@ impl ToolGateway {
     /// servidor no está asignado; `Transport` si el contenido no coincide.
     pub async fn read_skill(
         &self,
+        profile: &str,
         item: &str,
         entry: &SkillEntry,
         reference: Option<&str>,
@@ -894,6 +1053,7 @@ impl ToolGateway {
         let file = entry.file(reference).map_err(|_| GatewayError::Denied)?;
         let reply = self
             .skill_request(
+                profile,
                 item,
                 "resources/read",
                 serde_json::json!({"uri": file.uri}),

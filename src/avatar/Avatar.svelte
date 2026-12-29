@@ -4,6 +4,7 @@
   import Character from '../shared/avatar/Character.svelte';
   import { active, watchTheme } from '../shared/theme/theme.svelte';
   import { avatarProjection, ready } from '../shared/avatar/projection';
+  import type { DelegationStage } from '../shared/avatar/catalog';
   import { listen } from '@tauri-apps/api/event';
   import { invoke } from '@tauri-apps/api/core';
   import { playEffectSound, playPoseSound } from '../shared/avatar/sfx';
@@ -176,6 +177,9 @@
       : undefined;
     void stopWaiting?.then(async () => projection.approval((await invoke<boolean>('workflow_waiting')) === true))
       .catch(console.error);
+    const stopDelegation = native
+      ? listen<DelegationStage | null>('delegation_stage', ({ payload }) => projection.delegation(payload))
+      : undefined;
     const stopVanish = native ? listen('avatar_vanish', () => runFx('vanish', 900)) : undefined;
     let lastPose: string | undefined;
     stopSounds = $effect.root(() => {
@@ -203,6 +207,7 @@
       stopWake();
       void stopVanish?.then((stop) => stop());
       void stopWaiting?.then((stop) => stop());
+      void stopDelegation?.then((stop) => stop());
       stopSounds?.();
       stopChat();
       stopFragments();

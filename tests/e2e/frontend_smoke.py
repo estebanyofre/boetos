@@ -337,6 +337,24 @@ window.__TAURI_INTERNALS__ = {
         list.push(message);
         return clone(message);
       }
+      case 'remote_manage': {
+        const remote = (window.backend.remote ??= {enabled: false, running: false, pairing: {state: 'idle'}, devices: []});
+        const request = args.request;
+        if (request.action === 'enable') {
+          remote.enabled = remote.running = request.enabled;
+          remote.pairing = {state: 'idle'};
+        } else if (request.action === 'pair') {
+          remote.pairing = {state: 'offered', qr_svg: '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>', seconds_left: 120};
+        } else if (request.action === 'cancel_pairing') {
+          remote.pairing = {state: 'idle'};
+        } else if (request.action === 'confirm') {
+          if (request.accept) remote.devices.push({id: 'k1', name: remote.pairing.name, added_at: 1766000000});
+          remote.pairing = {state: 'idle'};
+        } else if (request.action === 'forget') {
+          remote.devices = remote.devices.filter((d) => d.id !== request.id);
+        }
+        return clone(remote);
+      }
       case 'skill_manage': {
         const skills = window.backend.skills;
         if (args.request.action === 'install') {
@@ -361,8 +379,8 @@ window.__TAURI_INTERNALS__ = {
       case 'orchestra_manage': {
         const o = (window.backend.orch ??= {
           agents: [
-            {id: 'a-main', name: 'Boetos', role: 'main', system_prompt: 'Sos Boetos, el agente principal.', model: '', max_steps: 8, can_delegate: true},
-            {id: 'a-inv', name: 'Investigador', role: 'sub', system_prompt: 'Buscás y resumís información.', model: '', max_steps: 6, can_delegate: false},
+            {id: 'a-main', name: 'Boetos', role: 'main', system_prompt: 'Sos Boetos, el agente principal.', model: '', max_steps: 8, can_delegate: true, profile_id: ''},
+            {id: 'a-inv', name: 'Investigador', role: 'sub', system_prompt: 'Buscás y resumís información.', model: '', max_steps: 6, can_delegate: false, profile_id: ''},
           ],
           triggers: [
             {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
@@ -615,6 +633,11 @@ window.__TAURI_INTERNALS__ = {
         found.pinned = args.pinned;
         return clone(found);
       }
+      case 'set_conversation_project': {
+        const found = window.backend.conversations.find((c) => c.id === args.conversationId);
+        found.project_id = args.projectId;
+        return clone(found);
+      }
       case 'set_conversation_approval': {
         const found = window.backend.conversations.find((c) => c.id === args.conversationId);
         found.approval = args.level;
@@ -667,12 +690,16 @@ window.__TAURI_INTERNALS__ = {
         return null;
       }
       case 'mcp_manage': {
-        const m = window.backend.mcp ??= {servers: [], audit: []};
+        const m = window.backend.mcp ??= {isolation: true, servers: [], audit: []};
         const request = args.request;
         const profiles = window.backend.profiles;
         if (request.action === 'register') {
-          m.servers.push({...request, id:'local-test', tools:[]});
+          m.servers.push({...request, id:'local-test', tools:[], sandbox:request.sandbox ?? null});
           profiles.items.push({id:'local-test', name:request.name, version:request.version, kind:'mcp_server', read_only:false});
+        }
+        if (request.action === 'isolate') {
+          if (request.sandbox?.folders.some((f) => !f.path || f.path.includes('falta'))) throw 'bad_folder';
+          m.servers.find((s) => s.id === request.id).sandbox = request.sandbox;
         }
         if (request.action === 'discover') {
           m.servers[0].tools = [{name:'echo',description:'Devuelve el texto recibido.',schema:'{"type":"object"}',descriptor:'exact',enabled:false}];
@@ -2556,12 +2583,39 @@ with sync_playwright() as playwright:
     page.get_by_test_id("agent-new").click()
     page.get_by_test_id("agent-name").fill("Revisor")
     page.get_by_test_id("agent-prompt").fill("Revisás textos.")
+    # Con perfil, el modelo lo define él y se guarda su id.
+    page.get_by_test_id("agent-profile").select_option("predefined-rapido")
+    expect(page.get_by_test_id("agent-model")).to_have_count(0)
     page.screenshot(path=shots / "agent-form.png")
     page.get_by_test_id("agent-save").click()
+    saved = args_of(page, "orchestra_manage", page.evaluate("invocations.filter((i) => i.command === 'orchestra_manage').length") - 1)["request"]
+    assert saved["agent"]["profile_id"] == "predefined-rapido", saved
     expect(page.get_by_test_id("agent-list")).to_contain_text("Revisor")
     page.get_by_test_id("agent-delete").last.click()
     page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("agent-list")).not_to_contain_text("Revisor")
+
+    settings_tab(page, "devices")
+    box = page.get_by_test_id("remote-enabled")
+    expect(box).not_to_be_checked()
+    expect(page.get_by_test_id("remote-pair")).to_have_count(0)
+    box.check()
+    page.get_by_test_id("remote-pair").click()
+    expect(page.get_by_test_id("remote-qr")).to_be_visible()
+    page.screenshot(path=shots / "devices-qr.png")
+    page.get_by_test_id("remote-pair-cancel").click()
+    page.evaluate("window.backend.remote.pairing = {state: 'confirm', name: 'Teléfono', code: '042917'}")
+    settings_tab(page, "system")
+    settings_tab(page, "devices")
+    expect(page.get_by_test_id("remote-code")).to_have_text("042917")
+    page.screenshot(path=shots / "devices-confirm.png")
+    page.get_by_test_id("remote-accept").click()
+    expect(page.get_by_test_id("remote-devices")).to_contain_text("Teléfono")
+    page.get_by_test_id("remote-forget").click()
+    page.get_by_test_id("confirm-yes").click()
+    expect(page.get_by_test_id("remote-empty")).to_be_visible()
+    box.uncheck()
+    expect(box).not_to_be_checked()
 
     settings_tab(page, "system")
     box = page.get_by_test_id("autostart")
@@ -2684,17 +2738,43 @@ with sync_playwright() as playwright:
     page.get_by_test_id("mcp-version").fill("1.0")
     page.get_by_test_id("mcp-path").fill(r"C:\Program Files\nodejs\node.exe")
     page.get_by_test_id("mcp-args").fill("C:/Mis herramientas/eco.cjs\n--stdio")
+    # El alta de un local queda aislada por defecto, con internet y sin carpetas.
+    expect(page.get_by_test_id("mcp-network")).to_be_checked()
+    page.get_by_test_id("mcp-folder-add").click()
+    page.get_by_test_id("mcp-folder-0").fill("C:\\Mis documentos")
+    page.get_by_test_id("mcp-folder-write-0").check()
     page.screenshot(path=shots / "mcp-register.png")
     page.get_by_test_id("mcp-save").click()
     expect(page.get_by_test_id("mcp-discover")).to_be_enabled()
+    assert args_of(page, "mcp_manage", 1)["request"]["sandbox"] == {
+      "network": True, "folders": [{"path": "C:\\Mis documentos", "write": True}]}
     assert args_of(page, "mcp_manage", 1)["request"]["args"] == ["C:/Mis herramientas/eco.cjs", "--stdio"]
-    assert count(page, "mcp_manage") == 2
+    isolation = page.get_by_test_id("mcp-isolation")
+    expect(isolation.locator("summary")).to_have_text("Aislado")
+    isolation.locator("summary").click()
+    expect(page.get_by_test_id("mcp-folder-0")).to_have_value("C:\\Mis documentos")
+    # Una carpeta que el host rechaza se explica, y no se pierde lo que estaba.
+    page.get_by_test_id("mcp-folder-0").fill("C:\\falta")
+    page.get_by_test_id("mcp-isolation-save").click()
+    expect(page.get_by_role("alert")).to_contain_text("no se puede permitir")
+    assert args_of(page, "mcp_manage", 2)["request"]["action"] == "isolate"
+    # Pasar a modo de confianza es explícito y avisa lo que implica.
+    page.get_by_test_id("mcp-folder-0").fill("C:\\Mis documentos")
+    page.get_by_test_id("mcp-isolated").uncheck()
+    expect(isolation).to_contain_text("Sin aislamiento, el programa")
+    page.get_by_test_id("mcp-isolation-save").click()
+    expect(isolation.locator("summary")).to_have_text("Sin aislamiento")
+    assert args_of(page, "mcp_manage", 3)["request"] == {"action": "isolate", "id": "local-test", "sandbox": None}
+    page.get_by_test_id("mcp-isolated").check()
+    page.get_by_test_id("mcp-isolation-save").click()
+    expect(isolation.locator("summary")).to_have_text("Aislado")
+    assert count(page, "mcp_manage") == 5
     page.get_by_test_id("mcp-discover").click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("node.exe")
     page.keyboard.press("Escape")
     expect(dialog).not_to_be_visible()
-    assert count(page, "mcp_manage") == 2
+    assert count(page, "mcp_manage") == 5
     assert count(page, "hide_panel") == 0
     page.get_by_test_id("mcp-discover").click()
     page.get_by_test_id("mcp-confirm").click()

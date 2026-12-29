@@ -4,7 +4,7 @@
 //! Los datos (comandos, direcciones, argumentos, textos del servidor o del agente) van tal cual;
 //! solo se traduce lo que escribe Boetos. Lo que se le responde al modelo no sale de acá.
 
-use boetos_tasks::{Action, McpServerDefinition, ProposalRow};
+use boetos_tasks::{Action, McpSandbox, McpServerDefinition, ProposalRow};
 use boetos_workflows::{Risk, WorkflowSummaryText};
 use serde_json::Value;
 
@@ -152,6 +152,37 @@ pub(crate) fn mcp_skill(
     }
 }
 
+/// Qué puede tocar un servidor local.
+fn isolation_rows(en: bool, sandbox: Option<&McpSandbox>) -> Vec<ProposalRow> {
+    let label = say!(en; "Aislamiento", "Isolation");
+    let Some(sandbox) = sandbox else {
+        return vec![row(
+            label,
+            say!(en; "No: ve todo lo que ves vos", "None: it can see everything you can"),
+        )];
+    };
+    let mut rows = vec![
+        row(label, say!(en; "Sí", "Yes")),
+        row(
+            "Internet",
+            if sandbox.network {
+                say!(en; "Permitida", "Allowed")
+            } else {
+                say!(en; "Bloqueada", "Blocked")
+            },
+        ),
+    ];
+    rows.extend(sandbox.folders.iter().map(|folder| {
+        let label = if folder.write {
+            say!(en; "Puede modificar", "Can change")
+        } else {
+            say!(en; "Puede leer", "Can read")
+        };
+        row(label, folder.path.clone())
+    }));
+    rows
+}
+
 /// Agregar un servidor MCP. `domain` es el de la dirección si es remoto; `asked` y `runs` son la
 /// línea de comando que pidió el agente y la que se va a ejecutar si es local.
 pub(crate) fn mcp_add(
@@ -190,9 +221,16 @@ pub(crate) fn mcp_add(
         ));
         rows.push(row(say!(en; "Comando pedido", "Requested command"), asked));
         rows.push(row(say!(en; "Se ejecutará", "Will run"), runs));
-        say!(en;
+        rows.extend(isolation_rows(en, definition.sandbox.as_ref()));
+        if definition.sandbox.is_some() {
+            say!(en;
+            "Va a ejecutar este programa aislado: no ve el resto de tus archivos. Con internet, puede enviar afuera lo que lea.",
+            "It will run this program isolated: it cannot see the rest of your files. With internet, it can send out whatever it reads.")
+        } else {
+            say!(en;
             "Va a ejecutar este programa con tus permisos, igual que si lo abrieras vos. Aprobalo solo si reconocés el comando.",
             "It will run this program with your permissions, just as if you had opened it. Approve it only if you recognize the command.")
+        }
     };
     for (key, value) in &definition.env {
         rows.push(row(
@@ -266,7 +304,16 @@ pub(crate) fn mcp_tool(
     }
 }
 
-/// Llamar a una herramienta MCP con `arguments` (JSON ya legible); `domain` si es remota.
+/// El aviso de una llamada que envía o invita a terceros, delante del que ya tenía.
+pub(crate) fn sends_warning(en: bool, rest: &str) -> String {
+    let sends = say!(en;
+        "Envía o invita a otras personas: revisá destinatarios, asunto y texto.",
+        "It sends to or invites other people: check recipients, subject and text.");
+    format!("{sends} {rest}")
+}
+
+/// Llamar a una herramienta MCP con `arguments` (JSON ya legible); `domain` si es remota y
+/// `isolated` si es de un servidor local aislado.
 pub(crate) fn mcp_call(
     en: bool,
     server: &str,
@@ -274,6 +321,7 @@ pub(crate) fn mcp_call(
     description: &str,
     arguments: &str,
     domain: Option<&str>,
+    isolated: bool,
 ) -> Card {
     let mut rows = vec![
         server_row(en, server),
@@ -286,6 +334,9 @@ pub(crate) fn mcp_call(
             rows.push(row(say!(en; "Dominio", "Domain"), domain));
             say!(en; "Los argumentos se envían a {}.", "The arguments are sent to {}.", domain)
         }
+        None if isolated => say!(en;
+            "El servidor corre aislado: solo puede usar su carpeta y las que le permitiste.",
+            "The server runs isolated: it can only use its own folder and the ones you allowed."),
         None => say!(en;
             "El servidor corre con tus permisos y puede leer o cambiar tus archivos.",
             "The server runs with your permissions and can read or change your files."),
@@ -433,6 +484,12 @@ pub(crate) fn action_rows(en: bool, action: &Action) -> Vec<ProposalRow> {
                 "model" => say!(en; "Modelo", "Model"),
                 "query" => say!(en; "Búsqueda", "Search"),
                 "project" => say!(en; "Proyecto", "Project"),
+                "path" => say!(en; "Archivo", "File"),
+                "command" => say!(en; "Comando", "Command"),
+                "old" => say!(en; "Antes", "Before"),
+                "new" => say!(en; "Después", "After"),
+                "from_line" => say!(en; "Desde la línea", "From line"),
+                "timeout_secs" => say!(en; "Tope en segundos", "Time limit (seconds)"),
                 "inputs" => say!(en; "Entradas", "Inputs"),
                 "limit" => say!(en; "Máximo", "Maximum"),
                 "server" => say!(en; "Servidor", "Server"),
@@ -449,7 +506,7 @@ pub(crate) fn action_rows(en: bool, action: &Action) -> Vec<ProposalRow> {
 /// Qué hace una acción, en una línea: título de su tarjeta y nota en el chat.
 pub(crate) fn action_label(en: bool, action: &Action) -> String {
     match action {
-        Action::Delegate { agent, goal } => {
+        Action::Delegate { agent, goal, .. } => {
             say!(en; "Delegar a {}: {}", "Delegate to {}: {}", agent, clip(goal, 60))
         }
         Action::LoadActions { group } => {
@@ -460,6 +517,13 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         Action::RunStatus { .. } => say!(en; "Consultar una ejecución", "Check a run"),
         Action::WaitRun { .. } => say!(en; "Esperar una ejecución", "Wait for a run"),
         Action::CancelRun { .. } => say!(en; "Cancelar una ejecución", "Cancel a run"),
+        Action::CreateAgent {
+            name,
+            temporary: true,
+            ..
+        } => {
+            say!(en; "Crear agente temporal {}", "Create temporary agent {}", name)
+        }
         Action::CreateAgent { name, .. } => {
             say!(en; "Crear agente {}", "Create agent {}", name)
         }
@@ -470,6 +534,19 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
             say!(en; "Crear hook «{}» ({})", "Create hook “{}” ({})", name, event)
         }
         Action::ListProjects => say!(en; "Listar proyectos", "List projects"),
+        Action::ListFiles { path } if path.is_empty() => {
+            say!(en; "Listar el proyecto", "List the project")
+        }
+        Action::ListFiles { path } => say!(en; "Listar {path}", "List {path}"),
+        Action::SearchFiles { query, .. } => {
+            say!(en; "Buscar «{query}» en el proyecto", "Search the project for “{query}”")
+        }
+        Action::ReadFile { path, .. } => say!(en; "Leer {path}", "Read {path}"),
+        Action::WriteFile { path, .. } => say!(en; "Escribir {path}", "Write {path}"),
+        Action::EditFile { path, .. } => say!(en; "Editar {path}", "Edit {path}"),
+        Action::RunCommand { command, .. } => {
+            say!(en; "Ejecutar: {command}", "Run: {command}")
+        }
         Action::ProjectStatus { project } => {
             say!(en; "Estado del proyecto {}", "Status of project {}", project)
         }
@@ -621,6 +698,7 @@ pub(crate) fn grant_action(en: bool, name: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::settings_registry::{SPECS, spec};
+    use boetos_tasks::SandboxFolder;
     use serde_json::json;
 
     /// Una tarjeta de cada tipo, con datos sin palabras en español.
@@ -638,18 +716,31 @@ mod tests {
             env: vec![("K".into(), "V".into())],
             ..Default::default()
         };
+        let folder = |path: &str, write| SandboxFolder {
+            path: path.into(),
+            write,
+        };
+        let isolated = McpServerDefinition {
+            sandbox: Some(McpSandbox {
+                network: false,
+                folders: vec![folder("C:/in", false), folder("C:/out", true)],
+            }),
+            ..local.clone()
+        };
         let mut cards = vec![
             mcp_skill(en, "srv", "sk", "d", 10, &["SKILL.md", "a.md"]),
             mcp_add(en, "srv", &remote, "a.test", "", "", ""),
             mcp_add(en, "srv", &oauth, "a.test", "", "", ""),
             mcp_add(en, "srv", &local, "", "x", "C:/x.exe", "test"),
+            mcp_add(en, "srv", &isolated, "", "x", "C:/x.exe", "test"),
             mcp_remove(en, "srv", None),
             mcp_remove(en, "srv", Some("a.test")),
             mcp_sign_in(en, "srv", "a.test", &["mail.read".into()]),
             mcp_tool(en, "srv", "t", "d", true),
             mcp_tool(en, "srv", "t", "d", false),
-            mcp_call(en, "srv", "t", "d", "{}", None),
-            mcp_call(en, "srv", "t", "d", "{}", Some("a.test")),
+            mcp_call(en, "srv", "t", "d", "{}", None, false),
+            mcp_call(en, "srv", "t", "d", "{}", None, true),
+            mcp_call(en, "srv", "t", "d", "{}", Some("a.test"), false),
         ];
         for spec in SPECS {
             cards.push(setting(
@@ -686,6 +777,38 @@ mod tests {
             ));
         }
         cards
+    }
+
+    #[test]
+    fn a_local_server_card_says_what_it_can_touch() {
+        let mut server = McpServerDefinition {
+            command: "C:/x.exe".into(),
+            ..Default::default()
+        };
+        let card = mcp_add(false, "srv", &server, "", "x", "x", "");
+        assert!(card.warning.contains("con tus permisos"));
+        assert!(card.rows.iter().any(|r| r.value.starts_with("No: ve todo")));
+        server.sandbox = Some(McpSandbox {
+            network: true,
+            folders: vec![SandboxFolder {
+                path: "C:/notas".into(),
+                write: true,
+            }],
+        });
+        let card = mcp_add(false, "srv", &server, "", "x", "x", "");
+        assert!(!card.warning.contains("con tus permisos"));
+        for (label, value) in [
+            ("Aislamiento", "Sí"),
+            ("Internet", "Permitida"),
+            ("Puede modificar", "C:/notas"),
+        ] {
+            assert!(
+                card.rows
+                    .iter()
+                    .any(|r| r.label == label && r.value == value),
+                "{label}"
+            );
+        }
     }
 
     /// Letras y palabras que solo aparecen en la versión en español.
@@ -763,7 +886,7 @@ mod tests {
             } else {
                 "clave guardada no"
             }));
-            let call = mcp_call(en, "srv", "t", "", "{\"a\": 1}", Some("a.test"));
+            let call = mcp_call(en, "srv", "t", "", "{\"a\": 1}", Some("a.test"), false);
             assert!(call.rows.iter().any(|r| r.value == "{\"a\": 1}"));
             assert!(call.warning.contains("a.test"));
         }

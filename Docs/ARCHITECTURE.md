@@ -31,7 +31,7 @@ flowchart LR
 La raíz del repo es a la vez el proyecto npm y el workspace Cargo; no hay un paquete `apps/desktop` ni un crate único de dominio.
 
 ```text
-Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y cinco crates) y perfil release (LTO, un solo codegen)
+Cargo.toml, Cargo.lock              # Workspace en la raíz (src-tauri y seis crates) y perfil release (LTO, un solo codegen)
 rust-toolchain.toml, .node-version  # Toolchains fijados: Rust 1.100.0 con clippy y rustfmt; Node 24.21.0
 package.json, vite.config.ts        # Proyecto npm en la raíz: entradas avatar.html, panel.html y workflows.html (más splash.html)
 src/
@@ -49,6 +49,7 @@ src-tauri/                          # Shell: composición, IPC por área, ventan
   src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
   src/orchestrator.rs               # Motor de los agentes: vueltas, acciones, topes y disparadores
   src/agent_host.rs, desktop_host.rs, settings_registry.rs, ui_settings.rs  # Ajustes y MCP por pedido del agente: puerto, propuestas y registro de ajustes (ADR-0007)
+  src/remote_ipc.rs                 # Acceso desde el celular: encenderlo, vincular y atender los pedidos sobre chats
   src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel
   themes/                           # Temas integrados (empaquetados en el binario)
   capabilities/                     # Permisos de cada ventana (avatar, panel, workflows)
@@ -56,21 +57,23 @@ crates/
   boetos-tasks/                     # Tareas, conversaciones, perfiles, catálogo MCP y skills, orquestación
     migrations/                     # Migraciones SQLite versionadas
     src/sqlite/                     # Adaptador SQLite (escritor único)
-    src/mcp/                        # Transportes de servidores MCP: stdio (sin aislamiento) y HTTP remoto
-    src/projects.rs, project_watch.rs   # Proyectos: carpetas registradas, solo lectura
+    src/mcp/                        # Transportes de servidores MCP: stdio (aislado en Windows o de confianza), HTTP remoto y carpetas permitidas
+    src/projects.rs, project_watch.rs   # Proyectos: carpetas registradas; project_files.rs obra dentro de ellas desde sus chats
     src/bin/export-types.rs         # Genera los tipos TypeScript de tareas
   boetos-review/                    # Calidad: preparación del diff, validación, evals y benches (código puro)
   boetos-provider/                  # Proveedores de modelos, prompts, streaming, respuestas grabadas y evaluaciones
   boetos-voice/                     # Voz: reconocimiento (STT) y síntesis (TTS) detrás de traits y un registro de motores; sin Tauri ni SQLite
+  boetos-remote/                    # Acceso desde el celular: protocolo, vinculación y túnel iroh, lado PC y lado teléfono; sin Tauri (ADR-0018)
   boetos-workflows/                 # Workflows: modelo, validación y catálogo puros; módulo engine/ asíncrono sobre Tokio (ADR-0008)
     src/bin/export-types.rs         # Genera los tipos TypeScript de workflows
+mobile/                             # App Android: proyecto Tauri aparte sobre el cliente de boetos-remote (mobile/README.md)
 tests/e2e/                          # Humo de frontend (Edge headless) y flujo nativo
 scripts/                            # Medición y pruebas locales por script
 Docs/                               # Especificación, ADR y registros de medición (la evidencia gráfica es local)
 .agents/skills/, skills-lock.json   # Skills para agentes de código: no son código del producto
 ```
 
-Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. Los procesos que lanza la app son los servidores MCP locales que la persona registró, que corren con sus permisos y sin aislamiento ([Seguridad](SECURITY_MODEL.md#qué-puede-tocar-un-agente)), y consultas o utilidades fijas, como `git status` en un proyecto o el motor de voz local; ninguno pasa por un intérprete de comandos. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
+Las reglas del dominio (`domain.rs` y los puertos de `repository.rs`) no importan Tauri, Tokio ni SQLite. `service.rs` orquesta los casos de uso sobre Tokio, y los adaptadores de cada crate (`sqlite.rs`, `mcp.rs`, `executor.rs`, `tools.rs`) son los únicos que dependen de SQLite, de procesos del sistema o de la API del SO. La aplicación decide cuándo persistir y emitir; los adaptadores satisfacen las interfaces (`trait` de Rust) definidas por los casos de uso. El punto de composición en `src-tauri` elige e inyecta los adaptadores al arrancar. Tauri expone comandos específicos y el WebView no tiene red propia (la CSP solo permite IPC): no hay terminal genérica. Los procesos que lanza la app son los servidores MCP locales que la persona registró, aislados en Windows o en modo de confianza ([Seguridad](SECURITY_MODEL.md#qué-puede-tocar-un-agente)), y consultas o utilidades fijas, como `git status` en un proyecto o el motor de voz local; ninguno pasa por un intérprete de comandos, salvo `npx` y `uvx` en modo de confianza, que Windows corre con `cmd.exe`. El crate `boetos-review` es código puro y determinista: se prueba sin red ni proveedor.
 
 ## Piezas intercambiables
 
@@ -116,7 +119,7 @@ flowchart LR
 
 ## Etapas
 
-El estado del intento rige las transiciones; la **etapa** describe qué ocurre dentro de `running` y alimenta al avatar y al panel. El contrato define ocho etapas: `preparing_input`, `sending`, `streaming`, `verifying` y `repairing` en el recorrido directo, y `planning`, `delegating` y `consolidating` en la revisión dividida ([UML](UML.md#etapas-dentro-de-running)). Solo el servicio de tareas emite etapas, a partir de hechos observados. Un cambio de etapa se persiste como evento con su mensaje localizable; no admite porcentajes. `waiting_for_tool` y `waiting_for_approval` todavía no existen en el contrato: la orquestación registra esos momentos como pasos de ejecución, no como etapas ([Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md)).
+El estado del intento rige las transiciones; la **etapa** describe qué ocurre dentro de `running` y alimenta al avatar y al panel. El contrato define ocho etapas: `preparing_input`, `sending`, `streaming`, `verifying` y `repairing` en el recorrido directo, y `planning`, `delegating` y `consolidating` en la revisión dividida ([UML](UML.md#etapas-dentro-de-running)). En las tareas solo el servicio de tareas emite etapas, a partir de hechos observados; lo delegado desde un chat tiene las suyas, efímeras, que publica el orquestador ([protocolo](AGENT_PROTOCOL.md)). Un cambio de etapa se persiste como evento con su mensaje localizable; no admite porcentajes. `waiting_for_tool` y `waiting_for_approval` no son etapas de tarea: la orquestación registra esos momentos como pasos de ejecución ([Coordinador, subagentes y catálogo](AGENT_PROTOCOL.md)).
 
 ## Ejecución, cancelación y recuperación
 
@@ -184,7 +187,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
   - envía al avatar, por un `Channel` abierto solo durante el gesto, la velocidad del cursor (máximo 60 muestras/s) para el balanceo de `held`, la inclinación de `dragged` y la detección de `dizzy` ([Catálogo de animaciones](ANIMATION_CATALOG.md#animaciones-de-interacción-tomar-y-soltar)).
 
   Al soltar, ajusta la posición al área útil del monitor y la guarda por monitor. El seguimiento solo corre durante el gesto; en reposo no hay hooks globales. La única actividad periódica es el sondeo de puntero de Windows, a 30 Hz mientras la app está abierta. No se usa `startDragging()` porque cede el movimiento al SO y el WebView deja de recibir la suelta. Reglas del gesto en [Movimiento](MOTION.md#interacción-directa).
-- **Animación:** el host envía una señal explícita de visibilidad a cada ventana para pausar o reanudar; no depender solo de `visibilitychange`. Motor del avatar según [ADR-0002](adr/0002-motor-de-animacion-del-avatar.md).
+- **Animación:** el host envía una señal explícita de visibilidad a cada ventana para pausar o reanudar; no depender solo de `visibilitychange`. El avatar se anima en SVG con CSS y Web Animations API ([ADR-0002](adr/0002-motor-de-animacion-del-avatar.md)).
 - **Persistencia:** SQLite en modo WAL con un único hilo escritor que serializa transacciones y conexiones de lectura separadas ([ADR-0003](adr/0003-acceso-a-sqlite.md)).
 - **Arranque:** proveedores, credenciales y secciones secundarias se inicializan bajo demanda. La actividad periódica es acotada y duerme el resto del tiempo: el sondeo de puntero del avatar en Windows (30 Hz, solo decide el click-through), el tick de 30 s de schedules y hooks de `agent_trigger`, y el tick de 30 s del planificador de workflows (solo lista workflows activos y no toca la base si nada vence). Todo lo demás reacciona a eventos.
 

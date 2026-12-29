@@ -8,12 +8,18 @@ Este documento describe **lo que existe**. Lo que se diseñó y todavía no est�
 
 - Un agente tiene nombre, instrucciones, modelo (vacío usa el del proveedor del chat), vueltas máximas (1 a 20) y permiso para delegar. Hay exactamente uno principal, editable y no borrable.
 - Todos usan el proveedor configurado para el chat. Sin proveedor, la ejecución falla con `not_configured`.
-- El principal puede encargar una ejecución a otro agente o crear un subagente, que queda disponible para otras tareas y no puede delegar hasta que la persona lo habilite en Ajustes › Agentes.
+- El principal puede encargar una ejecución a otro agente o crear un subagente, que queda disponible para otras tareas y no puede delegar hasta que la persona lo habilite en Ajustes › Agentes. Con `temporary` lo crea para una sola tarea: admite una ejecución y ningún disparador, y cuando termina deja de figurar en Ajustes y en `list_agents`; su historial se conserva y su nombre queda ocupado. Si nunca se le delega nada, sigue figurando.
 - Cada ejecución guarda origen, objetivo, pasos, proveedor, modelo, consumo y la ejecución que la encargó. No guarda la versión de las instrucciones.
-- **Prompt de sistema:** instrucciones del agente (o las de la app si están vacías), acciones disponibles, agentes a los que puede delegar, proyectos, memorias recientes y todas las skills aprobadas, hasta 30 000 caracteres de skills.
-- Los resultados de un subagente son texto libre y recortado: no tienen esquema ni validación. El principal los obtiene con `wait_run` o `run_status`.
+- **Prompt de sistema:** instrucciones del agente (o las de la app si están vacías), acciones disponibles, agentes a los que puede delegar, proyectos, memorias recientes y las skills aprobadas que le tocan por su perfil, hasta 30 000 caracteres de skills.
+- El principal obtiene el resultado de un subagente con `wait_run` o `run_status`. Por defecto es texto libre y recortado, sin validación.
+- **Resultado con esquema.** Si va a alimentar otra etapa, se delega con `task` (`research` o `project_status`) y la ejecución exige `agent_result@1.0.0` (`crates/boetos-tasks/schemas/`): resumen y afirmaciones que citan fuentes por identificador. El anfitrión numera (`S1`, `S2`…) cada lectura que salió bien con `call_mcp_tool`, `project_status` o `recall`; una afirmación sin fuentes se muestra como «sin fuente» y un identificador que no existe, en `sources` o escrito como `[S9]`, invalida la respuesta. Hay una sola reparación; si sigue mal, la ejecución queda `failed` con `invalid_output` y sin resultado. El informe de validación, con la versión del esquema, se guarda en la ejecución. El esquema no comprueba que la fuente diga lo que se le atribuye ni revisa direcciones escritas dentro del texto.
+- **Etapas hacia el avatar.** Solo para lo delegado desde un chat, el anfitrión publica `delegation_stage` con hechos observados: `planning` (el subagente espera su primera respuesta del modelo), `delegating` (ya respondió y sigue trabajando), `waiting_for_tool` (espera un `call_mcp_tool`) y `consolidating` (el chat leyó un resultado terminado y sigue respondiendo). Con varias a la vez gana la herramienta, después el trabajo y la planificación. No todas aparecen siempre: un subagente que contesta de una pasa de `planning` a `consolidating`. No se persisten ni se repiten si el avatar se recarga.
 
-Un **perfil de modelo** es otra cosa: agrupa proveedor, modelo y nivel de razonamiento, y recibe asignaciones de servidores MCP y skills. No ejecuta modelos ni cambia a los agentes.
+Un **perfil de modelo** es otra cosa: agrupa proveedor, modelo y nivel de razonamiento, y recibe asignaciones de servidores MCP y skills.
+
+A cada agente la persona le puede poner un perfil en Ajustes › Agentes; el agente no puede asignarlo ni crear o cambiar perfiles. Con perfil, el modelo del perfil manda sobre el del agente, y antes de cada respuesta se comprueba que siga en el catálogo evaluado, que admita el nivel y que sea del mismo proveedor y forma de cobro que el chat. Si no, la ejecución falla con `profile_invalid` o `profile_provider` sin llamar al modelo: nunca se usa otro en su lugar. Los niveles bajo y alto se piden con el campo de cada proveedor (`reasoning_effort`; `reasoning.effort` con cuenta de ChatGPT; `output_config.effort` en Anthropic; `thinkingLevel` en Gemini 3 o posterior); el nivel por defecto no envía nada. La ejecución guarda proveedor, modelo, perfil y nivel. Los perfiles temporales traen indicaciones propias y todavía no se pueden asignar.
+
+**Capacidades por perfil.** El perfil de un agente, o el predefinido Rápido si no tiene, decide qué servidores MCP puede listar y usar: el gateway lo comprueba en cada llamada, también con permiso «siempre». Una skill sin asignar la reciben todos los agentes; una asignada, solo los de esos perfiles. Un servidor que el agente agrega se asigna a su perfil, y un subagente creado por un agente hereda el perfil de quien lo crea. Un agente con otro perfil solo puede proponer workflows que usen sus propios servidores; los workflows corren con los del predefinido Rápido. Delegar en otro agente o correr un workflow que ya existe usa las capacidades de ese agente o de ese workflow.
 
 ## Protocolo de acciones
 
@@ -42,6 +48,7 @@ El modelo recibe siempre el grupo básico y pide el resto con `load_actions` (`m
 | Tiempo y tokens por ejecución y por respuesta | 30 minutos y 1.000.000 de tokens de fábrica; se cambian en Ajustes › General y siempre hay uno | `run_timeout` o `run_tokens`; se detiene también lo delegado. Una respuesta final ya recibida vale aunque se haya pasado. |
 | La misma acción idéntica seguida | 3 | La tercera no se corre y se le avisa; si insiste, `repeated_action`. No cuentan `wait_run`, `run_status` ni `workflow_runs`. |
 | Disparos automáticos | 30 por hora | Se descartan. |
+| Carpetas permitidas por servidor | 10 | Se rechaza la número 11. |
 
 Los tokens se marcan como aproximados si el proveedor no los informa.
 
@@ -93,22 +100,34 @@ El agente del chat puede leer y cambiar ajustes y usar servidores MCP ([ADR-0007
 
 MCP es una fuente de herramientas, no un mecanismo de autorización. Instalar, habilitar y asignar son acciones distintas, y toda llamada pasa por `ToolGateway`, que comprueba asignación, habilitación, descriptor y permiso vigente antes de enviar argumentos, cada 100 ms mientras corre y antes de entregar el resultado. Revocar corta también una llamada en curso, pero no revierte lo que el servidor ya hizo.
 
-- **Locales (stdio).** Se guardan ruta y argumentos, sin credenciales. Descubrir herramientas ya ejecuta el programa. El proceso recibe un entorno mínimo, sus variables y sus secretos. En Windows, `npx` y `uvx` se envuelven con `cmd.exe /d /c`.
+- **Locales (stdio).** Se guardan ruta, argumentos y modo (aislado o de confianza), sin credenciales. Descubrir herramientas ya ejecuta el programa. En los dos modos el proceso recibe un entorno mínimo, sus variables y sus secretos. En modo de confianza, `npx` y `uvx` se envuelven con `cmd.exe /d /c`.
 - **Remotos (HTTP).** `https`, o `http` hacia loopback; sin usuario, consulta ni fragmento en la URL. Streamable HTTP con JSON o SSE, sin redirecciones y con un tope de 1 MiB. El token y los secretos se guardan en el almacén del SO por referencia (`mcp-<id>-<n>`) y se leen justo antes de cada llamada.
 - **Inicio de sesión** ([ADR-0011](adr/0011-inicio-de-sesion-mcp.md)). Con `oauth_scopes`, los secretos son `CLIENT_ID`, `CLIENT_SECRET` y `SESSION`: la persona carga los dos primeros y la app guarda el tercero tras iniciar sesión en el navegador, con 5 minutos de plazo. El token de acceso se canjea antes de cada operación y no se guarda. Si la sesión venció o se revocó, el agente recibe la indicación de pedir `sign_in_mcp_server`; un workflow falla y avisa una sola vez, sin abrir el navegador.
 - **Revisiones del protocolo.** Se sondea `server/discover` (`2026-07-28`); si la respuesta no es de esa revisión, se negocia con `initialize` (`2025-06-18` y anteriores). Un resultado que pide datos a la persona (`input_required`) es un error.
+- **Enviar o invitar.** `send_*`, `reply`, `forward`, los cambios de eventos y similares piden aprobación cada vez, en cualquier nivel ([Seguridad](SECURITY_MODEL.md#aprobaciones)). Si la llamada se corta, el agente recibe que no se sabe si salió.
 - **Permisos «siempre» y skills aprobadas.** Atados al descriptor de la herramienta o al manifiesto de la skill; se revocan en Ajustes › Servidores MCP › Permisos del agente.
 - **Llamada manual desde el panel.** `mcp_run` reserva una única llamada y muestra la configuración y los argumentos efectivos; `mcp_respond` la aprueba con el identificador de esa solicitud. Cerrar sin aprobar o esperar 90 segundos la rechaza. El historial muestra las últimas 50 decisiones, sin entradas ni respuestas.
 
 ### Aislamiento de servidores MCP
 
-**Hoy no hay.** Un servidor local corre con los permisos de la persona ([qué puede tocar](SECURITY_MODEL.md#qué-puede-tocar-un-agente)); al terminar solo se garantiza el proceso directo.
+Un servidor local tiene dos modos ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)):
 
-Existe `McpStdio::isolated`, solo para Windows y que ninguna vía de la app usa: un AppContainer efímero sin red ni archivos del usuario, dentro de un Job Object. Falla sin ejecutar si no puede aplicar las restricciones. Está probado con Node, pero el servidor solo puede depender de su propio `.exe`, lo que deja afuera a los que se instalan con `npx` o `uvx`.
+- **Aislado** (solo Windows). Corre en un contenedor propio, `Boetos.Mcp.<id>`, con una identidad que dura entre sesiones, dentro de un Job Object que termina todo su árbol al cerrar. Ve su carpeta `<datos>\mcp\<id>\` (lectura y escritura: hogar, temporales y cachés de npm y de uv), su propio archivo, los programas que lo ejecutan (Node, npm, uv, una instalación de Python: solo lectura), las carpetas que la persona permitió y, si lo permitió, internet. `localhost` queda cerrado. Recibe sus variables y sus secretos, y nada del resto del entorno. Si no se puede aplicar el aislamiento, no corre.
+- **De confianza.** Corre con los permisos de la persona ([qué puede tocar](SECURITY_MODEL.md#qué-puede-tocar-un-agente)).
+
+En Windows, un servidor nuevo queda aislado por defecto, con internet y sin carpetas; los guardados antes siguen en modo de confianza, y macOS no tiene aislamiento. Solo la persona cambia el modo, en Ajustes › Servidores MCP, y rige desde la próxima vez que se abre. Al agregar uno local, el agente puede pedir internet y carpetas de lectura (`read_folders`) o de escritura (`write_folders`); la tarjeta las muestra.
+
+Una carpeta permitida tiene que existir, con ruta absoluta, y no puede ser la raíz de un disco, una ruta de red, la carpeta de la persona, una del sistema ni la de datos de Boetos. Pedida dos veces queda una sola, con el permiso más amplio. Permitirla la abre en el disco en el momento, y quitarla, cambiar el modo o dar de baja el servidor la cierra; si un permiso no se puede cambiar, no cambia nada. Dar de baja el servidor borra su contenedor y su carpeta.
+
+`npx` se ejecuta como `node npx-cli.js`, sin `cmd.exe`. Si el Node del `PATH` es un intermediario de un gestor de versiones, se le pregunta cuál es el real y ese es el que corre: el intermediario, adentro del contenedor, no llega a él. Dentro del contenedor, el `realpath` de Node falla para `C:\` y `C:\Users`, así que se precarga un módulo mínimo (`realpath.cjs`) que usa la variante nativa. Un ejecutable suelto o un `.cmd` abre solo su propio archivo: si el servidor necesita otros archivos de su carpeta (DLL, script, módulos), esa carpeta tiene que estar permitida como lectura.
+
+Cuando un servidor no arranca, el motivo va al registro de la app (`mcp: un servidor no arrancó: …`); a la pantalla llega solo un aviso general, porque un texto que venga de un servidor no atraviesa la pasarela.
+
+Límites conocidos: un servidor de Node que abre otro programa y lee su salida por un pipe se cuelga dentro del contenedor, y el inicio de sesión en el navegador con vuelta a `localhost` no funciona aislado. Para esos queda el modo de confianza, que la persona elige a mano. Un servidor con internet puede enviar afuera lo que lea en sus carpetas permitidas.
 
 ## Skills
 
-Una skill es texto con instrucciones: no ejecuta nada ni concede permisos. La persona las crea, aprueba y elimina en Ajustes › Skills; no se editan ni se importan. Todas las aprobadas entran en el prompt de todos los agentes: asignarlas a un perfil se guarda, pero no cambia nada.
+Una skill es texto con instrucciones: no ejecuta nada ni concede permisos. La persona las crea, aprueba y elimina en Ajustes › Skills; no se editan ni se importan. Una aprobada sin asignar entra en el prompt de todos los agentes; asignada a un perfil, solo en el de los agentes de ese perfil.
 
 ## Disparadores
 
@@ -132,10 +151,7 @@ El coordinador valida cada respuesta y solo usa referencias citadas y verificada
 
 Nada de esta sección existe todavía. Es la dirección acordada; se revisa antes de implementarla.
 
-- **Perfiles que ejecutan.** Que cada agente pueda elegir proveedor, modelo y nivel de razonamiento entre combinaciones válidas, sin cambiar de proveedor ni de modalidad de cobro por su cuenta. Hoy ninguna llamada envía un nivel de razonamiento.
+- **Modelos por perfil.** Falta que el catálogo evaluado declare los niveles bajo y alto (hoy solo el de fábrica) y poder usar un proveedor distinto del chat.
 - **Agentes temporales.** Que el Coordinador arme uno para una sola tarea, sin que quede en el catálogo.
 - **Configuración reproducible.** Guardar con cada ejecución la versión de las instrucciones usadas.
-- **Resultados estructurados.** Que lo que un subagente entrega a otra etapa tenga esquema versionado, fuentes citadas y validación antes de consolidarse, y un golden set propio por tipo de tarea ([Calidad](QUALITY_AND_EVALS.md)).
-- **Etapas visibles.** Que la delegación emita `planning`, `delegating`, `waiting_for_tool` y `consolidating` hacia el avatar. Hoy solo lo hace la revisión dividida.
 - **Capacidades por subtarea.** Skills y herramientas asignadas por agente, con el mínimo necesario.
-- **Aislamiento efectivo** de los servidores MCP locales que sirva para los que se instalan con `npx` o `uvx`.

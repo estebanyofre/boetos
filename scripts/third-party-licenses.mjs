@@ -73,7 +73,7 @@ function npmPackages() {
 export function fallbackText(item, all, mit) {
   const sibling = all.find((other) => other.url === item.url && other.license === item.license && other.texts.length);
   if (sibling) return sibling.texts[0];
-  if (item.license === 'MIT') {
+  if (item.license === 'MIT' || item.license === 'MIT OR Apache-2.0') {
     const holder = item.authors.map((author) => author.replace(/ *<[^>]*>/, '')).join(', ') || `the ${item.name} authors`;
     return mit.replace(/^Copyright .*$/m, () => `Copyright (c) ${holder}`);
   }

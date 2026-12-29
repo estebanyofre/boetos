@@ -160,6 +160,18 @@ impl ConversationService {
             .await?)
     }
 
+    /// Vincula un chat a un proyecto o lo desvincula; NotFound si alguno no existe.
+    pub(crate) async fn set_project(
+        &self,
+        conversation_id: &str,
+        project_id: Option<String>,
+    ) -> Result<Conversation, ConversationIpcError> {
+        Ok(self
+            .repository
+            .set_conversation_project(conversation_id, project_id)
+            .await?)
+    }
+
     pub(crate) async fn create(&self, title: &str) -> Result<Conversation, ConversationIpcError> {
         Ok(self.repository.create_conversation(title).await?)
     }
@@ -373,6 +385,16 @@ pub async fn set_conversation_approval(
     level: ApprovalLevel,
 ) -> Result<Conversation, ConversationIpcError> {
     service.set_approval(&conversation_id, level).await
+}
+
+/// Vincula el chat a un proyecto (o lo quita con `null`): el agente trabaja en su carpeta.
+#[tauri::command]
+pub async fn set_conversation_project(
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+    project_id: Option<String>,
+) -> Result<Conversation, ConversationIpcError> {
+    service.set_project(&conversation_id, project_id).await
 }
 
 #[tauri::command]

@@ -7,10 +7,12 @@
   import RichContent from './RichContent.svelte';
   import AnswerCard from './AnswerCard.svelte';
   import ApprovalSelect from './ApprovalSelect.svelte';
+  import ProjectSelect from './ProjectSelect.svelte';
   import ResolutionCard from './ResolutionCard.svelte';
   import type { ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import { invoke } from '@tauri-apps/api/core';
   import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, splitBlocks, type AnswerBlock } from '../shared/questions';
+  import AppMark from '../shared/AppMark.svelte';
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
@@ -426,6 +428,12 @@
     chatField?.focus();
   }
 
+  /** Chat en blanco dentro de un proyecto; se crea al enviar el primer mensaje. */
+  async function openProjectChat(project: string) {
+    await startConversation();
+    await conversations?.setProject(project);
+  }
+
   async function pickConversation(id: string) {
     historyOpen = false;
     convFailure = '';
@@ -553,7 +561,7 @@
 <div class="workspace" class:shown={visible} data-motion={!reduced}>
   <header class="top" data-tauri-drag-region={native ? '' : undefined}>
     <div class="brand" data-tauri-drag-region={native ? '' : undefined}>
-      <span class="brand-mark" aria-hidden="true" data-tauri-drag-region={native ? '' : undefined}><Icon name="brand" size={14} /></span>
+      <span class="brand-mark" aria-hidden="true" data-tauri-drag-region={native ? '' : undefined}><AppMark size={26} /></span>
       <span data-tauri-drag-region={native ? '' : undefined}>Boetos</span>
     </div>
     <div class="tools">
@@ -715,6 +723,8 @@
         </form>
         {#if native}
           <div class="chat-approval">
+            <ProjectSelect value={conversations?.project ?? null} projects={orchestra.view?.projects ?? []} testid="panel:project"
+              onchange={(project) => void conversations?.setProject(project)} />
             <ApprovalSelect value={approval} hint testid="panel:approval" onchange={(level) => void conversations?.setApproval(level)} />
           </div>
         {/if}
@@ -730,7 +740,7 @@
         {:then module}
           {#if module && review}
             <module.default {review} view={settings} onchange={(view) => settings = view}
-              {visible} {reduced} initialTab={settingsTab} openConversation={pickConversation}>
+              {visible} {reduced} initialTab={settingsTab} openConversation={pickConversation} {openProjectChat}>
               {#snippet reviewTool()}
                 <ReviewPane {review} {sync} {settings} {conversations} onsettings={() => openSettingsTab('review')}/>
               {/snippet}

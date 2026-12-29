@@ -73,6 +73,7 @@
 //! de inicio se almacena en claro y debe estar libre de credenciales.
 //! Agente (solo panel): `proposal_resolve({ id, decision, secrets, assign })` → ProposalResult
 //! (decide una propuesta: ajuste sensible, servidor MCP o permiso de herramienta),
+//! `set_conversation_project({ conversationId, projectId })`  Conversation
 //! `set_conversation_approval({ conversationId, level })` → Conversation,
 //! `setting_undo({ changeId })` → ProposalResult, `mcp_grants({ request })` → McpGrantView[],
 //! `ui_settings_get()` → objeto, `ui_settings_set({ patch })` → objeto. Eventos al panel:
@@ -98,6 +99,8 @@ pub const WINDOW_VISIBILITY_EVENT: &str = "window_visibility";
 pub const TASK_ACTIVITY_EVENT: &str = "task_activity";
 pub const TASK_ACTIVITY_RESYNC: &str = "task_activity_resync";
 pub const CONVERSATION_MESSAGE_EVENT: &str = "conversation_message";
+/// Cambió el acceso desde el celular: el panel vuelve a pedirlo.
+pub const REMOTE_CHANGED_EVENT: &str = "remote_changed";
 pub const AVATAR_SCALE_EVENT: &str = "avatar_scale";
 pub const GESTURE_CLICK: &str = "gesture_click";
 pub const GESTURE_DRAG_STARTED: &str = "gesture_drag_started";
@@ -666,6 +669,21 @@ pub struct ProfilesView {
     pub options: Vec<ProfileModelOptionView>,
 }
 
+/// Carpeta de la persona que un servidor aislado puede usar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct McpFolderView {
+    pub path: String,
+    /// También crear, modificar y borrar; si no, solo leer.
+    pub write: bool,
+}
+
+/// Permisos de un servidor local aislado. Donde se espera uno, `null` es el modo de confianza.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct McpSandboxView {
+    pub network: bool,
+    pub folders: Vec<McpFolderView>,
+}
+
 /// Operaciones administrativas del panel. Registrar no inicia el ejecutable.
 #[derive(Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -680,6 +698,13 @@ pub enum McpAction {
         url: Option<String>,
         /// Token Bearer del servidor remoto; va solo al almacén del SO, nunca vuelve a la UI.
         token: Option<String>,
+        /// Aislamiento de uno local; `null` en remotos y en modo de confianza.
+        sandbox: Option<McpSandboxView>,
+    },
+    /// Cambia el aislamiento de un servidor local ya registrado.
+    Isolate {
+        id: String,
+        sandbox: Option<McpSandboxView>,
     },
     Discover {
         id: String,
@@ -760,6 +785,62 @@ pub enum MemoryAction {
     },
 }
 
+/// Acceso desde el celular (ADR-0018). Solo el panel: el agente no tiene ninguna.
+#[derive(Deserialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum RemoteAction {
+    Get,
+    Enable {
+        enabled: bool,
+    },
+    /// Muestra un QR nuevo.
+    Pair,
+    /// Respuesta de la persona sobre el código que está viendo.
+    Confirm {
+        code: String,
+        accept: bool,
+    },
+    CancelPairing,
+    Forget {
+        id: String,
+    },
+}
+
+/// Estado del acceso desde el celular.
+#[derive(Debug, Serialize, TS)]
+pub struct RemoteView {
+    pub enabled: bool,
+    /// Encendido y con la red abierta.
+    pub running: bool,
+    pub pairing: RemotePairingView,
+    pub devices: Vec<RemoteDeviceView>,
+}
+
+/// En qué está la vinculación.
+#[derive(Debug, Serialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum RemotePairingView {
+    Idle,
+    /// `qr_svg` es el dibujo del QR: es un permiso de un solo uso, no se guarda ni se registra.
+    Offered {
+        qr_svg: String,
+        seconds_left: u32,
+    },
+    Confirm {
+        name: String,
+        code: String,
+    },
+}
+
+/// Un celular vinculado.
+#[derive(Debug, Serialize, TS)]
+pub struct RemoteDeviceView {
+    pub id: String,
+    pub name: String,
+    /// Segundos desde 1970.
+    pub added_at: u32,
+}
+
 /// Operaciones sobre skills de solo instrucciones; instalar no ejecuta nada.
 #[derive(Deserialize, TS)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -790,7 +871,7 @@ pub struct SkillView {
     pub approved: bool,
 }
 /// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpToolView {
     pub name: String,
     pub description: String,
@@ -799,7 +880,7 @@ pub struct McpToolView {
     pub enabled: bool,
 }
 
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpServerView {
     pub id: String,
     pub name: String,
@@ -808,10 +889,12 @@ pub struct McpServerView {
     pub args: Vec<String>,
     /// Dirección del servidor si es remoto.
     pub url: Option<String>,
+    /// `null` en remotos y en locales en modo de confianza.
+    pub sandbox: Option<McpSandboxView>,
     pub tools: Vec<McpToolView>,
 }
 
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpAuditView {
     pub id: String,
     pub profile_id: String,
@@ -824,8 +907,10 @@ pub struct McpAuditView {
     pub started_at: u64,
 }
 
-#[derive(Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct McpView {
+    /// Este sistema puede aislar un servidor local.
+    pub isolation: bool,
     pub servers: Vec<McpServerView>,
     pub audit: Vec<McpAuditView>,
 }
@@ -1081,6 +1166,9 @@ pub const PUSH_TO_TALK_EVENT: &str = "push_to_talk";
 pub const AGENT_INBOX_EVENT: &str = "agent_inbox";
 /// Al avatar: si hay alguna pausa de workflow esperando (`true`/`false`).
 pub const WORKFLOW_WAITING_EVENT: &str = "workflow_waiting";
+/// Al avatar: etapa de lo delegado desde un chat (`"planning"`, `"delegating"`,
+/// `"waiting_for_tool"`, `"consolidating"`) o `null` si no queda nada.
+pub const DELEGATION_STAGE_EVENT: &str = "delegation_stage";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]
@@ -1092,6 +1180,8 @@ pub struct AgentView {
     pub model: String,
     pub max_steps: u32,
     pub can_delegate: bool,
+    /// Perfil con el que corre; vacío, ninguno.
+    pub profile_id: String,
 }
 
 /// Datos de un agente a guardar; sin `id` crea un subagente.
@@ -1103,6 +1193,7 @@ pub struct AgentInput {
     pub model: String,
     pub max_steps: u32,
     pub can_delegate: bool,
+    pub profile_id: String,
 }
 
 /// Ejecución de un agente; `state` ∈ queued|running|completed|failed|cancelled.
@@ -1134,6 +1225,9 @@ pub struct RunView {
     pub output_tokens: u64,
     /// Parte de los tokens se calculó porque el proveedor no los informó.
     pub tokens_estimated: bool,
+    /// Perfil y nivel (`low`|`medium`|`high`) con los que corrió; `null` sin perfil.
+    pub profile_id: Option<String>,
+    pub reasoning: Option<String>,
 }
 
 /// Topes de cada ejecución o respuesta, y días de historial que se conservan.

@@ -29,7 +29,7 @@ Necesarias para cubrir todos los estados del núcleo.
 | `error` | Error | Pantalla con símbolo de error y gesto apenado, sin dramatismo. | `failed`. Se mantiene según [Movimiento](MOTION.md#histéresis-contra-parpadeos). | MVP |
 | `warning` | Interrumpido | Mira alrededor, confundido, con un signo de interrogación. | `interrupted` (pérdida de sesión o cierre inesperado). | MVP |
 | `waiting` | Esperando | Golpecitos con el pie y reloj de arena. | `waiting_for_tool` que no es búsqueda, o espera a otro agente. | Ampliación |
-| `delegating` | Delegando | Reparte pequeños paquetes holográficos a minis de sí mismo. | `delegating`. | Ampliación (AGENT-02) |
+| `delegating` | Delegando | Reparte pequeños paquetes holográficos a minis de sí mismo. | `delegating` (revisión dividida y delegación desde un chat). La delegación usa además `planning`, `waiting_for_tool` (pose `tooling`) y `consolidating`. | Ampliación (AGENT-02) |
 | `approval` | Necesita aprobación | Levanta la mano con un escudo o candado y mira hacia el panel. | `waiting_for_approval`. Prioridad alta; acompañado de notificación. Hoy: pausas `human.*` de workflows (TK #68), como pose sin bucle; el escudo solo en el robot integrado. | Parcial |
 
 ### Animaciones de interacción: tomar y soltar

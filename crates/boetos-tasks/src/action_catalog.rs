@@ -136,6 +136,8 @@ pub struct ActionScope {
     /// Puede dejarle una tarjeta a la persona: está en un chat o es una ejecución registrada. Un
     /// paso de un workflow, no.
     pub can_ask: bool,
+    /// El chat pertenece a un proyecto: hay una carpeta donde trabajar.
+    pub in_project: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -145,6 +147,7 @@ enum Needs {
     /// Poder dejarle una tarjeta a la persona, aunque no esté delante.
     Card,
     Delegation,
+    Project,
 }
 
 /// Forma de un parámetro.
@@ -437,6 +440,11 @@ static ACTIONS: &[Spec] = &[
                 Kind::Text,
                 "Qué tiene que lograr, con todo el contexto: el subagente no ve esta conversación.",
             ),
+            opt(
+                "task",
+                Kind::Text,
+                "Solo si vas a usar el resultado en otro paso: \"research\" (investigar y resumir fuentes) o \"project_status\". El subagente entrega un resultado verificado con sus fuentes.",
+            ),
         ],
         example: r#"{"agent":"Investigador","goal":"Compará tres servidores MCP de correo y decime cuál es más simple de instalar en Windows."}"#,
     },
@@ -483,8 +491,120 @@ static ACTIONS: &[Spec] = &[
                 Kind::Text,
                 "Id del modelo. Sin este dato usa el mismo que la conversación.",
             ),
+            opt(
+                "temporary",
+                Kind::Flag,
+                "true si es para una sola tarea: se le delega una vez y después deja de figurar.",
+            ),
         ],
         example: r#"{"name":"Investigador","system_prompt":"Buscás información, comparás opciones y respondés con un resumen breve."}"#,
+    },
+    // ---- Archivos del proyecto del chat ----
+    Spec {
+        name: "list_files",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Read,
+        help: "Lista una carpeta del proyecto.",
+        params: &[opt(
+            "path",
+            Kind::Text,
+            "Carpeta relativa; vacía es la raíz.",
+        )],
+        example: r#"{"path":"src"}"#,
+    },
+    Spec {
+        name: "search_files",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Read,
+        help: "Busca un texto en los archivos del proyecto.",
+        params: &[
+            req(
+                "query",
+                Kind::Text,
+                "Texto a buscar, sin distinguir mayúsculas.",
+            ),
+            opt(
+                "path",
+                Kind::Text,
+                "Dónde buscar; vacío es todo el proyecto.",
+            ),
+        ],
+        example: r#"{"query":"fn main"}"#,
+    },
+    Spec {
+        name: "read_file",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Read,
+        help: "Lee un archivo de texto del proyecto.",
+        params: &[
+            req(
+                "path",
+                Kind::Text,
+                "Ruta relativa a la carpeta del proyecto.",
+            ),
+            opt(
+                "from_line",
+                Kind::Integer,
+                "Primera línea a leer, para archivos largos.",
+            ),
+        ],
+        example: r#"{"path":"README.md"}"#,
+    },
+    Spec {
+        name: "write_file",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Write,
+        help: "Crea un archivo del proyecto o reemplaza todo su contenido. Para cambiar una parte usá edit_file.",
+        params: &[
+            req(
+                "path",
+                Kind::Text,
+                "Ruta relativa a la carpeta del proyecto.",
+            ),
+            req("content", Kind::Text, "Contenido completo."),
+        ],
+        example: r#"{"path":"notas.txt","content":"hola"}"#,
+    },
+    Spec {
+        name: "edit_file",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Write,
+        help: "Cambia un fragmento de un archivo del proyecto. Leelo antes.",
+        params: &[
+            req(
+                "path",
+                Kind::Text,
+                "Ruta relativa a la carpeta del proyecto.",
+            ),
+            req(
+                "old",
+                Kind::Text,
+                "Texto exacto a reemplazar; tiene que aparecer una sola vez.",
+            ),
+            req("new", Kind::Text, "Texto nuevo."),
+        ],
+        example: r#"{"path":"src/main.rs","old":"let x = 1;","new":"let x = 2;"}"#,
+    },
+    Spec {
+        name: "run_command",
+        group: ActionGroup::Core,
+        needs: Needs::Project,
+        effect: Effect::Write,
+        help: "Ejecuta un comando en la carpeta del proyecto (PowerShell en Windows, sh en el resto) y devuelve el código de salida y su salida. Para pruebas, compilaciones y git. No sirve para procesos que quedan corriendo.",
+        params: &[
+            req("command", Kind::Text, "Comando completo."),
+            opt(
+                "timeout_secs",
+                Kind::Integer,
+                "Tope en segundos: 120 si falta, 600 como máximo.",
+            ),
+        ],
+        example: r#"{"command":"git status --short"}"#,
     },
     // ---- Proyectos ----
     Spec {
@@ -681,7 +801,7 @@ static ACTIONS: &[Spec] = &[
         group: ActionGroup::Mcp,
         needs: Needs::Card,
         effect: Effect::Write,
-        help: "Registra un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto. Usá solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Un remoto admite un token fijo, o inicio de sesión OAuth si indicás oauth_scopes. Para Gmail en solo lectura usá el servidor oficial de Google: url https://gmailmcp.googleapis.com/mcp/v1self y oauth_scopes [\"https://www.googleapis.com/auth/gmail.readonly\"], sin command ni secrets. La tarjeta pide CLIENT_ID y CLIENT_SECRET de un cliente OAuth de tipo Desktop app, marcado para un agente de IA, que la persona crea en https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true.",
+        help: "Registra un servidor MCP: local (command y args) o remoto (url), no ambos. La persona ve el comando exacto. En Windows, uno local corre aislado: solo ve su propia carpeta y las que indiques en read_folders y write_folders, y no llega a localhost; si necesita más, la persona puede quitarle el aislamiento en Ajustes → MCP. Usá solo paquetes que sepas que existen; si no estás seguro, preguntale cuál usa. Un remoto admite un token fijo, o inicio de sesión OAuth si indicás oauth_scopes. Para Gmail en solo lectura usá el servidor oficial de Google: url https://gmailmcp.googleapis.com/mcp/v1self y oauth_scopes [\"https://www.googleapis.com/auth/gmail.readonly\"], sin command ni secrets. La tarjeta pide CLIENT_ID y CLIENT_SECRET de un cliente OAuth de tipo Desktop app, marcado para un agente de IA, que la persona crea en https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true.",
         params: &[
             req(
                 "name",
@@ -719,12 +839,27 @@ static ACTIONS: &[Spec] = &[
                 "Servidor remoto que pide iniciar sesión: los permisos OAuth mínimos, uno por elemento. La persona inicia sesión en el navegador al aprobar.",
             ),
             opt(
+                "read_folders",
+                Kind::TextList,
+                "Servidor local: carpetas que tiene que leer, con ruta absoluta. Las mínimas; si no sabés cuál, preguntale. Si el comando abre un script o archivos propios que están en otra carpeta (por ejemplo node C:\\\\mis\\\\herramientas\\\\servidor.js), esa carpeta va acá.",
+            ),
+            opt(
+                "write_folders",
+                Kind::TextList,
+                "Servidor local: carpetas que además tiene que modificar. No las repitas en read_folders.",
+            ),
+            opt(
+                "internet",
+                Kind::Flag,
+                "Servidor local: false si no necesita internet. npx y uvx la necesitan para instalarlo.",
+            ),
+            opt(
                 "why",
                 Kind::Text,
                 "Para qué lo necesitás, en una frase para la persona.",
             ),
         ],
-        example: r#"{"name":"Git","command":"uvx","args":["mcp-server-git"],"why":"Para consultar el historial de tus repositorios."}"#,
+        example: r#"{"name":"Git","command":"uvx","args":["mcp-server-git"],"read_folders":["C:\\Proyectos\\web"],"why":"Para consultar el historial de ese repositorio."}"#,
     },
     Spec {
         name: "remove_mcp_server",
@@ -944,6 +1079,7 @@ fn offered(
                 Needs::Chat => scope.in_chat,
                 Needs::Card => scope.can_ask,
                 Needs::Delegation => scope.can_delegate,
+                Needs::Project => scope.in_project,
             }
     })
 }
@@ -1285,6 +1421,7 @@ mod tests {
         can_delegate: true,
         in_chat: true,
         can_ask: true,
+        in_project: true,
     };
 
     fn all() -> BTreeSet<ActionGroup> {
@@ -1364,6 +1501,7 @@ mod tests {
             can_delegate: false,
             in_chat: false,
             can_ask: true,
+            in_project: false,
         };
         let run = names(sub, &all());
         for offered in [
@@ -1389,6 +1527,24 @@ mod tests {
         for denied in ["add_mcp_server", "change_setting", "propose_workflow"] {
             assert!(!step.contains(&denied), "{denied}");
         }
+    }
+
+    #[test]
+    fn files_and_commands_are_offered_only_in_a_project_chat() {
+        let outside = ActionScope {
+            in_project: false,
+            ..CHAT
+        };
+        for name in ["read_file", "write_file", "run_command"] {
+            let offered = |scope| {
+                action_tools(scope, &BTreeSet::new())
+                    .iter()
+                    .any(|t| t.name == name)
+            };
+            assert!(offered(CHAT) && !offered(outside), "{name}");
+        }
+        assert_eq!(action_effect("run_command"), Effect::Write);
+        assert_eq!(action_effect("read_file"), Effect::Read);
     }
 
     #[test]

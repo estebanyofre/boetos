@@ -62,6 +62,8 @@ El avatar cambia de animación según lo que pasa:
 | Éxito / aviso / error | Terminó bien, hay algo que mirar o falló |
 | Dormido | Llevás un rato sin interactuar |
 
+Cuando delega en otro agente desde el chat, el avatar muestra en qué anda: pensando (el otro agente planifica), trabajando, esperando una herramienta y analizando lo que volvió.
+
 - **Insignia roja de micrófono** (abajo a la derecha): se ve a simple vista cuando el micrófono está activo. Un clic en ella lo apaga.
 - **Frase de activación oída**: el avatar hace una reacción corta, suena un aviso y dice «Te estoy escuchando».
 - **Sonidos y efectos**: hay sonidos al cambiar de animación y al aparecer o desaparecer. Se apagan o regulan en [Ajustes › General](#15-ajustes-generales-inicio-tamaño-límites-y-sonidos).
@@ -106,7 +108,7 @@ Al final ves un **resumen**: tocá una respuesta para cambiarla y después **Env
 
 ### Cuándo te pide permiso
 
-Debajo del campo de texto elegís **cuándo te pide permiso** en ese chat: **Manual** (siempre, también para leer), **Semiautomático** (lee sin preguntar y te pide permiso para lo que cambia algo; es el nivel inicial) o **Automático** (no te pide permiso). El cambio rige desde la próxima acción. En Ajustes › Agentes definís el nivel de los chats nuevos y retirás lo que hayas permitido siempre. Usá Automático con cuidado: un texto ajeno, como una web o un correo, podría hacerlo actuar sin que lo revises.
+Debajo del campo de texto elegís **cuándo te pide permiso** en ese chat: **Manual** (siempre, también para leer), **Semiautomático** (lee sin preguntar y te pide permiso para lo que cambia algo; es el nivel inicial) o **Automático** (no te pide permiso). Hay una excepción: **enviar o invitar a otras personas** (un correo, una invitación) te pide permiso siempre, en cualquier nivel, mostrándote qué se va a enviar, y no se puede permitir «siempre»; un workflow no puede hacerlo. El cambio rige desde la próxima acción. En Ajustes › Agentes definís el nivel de los chats nuevos y retirás lo que hayas permitido siempre. Usá Automático con cuidado: un texto ajeno, como una web o un correo, podría hacerlo actuar sin que lo revises.
 
 ## 5. Elegir el modelo: clave o cuenta de ChatGPT
 
@@ -168,7 +170,7 @@ Mientras Boetos habla o responde, no te escucha (para no oírse a sí mismo).
 **Ajustes › Agentes.** *Boetos* es el agente con el que conversás: coordina a los demás, les encarga tareas y las supervisa. Podés:
 
 - Cambiar sus **instrucciones**, su **modelo** (se elige de la lista del proveedor) y su máximo de vueltas.
-- Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los puede crear Boetos.
+- Crear **subagentes** especializados (por ejemplo, un «Investigador») con sus propias instrucciones y modelo. También los puede crear Boetos, incluso **temporales**, para una sola tarea: cuando terminan salen de la lista, y lo que hicieron queda en Actividad. Cuando un resultado va a usarse en otro paso, el subagente tiene que citar de dónde sacó cada afirmación (**S1**, **S2**…); lo que no leyó aparece como «sin fuente», y si no logra un resultado válido la ejecución falla en lugar de entregarlo.
 - Elegir la **aprobación en los chats nuevos** y retirar lo que hayas **permitido siempre** ([cuándo te pide permiso](#cuándo-te-pide-permiso)).
 
 **Actividad de agentes** (ícono con contador, arriba). Muestra las ejecuciones en vivo: quién las lanzó, el objetivo, el estado, los **tokens** que consumió y el **registro paso a paso**. «≈» indica que el número es aproximado porque el proveedor no informó todo. Podés detener una ejecución.
@@ -237,7 +239,9 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 ## 9. Proyectos
 
-**Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas que querés que Boetos pueda mirar.
+**Ajustes › Proyectos.** Un proyecto es una carpeta de trabajo. Registrá las carpetas que querés que Boetos pueda usar.
+
+**Chats de proyecto.** Elegí el proyecto debajo del cuadro del chat, o usá **Nuevo chat en este proyecto** en la pestaña. En ese chat el agente lee el `AGENTS.md` de la carpeta y puede listar, buscar, leer, editar archivos y ejecutar comandos ahí. El nivel del chat decide cuándo te pide permiso: en **Semiautomático**, antes de escribir o ejecutar; en **Automático**, nunca. Los archivos no salen de la carpeta, pero **un comando puede hacer cualquier cosa en tu PC**.
 
 Preguntale por un proyecto y te cuenta su **estado de git** y qué **archivos cambiaron** en los últimos 15 minutos. Solo mira: no cambia nada en la carpeta ni ejecuta herramientas en ella.
 
@@ -254,7 +258,7 @@ Podés agregar, relacionar y borrar. Boetos también puede guardar, buscar y olv
 
 ## 11. Skills
 
-**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes también pueden guardar skills nuevas, y te piden permiso según el nivel del chat. Las aprobadas las usan todos los agentes. No ejecutan nada ni dan permisos.
+**Ajustes › Skills.** Una skill es un texto con instrucciones reutilizables que Boetos suma a sus indicaciones. Podés crearlas vos; los agentes también pueden guardar skills nuevas, y te piden permiso según el nivel del chat. Una aprobada la usan todos los agentes, salvo que la asignes a un [perfil](#13-perfiles-de-modelo): entonces solo la usan los agentes con ese perfil. No ejecutan nada ni dan permisos.
 
 Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos intentos más. Cuando lo resuelve, guarda lo aprendido en una skill «Cómo usar …», y si vuelve a fallar mejora esa misma. El chat te avisa cuando lo hace; podés borrarla cuando quieras.
 
@@ -262,14 +266,16 @@ Si el modelo arma mal una acción, Boetos le explica la falla y le da hasta dos 
 
 **Ajustes › Servidores MCP.** Conectá servidores del protocolo MCP para darle herramientas adicionales a los agentes. Vos decidís qué servidores usa el agente y qué herramientas están habilitadas, y podés revocarlo cuando quieras.
 
-> **Instalá solo servidores en los que confíes.** Un servidor local es un programa que corre **con tus permisos y sin aislamiento**: puede leer y modificar tus archivos y usar internet, aunque sus herramientas digan otra cosa. Boetos controla cuándo se usa cada herramienta, no lo que el programa hace por dentro. Uno remoto recibe lo que el agente le envía.
+> **En Windows, un servidor local nuevo corre aislado:** solo ve su propia carpeta, el programa que lo ejecuta y las carpetas que vos permitas. Puede usar internet salvo que lo desactives, y nunca llega a los servicios de tu equipo (`localhost`). Los que agregaste antes de esta versión siguen **con tus permisos y sin aislamiento**: pueden leer y modificar tus archivos y usar internet, aunque sus herramientas digan otra cosa. Lo mismo pasa en macOS. Boetos controla cuándo se usa cada herramienta, no lo que el programa hace por dentro. Uno remoto recibe lo que el agente le envía.
+
+**Cambiar el aislamiento.** En Ajustes › Servidores MCP, cada servidor local muestra «Aislado» o «Sin aislamiento». Desplegalo para permitirle internet y agregar carpetas: de solo lectura, o en las que también puede modificar y borrar. No podés permitir un disco entero, tu carpeta personal ni las del sistema. Guardar aplica los permisos nuevos y retira los que sacaste en el momento; el modo rige la próxima vez que se abra el servidor. Si uno aislado no responde, puede necesitar internet o la carpeta donde están sus propios archivos; si sigue sin funcionar, podés quitarle el aislamiento, pero ahí vuelve a correr con todos tus permisos.
 
 ### Pedirle al agente que cambie ajustes o agregue servidores
 
 Podés decirle en el chat «poné el volumen más bajo», «cambiá a inglés» o «agregá el servidor de git». En Manual y Semiautomático te muestra una tarjeta que dice exactamente qué va a pasar; podés decidir varias en cualquier orden, incluso mientras sigue escribiendo. En Automático lo hace directo. Por ejemplo:
 
 - cambiar el proveedor, el modelo o la dirección del chat, o el inicio con el sistema;
-- **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta, y te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
+- **agregar o quitar un servidor MCP** (la tarjeta muestra el comando que se va a ejecutar o el dominio al que se conecta y, en uno local aislado, si usa internet y qué carpetas puede ver; te pide los valores secretos: no pasan por el modelo y se guardan en el almacén de claves del sistema), con una casilla «Dejar que el agente use este servidor»;
 - **usar una herramienta MCP**: «Permitir esta vez», «Permitir siempre» o «Rechazar».
 
 Si algo que aprobaste falla, la tarjeta dice «No se pudo aplicar» y el motivo, y el agente también se entera.
@@ -278,7 +284,7 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 
 ## 13. Perfiles de modelo
 
-**Ajustes › Perfiles de modelo.** Un perfil agrupa proveedor, modelo y nivel de razonamiento, y le asignás servidores MCP y skills. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales; para eso hace falta un modelo evaluado. **Por ahora sirven para probar herramientas a mano: no cambian el modelo que usan el chat ni los agentes**, que se elige en Proveedor de conversación y en Agentes.
+**Ajustes › Perfiles de modelo.** Un perfil agrupa proveedor, modelo y nivel de razonamiento, y le asignás servidores MCP y skills. Hay perfiles predefinidos y podés crear los tuyos, permanentes o temporales; para eso hace falta un modelo evaluado. En **Ajustes › Agentes** podés ponerle un perfil a cada agente: corre con el modelo y el nivel de ese perfil, y en Actividad ves con cuál corrió. El perfil tiene que ser del mismo proveedor que el chat; si no, o si su modelo dejó de estar certificado, el agente avisa y no llama a ningún modelo. El perfil también decide qué usa el agente: solo los servidores MCP asignados a él, y las skills asignadas a él más las que no asignaste a ninguno. Un agente sin perfil usa los servidores y skills del perfil **Rápido** (ahí quedan los servidores que agregás desde el chat). Un agente que Boetos crea hereda el perfil de quien lo creó. Ojo: si un agente puede delegar, el trabajo delegado usa las capacidades del que lo recibe.
 
 ## 14. Revisión de cambios
 
@@ -296,11 +302,24 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 
 ## 16. Privacidad y seguridad
 
-- **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla. El agente no puede leerlos. Tené en cuenta que un servidor MCP local es un programa que corre con tus permisos: instalá solo los que sean de confianza.
+- **Claves y tokens** (proveedor, voz, sesión de ChatGPT): se guardan **cifrados en el almacén de credenciales del sistema**; nunca se guardan en la base de datos ni vuelven a la pantalla. El agente no puede leerlos. Tené en cuenta que un servidor MCP local sin aislamiento es un programa que corre con tus permisos: dejalo aislado salvo que lo necesites.
 - **Tus datos** (conversaciones, memoria, ajustes) viven en tu equipo. Con un motor de nube, lo que dictás o hablás se envía a ese proveedor; con motores locales, no sale de tu equipo.
 - **Vos decidís cuánto**: cada chat tiene su [nivel de aprobación](#cuándo-te-pide-permiso), hay límites de tiempo y tokens, y todo queda en el registro de actividad.
-- **Qué puede tocar un agente**: solo lo que le dan sus acciones, tus workflows y los servidores MCP que agregues. Los servidores locales corren [con tus permisos](#12-servidores-mcp).
+- **Qué puede tocar un agente**: solo lo que le dan sus acciones, tus workflows y los servidores MCP que agregues. Los servidores locales corren [aislados en Windows; sin aislamiento, con tus permisos](#12-servidores-mcp).
 - El registro de la app (`boetos.log`) no guarda secretos ni el contenido de tus conversaciones.
+
+### Acceso desde el celular
+
+En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. **La app para Android todavía no está publicada**: se compila desde el repositorio ([cómo](../../mobile/README.md)). En ella podés dictar, escuchar las respuestas o conversar manos libres, contestar las preguntas del agente, cambiar el nivel y el proyecto del chat y aprobar lo que pide el agente.
+
+- Para vincular: activá el acceso, tocá «Vincular un celular», leé el QR con la app y aceptá solo si el teléfono muestra el mismo número de 6 dígitos.
+- El teléfono ve los chats agrupados por proyecto y abre chats nuevos de uno. Debajo del título elegís el nivel de aprobación y el proyecto del chat.
+- Puede aprobar o rechazar desde el teléfono las acciones del agente y las llamadas a herramientas. Lo que pide claves o cambia ajustes, servidores o permisos «siempre» se decide en la computadora.
+- Cuidado con un chat en «Automático» desde el teléfono: nadie revisa lo que el agente hace, y si el chat tiene un proyecto, escribe archivos y ejecuta comandos ahí sin preguntar.
+- En un chat en «Automático» no puede escribir.
+- La computadora tiene que estar encendida y con Boetos abierto.
+- La conexión va cifrada de punta a punta. Para encontrarse, usa los servidores públicos de iroh (n0), que ven direcciones IP y cantidad de datos, no el contenido.
+- Si perdés el teléfono, tocá «Olvidar este celular».
 
 ## 17. Atajos y variables de entorno
 

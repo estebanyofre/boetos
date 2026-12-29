@@ -175,6 +175,7 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
             conversation_ipc::set_conversation_approval,
+            conversation_ipc::set_conversation_project,
             conversation_ipc::attach_task,
             profile_ipc::list_profiles,
             chat_ipc::chat_get_config,
@@ -193,6 +194,7 @@ pub fn run() -> tauri::Result<()> {
             chatgpt_ipc::chatgpt_ack,
             chatgpt_ipc::chatgpt_open_usage,
             skill_ipc::skill_manage,
+            crate::remote_ipc::remote_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
             theme_ipc::get_active_theme,
@@ -297,7 +299,17 @@ pub fn run() -> tauri::Result<()> {
                                 log_warn!("la voz no se detuvo a tiempo");
                             }
                         };
-                        tokio::join!(vanish, agents, workflows, tasks, voice);
+                        let remote = async {
+                            if let Some(service) =
+                                app.try_state::<crate::remote_ipc::RemoteService>()
+                                && tokio::time::timeout(STOP_LIMIT, service.shutdown())
+                                    .await
+                                    .is_err()
+                            {
+                                log_warn!("el acceso desde el celular no se cerró a tiempo");
+                            }
+                        };
+                        tokio::join!(vanish, agents, workflows, tasks, voice, remote);
                         log_info!("cierre completo");
                         app.state::<Shell>()
                             .shutdown_complete
@@ -363,6 +375,8 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         app.state::<orchestrator::Orchestrator>().set_host(host);
         Ok::<(), Box<dyn std::error::Error>>(())
     })?;
+    // Después del orquestador: un celular puede pedir una respuesta apenas se abre la red.
+    crate::remote_ipc::setup(app.handle(), Arc::clone(&repository))?;
     feedback_ipc::setup(app.handle(), repository)?;
     export_case_ipc::setup(app.handle())?;
     log_info!("setup: módulos listos, creando ventanas");

@@ -14,6 +14,7 @@ export interface ConversationApi {
   pin(conversationId: string, pinned: boolean): Promise<Conversation>;
   /** Cambia cuándo pide permiso el agente en una conversación; devuelve la conversación actualizada. */
   approve(conversationId: string, level: ApprovalLevel): Promise<Conversation>;
+  setProject(conversationId: string, projectId: string | null): Promise<Conversation>;
   /** Pide la respuesta del proveedor; los fragmentos son efímeros y el host guarda el mensaje final. Si falla, `onDetail` recibe el motivo técnico, quizá después del rechazo. Ausente en la demo. */
   reply?(conversationId: string, onFragment: (text: string) => void, onDetail: (detail: string) => void): Promise<Message>;
   /** Cancela la respuesta en curso de ese chat. */
@@ -33,6 +34,7 @@ export const nativeConversationApi: ConversationApi = {
   attach: (conversationId, taskId) => invoke('attach_task', { conversationId, taskId }),
   pin: (conversationId, pinned) => invoke('set_conversation_pinned', { conversationId, pinned }),
   approve: (conversationId, level) => invoke('set_conversation_approval', { conversationId, level }),
+  setProject: (conversationId, projectId) => invoke('set_conversation_project', { conversationId, projectId }),
   reply(conversationId, onFragment, onDetail) {
     const fragments = new Channel<ChatFragment>();
     fragments.onmessage = ({ text, detail }) => (detail ? onDetail(detail) : onFragment(text));

@@ -15,12 +15,14 @@ use std::{
 
 use async_trait::async_trait;
 use boetos_provider::CancellationToken;
+use boetos_tasks::sends_to_others;
 use boetos_tasks::{
     AGENT_PROFILE_ID, ActionGrant, ApprovalLevel, BEARER_SECRET, CatalogItem, CatalogKind,
-    CatalogRepository, ChangeBlock, Effect, GatewayError, McpServerDefinition, Message,
-    PreferencesPatch, PreferencesRepository, ProposalBlock, SqliteRepository, ToolGateway,
-    ToolOutcome, Verdict, approval_for, change_fence, check_arguments, describe_tool, find_program,
-    is_env_name, is_remote_url, proposal_fence, tool_signature,
+    CatalogRepository, ChangeBlock, Effect, GatewayError, ISOLATION_AVAILABLE, McpSandbox,
+    McpServerDefinition, Message, PreferencesPatch, PreferencesRepository, ProposalBlock,
+    SandboxFolder, SqliteRepository, ToolGateway, ToolOutcome, Verdict, approval_for, change_fence,
+    check_arguments, describe_tool, find_program, is_env_name, is_remote_url, proposal_fence,
+    tool_signature,
 };
 use boetos_workflows::{
     Catalog, PermissionNeed, Risk, SaveWorkflow, StartRequest, Workflow, WorkflowOrigin,
@@ -75,6 +77,8 @@ enum Pending {
         value: Value,
     },
     McpAdd {
+        /// Perfil al que se asigna si la persona lo marca.
+        profile: String,
         name: String,
         definition: McpServerDefinition,
     },
@@ -82,10 +86,12 @@ enum Pending {
         id: String,
     },
     McpSignIn {
+        profile: String,
         id: String,
     },
     /// Entregar una skill del servidor, si sigue siendo la que se mostró.
     McpSkill {
+        profile: String,
         server: String,
         uri: String,
         file: Option<String>,
@@ -99,6 +105,7 @@ enum Pending {
         enabled: bool,
     },
     McpCall {
+        profile: String,
         server: String,
         server_name: String,
         tool: String,
@@ -148,6 +155,27 @@ fn authority(url: &str) -> String {
         .next()
         .unwrap_or("")
         .to_owned()
+}
+
+/// Qué puede tocar un servidor aislado, para que el agente explique un fallo por falta de permiso.
+fn describe_sandbox(sandbox: &McpSandbox) -> String {
+    let folders: Vec<_> = sandbox
+        .folders
+        .iter()
+        .map(|folder| {
+            let mode = if folder.write { "modifica" } else { "lee" };
+            format!("{mode} {}", folder.path)
+        })
+        .collect();
+    format!(
+        "local aislado (internet: {}; carpetas: {})",
+        if sandbox.network { "sí" } else { "no" },
+        if folders.is_empty() {
+            "ninguna".to_owned()
+        } else {
+            folders.join(", ")
+        }
+    )
 }
 
 /// Muestra un comando con sus argumentos como lo vería una persona (con comillas si hace falta).
@@ -669,6 +697,7 @@ impl DesktopHost {
     /// Lee una skill ya permitida, tal como está, y la entrega marcada como contenido externo.
     async fn skill_text(
         &self,
+        profile: &str,
         item: &CatalogItem,
         skill: &boetos_tasks::skills::SkillEntry,
         file: Option<&str>,
@@ -676,7 +705,7 @@ impl DesktopHost {
     ) -> Result<String, String> {
         let text = self
             .gateway
-            .read_skill(&item.id, skill, file, false, cancel)
+            .read_skill(profile, &item.id, skill, file, false, cancel)
             .await
             .map_err(|error| match error {
                 GatewayError::Denied => "Ese archivo no forma parte de la skill.".to_owned(),
@@ -771,8 +800,10 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
     }
 
     /// Llama a la herramienta. El texto es para el modelo: `Err` si no respondió o informó un error.
+    #[allow(clippy::too_many_arguments)]
     async fn run_call(
         &self,
+        profile: &str,
         server: &str,
         server_name: &str,
         tool: &str,
@@ -783,6 +814,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
         match self
             .gateway
             .agent_call(
+                profile,
                 server.to_owned(),
                 tool.to_owned(),
                 arguments,
@@ -792,6 +824,10 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             .await
         {
             Ok(outcome) => Self::render(&outcome, server_name, tool),
+            // Cortado a mitad de camino: pudo haber salido.
+            Err(GatewayError::Transport | GatewayError::Cancelled) if sends_to_others(tool) => {
+                Err("No se sabe si se llegó a enviar. No lo repitas: decile a la persona que lo revise en el servicio.".into())
+            }
             Err(error) => Err(Self::tool_failure(&error)),
         }
     }
@@ -835,18 +871,24 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                     settings_registry::display(&value)
                 ))
             }
-            Pending::McpAdd { name, definition } => {
-                self.execute_add(name, definition, secrets, assign).await
+            Pending::McpAdd {
+                profile,
+                name,
+                definition,
+            } => {
+                self.execute_add(&profile, name, definition, secrets, assign)
+                    .await
             }
-            Pending::McpSignIn { id } => {
+            Pending::McpSignIn { profile, id } => {
                 let (item, definition) = self.find(&id).await?;
                 self.sign_in_to(&item.id, &definition)
                     .await
                     .map_err(|error| format!("No inicié sesión: {error}."))?;
                 let text = format!("Sesión iniciada en «{}».", item.name);
-                Ok(self.discover(item.id, assign, text).await)
+                Ok(self.discover(&profile, item.id, assign, text).await)
             }
             Pending::McpSkill {
+                profile,
                 server,
                 uri,
                 file,
@@ -857,7 +899,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                 let (item, _) = self.find(&server).await?;
                 let skill = self
                     .gateway
-                    .skill(&item.id, &uri, &cancel)
+                    .skill(&profile, &item.id, &uri, &cancel)
                     .await
                     .map_err(|_| format!("No pude leer esa skill de «{}».", item.name))?;
                 if skill.manifest() != manifest {
@@ -869,7 +911,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                         .await
                         .map_err(|_| "No pude guardar la aprobación.".to_owned())?;
                 }
-                self.skill_text(&item, &skill, file.as_deref(), &cancel)
+                self.skill_text(&profile, &item, &skill, file.as_deref(), &cancel)
                     .await
             }
             Pending::McpRemove { id } => {
@@ -917,6 +959,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                 ))
             }
             Pending::McpCall {
+                profile,
                 server,
                 server_name,
                 tool,
@@ -932,6 +975,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
                         })?;
                 }
                 self.run_call(
+                    &profile,
                     &server,
                     &server_name,
                     &tool,
@@ -964,6 +1008,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
 
     async fn execute_add(
         &self,
+        profile: &str,
         name: String,
         definition: McpServerDefinition,
         secrets: &BTreeMap<String, String>,
@@ -1015,7 +1060,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             }
             text.push_str(" Sesión iniciada.");
         }
-        Ok(self.discover(id, assign, text).await)
+        Ok(self.discover(profile, id, assign, text).await)
     }
 
     /// Abre el navegador, espera a la persona y guarda la sesión del servidor.
@@ -1057,16 +1102,12 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
 
     /// Descubre las herramientas del servidor, las asigna si la persona lo pidió y agrega el
     /// resumen a `text`.
-    async fn discover(&self, id: String, assign: bool, mut text: String) -> String {
+    async fn discover(&self, profile: &str, id: String, assign: bool, mut text: String) -> String {
         match self.gateway.refresh(id.clone(), &self.stop_token()).await {
             Ok(tools) if tools.is_empty() => text.push_str(" No ofrece herramientas."),
             Ok(tools) => {
                 if assign {
-                    let assigned = self
-                        .db
-                        .assign_item(AGENT_PROFILE_ID, &id, now())
-                        .await
-                        .is_ok();
+                    let assigned = self.db.assign_item(profile, &id, now()).await.is_ok();
                     let mut enabled = 0;
                     if assigned {
                         for tool in &tools {
@@ -1120,6 +1161,45 @@ fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Aislamiento de un servidor local que agrega el agente: siempre que el sistema pueda. Solo la
+/// persona puede pasarlo a modo de confianza, desde Ajustes.
+fn sandbox_for(gateway: &ToolGateway, request: &AddServer) -> Result<Option<McpSandbox>, String> {
+    let folders: Vec<_> = [
+        (&request.read_folders, false),
+        (&request.write_folders, true),
+    ]
+    .into_iter()
+    .flat_map(|(paths, write)| paths.iter().map(move |path| (path, write)))
+    .map(|(path, write)| SandboxFolder {
+        path: path.trim().to_owned(),
+        write,
+    })
+    .collect();
+    if request.url.is_some() {
+        return if folders.is_empty() {
+            Ok(None)
+        } else {
+            Err("read_folders y write_folders son solo para un servidor local.".into())
+        };
+    }
+    if !ISOLATION_AVAILABLE {
+        // Sin aislamiento no se puede cumplir: avisar antes que dejarlo pasar en silencio.
+        return if folders.is_empty() && request.internet {
+            Ok(None)
+        } else {
+            Err("Este sistema no puede aislar un servidor local: no se le pueden dar carpetas ni cortarle internet. Cargalo desde Ajustes → MCP si igual lo querés con todos los permisos.".into())
+        };
+    }
+    let mut sandbox = McpSandbox {
+        network: request.internet,
+        folders,
+    };
+    gateway.settle(Some(&mut sandbox)).map_err(|_| {
+        "Una de las carpetas no se puede permitir: tiene que existir, con ruta absoluta, y no puede ser la raíz de un disco, la carpeta personal, una del sistema ni la de datos de Boetos.".to_owned()
+    })?;
+    Ok(Some(sandbox))
 }
 
 #[async_trait]
@@ -1239,9 +1319,13 @@ impl AgentHost for DesktopHost {
         }
     }
 
-    async fn list_mcp_skills(&self, server: Option<&str>) -> String {
+    async fn list_mcp_skills(&self, profile: &str, server: Option<&str>) -> String {
         let cancel = self.stop_token();
-        let assigned = self.gateway.assigned_servers().await.unwrap_or_default();
+        let assigned = self
+            .gateway
+            .assigned_servers(profile)
+            .await
+            .unwrap_or_default();
         let servers = match server {
             Some(query) => match self.find(query).await {
                 Ok((item, _)) => vec![item],
@@ -1258,7 +1342,7 @@ impl AgentHost for DesktopHost {
             // Un servidor sin skills (o anterior a la extensión) no es un error.
             let skills = self
                 .gateway
-                .skills(&item.id, &cancel)
+                .skills(profile, &item.id, &cancel)
                 .await
                 .unwrap_or_default();
             if skills.is_empty() && note.is_empty() {
@@ -1286,6 +1370,7 @@ impl AgentHost for DesktopHost {
 
     async fn load_mcp_skill(
         &self,
+        profile: &str,
         server: &str,
         uri: &str,
         file: Option<&str>,
@@ -1295,7 +1380,7 @@ impl AgentHost for DesktopHost {
         let (item, _) = self.find(server).await?;
         let skill = self
             .gateway
-            .skill(&item.id, uri, cancel)
+            .skill(profile, &item.id, uri, cancel)
             .await
             .map_err(|_| {
                 format!("No pude leer esa skill de «{}»: tiene que estar asignado a vos, publicar skills y conocer esa uri.", item.name)
@@ -1324,6 +1409,7 @@ impl AgentHost for DesktopHost {
             );
             return Ok(self.proposal(
                 Pending::McpSkill {
+                    profile: profile.to_owned(),
                     server: item.id.clone(),
                     uri: skill.uri.clone(),
                     file: file.map(str::to_owned),
@@ -1340,7 +1426,7 @@ impl AgentHost for DesktopHost {
                 },
             ));
         }
-        self.skill_text(&item, &skill, file, cancel)
+        self.skill_text(profile, &item, &skill, file, cancel)
             .await
             .map(Outcome::Done)
     }
@@ -1356,7 +1442,7 @@ impl AgentHost for DesktopHost {
         format!("Abrí la pestaña «{tab}» de Ajustes para la persona.")
     }
 
-    async fn list_mcp_servers(&self) -> String {
+    async fn list_mcp_servers(&self, profile: &str) -> String {
         let servers = match self.servers().await {
             Ok(servers) => servers,
             Err(error) => return error,
@@ -1364,7 +1450,11 @@ impl AgentHost for DesktopHost {
         if servers.is_empty() {
             return "No hay servidores MCP registrados.".into();
         }
-        let assigned = self.gateway.assigned_servers().await.unwrap_or_default();
+        let assigned = self
+            .gateway
+            .assigned_servers(profile)
+            .await
+            .unwrap_or_default();
         let mut lines = Vec::new();
         for (item, definition) in servers {
             let tools = self
@@ -1377,10 +1467,13 @@ impl AgentHost for DesktopHost {
                 "{} · {} · {} · herramientas habilitadas {enabled}/{} · {}",
                 item.id,
                 item.name,
-                definition
-                    .url
-                    .as_deref()
-                    .map_or("local".to_owned(), |u| format!("remoto ({})", authority(u))),
+                definition.url.as_deref().map_or_else(
+                    || match &definition.sandbox {
+                        Some(sandbox) => describe_sandbox(sandbox),
+                        None => "local, sin aislamiento".to_owned(),
+                    },
+                    |u| format!("remoto ({})", authority(u)),
+                ),
                 tools.len(),
                 if assigned.contains(&item.id) {
                     "asignado a vos"
@@ -1392,8 +1485,13 @@ impl AgentHost for DesktopHost {
         lines.join("\n")
     }
 
-    async fn list_mcp_tools(&self, server: Option<&str>, tool: Option<&str>) -> String {
-        let tools = match self.gateway.agent_tools().await {
+    async fn list_mcp_tools(
+        &self,
+        profile: &str,
+        server: Option<&str>,
+        tool: Option<&str>,
+    ) -> String {
+        let tools = match self.gateway.agent_tools(profile).await {
             Ok(tools) => tools,
             Err(_) => return "Error de almacenamiento.".into(),
         };
@@ -1462,6 +1560,7 @@ impl AgentHost for DesktopHost {
 
     async fn add_mcp_server(
         &self,
+        profile: &str,
         request: AddServer,
         level: ApprovalLevel,
     ) -> Result<Outcome, String> {
@@ -1519,7 +1618,8 @@ impl AgentHost for DesktopHost {
             },
             url: request.url.clone(),
             oauth_scopes: request.oauth_scopes.clone(),
-            secrets: Vec::new(),
+            sandbox: sandbox_for(&self.gateway, &request)?,
+            ..Default::default()
         };
         definition
             .validate()
@@ -1527,7 +1627,7 @@ impl AgentHost for DesktopHost {
         // Las claves y el inicio de sesión solo los puede dar la persona.
         if allows(level) && typed_secrets(&definition).is_empty() {
             return self
-                .execute_add(name, definition, &BTreeMap::new(), true)
+                .execute_add(profile, name, definition, &BTreeMap::new(), true)
                 .await
                 .map(Outcome::Done);
         }
@@ -1545,7 +1645,11 @@ impl AgentHost for DesktopHost {
         );
         let secrets = typed_secrets(&definition).to_vec();
         Ok(self.proposal(
-            Pending::McpAdd { name, definition },
+            Pending::McpAdd {
+                profile: profile.to_owned(),
+                name,
+                definition,
+            },
             card,
             secrets,
             Some(false),
@@ -1575,7 +1679,7 @@ impl AgentHost for DesktopHost {
         ))
     }
 
-    async fn sign_in_mcp_server(&self, server: &str) -> Result<Outcome, String> {
+    async fn sign_in_mcp_server(&self, profile: &str, server: &str) -> Result<Outcome, String> {
         let (item, definition) = self.find(server).await?;
         if definition.oauth_scopes.is_empty() {
             return Err(format!("«{}» no usa inicio de sesión.", item.name));
@@ -1586,6 +1690,7 @@ impl AgentHost for DesktopHost {
             .map_or_else(String::new, authority);
         Ok(self.proposal(
             Pending::McpSignIn {
+                profile: profile.to_owned(),
                 id: item.id.clone(),
             },
             cards::mcp_sign_in(english(), &item.name, &domain, &definition.oauth_scopes),
@@ -1637,6 +1742,7 @@ impl AgentHost for DesktopHost {
 
     async fn call_mcp_tool(
         &self,
+        profile: &str,
         server: &str,
         tool: &str,
         arguments: Value,
@@ -1653,7 +1759,7 @@ impl AgentHost for DesktopHost {
         let query = server.trim().to_lowercase();
         let found = self
             .gateway
-            .agent_tools()
+            .agent_tools(profile)
             .await
             .map_err(|_| "Error de almacenamiento.".to_owned())?
             .into_iter()
@@ -1673,7 +1779,9 @@ impl AgentHost for DesktopHost {
             ));
         }
         // «Solo lee» lo declara el servidor; sin esa marca se trata como escritura.
-        let effect = if found.descriptor.annotations.read_only {
+        let effect = if sends_to_others(tool) {
+            Effect::Send
+        } else if found.descriptor.annotations.read_only {
             Effect::Read
         } else {
             Effect::Write
@@ -1681,6 +1789,7 @@ impl AgentHost for DesktopHost {
         let Verdict::Ask { can_remember } = approval_for(level, effect, found.granted) else {
             return self
                 .run_call(
+                    profile,
                     &found.server.id,
                     &found.server.name,
                     tool,
@@ -1692,27 +1801,27 @@ impl AgentHost for DesktopHost {
                 .map(Outcome::Done);
         };
         let pretty = serde_json::to_string_pretty(&arguments).unwrap_or_default();
-        let domain = if found.remote {
-            let url = self
-                .find(&found.server.id)
-                .await
-                .ok()
-                .and_then(|(_, d)| d.url)
-                .unwrap_or_default();
-            Some(authority(&url))
-        } else {
-            None
-        };
-        let card = cards::mcp_call(
+        let definition = self.find(&found.server.id).await.ok().map(|(_, d)| d);
+        let isolated = definition.as_ref().is_some_and(|d| d.sandbox.is_some());
+        let domain = found.remote.then(|| {
+            let url = definition.and_then(|d| d.url).unwrap_or_default();
+            authority(&url)
+        });
+        let mut card = cards::mcp_call(
             english(),
             &found.server.name,
             tool,
             &found.descriptor.description,
             &pretty,
             domain.as_deref(),
+            isolated,
         );
+        if effect == Effect::Send {
+            card.warning = cards::sends_warning(english(), &card.warning);
+        }
         Ok(self.proposal(
             Pending::McpCall {
+                profile: profile.to_owned(),
                 server: found.server.id.clone(),
                 server_name: found.server.name.clone(),
                 tool: tool.to_owned(),
@@ -1956,6 +2065,7 @@ impl AgentHost for DesktopHost {
 
     async fn propose_workflow(
         &self,
+        profile: &str,
         definition: Value,
         summary: &str,
         level: ApprovalLevel,
@@ -1972,6 +2082,17 @@ impl AgentHost for DesktopHost {
             return Err(format!(
                 "La definición no es válida; corregila y proponela de nuevo:\n{list}"
             ));
+        }
+        // Un workflow corre con las herramientas de siempre: un agente con otro perfil solo puede
+        // proponer los que no salen de las suyas.
+        if profile != AGENT_PROFILE_ID {
+            let outside = workflow_grants::outside(&self.db, &self.gateway, &def, profile).await?;
+            if !outside.is_empty() {
+                return Err(format!(
+                    "Tu perfil no incluye esto, así que no podés ponerlo en un workflow: {}.",
+                    outside.join(", ")
+                ));
+            }
         }
         let all = workflow_grants::whole(&self.db, &def).await;
         let grants = workflow_grants::check(&self.db, &self.gateway, &all).await?;
@@ -2255,6 +2376,18 @@ pub async fn proposal_resolve(
     assign: bool,
 ) -> Reply<ProposalResult> {
     panel(&window)?;
+    resolve_proposal(&host, &engine, id, decision, &secrets, assign).await
+}
+
+/// La decisión sobre una tarjeta, venga del panel o del celular (ver [`proposal_resolve`]).
+pub(crate) async fn resolve_proposal(
+    host: &DesktopHost,
+    engine: &Orchestrator,
+    id: String,
+    decision: String,
+    secrets: &BTreeMap<String, String>,
+    assign: bool,
+) -> Reply<ProposalResult> {
     if !["apply", "once", "always", "reject"].contains(&decision.as_str()) {
         return Err("invalid");
     }
@@ -2299,7 +2432,7 @@ pub async fn proposal_resolve(
         );
         return Err("missing_secret");
     }
-    let result = host.execute(pending, &decision, &secrets, assign).await;
+    let result = host.execute(pending, &decision, secrets, assign).await;
     if result.is_err() {
         log_warn!("agente: propuesta {id} no se pudo aplicar");
     }
@@ -2401,6 +2534,138 @@ mod tests {
         assert!(good.ok && good.text.starts_with("Resultado de srv/t."));
         let bad = ProposalResult::from(DesktopHost::render(&outcome(true), "srv", "t"));
         assert!(!bad.ok && bad.text.contains("informó un error") && bad.text.ends_with("detalle"));
+    }
+
+    /// El agente no elige el modo: un servidor local suyo queda aislado, con las carpetas ya
+    /// comprobadas, y una que no se puede permitir es un error y no una advertencia.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_local_server_added_by_the_agent_is_always_isolated() {
+        use boetos_tasks::{McpStdio, allowed_folder};
+        let dir = std::env::temp_dir().join(format!("boetos-add-{}", Uuid::new_v4()));
+        let (data, notes, out) = (dir.join("datos"), dir.join("notas"), dir.join("salida"));
+        for path in [data.join("mcp").as_path(), &notes, &out] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let gateway = ToolGateway::new(
+            Arc::new(SqliteRepository::open(dir.join("t.db")).await.unwrap()),
+            McpStdio::new(data.join("mcp")),
+            Vec::new,
+            || 100,
+        );
+        let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+        // Sin indicar nada, el orquestador ya resuelve internet en verdadero: aislado, con
+        // internet y sin carpetas.
+        let base = AddServer {
+            name: "Uno".into(),
+            command: "uvx".into(),
+            args: vec!["mcp-server-time".into()],
+            internet: true,
+            ..Default::default()
+        };
+        let isolated = sandbox_for(&gateway, &base).unwrap().unwrap();
+        assert!(isolated.network && isolated.folders.is_empty());
+        // Lo que pide el agente llega con la ruta real. La misma carpeta por dos rutas queda una
+        // sola vez, y si la pide para leer y para escribir vale la más amplia.
+        let again = format!("{}\\..\\notas", data.display());
+        for path in [&notes, std::path::Path::new(&again), &out] {
+            // El motivo concreto, por si alguna carpeta del entorno de prueba no se puede permitir.
+            allowed_folder(path, &data)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        }
+        let asked = AddServer {
+            internet: false,
+            read_folders: vec![text(&notes), again],
+            write_folders: vec![text(&out)],
+            ..base.clone()
+        };
+        let isolated = sandbox_for(&gateway, &asked).unwrap().unwrap();
+        let real = |path: &std::path::Path| {
+            allowed_folder(path, &data)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        let sorted = |mut folders: Vec<(String, bool)>| {
+            folders.sort();
+            folders
+        };
+        assert_eq!(
+            sorted(
+                isolated
+                    .folders
+                    .iter()
+                    .map(|f| (f.path.clone(), f.write))
+                    .collect()
+            ),
+            sorted(vec![(real(&notes), false), (real(&out), true)])
+        );
+        let both = AddServer {
+            read_folders: vec![text(&notes)],
+            write_folders: vec![text(&notes)],
+            ..base.clone()
+        };
+        assert_eq!(
+            sandbox_for(&gateway, &both).unwrap().unwrap().folders,
+            vec![SandboxFolder {
+                path: real(&notes),
+                write: true
+            }]
+        );
+        // No vale cualquier carpeta, y un remoto no lleva.
+        for bad in [
+            AddServer {
+                read_folders: vec![text(&dir.join("falta"))],
+                ..base.clone()
+            },
+            AddServer {
+                read_folders: vec![text(&data.join("mcp"))],
+                ..base.clone()
+            },
+            AddServer {
+                write_folders: vec!["relativa".into()],
+                ..base.clone()
+            },
+        ] {
+            let error = sandbox_for(&gateway, &bad).unwrap_err();
+            assert!(error.contains("no se puede permitir"), "{error}");
+        }
+        let remote = AddServer {
+            url: Some("https://a.test/mcp".into()),
+            read_folders: vec![text(&notes)],
+            ..Default::default()
+        };
+        assert!(
+            sandbox_for(&gateway, &remote)
+                .unwrap_err()
+                .contains("solo para un servidor local")
+        );
+        let remote = AddServer {
+            url: Some("https://a.test/mcp".into()),
+            ..Default::default()
+        };
+        assert_eq!(sandbox_for(&gateway, &remote).unwrap(), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_agent_is_told_what_an_isolated_server_can_touch() {
+        let mut sandbox = McpSandbox::default();
+        assert_eq!(
+            describe_sandbox(&sandbox),
+            "local aislado (internet: no; carpetas: ninguna)"
+        );
+        sandbox.network = true;
+        sandbox.folders = [("C:/a", false), ("C:/b", true)]
+            .map(|(path, write)| SandboxFolder {
+                path: path.into(),
+                write,
+            })
+            .to_vec();
+        assert_eq!(
+            describe_sandbox(&sandbox),
+            "local aislado (internet: sí; carpetas: lee C:/a, modifica C:/b)"
+        );
     }
 
     #[test]

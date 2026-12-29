@@ -7,6 +7,8 @@
   import { lookup, t } from '../shared/i18n.svelte';
   import { act, orchestra, startOrchestra } from './orchestra.svelte';
 
+  let { onchat = undefined }: { onchat?: (project: string) => void } = $props();
+
   let adding = $state(false);
   let name = $state('');
   let path = $state('');
@@ -40,6 +42,9 @@
             <Icon name="folder" size={18} />
             <strong>{project.name}</strong>
             <span class="grow"></span>
+            {#if onchat}
+              <Btn icon="plus" label={t('projects.chat')} variant="outline" data-testid="project-chat" onclick={() => onchat(project.id)} />
+            {/if}
             <Btn icon="trash" label={t('projects.remove')} variant="danger" data-testid="project-remove" onclick={async () => { if (await confirmAction(t('projects.removeAsk'))) await act({ action: 'remove_project', id: project.id }); }} />
           </div>
           <p class="path">{project.path}</p>

@@ -1,0 +1,106 @@
+/* La paleta de fábrica del panel (src/panel). */
+:root {
+  color-scheme: dark;
+  --base: #0b1a24;
+  --surface: #10252f;
+  --line: #28414c;
+  --ink: #edfaf8;
+  --muted: #a4bfca;
+  --aqua: #a9f4dd;
+  --accent-ink: #0f3440;
+  --field: #132f3a;
+  --outline: #3b5c67;
+  --raised: #1b3641;
+  --warn: #e0a030;
+  color: var(--ink);
+  font: 16px/1.45 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--base); }
+html.scanning, html.scanning body { background: transparent; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+main {
+  position: relative; height: 100%; display: flex; flex-direction: column; gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
+}
+h1 { margin: 0; font-size: 1.15rem; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+header { flex: none; display: flex; align-items: center; gap: 4px; }
+button {
+  min-height: 44px; padding: 8px 14px; font: inherit; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+}
+/* Botones de solo icono (Btn del escritorio), al tamaño de un dedo. */
+.icon-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; padding: 10px; border: 0; background: transparent; color: var(--muted); }
+.icon-btn.solid { background: var(--aqua); border-color: var(--aqua); color: var(--accent-ink); }
+.icon-btn.danger { color: #ffb4a8; }
+button:disabled { opacity: .5; }
+.center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 12px; padding: 0 24px; }
+.center p { margin: 0; color: var(--muted); }
+.center .icon-btn { width: 76px; height: 76px; border-radius: 50%; }
+.frame { flex: 1; display: flex; justify-content: center; align-items: flex-end; }
+.code { font: 700 2.6rem/1.2 monospace; letter-spacing: .2em; margin: 0; }
+
+/* Lista de chats: un bloque por proyecto. */
+.scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.with-fab { padding-bottom: 76px; }
+.group { display: grid; gap: 6px; }
+.group-head { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: .8rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.group-head h2 { margin: 0; flex: 1; min-width: 0; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row { width: 100%; display: grid; gap: 2px; padding: 10px 14px; text-align: left; border-color: transparent; border-radius: 14px; }
+.row strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row small { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .8rem; }
+.muted { margin: 0; color: var(--muted); font-size: .9rem; }
+.empty, .hint { padding: 0 4px; }
+.hint { padding-top: 8px; }
+.fab { position: absolute; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); width: 60px; height: 60px; border-radius: 50%; box-shadow: 0 6px 18px rgb(0 0 0 / .4); }
+
+/* El chat: qué va a hacer el agente acá. */
+.context { flex: none; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.chip {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 8px 0 12px;
+  color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+}
+.chip.on { color: var(--aqua); border-color: var(--aqua); }
+.chip.warning { color: var(--warn); border-color: var(--warn); }
+.chip :global(svg) { flex: none; }
+.chip select { max-width: 150px; padding: 6px 0; font: inherit; font-size: .9rem; color: inherit; background: transparent; border: 0; outline: 0; cursor: pointer; }
+.chip option { color: var(--ink); background: var(--base); }
+.message { flex: none; min-width: 0; max-width: 94%; padding: 8px 12px; border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; user-select: text; align-self: flex-start; }
+.message.user { align-self: flex-end; background: var(--field); }
+.message > p { margin: 0 0 .4em; }
+.message > :last-child { margin-bottom: 0; }
+.tool { font-size: .8rem; color: var(--muted); border-left: 2px solid var(--outline); padding-left: 8px; }
+.card { display: grid; gap: 8px; border: 1px solid var(--outline); border-radius: 10px; padding: 10px; margin: .4em 0; }
+.card > strong { overflow-wrap: anywhere; }
+.row-line { margin: 0; }
+.decide { display: flex; gap: 8px; }
+.decide .icon-btn { min-width: 44px; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 50%; background: var(--base); }
+.decide .icon-btn.solid { border-color: var(--aqua); }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.option { display: flex; gap: 8px; align-items: flex-start; min-height: 32px; }
+.option input { margin-top: 5px; accent-color: var(--aqua); }
+.option small { display: block; color: var(--muted); }
+.free { width: 100%; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.listen { display: inline-flex; margin-top: 4px; }
+.listen .icon-btn { min-width: 36px; min-height: 36px; padding: 6px; }
+.error { flex: none; margin: 0; color: #ffb4a8; }
+.notice { flex: none; margin: 0; padding: 0 4px; color: var(--aqua); font-size: .9rem; }
+
+/* Una sola barra de escritura, como en las apps de mensajería: el texto y una sola acción. */
+.composer {
+  flex: none; display: flex; align-items: flex-end; gap: 4px;
+  padding: 4px 4px 4px 16px; background: var(--field); border: 1px solid var(--line); border-radius: 28px;
+}
+.composer:focus-within { border-color: var(--aqua); }
+.composer textarea {
+  flex: 1; min-width: 0; max-height: 132px; resize: none; font: inherit; line-height: 1.4;
+  color: var(--ink); background: transparent; border: 0; outline: 0; padding: 11px 0;
+}
+.composer textarea::placeholder { color: var(--muted); }
+.composer .icon-btn { width: 46px; height: 46px; min-width: 46px; padding: 0; border-radius: 50%; }

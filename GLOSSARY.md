@@ -19,18 +19,19 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Preferencia | Ajuste del host guardado por clave (idioma, proveedor, shell, retención, chat). Un valor ausente o inválido se lee como el predeterminado. |
 | Agente | Agente configurable: nombre, prompt de sistema, modelo, límite de vueltas por ejecución y permiso para delegar. Su rol es `main` o `sub`. |
 | Agente principal | El único agente con rol `main`; habla con la persona y coordina. |
+| Agente temporal | Subagente que Boetos crea para una sola tarea: admite una ejecución y al terminar deja de listarse; su historial se conserva. No confundir con perfil temporal, que es un perfil de modelo con vencimiento. |
 | Coordinador | Agente principal y único punto de entrada de las solicitudes del usuario. Resuelve o delega en subagentes y consolida resultados. No confundir con el servicio de tareas ni con el coordinador de revisión, que es código: reparte una revisión por grupos dentro de un mismo intento. |
 | Subagente | Agente con rol `sub`: ejecuta lo que le delega otro agente, registrado como ejecución hija. |
 | Ejecución | Una vuelta de un agente sobre un objetivo, con estado propio (`queued`, `running`, `completed`, `failed`, `cancelled`) y origen (`chat`, `schedule`, `hook`, `delegate`). No pasa por el servicio de tareas; una delegación crea una ejecución hija. |
 | Paso | Línea del registro observable de una ejecución: texto del modelo, acción pedida, resultado devuelto por el anfitrión o nota del sistema. |
 | Servicio de tareas | Conjunto de casos de uso Rust que inicia, cancela, recupera y proyecta tareas. Es código determinista, no un agente. |
-| Perfil | Par proveedor y modelo con un nivel de razonamiento, que recibe asignaciones del catálogo. Clases: predefinido (derivado al arrancar, no se guarda), permanente y temporal (con prompt propio y vencimiento). |
+| Perfil | Par proveedor y modelo con un nivel de razonamiento, que recibe asignaciones del catálogo. Clases: predefinido (derivado al arrancar, no se guarda), permanente y temporal (con prompt propio y vencimiento). Un agente puede tener uno: corre con su modelo, su nivel y sus capacidades asignadas; sin perfil usa las del predefinido Rápido. |
 | Skill | Texto de solo instrucciones que se suma al contexto de los agentes. No contiene código ni concede permisos. La que crea un agente pide permiso según el nivel de aprobación. |
 | Skill aprendida | La que guarda la app cuando el modelo corrige una acción que había armado mal. Su texto sale del catálogo de acciones. |
 | Catálogo | Conjunto de servidores MCP y skills instalados (ítems del catálogo) y sus asignaciones por perfil. Las herramientas cuelgan de cada servidor y no son ítems. No confundir con catálogo evaluado: los modelos que Boetos probó y puede ofrecer como predeterminados. |
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
-| Servidor MCP | Programa local que Boetos lanza, con los permisos de la persona, o servicio remoto por HTTP que ofrece herramientas. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
+| Servidor MCP | Programa local que Boetos lanza, aislado o en modo de confianza, o servicio remoto por HTTP que ofrece herramientas. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
 | Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
 | Tope de ejecución | Tiempo y tokens máximos de cada ejecución de un agente o respuesta del chat. Al pasarse, se detiene con un error claro. |
 | Retención | Días de actividad terminada que se conservan. De fábrica, todo. No alcanza a mensajes, memorias ni chats fijados. |
@@ -67,7 +68,8 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Evento de hook | Suceso interno que un hook puede escuchar: `app_started`, `run_completed`, `run_failed`, `conversation_message`. |
 | Grupo de acciones | Acciones de un mismo tema que se le ofrecen juntas al modelo; pide los que le faltan con `load_actions`. |
 | Acción | Pedido del modelo, como función nativa o en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
-| Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Boetos solo la mira. |
+| Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Fuera de sus chats, Boetos solo la mira. |
+| Chat de proyecto | Conversación vinculada a un proyecto: el agente recibe su `AGENTS.md` y puede leer, editar y ejecutar en esa carpeta según el nivel del chat ([ADR-0019](Docs/adr/0019-chats-de-proyecto.md)). |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
 | Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
 | Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. No confundir con el resultado de una ejecución de agente, que es texto del modelo sin validar. |
@@ -84,4 +86,8 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Cuenta de ChatGPT (Sign in with ChatGPT) | Familia de proveedor que usa los modelos con el plan de ChatGPT de la persona, sin clave de API: inicia sesión en el sitio de OpenAI (PKCE y redirección de loopback) y los tokens se guardan en el almacén del SO. Ver [ADR-0010](Docs/adr/0010-cuenta-de-chatgpt.md). |
 | Propuesta | Algo que el agente quiere hacer y que necesita a la persona (un ajuste sensible, agregar un servidor MCP, usar una herramienta). No se ejecuta: queda en el host y el chat muestra una tarjeta con «Aprobar» o «Rechazar». Viaja como bloque `boetos-proposal`; la decisión vuelve como `boetos-resolution`. |
 | Permiso «siempre» | Permiso de la persona para que el agente use una herramienta MCP sin preguntar cada vez. Queda atado al descriptor de la herramienta (si el servidor la cambia, deja de regir) y se revoca en Ajustes → MCP. |
-| Servidor MCP remoto | Servidor MCP al que Boetos habla por HTTP (https) en lugar de lanzar un programa; su token vive en el almacén del SO. No confundir con el servidor local, que es un proceso en el equipo. |
+| Servidor MCP remoto | Servidor MCP al que Boetos habla por HTTP (https) en lugar de lanzar un programa; su token vive en el almacén del SO. No confundir con el servidor local, que es un proceso en el equipo.
+| Servidor aislado | Servidor MCP local que en Windows corre dentro de un contenedor propio: solo ve su carpeta, su archivo, los programas que lo ejecutan, las carpetas permitidas y, si se le dio, internet. Es el modo de un servidor nuevo ([ADR-0016](Docs/adr/0016-aislamiento-de-servidores-mcp-locales.md)). No confundir con una carpeta de datos aislada (`BOETOS_DATA_DIR`), que es para pruebas. |
+| Celular vinculado | Teléfono cuya llave pública la persona aceptó en la PC (QR y código de 6 dígitos). Lee y escribe en los chats, elige su nivel y proyecto y decide las tarjetas de acciones ([ADR-0018](Docs/adr/0018-acceso-desde-el-celular.md), [ADR-0020](Docs/adr/0020-el-telefono-decide-y-usa-los-niveles.md)). |
+| Modo de confianza | Modo de un servidor MCP local que corre con todos los permisos de la persona, sin aislamiento. Lo elige la persona; el agente no puede pasarlo. |
+| Carpeta permitida | Carpeta de la persona que un servidor aislado puede leer, o leer y escribir. No puede ser un disco entero, una ruta de red, la carpeta personal, una del sistema ni la de datos de Boetos. Quitarla retira el permiso. |

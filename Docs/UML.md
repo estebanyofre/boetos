@@ -90,7 +90,7 @@ Al reiniciar la app, todo intento activo (`queued`, `running` o `cancelling`) pa
 
 ## Estados de una ejecución de agente
 
-Una ejecución (`agent_run`) no es un intento: la corre el `Orchestrator` y no tiene etapas, tiene pasos.
+Una ejecución (`agent_run`) no es un intento: la corre el `Orchestrator` y no tiene etapas de tarea, tiene pasos; las que ve el avatar al delegar desde un chat son efímeras ([protocolo](AGENT_PROTOCOL.md)).
 
 ```mermaid
 stateDiagram-v2

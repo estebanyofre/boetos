@@ -18,6 +18,7 @@ fn draft(name: &str) -> AgentDraft {
         model: String::new(),
         max_steps: 6,
         can_delegate: false,
+        profile_id: String::new(),
     }
 }
 

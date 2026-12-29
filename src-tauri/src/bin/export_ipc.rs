@@ -58,6 +58,10 @@ fn main() -> io::Result<()> {
         contract::ChatModelView::decl(&config),
         contract::ChatFragment::decl(&config),
         contract::SkillAction::decl(&config),
+        contract::RemoteAction::decl(&config),
+        contract::RemoteView::decl(&config),
+        contract::RemotePairingView::decl(&config),
+        contract::RemoteDeviceView::decl(&config),
         contract::ThemeEffectView::decl(&config),
         contract::ThemePaletteView::decl(&config),
         contract::ThemeEllipseView::decl(&config),
@@ -96,6 +100,8 @@ fn main() -> io::Result<()> {
         contract::WorkflowPause::decl(&config),
         contract::WorkflowSchedulerInput::decl(&config),
         contract::McpAction::decl(&config),
+        contract::McpFolderView::decl(&config),
+        contract::McpSandboxView::decl(&config),
         contract::McpToolView::decl(&config),
         contract::McpServerView::decl(&config),
         contract::McpAuditView::decl(&config),
@@ -208,6 +214,10 @@ fn main() -> io::Result<()> {
     output.push_str(&format!(
         "export const WORKFLOW_CHANGED_EVENT = {:?};\n",
         contract::WORKFLOW_CHANGED_EVENT
+    ));
+    output.push_str(&format!(
+        "export const REMOTE_CHANGED_EVENT = {:?};\n",
+        contract::REMOTE_CHANGED_EVENT
     ));
     output.push_str(&format!(
         "export const SCHEMA_VERSION = {};\n",

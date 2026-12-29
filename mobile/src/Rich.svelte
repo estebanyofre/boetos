@@ -1,0 +1,104 @@
+<script lang="ts">
+  /**
+   * Un mensaje como lo muestra el panel: Markdown, herramientas usadas, preguntas y tarjetas.
+   * La interpretación y el Markdown son los del escritorio; acá solo cambian los controles.
+   */
+  import Btn from '../../src/shared/Btn.svelte';
+  import Markdown from '../../src/shared/Markdown.svelte';
+  import type { ProposalStatus } from '../../src/shared/proposals';
+  import {
+    answersMessage, buildAnswers, isAnswered, splitBlocks,
+    type BlockStatus, type Pick, type QuestionBlock,
+  } from '../../src/shared/questions';
+  import { splitToolNotes } from '../../src/shared/tool-notes';
+  import { phoneDecidable } from './state.ts';
+  import { t } from './texts.ts';
+
+  let { content, proposals, questions, onanswer, ondecide }: {
+    content: string;
+    proposals: Map<string, ProposalStatus>;
+    questions: Map<string, BlockStatus>;
+    /** Ausente si no se puede contestar desde acá. */
+    onanswer?: (message: string) => void;
+    /** Ausente si no se puede decidir desde acá. */
+    ondecide?: (card: string, decision: 'once' | 'reject') => void;
+  } = $props();
+
+  let picks = $state<Record<string, Pick>>({});
+
+  function toggle(question: string, option: string, multiple: boolean) {
+    const pick = (picks[question] ??= { ids: [], other: '' });
+    if (pick.ids.includes(option)) pick.ids = pick.ids.filter((id) => id !== option);
+    else pick.ids = multiple ? [...pick.ids, option] : [option];
+  }
+
+  function answer(block: QuestionBlock) {
+    onanswer?.(answersMessage(buildAnswers(block, $state.snapshot(picks))));
+  }
+</script>
+
+{#each splitBlocks(content) as segment, index (index)}
+  {#if typeof segment === 'string'}
+    {#each splitToolNotes(segment) as part, i (i)}
+      {#if part.kind === 'tool'}<p class="tool">⚙ {part.label}</p>{:else}<Markdown source={part.text} />{/if}
+    {/each}
+  {:else if segment.kind === 'questions'}
+    {const status = $derived(questions.get(segment.block.id)?.status ?? 'pending')}
+    <div class="card">
+      {#each segment.block.questions as question (question.id)}
+        <fieldset disabled={status !== 'pending' || !onanswer}>
+          <legend>{question.question}</legend>
+          {#if question.description}<p class="muted">{question.description}</p>{/if}
+          {#each question.options as option (option.id)}
+            {const picked = $derived(picks[question.id]?.ids.includes(option.id) ?? false)}
+            <label class="option">
+              <input type={question.multiple ? 'checkbox' : 'radio'} checked={picked}
+                onclick={() => toggle(question.id, option.id, question.multiple)} />
+              <span>{option.free ? t('other') : option.label}{#if option.description}<small>{option.description}</small>{/if}</span>
+            </label>
+            {#if option.free && picked}
+              <input class="free" type="text" aria-label={t('other')} value={picks[question.id].other}
+                oninput={(event) => { picks[question.id].other = event.currentTarget.value; }} />
+            {/if}
+          {/each}
+        </fieldset>
+      {/each}
+      {#if status === 'pending' && onanswer}
+        <Btn icon="send" label={t('answer')} variant="solid" size={22}
+          disabled={!segment.block.questions.every((question) => isAnswered(picks[question.id]))}
+          onclick={() => answer(segment.block)} />
+      {:else}
+        <p class="muted">{t(status === 'answered' ? 'answered' : status === 'dismissed' ? 'dismissed' : 'answerOnComputer')}</p>
+      {/if}
+    </div>
+  {:else if segment.kind === 'proposal'}
+    {const status = $derived(proposals.get(segment.block.id))}
+    {const decidable = $derived(status?.status !== 'resolved' && !!ondecide && phoneDecidable(segment.block))}
+    <div class="card">
+      <strong>{segment.block.title}</strong>
+      {#each segment.block.rows as row, r (r)}<p class="row-line"><span class="muted">{row.label}:</span> {row.value}</p>{/each}
+      {#if segment.block.warning}<p class="error">{segment.block.warning}</p>{/if}
+      {#if decidable}
+        <div class="decide">
+          <Btn icon="check" label={t('allow')} variant="solid" size={22}
+            onclick={() => ondecide?.(segment.block.id, 'once')} />
+          <Btn icon="close" label={t('reject')} variant="danger" size={22}
+            onclick={() => ondecide?.(segment.block.id, 'reject')} />
+        </div>
+      {:else}
+        <p class="muted">{status?.status === 'resolved' ? status.resolution.text : t('decideOnComputer')}</p>
+      {/if}
+    </div>
+  {:else if segment.kind === 'change'}
+    <div class="card">
+      <strong>{segment.block.title}</strong>
+      <p class="row-line">{segment.block.from} → {segment.block.to}</p>
+    </div>
+  {:else if segment.kind === 'resolution'}
+    <p class="muted">{segment.resolution.text}</p>
+  {:else}
+    {#each segment.answers.answers as item (item.id)}
+      <p class="row-line"><span class="muted">{item.question}</span><br />{[...item.selected, item.other].filter(Boolean).join(', ')}</p>
+    {/each}
+  {/if}
+{/each}

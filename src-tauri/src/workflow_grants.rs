@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use boetos_tasks::{AgentTool, SqliteRepository, ToolGateway};
+use boetos_tasks::{AGENT_PROFILE_ID, AgentTool, SqliteRepository, ToolGateway, sends_to_others};
 use boetos_workflows::{Workflow, WorkflowLookup, WorkflowStore, split_kind, with_sub_workflows};
 
 /// Sub-workflows ya cargados (el análisis es síncrono).
@@ -101,10 +101,74 @@ pub async fn check(
     if def.permissions.mcp.is_empty() {
         return Ok(Grants::default());
     }
+    // Un workflow corre solo: lo que envía o invita no puede quedar aprobado de antemano.
+    let sending: Vec<&str> = def
+        .permissions
+        .mcp
+        .iter()
+        .filter(|label| {
+            sends_to_others(
+                label
+                    .split_once(':')
+                    .map_or(label.as_str(), |(_, tool)| tool),
+            )
+        })
+        .map(String::as_str)
+        .collect();
+    if !sending.is_empty() {
+        return Err(format!(
+            "un workflow no puede enviar ni invitar a terceros: {}",
+            sending.join(", ")
+        ));
+    }
     let failed = |_| "no se pudieron leer las herramientas MCP".to_owned();
-    let tools = gateway.agent_tools().await.map_err(failed)?;
+    let tools = gateway
+        .agent_tools(AGENT_PROFILE_ID)
+        .await
+        .map_err(failed)?;
     let allowed = db.workflow_tools(def.id.clone()).await.map_err(failed)?;
     Ok(classify(&def.permissions.mcp, &tools, &allowed))
+}
+
+/// Las herramientas y servidores que `def`, con sus sub-workflows, usa y que `profile` no
+/// alcanza.
+///
+/// # Errores
+/// Texto para el modelo si no se puede leer el catálogo.
+pub async fn outside(
+    db: &SqliteRepository,
+    gateway: &ToolGateway,
+    def: &Workflow,
+    profile: &str,
+) -> Result<Vec<String>, String> {
+    let failed = |_| "no se pudieron leer las herramientas MCP".to_owned();
+    let subs = sub_workflows(db, def).await;
+    let tools = gateway.agent_tools(profile).await.map_err(failed)?;
+    let all = with_sub_workflows(def, &subs);
+    let mut outside = classify(&all.permissions.mcp, &tools, &[]).unavailable;
+    // Leer un recurso no declara herramienta: se mira el servidor de cada nodo.
+    let assigned = gateway.assigned_servers(profile).await.map_err(failed)?;
+    let allowed: Vec<String> = gateway
+        .servers()
+        .await
+        .map_err(failed)?
+        .into_iter()
+        .filter(|(item, _)| assigned.contains(&item.id))
+        .flat_map(|(item, _)| [item.id, item.name.to_lowercase()])
+        .collect();
+    for node in std::iter::once(def)
+        .chain(subs.0.values())
+        .flat_map(|workflow| &workflow.nodes)
+    {
+        if split_kind(&node.kind).is_none_or(|(name, _)| name != "mcp.read_resource") {
+            continue;
+        }
+        let server = node.params["server"].as_str().unwrap_or_default().trim();
+        if !allowed.iter().any(|known| *known == server.to_lowercase()) {
+            outside.push(format!("recursos de «{server}»"));
+        }
+    }
+    Ok(outside)
 }
 
 /// Permite a ese workflow usar sus herramientas, y ninguna otra. Solo tras una decisión de la

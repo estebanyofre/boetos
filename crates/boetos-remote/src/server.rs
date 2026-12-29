@@ -1,0 +1,563 @@
+//! Lado de la PC: acepta conexiones, vincula aparatos y atiende sus pedidos.
+
+use std::{
+    future::Future,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+use async_trait::async_trait;
+use iroh::{
+    Endpoint, PublicKey,
+    endpoint::{Connection, RecvStream, SendStream},
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Semaphore, mpsc, oneshot};
+
+use crate::{
+    Network,
+    pairing::{Offer, code},
+    protocol::{
+        self, ALPN, ChatSummary, MAX_TEXT_BYTES, Overview, RemoteMessage, Request, Response,
+    },
+};
+
+/// Cuánto vale un QR.
+const OFFER_TTL: Duration = Duration::from_secs(120);
+/// Cuánto se espera que la persona confirme el código en la PC.
+const CONFIRM_TTL: Duration = Duration::from_secs(60);
+/// Cuánto puede tardar en llegar un pedido una vez abierto su flujo.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Cuánto se espera un relay antes de armar el QR.
+const ONLINE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Conexiones de aparatos sin vincular atendidas a la vez.
+const MAX_STRANGERS: usize = 4;
+const MAX_NAME_CHARS: usize = 60;
+/// Aparatos vinculados como máximo.
+const MAX_DEVICES: usize = 10;
+
+/// Un celular vinculado. `id` es su llave pública.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    /// Segundos desde 1970.
+    pub added_at: u64,
+}
+
+/// Dónde quedan los aparatos vinculados.
+pub trait DeviceStore: Send + Sync + 'static {
+    /// Reemplaza la lista guardada.
+    ///
+    /// # Errores
+    /// Si no se pudo guardar; la vinculación o el olvido no se hacen.
+    fn save(&self, devices: &[Device]) -> Result<(), String>;
+}
+
+/// Lo que va pasando mientras se contesta un mensaje.
+#[derive(Debug, Clone)]
+pub enum Progress {
+    /// El mensaje de la persona quedó guardado.
+    Accepted(RemoteMessage),
+    /// Un tramo más de la respuesta.
+    Text(String),
+}
+
+/// Lo que la PC hace por un celular vinculado. Los errores son códigos estables.
+#[async_trait]
+pub trait RemoteHost: Send + Sync + 'static {
+    /// Los chats (el más relevante primero) y los proyectos.
+    async fn chats(&self) -> Result<Overview, String>;
+
+    /// Crea un chat con ese nivel y proyecto (vacío: ninguno).
+    async fn create(
+        &self,
+        title: String,
+        approval: String,
+        project: String,
+    ) -> Result<ChatSummary, String>;
+
+    /// Cambia el nivel o el proyecto de un chat; lo que venga en `None` queda igual.
+    async fn configure(
+        &self,
+        chat: &str,
+        approval: Option<String>,
+        project: Option<String>,
+    ) -> Result<ChatSummary, String>;
+
+    /// Los últimos mensajes de un chat y si quedaron anteriores sin mandar. El total tiene que
+    /// entrar en una trama.
+    async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String>;
+
+    /// Guarda `text`, pide la respuesta y la devuelve ya guardada. Se ejecuta aparte de la
+    /// conexión: termina aunque el celular se desconecte.
+    async fn send(
+        &self,
+        chat: String,
+        text: String,
+        progress: mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String>;
+
+    /// Aplica la decisión sobre una tarjeta del chat (solo las que se pueden decidir desde el
+    /// celular), la guarda como mensaje y, si no queda otra pendiente, pide la respuesta.
+    /// Devuelve el último mensaje guardado. Como [`send`](Self::send), no depende de la conexión.
+    async fn resolve(
+        &self,
+        chat: String,
+        card: String,
+        decision: String,
+        progress: mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String>;
+
+    /// Detiene la respuesta en curso de un chat, si la hay.
+    async fn cancel(&self, chat: &str) -> Result<(), String>;
+
+    /// Cambió la vinculación o la lista de aparatos.
+    fn changed(&self);
+}
+
+/// En qué está la vinculación.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingStatus {
+    Idle,
+    /// Hay un QR esperando que lo lean.
+    Offered {
+        payload: String,
+        seconds_left: u64,
+    },
+    /// Un aparato leyó el QR: falta que la persona compare el código.
+    Confirm {
+        name: String,
+        code: String,
+    },
+}
+
+enum Pairing {
+    Idle,
+    Offered {
+        offer: Offer,
+        until: Instant,
+    },
+    Confirm {
+        peer: PublicKey,
+        name: String,
+        code: String,
+        answer: oneshot::Sender<bool>,
+    },
+}
+
+struct State {
+    devices: Vec<Device>,
+    pairing: Pairing,
+    /// Conexiones abiertas, para cortar las de un aparato olvidado.
+    open: Vec<Connection>,
+}
+
+struct Inner {
+    endpoint: Endpoint,
+    network: Network,
+    host: Arc<dyn RemoteHost>,
+    store: Arc<dyn DeviceStore>,
+    state: Mutex<State>,
+    strangers: Semaphore,
+}
+
+impl Inner {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn known(&self, peer: &PublicKey) -> bool {
+        let id = peer.to_string();
+        self.state().devices.iter().any(|device| device.id == id)
+    }
+
+    fn offering(&self) -> bool {
+        matches!(&self.state().pairing, Pairing::Offered { until, .. } if Instant::now() < *until)
+    }
+}
+
+/// El acceso remoto de la PC, mientras está encendido.
+#[derive(Clone)]
+pub struct Server(Arc<Inner>);
+
+impl Server {
+    /// Abre el acceso con la llave privada `secret` y los aparatos ya vinculados.
+    ///
+    /// # Errores
+    /// Si no se pudo abrir la red.
+    pub async fn start(
+        secret: &[u8; 32],
+        network: Network,
+        host: Arc<dyn RemoteHost>,
+        store: Arc<dyn DeviceStore>,
+        devices: Vec<Device>,
+    ) -> Result<Self, String> {
+        let endpoint = crate::bind(secret, network, vec![ALPN.to_vec()]).await?;
+        let server = Self(Arc::new(Inner {
+            endpoint: endpoint.clone(),
+            network,
+            host,
+            store,
+            state: Mutex::new(State {
+                devices,
+                pairing: Pairing::Idle,
+                open: Vec::new(),
+            }),
+            strangers: Semaphore::new(MAX_STRANGERS),
+        }));
+        let inner = Arc::clone(&server.0);
+        tokio::spawn(async move {
+            while let Some(incoming) = endpoint.accept().await {
+                let inner = Arc::clone(&inner);
+                tokio::spawn(async move {
+                    let Ok(accepting) = incoming.accept() else {
+                        return;
+                    };
+                    if let Ok(connection) = accepting.await {
+                        serve(inner, connection).await;
+                    }
+                });
+            }
+        });
+        Ok(server)
+    }
+
+    /// Los aparatos vinculados.
+    pub fn devices(&self) -> Vec<Device> {
+        self.0.state().devices.clone()
+    }
+
+    /// En qué está la vinculación; un QR vencido cuenta como ninguno.
+    pub fn pairing(&self) -> PairingStatus {
+        match &self.0.state().pairing {
+            Pairing::Offered { offer, until } => {
+                let left = until.saturating_duration_since(Instant::now()).as_secs();
+                if left == 0 {
+                    PairingStatus::Idle
+                } else {
+                    PairingStatus::Offered {
+                        payload: offer.payload(),
+                        seconds_left: left,
+                    }
+                }
+            }
+            Pairing::Confirm { name, code, .. } => PairingStatus::Confirm {
+                name: name.clone(),
+                code: code.clone(),
+            },
+            Pairing::Idle => PairingStatus::Idle,
+        }
+    }
+
+    /// Arma un QR nuevo, que reemplaza al anterior.
+    ///
+    /// # Errores
+    /// `offline` si no hay ningún relay al alcance, `busy` si hay un aparato esperando
+    /// confirmación.
+    pub async fn offer(&self) -> Result<String, &'static str> {
+        if self.0.network == Network::Internet {
+            tokio::time::timeout(ONLINE_TIMEOUT, self.0.endpoint.online())
+                .await
+                .map_err(|_| "offline")?;
+        }
+        let offer = Offer::new(self.0.endpoint.addr());
+        let payload = offer.payload();
+        let mut state = self.0.state();
+        if matches!(state.pairing, Pairing::Confirm { .. }) {
+            return Err("busy");
+        }
+        state.pairing = Pairing::Offered {
+            offer,
+            until: Instant::now() + OFFER_TTL,
+        };
+        drop(state);
+        self.0.host.changed();
+        Ok(payload)
+    }
+
+    /// La persona contesta sobre el código que está viendo. `false` si ya no es el que espera.
+    pub fn confirm(&self, code: &str, accept: bool) -> bool {
+        let mut state = self.0.state();
+        if !matches!(&state.pairing, Pairing::Confirm { code: waiting, .. } if waiting == code) {
+            return false;
+        }
+        let Pairing::Confirm { answer, .. } = std::mem::replace(&mut state.pairing, Pairing::Idle)
+        else {
+            return false;
+        };
+        drop(state);
+        answer.send(accept).is_ok()
+    }
+
+    /// Descarta el QR o el aparato que espera confirmación.
+    pub fn cancel_pairing(&self) {
+        self.0.state().pairing = Pairing::Idle;
+        self.0.host.changed();
+    }
+
+    /// Quita un aparato y corta sus conexiones. Olvidar uno que no está no es un error.
+    ///
+    /// # Errores
+    /// Si no se pudo guardar; el aparato sigue vinculado.
+    pub fn forget(&self, id: &str) -> Result<(), String> {
+        let mut state = self.0.state();
+        let mut devices = state.devices.clone();
+        devices.retain(|device| device.id != id);
+        self.0.store.save(&devices)?;
+        state.devices = devices;
+        state.open.retain(|connection| {
+            let gone = connection.remote_id().to_string() == id;
+            if gone {
+                connection.close(1u32.into(), b"forgotten");
+            }
+            !gone
+        });
+        drop(state);
+        self.0.host.changed();
+        Ok(())
+    }
+
+    /// Cierra el acceso y todas las conexiones.
+    pub async fn shutdown(&self) {
+        self.0.state().pairing = Pairing::Idle;
+        self.0.endpoint.close().await;
+    }
+}
+
+/// Atiende una conexión: cada pedido llega en su propio flujo.
+async fn serve(inner: Arc<Inner>, connection: Connection) {
+    let peer = connection.remote_id();
+    // Un desconocido solo entra mientras hay un QR a la vista, y de a pocos.
+    let _stranger = if inner.known(&peer) {
+        None
+    } else {
+        match inner.strangers.try_acquire() {
+            Ok(permit) if inner.offering() => Some(permit),
+            _ => {
+                connection.close(2u32.into(), b"unknown");
+                return;
+            }
+        }
+    };
+    {
+        let mut state = inner.state();
+        state.open.retain(|open| open.close_reason().is_none());
+        state.open.push(connection.clone());
+    }
+    if _stranger.is_some() {
+        // Sin vincular hay un solo pedido posible.
+        let Ok(Ok((send, mut recv))) =
+            tokio::time::timeout(REQUEST_TIMEOUT, connection.accept_bi()).await
+        else {
+            connection.close(2u32.into(), b"unknown");
+            return;
+        };
+        let request = tokio::time::timeout(
+            REQUEST_TIMEOUT,
+            protocol::read::<Request>(&mut recv, protocol::MAX_PAIR_FRAME),
+        )
+        .await;
+        let Ok(Ok(Request::Pair { token, name })) = request else {
+            connection.close(2u32.into(), b"unknown");
+            return;
+        };
+        if !pair(&inner, &connection, send, &token, &name).await {
+            return;
+        }
+    }
+    while let Ok((send, recv)) = connection.accept_bi().await {
+        if !inner.known(&peer) {
+            connection.close(1u32.into(), b"forgotten");
+            return;
+        }
+        tokio::spawn(answer(Arc::clone(&inner), connection.clone(), send, recv));
+    }
+}
+
+/// Resuelve un pedido de vinculación. Devuelve si el aparato quedó vinculado.
+async fn pair(
+    inner: &Arc<Inner>,
+    connection: &Connection,
+    mut send: SendStream,
+    token: &str,
+    name: &str,
+) -> bool {
+    let peer = connection.remote_id();
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect();
+    let (answer, decided) = oneshot::channel();
+    let valid = {
+        let mut state = inner.state();
+        match &state.pairing {
+            Pairing::Offered { offer, until }
+                if Instant::now() < *until && offer.token == token =>
+            {
+                let shown = code(&inner.endpoint.id(), &peer, token);
+                // El QR se gasta acá, confirme o no la persona.
+                state.pairing = Pairing::Confirm {
+                    peer,
+                    name: name.clone(),
+                    code: shown,
+                    answer,
+                };
+                true
+            }
+            _ => false,
+        }
+    };
+    let accepted = valid && {
+        inner.host.changed();
+        tokio::select! {
+            decided = tokio::time::timeout(CONFIRM_TTL, decided) => matches!(decided, Ok(Ok(true))),
+            _ = connection.closed() => false,
+        }
+    };
+    let saved = accepted && add(inner, peer, name);
+    {
+        let mut state = inner.state();
+        if matches!(&state.pairing, Pairing::Confirm { peer: waiting, .. } if *waiting == peer) {
+            state.pairing = Pairing::Idle;
+        }
+    }
+    inner.host.changed();
+    let response = if saved {
+        Response::Paired
+    } else {
+        Response::Error {
+            code: "pairing_rejected".into(),
+        }
+    };
+    let _ = protocol::write(&mut send, &response).await;
+    let _ = send.finish();
+    if !saved {
+        // Espera a que la respuesta llegue antes de cortar.
+        let _ = tokio::time::timeout(REQUEST_TIMEOUT, send.stopped()).await;
+        connection.close(2u32.into(), b"rejected");
+    }
+    saved
+}
+
+fn add(inner: &Arc<Inner>, peer: PublicKey, name: String) -> bool {
+    let id = peer.to_string();
+    let mut state = inner.state();
+    let mut devices = state.devices.clone();
+    devices.retain(|device| device.id != id);
+    if devices.len() >= MAX_DEVICES {
+        return false;
+    }
+    devices.push(Device {
+        id,
+        name,
+        added_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs()),
+    });
+    if inner.store.save(&devices).is_err() {
+        return false;
+    }
+    state.devices = devices;
+    true
+}
+
+/// Contesta un pedido de un aparato vinculado.
+async fn answer(
+    inner: Arc<Inner>,
+    connection: Connection,
+    mut send: SendStream,
+    mut recv: RecvStream,
+) {
+    let Ok(Ok(request)) = tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        protocol::read::<Request>(&mut recv, protocol::MAX_FRAME),
+    )
+    .await
+    else {
+        return;
+    };
+    let response = match request {
+        Request::Pair { .. } => Err("invalid_input".to_owned()),
+        Request::Chats => inner.host.chats().await.map(Response::Chats),
+        Request::Messages { chat } => inner
+            .host
+            .messages(&chat)
+            .await
+            .map(|(messages, earlier)| Response::Messages { messages, earlier }),
+        Request::Create {
+            title,
+            approval,
+            project,
+        } => inner
+            .host
+            .create(title, approval, project)
+            .await
+            .map(|chat| Response::Chat { chat }),
+        Request::Configure {
+            chat,
+            approval,
+            project,
+        } => inner
+            .host
+            .configure(&chat, approval, project)
+            .await
+            .map(|chat| Response::Chat { chat }),
+        Request::Cancel { chat } => inner.host.cancel(&chat).await.map(|()| Response::Cancelled),
+        Request::Send { chat, text } => {
+            if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
+                Err("invalid_input".to_owned())
+            } else {
+                let host = Arc::clone(&inner.host);
+                stream(&mut send, |progress| async move {
+                    host.send(chat, text, progress).await
+                })
+                .await
+            }
+        }
+        Request::Resolve {
+            chat,
+            card,
+            decision,
+        } => {
+            let host = Arc::clone(&inner.host);
+            stream(&mut send, |progress| async move {
+                host.resolve(chat, card, decision, progress).await
+            })
+            .await
+        }
+    };
+    let response = response.unwrap_or_else(|code| Response::Error { code });
+    if protocol::write(&mut send, &response).await.is_ok() {
+        let _ = send.finish();
+        // Sin esto, soltar la conexión puede cortar lo que todavía no salió.
+        let _ = tokio::time::timeout(REQUEST_TIMEOUT, send.stopped()).await;
+    }
+    drop(connection);
+}
+
+/// Corre un pedido largo en una tarea propia, que sigue si el celular se desconecta, y le va
+/// mandando lo que avanza.
+async fn stream<F>(
+    send: &mut SendStream,
+    start: impl FnOnce(mpsc::UnboundedSender<Progress>) -> F,
+) -> Result<Response, String>
+where
+    F: Future<Output = Result<RemoteMessage, String>> + Send + 'static,
+{
+    let (progress, mut events) = mpsc::unbounded_channel();
+    let work = tokio::spawn(start(progress));
+    while let Some(event) = events.recv().await {
+        let response = match event {
+            Progress::Accepted(message) => Response::Accepted { message },
+            Progress::Text(text) => Response::Fragment { text },
+        };
+        if protocol::write(send, &response).await.is_err() {
+            break;
+        }
+    }
+    work.await
+        .map_err(|_| "unavailable".to_owned())?
+        .map(|message| Response::Done { message })
+}

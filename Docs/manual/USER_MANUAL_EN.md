@@ -62,6 +62,8 @@ The avatar changes animation depending on what is happening:
 | Success / warning / error | It finished well, something needs a look, or it failed |
 | Asleep | You have not interacted for a while |
 
+When it delegates to another agent from the chat, the avatar shows what is going on: thinking (the other agent is planning), working, waiting for a tool and analyzing what came back.
+
 - **Red microphone badge** (bottom right): clearly visible whenever the microphone is active. Click it to turn the microphone off.
 - **Wake phrase heard**: the avatar makes a short reaction, a chime plays and it says "I'm listening to you".
 - **Sounds and effects**: there are sounds when the animation changes and when it appears or disappears. Turn them off or adjust them in [Settings › General](#15-general-settings-startup-size-limits-and-sounds).
@@ -106,7 +108,7 @@ At the end you see a **summary**: tap an answer to change it, then **Send answer
 
 ### When it asks for permission
 
-Below the text field you choose **when it asks for your permission** in that chat: **Manual** (always, even to read), **Semi-automatic** (reads without asking and asks before changing anything; the starting level) or **Automatic** (never asks). The change applies from the next action. In Settings › Agents you set the level for new chats and take back anything you always allowed. Use Automatic with care: outside text, such as a web page or an email, could make it act without your review.
+Below the text field you choose **when it asks for your permission** in that chat: **Manual** (always, even to read), **Semi-automatic** (reads without asking and asks before changing anything; the starting level) or **Automatic** (never asks). One exception: **sending to or inviting other people** (an email, an invitation) always asks, at any level, showing what is about to be sent, and cannot be allowed “always”; a workflow cannot do it. The change applies from the next action. In Settings › Agents you set the level for new chats and take back anything you always allowed. Use Automatic with care: outside text, such as a web page or an email, could make it act without your review.
 
 ## 5. Choosing the model: key or ChatGPT account
 
@@ -168,7 +170,7 @@ While Boetos is speaking or replying it does not listen (so it does not hear its
 **Settings › Agents.** *Boetos* is the agent you talk to: it coordinates the others, hands them tasks and supervises them. You can:
 
 - Change its **instructions**, its **model** (picked from the provider's list) and its maximum number of turns.
-- Create specialized **sub-agents** (for example an "Investigator") with their own instructions and model. Boetos can create them too.
+- Create specialized **sub-agents** (for example an "Investigator") with their own instructions and model. Boetos can create them too, including **temporary** ones for a single task: once they finish they leave the list, and what they did stays in Activity. When a result is going to be used in another step, the sub-agent has to cite where each claim came from (**S1**, **S2**…); what it did not read is marked “sin fuente” (no source), and if it cannot produce a valid result the run fails instead of handing it over.
 - Choose the **approval in new chats** and take back anything **always allowed** ([when it asks for permission](#when-it-asks-for-permission)).
 
 **Agent activity** (icon with a counter, at the top). It shows live runs: who started them, the goal, the state, the **tokens** used and the **step-by-step log**. “≈” means the number is approximate because the provider did not report everything. You can stop a run.
@@ -237,7 +239,9 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 ## 9. Projects
 
-**Settings › Projects.** A project is a working folder. Register the folders you want Boetos to be able to look at.
+**Settings › Projects.** A project is a working folder. Register the folders you want Boetos to be able to use.
+
+**Project chats.** Pick the project below the chat box, or use **New chat in this project** in the tab. In that chat the agent reads the folder's `AGENTS.md` and can list, search, read and edit files and run commands there. The chat level decides when it asks you: in **Semi-automatic**, before writing or running; in **Automatic**, never. Files stay inside the folder, but **a command can do anything on your PC**.
 
 Ask about a project and Boetos tells you its **git status** and which **files changed** in the last 15 minutes. It only looks: it changes nothing in the folder and runs no tools in it.
 
@@ -254,7 +258,7 @@ You can add, relate and delete. Boetos can also save, search and forget memories
 
 ## 11. Skills
 
-**Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can save new ones too, asking for permission according to the chat's level. Approved ones are used by every agent. They run nothing and grant no permissions.
+**Settings › Skills.** A skill is text with reusable instructions that Boetos adds to its guidelines. You can create them; agents can save new ones too, asking for permission according to the chat's level. Every agent uses an approved one unless you assign it to a [profile](#13-model-profiles): then only agents with that profile use it. They run nothing and grant no permissions.
 
 If the model builds an action incorrectly, Boetos explains the failure and gives it up to two more attempts. Once it gets it right, what it learned is saved in a skill named “Cómo usar …”, and if it fails again that same skill is improved. The chat tells you when this happens; you can delete it at any time.
 
@@ -262,14 +266,16 @@ If the model builds an action incorrectly, Boetos explains the failure and gives
 
 **Settings › MCP servers.** Connect MCP-protocol servers to give agents additional tools. You decide which servers the agent uses and which tools are enabled, and you can revoke it at any time.
 
-> **Only install servers you trust.** A local server is a program that runs **with your permissions and without isolation**: it can read and change your files and use the internet, whatever its tools claim. Boetos controls when each tool is used, not what the program does inside. A remote one receives whatever the agent sends it.
+> **On Windows, a new local server runs isolated:** it only sees its own folder, the program that runs it and the folders you allow. It can use the internet unless you turn that off, and it never reaches services on your own computer (`localhost`). Servers you added before this version still run **with your permissions and without isolation**: they can read and change your files and use the internet, whatever their tools claim. The same happens on macOS. Boetos controls when each tool is used, not what the program does inside. A remote one receives whatever the agent sends it.
+
+**Change the isolation.** In Settings › MCP servers, each local server shows “Isolated” or “Not isolated”. Open it to allow internet and add folders: read only, or ones where it can also change and delete. You cannot allow a whole drive, your home folder or system folders. Saving applies the new permissions and removes the ones you took out right away; the mode applies the next time the server starts. If an isolated server does not respond, it may need internet or the folder where its own files are; if it still does not work, you can turn isolation off, but then it runs with all your permissions again.
 
 ### Asking the agent to change settings or add servers
 
 You can tell it in the chat "lower the volume", "switch to Spanish" or "add the git server". In Manual and Semi-automatic it shows a card that says exactly what will happen; you can decide several in any order, even while it is still writing. In Automatic it does it directly. For example:
 
 - changing the chat provider, model or address, or starting with the system;
-- **adding or removing an MCP server** (the card shows the command that will run or the domain it connects to, and asks for secret values: they never go through the model and are stored in the system keychain), with a "Let the agent use this server" checkbox;
+- **adding or removing an MCP server** (the card shows the command that will run or the domain it connects to and, for an isolated local server, whether it uses internet and which folders it can see; asks for secret values: they never go through the model and are stored in the system keychain), with a "Let the agent use this server" checkbox;
 - **using an MCP tool**: "Allow this time", "Always allow" or "Reject".
 
 If something you approved fails, the card says "Could not apply" and why, and the agent is told too.
@@ -278,7 +284,7 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ## 13. Model profiles
 
-**Settings › Model profiles.** A profile groups provider, model and reasoning level, and you assign MCP servers and skills to it. There are predefined profiles and you can create your own, permanent or temporary; that needs an evaluated model. **For now they are for trying tools by hand: they do not change the model used by the chat or the agents**, which you choose in Conversation provider and in Agents.
+**Settings › Model profiles.** A profile groups provider, model and reasoning level, and you assign MCP servers and skills to it. There are predefined profiles and you can create your own, permanent or temporary; that needs an evaluated model. In **Settings › Agents** you can give each agent a profile: it runs with that profile's model and level, and Activity shows which one it used. The profile must belong to the same provider as the chat; otherwise, or if its model is no longer certified, the agent tells you and calls no model. The profile also decides what the agent uses: only the MCP servers assigned to it, and the skills assigned to it plus those you assigned to none. An agent without a profile uses the servers and skills of the **Fast** profile (where servers you add from the chat end up). An agent that Boetos creates inherits the profile of its creator. Note: if an agent may delegate, the delegated work uses the capabilities of the agent that receives it.
 
 ## 14. Change review
 
@@ -296,11 +302,24 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ## 16. Privacy and security
 
-- **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen. The agent cannot read them. Keep in mind that a local MCP server is a program running with your permissions: install only those you trust.
+- **Keys and tokens** (provider, voice, ChatGPT session): stored **encrypted in the system credential store**; never saved in the database and never shown again on screen. The agent cannot read them. Keep in mind that a local MCP server without isolation is a program running with your permissions: keep it isolated unless you need otherwise.
 - **Your data** (conversations, memory, settings) lives on your computer. With a cloud engine, what you dictate or say is sent to that provider; with local engines it never leaves your computer.
 - **You decide how much**: each chat has its [approval level](#when-it-asks-for-permission), there are time and token limits, and everything is recorded in the activity log.
-- **What an agent can touch**: only what its actions, your workflows and the MCP servers you add give it. Local servers run [with your permissions](#12-mcp-servers).
+- **What an agent can touch**: only what its actions, your workflows and the MCP servers you add give it. Local servers run [isolated on Windows; without isolation, with your permissions](#12-mcp-servers).
 - The app log (`boetos.log`) does not store secrets or the content of your conversations.
+
+### Access from your phone
+
+In Settings > Phones you can let your own phone chat with Boetos. It is off by default. **The Android app is not published yet**: it is built from the repository ([how](../../mobile/README.md)). In it you can dictate, listen to replies or talk hands-free, answer the agent's questions, change the chat's level and project, and approve what the agent asks for.
+
+- To pair: turn access on, press “Pair a phone”, scan the QR with the app and accept only if the phone shows the same 6-digit number.
+- The phone shows the chats grouped by project and opens new chats of one. Below the title you choose the chat's approval level and project.
+- It can approve or reject the agent's actions and tool calls. What asks for keys or changes settings, servers or "always" permissions is decided on the computer.
+- Be careful with an "Automatic" chat from the phone: nobody reviews what the agent does, and if the chat has a project it writes files and runs commands there without asking.
+- It cannot write in a chat set to “Automatic”.
+- The computer must be on with Boetos open.
+- The connection is end-to-end encrypted. To find each other it uses the public iroh (n0) servers, which see IP addresses and data volume, not the content.
+- If you lose the phone, press “Forget this phone”.
 
 ## 17. Shortcuts and environment variables
 
