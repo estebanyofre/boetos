@@ -63,6 +63,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Recuperación (`catchup`) | Qué hace `trigger.schedule` con los disparos perdidos con el equipo apagado o suspendido: `skip` los descarta, `once` corre uno, `all` los recupera todos (con tope). |
 | Riesgo (de un componente) | Lo que un componente puede causar: `read`, `notify`, `local_write`, `external` o `destructive`. El de un workflow es el máximo de sus nodos. |
 | Run de workflow | Una ejecución de un workflow con la versión exacta con que arrancó. No es una ejecución de agente (`agent_run`). |
+| Recordatorio | Aviso de una sola vez a una fecha y hora, que suena en la PC y en los teléfonos que lo copiaron. A diferencia de un schedule, no despierta a ningún agente. |
 | Schedule | Disparador periódico: repite un prompt cada cierto intervalo (mínimo 60 segundos). |
 | Hook | Disparador que reacciona a un evento interno. |
 | Evento de hook | Suceso interno que un hook puede escuchar: `app_started`, `run_completed`, `run_failed`, `conversation_message`. |

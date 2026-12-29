@@ -478,6 +478,12 @@ pub enum Action {
     Forget { id: String },
     /// Aviso del sistema operativo (título y texto cortos).
     Notify { title: String, body: String },
+    /// Recordatorio de una sola vez, a una hora local `AAAA-MM-DD HH:MM`.
+    Remind { at: String, text: String },
+    /// Lista los recordatorios pendientes.
+    ListReminders,
+    /// Cancela un recordatorio pendiente.
+    CancelReminder { id: u32 },
     /// Abre un chat nuevo con un mensaje del agente; con `speak` también lo dice en voz alta.
     NewChat {
         title: String,

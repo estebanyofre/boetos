@@ -313,6 +313,7 @@ If something you approved fails, the card says "Could not apply" and why, and th
 In Settings > Phones you can let your own phone chat with Boetos. It is off by default. **The Android app is not published yet**: it is built from the repository ([how](../../mobile/README.md)). In it you can dictate, listen to replies or talk hands-free, answer the agent's questions, change the chat's level and project, and approve what the agent asks for.
 
 - To pair: turn access on, press “Pair a phone”, scan the QR with the app and accept only if the phone shows the same 6-digit number.
+- For a reminder, ask the agent (“remind me tomorrow at 9 to run that errand”): it rings on the computer and on the phone. If you create it on the computer, open the app before that time so the phone picks it up.
 - The app uses the theme you pick on the computer (colors and character); press “refresh” if you changed it with the app open.
 - The phone shows the chats grouped by project and opens new chats of one. Below the title you choose the chat's approval level and project.
 - It can approve or reject the agent's actions and tool calls. What asks for keys or changes settings, servers or "always" permissions is decided on the computer.

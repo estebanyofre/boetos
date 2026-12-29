@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, LOCK_AFTER_MS, mustLock, open, progress, start, visibleDraft, type Chat } from '../src/state.ts';
+import { dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, reminderChanges, LOCK_AFTER_MS, mustLock, open, progress, start, visibleDraft, type Chat } from '../src/state.ts';
 
 const message = (id: string, ordinal: number, role = 'user', chat = 'c1'): Message =>
   ({ id, ordinal, role, chat, content: id });
@@ -83,4 +83,17 @@ test('desde el teléfono se deciden las tarjetas de acciones y herramientas, sin
 test('el título de un chat nuevo sale de la primera línea del mensaje', () => {
   assert.equal(titleOf('  Hola, ¿cómo estás?\nY más texto  '), 'Hola, ¿cómo estás?');
   assert.equal(titleOf('x'.repeat(80)).length, 60);
+});
+
+test('las alarmas siguen a los recordatorios de la PC', () => {
+  const at = (id: number, seconds: number) => ({ id, text: 'x', at: seconds });
+  const now = 1_000_000;
+  const { stale, upcoming } = reminderChanges(
+    [at(1, 5_000), at(2, 5_000), at(3, 1_030), at(4, 500)],
+    [at(1, 5_000), at(5, 2_000), at(6, 999)],
+    now,
+  );
+  // La 3 está por sonar y la 4 ya sonó: no se tocan.
+  assert.deepEqual(stale, [2]);
+  assert.deepEqual(upcoming.map((item) => item.id), [1, 5]);
 });

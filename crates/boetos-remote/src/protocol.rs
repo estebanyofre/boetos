@@ -28,6 +28,8 @@ pub(crate) enum Request {
     Chats,
     /// El tema elegido en la PC, para verse igual.
     Theme,
+    /// Los recordatorios pendientes, para que el teléfono programe sus alarmas.
+    Reminders,
     Messages {
         chat: String,
     },
@@ -62,6 +64,9 @@ pub(crate) enum Response {
     Paired,
     Chats(Overview),
     Theme(ThemeSummary),
+    Reminders {
+        items: Vec<Reminder>,
+    },
     Chat {
         chat: ChatSummary,
     },
@@ -123,6 +128,15 @@ pub struct ThemeSummary {
     pub greeting: BTreeMap<String, String>,
     /// El dibujo del personaje; `None` para el robot integrado.
     pub svg: Option<String>,
+}
+
+/// Un recordatorio pendiente (ADR-0022).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    pub id: u32,
+    pub text: String,
+    /// Cuándo suena, en segundos Unix.
+    pub at: u64,
 }
 
 /// Un mensaje de un chat.

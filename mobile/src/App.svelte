@@ -7,6 +7,7 @@
   import Btn from '../../src/shared/Btn.svelte';
   import Icon from '../../src/shared/Icon.svelte';
   import Mascot from './Mascot.svelte';
+  import { clearReminders, syncReminders } from './reminders.ts';
   import Rich from './Rich.svelte';
   import { look, restoreTheme, syncTheme } from './theme.svelte.ts';
   import * as conversation from './state.ts';
@@ -49,6 +50,11 @@
     return saved && conversation.VOICE_MODES.includes(saved) ? saved : 'off';
   }
 
+  /** Programa en el teléfono lo que la PC tenga pendiente; avisa solo si no podrá mostrarlo. */
+  async function remind() {
+    await syncReminders().catch((failure) => { error = errorText(failure); });
+  }
+
   async function scrollDown() {
     await tick();
     log?.scrollTo(0, log.scrollHeight);
@@ -69,6 +75,7 @@
     if (failure === 'unlinked') {
       generation++;
       void stopVoice();
+      void clearReminders();
       overview = { chats: [], projects: [], default_approval: 'semi_automatic' };
       current = conversation.open(null);
       text = '';
@@ -169,6 +176,7 @@
       if (mine === generation) overview = list;
       void showRoute(mine);
       void syncTheme();
+      void remind();
     } catch (failure) {
       if (mine === generation) fail(failure);
     }
@@ -217,6 +225,8 @@
       void scrollDown();
     };
     const reply = await request(channel);
+    // La respuesta pudo crear o cancelar un recordatorio, aunque ya se haya salido del chat.
+    void remind();
     if (mine !== generation) return;
     current = conversation.done(current, reply);
     await scrollDown();
@@ -336,6 +346,7 @@
   async function forget() {
     if (!window.confirm(t('forgetAsk'))) return;
     await invoke('forget');
+    await clearReminders();
     generation++;
     overview = { chats: [], projects: [], default_approval: 'semi_automatic' };
     screen = 'unpaired';
@@ -378,7 +389,10 @@
       return;
     }
     // El tema pudo cambiar en la PC mientras la app estaba atrás.
-    if (screen === 'chats' || screen === 'chat') void syncTheme();
+    if (screen === 'chats' || screen === 'chat') {
+      void syncTheme();
+      void remind();
+    }
     if (screen === 'chat' && current.chat && !current.sending) {
       // Al volver solo importa enterarse de que la PC olvidó el teléfono; otro corte no se muestra.
       await load(current.chat, generation).catch((failure) => { if (failure === 'unlinked') fail(failure); });

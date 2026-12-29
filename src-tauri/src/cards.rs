@@ -474,6 +474,7 @@ pub(crate) fn action_rows(en: bool, action: &Action) -> Vec<ProposalRow> {
                 "instructions" | "system_prompt" => say!(en; "Instrucciones", "Instructions"),
                 "prompt" => say!(en; "Pedido", "Request"),
                 "cron" => say!(en; "Horario", "Schedule"),
+                "at" => say!(en; "Cuándo", "When"),
                 "event" => say!(en; "Evento", "Event"),
                 "category" => say!(en; "Categoría", "Category"),
                 "keep_days" => say!(en; "Días que se guarda", "Days kept"),
@@ -562,6 +563,13 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         },
         Action::Forget { .. } => say!(en; "Olvidar un recuerdo", "Forget a memory"),
         Action::Notify { title, .. } => say!(en; "Avisar: {}", "Notify: {}", clip(title, 60)),
+        Action::Remind { text, .. } => {
+            say!(en; "Recordar más tarde: {}", "Remind later: {}", clip(text, 60))
+        }
+        Action::ListReminders => say!(en; "Listar recordatorios", "List reminders"),
+        Action::CancelReminder { .. } => {
+            say!(en; "Cancelar un recordatorio", "Cancel a reminder")
+        }
         Action::NewChat { title, .. } => {
             say!(en; "Abrir chat: {}", "Open chat: {}", clip(title, 60))
         }
@@ -683,6 +691,8 @@ pub(crate) fn grant_action(en: bool, name: &str) -> Option<String> {
         "link_memories" => say!(en; "Relacionar recuerdos", "Link memories"),
         "forget" => say!(en; "Olvidar recuerdos", "Forget memories"),
         "notify" => say!(en; "Mostrar avisos", "Show notifications"),
+        "remind" => say!(en; "Programar recordatorios", "Set reminders"),
+        "cancel_reminder" => say!(en; "Cancelar recordatorios", "Cancel reminders"),
         "new_chat" => say!(en; "Abrir chats", "Open chats"),
         "speak" => say!(en; "Hablar en voz alta", "Speak out loud"),
         "cancel_run" => say!(en; "Cancelar ejecuciones", "Cancel runs"),

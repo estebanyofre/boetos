@@ -5,6 +5,7 @@
   "platforms": ["android"],
   "permissions": [
     "core:default",
+    "notification:default",
     "barcode-scanner:allow-scan",
     "barcode-scanner:allow-cancel",
     "barcode-scanner:allow-check-permissions",

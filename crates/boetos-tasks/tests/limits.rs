@@ -289,6 +289,7 @@ async fn runs_from_before_the_usage_columns_keep_working() {
          ALTER TABLE agent_run DROP COLUMN result_report; ALTER TABLE agent DROP COLUMN temporary; ALTER TABLE agent DROP COLUMN profile_id; ALTER TABLE agent_run DROP COLUMN profile_id;
              ALTER TABLE agent_run DROP COLUMN reasoning;
              ALTER TABLE conversation DROP COLUMN project_id;
+         DROP TABLE reminder;
              PRAGMA user_version=20;",
         )
         .unwrap();

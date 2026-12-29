@@ -406,6 +406,13 @@ erDiagram
       INTEGER runs_per_hour
       INTEGER simultaneous
     }
+    REMINDER {
+        INTEGER id PK
+        TEXT text
+        INTEGER at
+        INTEGER created_at
+        INTEGER fired_at
+    }
     PROJECT {
       TEXT id PK
       TEXT name UK

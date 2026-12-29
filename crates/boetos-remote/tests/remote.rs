@@ -8,8 +8,8 @@ use std::{
 use async_trait::async_trait;
 use boetos_remote::{
     ChatSummary, Client, ClientError, Device, DeviceStore, Network, Offer, Overview, PairingStatus,
-    Progress, ProjectSummary, RemoteHost, RemoteMessage, Route, Server, ThemeSummary, new_secret,
-    pairing_code,
+    Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
+    new_secret, pairing_code,
 };
 use tokio::sync::{Notify, mpsc};
 
@@ -60,6 +60,14 @@ impl RemoteHost for Host {
             greeting: Default::default(),
             svg: Some("<svg/>".into()),
         })
+    }
+
+    async fn reminders(&self) -> Result<Vec<Reminder>, String> {
+        Ok(vec![Reminder {
+            id: 1,
+            text: "Trámite".into(),
+            at: 2_000_000_000,
+        }])
     }
 
     async fn create(
@@ -210,6 +218,7 @@ async fn a_paired_phone_reads_and_writes() {
         ("rosa", Some("<svg/>"))
     );
     assert_eq!(theme.palette["base"], "#000000");
+    assert_eq!(phone.reminders().await.unwrap()[0].text, "Trámite");
     let overview = phone.chats().await.unwrap();
     assert_eq!(overview.chats[0].title, "Uno");
     assert_eq!(
