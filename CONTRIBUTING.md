@@ -13,7 +13,20 @@ Gracias por ayudar. Este documento define cómo reportar problemas, qué evidenc
 - Nadie, salvo el mantenedor, mergea en `main` ni en `develop`.
 - Cada PR necesita la aprobación del mantenedor (lo exige `CODEOWNERS`) y debe pasar las validaciones locales de [AGENTS.md](AGENTS.md) (sección «Comandos»).
 
-> Nota para el mantenedor: estas restricciones se aplican en GitHub, no con archivos. Configurá un *ruleset* (Settings → Rules) sobre `main` y `develop` que exija PR y permita el bypass solo a tu usuario; sin eso, estas reglas son una convención.
+### Cómo lo aplica GitHub
+
+Estas reglas viven en la configuración del repositorio (Settings → Rules → Rulesets), no en archivos:
+
+| Ruleset | Qué exige | Quién puede saltearlo |
+|---|---|---|
+| `main y develop: solo integra el mantenedor` | PR con la aprobación de `CODEOWNERS`; una aprobación vence si llegan commits nuevos | Solo el mantenedor (rol admin) |
+| `main y develop: historia intacta` | Sin borrado de la rama ni force-push | Nadie |
+| `tags v*: solo el mantenedor` | Sin crear, mover ni borrar tags `v*`, que disparan la publicación | Solo el mantenedor (rol admin) |
+
+- Los workflows de un PR de una persona externa no corren hasta que el mantenedor los aprueba.
+- Las acciones de GitHub van fijadas por SHA completo: con un tag o una rama, el workflow falla.
+- GitHub rechaza un push que contenga un secreto que reconozca. Si pasa, sacalo del commit y rotá la clave.
+- No hay checks obligatorios mientras `ci.yml` siga desactivado: bloquearían todos los PR. Al rehabilitarlo, sumalos al primer ruleset.
 
 ## Reportar un problema
 
@@ -21,7 +34,7 @@ Gracias por ayudar. Este documento define cómo reportar problemas, qué evidenc
 2. Usá la plantilla **Reporte de error**. Los issues en blanco están deshabilitados.
 3. Un issue = un problema. Si ves dos cosas, abrí dos issues.
 4. Escribí en español o en inglés.
-5. Si es una vulnerabilidad de seguridad, **no abras un issue público**: escribí al mantenedor por GitHub (aviso privado de seguridad) y consultá [Seguridad](Docs/SECURITY_MODEL.md).
+5. Si es una vulnerabilidad de seguridad, **no abras un issue público**: seguí la [política de seguridad](SECURITY.md), que usa un aviso privado de GitHub.
 6. Las ideas y mejoras se discuten en un issue antes de escribir código. Una tarea de desarrollo (TK) la crea el mantenedor; no empieces a implementar sin su visto bueno.
 
 ### Cómo describirlo
