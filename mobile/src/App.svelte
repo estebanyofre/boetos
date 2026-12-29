@@ -59,6 +59,24 @@
     noticeTimer = setTimeout(() => { notice = ''; }, 2500);
   }
 
+  /**
+   * Muestra el fallo de un pedido a la PC. Si la PC ya no reconoce el teléfono no queda nada
+   * que hacer en esta pantalla: se vuelve a la del QR. La llave guardada no se borra; la
+   * reemplaza la vinculación nueva.
+   */
+  function fail(failure: unknown) {
+    if (failure === 'unlinked') {
+      generation++;
+      void stopVoice();
+      overview = { chats: [], projects: [], default_approval: 'semi_automatic' };
+      current = conversation.open(null);
+      text = '';
+      route = null;
+      screen = 'unpaired';
+    }
+    error = errorText(failure);
+  }
+
   /** Lee un mensaje; devuelve si llegó al final sin que lo cortaran. */
   async function read(message: Message): Promise<boolean> {
     const content = conversation.speakable(blocksAsText(message.content));
@@ -150,7 +168,7 @@
       if (mine === generation) overview = list;
       void showRoute(mine);
     } catch (failure) {
-      if (mine === generation) error = errorText(failure);
+      if (mine === generation) fail(failure);
     }
   }
 
@@ -183,7 +201,7 @@
     try {
       await load(chat.id, mine);
     } catch (failure) {
-      if (mine === generation) error = errorText(failure);
+      if (mine === generation) fail(failure);
     }
   }
 
@@ -228,7 +246,8 @@
     } catch (failure) {
       if (mine !== generation) return;
       current = conversation.failed(current);
-      error = errorText(failure);
+      fail(failure);
+      if (mine !== generation) return;
       // Lo que la PC no guardó vuelve al cuadro de texto; si lo guardó, pudo terminar la
       // respuesta aunque se haya cortado la conexión.
       if (!accepted && !answers) text = content;
@@ -248,14 +267,14 @@
     } catch (failure) {
       if (mine !== generation) return;
       current = conversation.failed(current);
-      error = errorText(failure);
+      fail(failure);
       // La PC tiene el estado real de la tarjeta.
       await load(chat, mine).catch(() => {});
     }
   }
 
   async function stop() {
-    if (current.chat) await invoke('cancel', { chat: current.chat }).catch((failure) => { error = errorText(failure); });
+    if (current.chat) await invoke('cancel', { chat: current.chat }).catch(fail);
   }
 
   /** Cambia el nivel o el proyecto: en un chat nuevo se recuerda; en uno guardado, se cambia en la PC. */
@@ -272,7 +291,7 @@
       });
       overview = { ...overview, chats: overview.chats.map((item) => item.id === updated.id ? updated : item) };
     } catch (failure) {
-      error = errorText(failure);
+      fail(failure);
     }
   }
 
@@ -355,7 +374,8 @@
       await lock();
       await unlock();
     } else if (screen === 'chat' && current.chat && !current.sending) {
-      await load(current.chat, generation).catch(() => {});
+      // Al volver solo importa enterarse de que la PC olvidó el teléfono; otro corte no se muestra.
+      await load(current.chat, generation).catch((failure) => { if (failure === 'unlinked') fail(failure); });
     }
   }
 
@@ -431,7 +451,7 @@
       <Btn icon={voice === 'free' ? 'listen' : 'volume'} label={t(`voice.${voice}`)} variant={voice === 'off' ? 'plain' : 'solid'}
         aria-pressed={voice !== 'off'} onclick={cycleVoice} />
       {#if current.chat && !current.sending}
-        <Btn icon="refresh" label={t('refresh')} onclick={() => current.chat && load(current.chat, generation).catch((failure) => { error = errorText(failure); })} />
+        <Btn icon="refresh" label={t('refresh')} onclick={() => current.chat && load(current.chat, generation).catch(fail)} />
       {/if}
     </header>
     <div class="context">

@@ -37,8 +37,8 @@ Con la PC y la app compiladas desde el mismo código:
 2. Apagá el Wi-Fi, tocá «actualizar» y mandá un mensaje con datos móviles. Anotá la ruta que dice.
 3. En la PC, `<datos>\logs\boetos.log` tiene la misma información: `acceso remoto: teléfono 1a2b3c4d conectado, ruta por relay`.
 4. Cancelá una respuesta en curso con el botón de detener.
-5. En la PC, **Ajustes › Celulares › Olvidar**. La app tiene que decir que la computadora ya no reconoce el teléfono.
-6. Desvinculá en la app (el tacho) y vinculá de nuevo con un QR.
+5. En la PC, **Ajustes › Celulares › Olvidar**. Al tocar «actualizar», la app tiene que volver a la pantalla del QR y decir que la computadora ya no reconoce el teléfono.
+6. Vinculá de nuevo con un QR.
 
 ## Qué hay en cada lado
 
