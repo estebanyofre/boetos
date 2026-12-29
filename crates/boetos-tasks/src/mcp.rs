@@ -487,7 +487,7 @@ impl McpStdio {
                 .map_err(|e| Error::Spawn(e.to_string()));
         }
         #[cfg(not(windows))]
-        let _ = folders;
+        let _ = (folders, entry);
         Ok(())
     }
 
