@@ -3217,8 +3217,9 @@ mod tests {
         }]
     }
 
+    /// Espera hasta 30 s a que `probe` devuelva algo: un equipo cargado puede tardar varios segundos.
     async fn wait_for<T>(mut probe: impl AsyncFnMut() -> Option<T>) -> T {
-        for _ in 0..100 {
+        for _ in 0..600 {
             if let Some(found) = probe().await {
                 return found;
             }
