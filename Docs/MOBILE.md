@@ -118,6 +118,10 @@ Un chat vinculado a un proyecto hace que el agente lea su `AGENTS.md` y pueda li
 
 La app se ve con el [tema](ANIMATION_CATALOG.md#temas-de-personaje) elegido en la PC: mismos colores, saludo y personaje, dibujado con el código del escritorio. Lo pide al mostrar la lista y al volver a primer plano, y recuerda el último para la pantalla de bloqueo. Se elige solo en la PC ([ADR-0021](adr/0021-el-telefono-usa-el-tema-de-la-pc.md)); el icono de la app no cambia.
 
+## Recordatorios
+
+Al pedirle al agente «avisame a las 9», desde el teléfono o la PC, suena en los dos. La app programa una alarma propia, que funciona cerrada, sin conexión y tras reiniciar (una vez desbloqueado el teléfono; si la hora cae durante el arranque, el aviso puede aparecer sin sonido). Lo creado o cancelado en la PC llega al abrir la app. La primera vez pide permiso para mostrar avisos ([ADR-0022](adr/0022-recordatorios-con-alarma-en-el-telefono.md)).
+
 ## Qué puede y qué no
 
 | Desde el teléfono | Solo en la PC |

@@ -70,6 +70,7 @@ flowchart LR
 
 - Chats agrupados por proyecto, con respuestas en vivo.
 - El mismo tema que elijas en la PC: colores y personaje.
+- Recordatorios que suenan en la PC y en el teléfono, también con la app cerrada.
 - Nivel de aprobación y proyecto de cada chat, como en el escritorio.
 - Aprobar o rechazar lo que pide el agente.
 - Dictado, lectura de respuestas y conversación manos libres.

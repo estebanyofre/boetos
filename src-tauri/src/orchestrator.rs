@@ -132,6 +132,8 @@ struct Inner {
     permits: Arc<Semaphore>,
     /// Avisa que terminó una ejecución, para quien la espera.
     finished: Notify,
+    /// Hay un recordatorio nuevo: el reloj de recordatorios vuelve a calcular cuánto dormir.
+    reminders: Notify,
     /// De acá cuelga todo el trabajo: cancelarlo apaga el motor.
     root: CancellationToken,
     /// Respuestas del modelo en curso, de chats y de ejecuciones.
@@ -435,6 +437,8 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         })
     });
     app.manage(engine.clone());
+    let reminders = engine.clone();
+    tauri::async_runtime::spawn(async move { reminders.run_reminders().await });
     let ticker = engine.clone();
     tauri::async_runtime::spawn(async move {
         ticker
@@ -482,6 +486,7 @@ impl Orchestrator {
             automatic: Mutex::default(),
             permits: Arc::new(Semaphore::new(CONCURRENT_RUNS)),
             finished: Notify::new(),
+            reminders: Notify::new(),
             root: CancellationToken::new(),
             working: AtomicUsize::new(0),
             failed: Mutex::default(),
@@ -610,6 +615,30 @@ impl Orchestrator {
             }
         }
         report
+    }
+
+    /// Hace sonar los recordatorios a su hora. Duerme hasta el próximo, como mucho una vuelta del
+    /// reloj (así alcanza los que vencieron con la PC suspendida).
+    async fn run_reminders(&self) {
+        loop {
+            match self.0.db.take_due_reminders(now()).await {
+                Ok(due) => {
+                    for reminder in due {
+                        (self.0.alert)("Recordatorio", &reminder.text);
+                    }
+                }
+                Err(error) => log_warn!("recordatorios: no se pudieron leer: {error}"),
+            }
+            let next = self.0.db.pending_reminders().await.ok();
+            let wait = next
+                .and_then(|pending| pending.first().map(|r| r.at))
+                .map_or(TICK_SECS, |at| at.saturating_sub(now()).clamp(1, TICK_SECS));
+            tokio::select! {
+                () = self.0.root.cancelled() => return,
+                () = self.0.reminders.notified() => {}
+                () = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            }
+        }
     }
 
     /// Revisa los schedules vencidos y los pone a correr.
@@ -1107,7 +1136,11 @@ impl Orchestrator {
                 ));
             }
         }
-        prompt.push_str(&format!("\nHora actual (segundos Unix UTC): {}\n", now()));
+        let now = now();
+        prompt.push_str(&format!(
+            "\nHora local de la persona: {}. Segundos Unix UTC: {now}\n",
+            boetos_tasks::local_clock(now)
+        ));
         prompt
     }
 
@@ -2517,6 +2550,39 @@ impl Orchestrator {
                 (self.0.alert)(&clip(&title, 80), &clip(&body, 240));
                 "Aviso mostrado.".into()
             }
+            Action::Remind { at, text } => {
+                let now = now();
+                let Some(at) = boetos_tasks::parse_reminder_time(&at, now) else {
+                    return Err("Fecha inválida: usá AAAA-MM-DD HH:MM, en hora local y en el futuro.".into());
+                };
+                match db.create_reminder(clip(&text, boetos_tasks::MAX_REMINDER_CHARS), at, now).await {
+                    Ok(reminder) => {
+                        self.0.reminders.notify_one();
+                        format!(
+                            "Recordatorio {} programado para {}. Suena en esta computadora; en el teléfono, si la app se abre antes de esa hora.",
+                            reminder.id,
+                            boetos_tasks::local_time(at)
+                        )
+                    }
+                    Err(RepositoryError::RequestConflict) => {
+                        return Err("Hay demasiados recordatorios pendientes.".into());
+                    }
+                    Err(_) => return Err("No se pudo guardar el recordatorio.".into()),
+                }
+            }
+            Action::ListReminders => match db.pending_reminders().await {
+                Ok(pending) if pending.is_empty() => "No hay recordatorios pendientes.".into(),
+                Ok(pending) => pending
+                    .iter()
+                    .map(|r| format!("{}: {} — {}", r.id, boetos_tasks::local_time(r.at), r.text))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Err(_) => return Err("Error de almacenamiento.".into()),
+            },
+            Action::CancelReminder { id } => match db.cancel_reminder(id).await {
+                Ok(()) => "Recordatorio cancelado.".into(),
+                Err(_) => return Err("No hay un recordatorio pendiente con ese número.".into()),
+            },
             Action::NewChat {
                 title,
                 message,

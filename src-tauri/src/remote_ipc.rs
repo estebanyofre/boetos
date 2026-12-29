@@ -13,7 +13,7 @@ use std::{
 use async_trait::async_trait;
 use boetos_remote::{
     ChatSummary, Device, DeviceStore, Network, Overview, PairingStatus, Progress, ProjectSummary,
-    RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
+    Reminder, RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
 };
 use boetos_tasks::{
     ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, SqliteRepository,
@@ -360,6 +360,18 @@ impl RemoteHost for Host {
     async fn theme(&self) -> Result<ThemeSummary, String> {
         let theme = self.app.state::<ThemeService>().current();
         theme_summary(theme.ok_or("storage")?)
+    }
+
+    async fn reminders(&self) -> Result<Vec<Reminder>, String> {
+        let pending = self.db.pending_reminders().await.map_err(storage)?;
+        Ok(pending
+            .into_iter()
+            .map(|r| Reminder {
+                id: r.id,
+                text: r.text,
+                at: r.at,
+            })
+            .collect())
     }
 
     async fn create(
