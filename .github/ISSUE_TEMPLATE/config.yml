@@ -2,3 +2,7 @@
 # - tk.md: tarea de desarrollo (la crea quien mantiene el repo; regla de AGENTS.md, «Flujo de trabajo»).
 # - bug.md: reporte de error de cualquier persona (reglas en CONTRIBUTING.md).
 blank_issues_enabled: false
+contact_links:
+  - name: Vulnerabilidad de seguridad / Security vulnerability
+    url: https://github.com/estebanyofre/boetos/security/advisories/new
+    about: Aviso privado, no un issue público. Private report, not a public issue.
