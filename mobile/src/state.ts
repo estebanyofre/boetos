@@ -1,11 +1,37 @@
 /** Estado de la conversación abierta en el teléfono, sin DOM ni IPC. */
 
+import type { ProposalBlock } from '../../src/shared/proposals';
+
 export interface Message {
   id: string;
   chat: string;
   role: string;
   content: string;
   ordinal: number;
+}
+
+/** Cuándo pide permiso el agente, igual que en el panel. */
+export type Approval = 'manual' | 'semi_automatic' | 'automatic';
+export const APPROVALS: readonly Approval[] = ['manual', 'semi_automatic', 'automatic'];
+
+export interface Chat {
+  id: string;
+  title: string;
+  approval: Approval;
+  /** Id de su proyecto en la PC; vacío si no tiene. */
+  project: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+}
+
+/** Lo que la PC manda al abrir la app. */
+export interface Overview {
+  chats: Chat[];
+  projects: Project[];
+  default_approval: Approval;
 }
 
 /** Lo que manda la PC mientras contesta. */
@@ -20,8 +46,40 @@ export interface Conversation {
   sending: boolean;
 }
 
+/** Cuánta voz se usa: nada, leer las respuestas, o leer y dictar sin tocar la pantalla. */
+export type VoiceMode = 'off' | 'read' | 'free';
+export const VOICE_MODES: readonly VoiceMode[] = ['off', 'read', 'free'];
+
 export function open(chat: string | null, messages: Message[] = []): Conversation {
   return { chat, messages, draft: '', sending: false };
+}
+
+/** Título de un chat nuevo a partir de su primer mensaje. */
+export function titleOf(text: string): string {
+  return text.trim().split('\n')[0].slice(0, 60);
+}
+
+/** Los chats por proyecto, cada proyecto en su lugar y al final los que no tienen ninguno. */
+export function grouped(overview: Overview): { id: string; name: string; chats: Chat[] }[] {
+  const known = overview.projects.map((id) => id.id);
+  return [
+    ...overview.projects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      chats: overview.chats.filter((chat) => chat.project === project.id),
+    })),
+    {
+      id: '',
+      name: '',
+      chats: overview.chats.filter((chat) => !known.includes(chat.project)),
+    },
+  ];
+}
+
+/** Tarjetas que se deciden desde el teléfono: acciones y llamadas a herramientas, sin claves. */
+export function phoneDecidable(block: ProposalBlock): boolean {
+  return (block.kind === 'action' || block.kind === 'mcp_call') && block.secrets.length === 0
+    && block.buttons.includes('once') && block.buttons.includes('reject');
 }
 
 /** Suma un mensaje una sola vez y lo deja en su posición. */
@@ -56,7 +114,7 @@ export function visibleDraft(draft: string): string {
 export function speakable(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/^> ⚙ .*$/gm, '')
+    .replace(/^> ? .*$/gm, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/https?:\/\/\S+/g, '')
     .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, '')

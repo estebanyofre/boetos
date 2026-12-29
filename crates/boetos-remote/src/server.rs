@@ -1,6 +1,7 @@
 //! Lado de la PC: acepta conexiones, vincula aparatos y atiende sus pedidos.
 
 use std::{
+    future::Future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -16,7 +17,9 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use crate::{
     Network,
     pairing::{Offer, code},
-    protocol::{self, ALPN, ChatSummary, MAX_TEXT_BYTES, RemoteMessage, Request, Response},
+    protocol::{
+        self, ALPN, ChatSummary, MAX_TEXT_BYTES, Overview, RemoteMessage, Request, Response,
+    },
 };
 
 /// Cuánto vale un QR.
@@ -63,19 +66,46 @@ pub enum Progress {
 /// Lo que la PC hace por un celular vinculado. Los errores son códigos estables.
 #[async_trait]
 pub trait RemoteHost: Send + Sync + 'static {
-    /// Los chats, el más relevante primero.
-    async fn chats(&self) -> Result<Vec<ChatSummary>, String>;
+    /// Los chats (el más relevante primero) y los proyectos.
+    async fn chats(&self) -> Result<Overview, String>;
+
+    /// Crea un chat con ese nivel y proyecto (vacío: ninguno).
+    async fn create(
+        &self,
+        title: String,
+        approval: String,
+        project: String,
+    ) -> Result<ChatSummary, String>;
+
+    /// Cambia el nivel o el proyecto de un chat; lo que venga en `None` queda igual.
+    async fn configure(
+        &self,
+        chat: &str,
+        approval: Option<String>,
+        project: Option<String>,
+    ) -> Result<ChatSummary, String>;
 
     /// Los últimos mensajes de un chat y si quedaron anteriores sin mandar. El total tiene que
     /// entrar en una trama.
     async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String>;
 
-    /// Guarda `text` (en un chat nuevo si `chat` es `None`), pide la respuesta y la devuelve ya
-    /// guardada. Se ejecuta aparte de la conexión: termina aunque el celular se desconecte.
+    /// Guarda `text`, pide la respuesta y la devuelve ya guardada. Se ejecuta aparte de la
+    /// conexión: termina aunque el celular se desconecte.
     async fn send(
         &self,
-        chat: Option<String>,
+        chat: String,
         text: String,
+        progress: mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String>;
+
+    /// Aplica la decisión sobre una tarjeta del chat (solo las que se pueden decidir desde el
+    /// celular), la guarda como mensaje y, si no queda otra pendiente, pide la respuesta.
+    /// Devuelve el último mensaje guardado. Como [`send`](Self::send), no depende de la conexión.
+    async fn resolve(
+        &self,
+        chat: String,
+        card: String,
+        decision: String,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String>;
 
@@ -450,23 +480,52 @@ async fn answer(
     };
     let response = match request {
         Request::Pair { .. } => Err("invalid_input".to_owned()),
-        Request::Chats => inner
-            .host
-            .chats()
-            .await
-            .map(|chats| Response::Chats { chats }),
+        Request::Chats => inner.host.chats().await.map(Response::Chats),
         Request::Messages { chat } => inner
             .host
             .messages(&chat)
             .await
             .map(|(messages, earlier)| Response::Messages { messages, earlier }),
+        Request::Create {
+            title,
+            approval,
+            project,
+        } => inner
+            .host
+            .create(title, approval, project)
+            .await
+            .map(|chat| Response::Chat { chat }),
+        Request::Configure {
+            chat,
+            approval,
+            project,
+        } => inner
+            .host
+            .configure(&chat, approval, project)
+            .await
+            .map(|chat| Response::Chat { chat }),
         Request::Cancel { chat } => inner.host.cancel(&chat).await.map(|()| Response::Cancelled),
         Request::Send { chat, text } => {
             if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
                 Err("invalid_input".to_owned())
             } else {
-                reply(&inner, &mut send, chat, text).await
+                let host = Arc::clone(&inner.host);
+                stream(&mut send, |progress| async move {
+                    host.send(chat, text, progress).await
+                })
+                .await
             }
+        }
+        Request::Resolve {
+            chat,
+            card,
+            decision,
+        } => {
+            let host = Arc::clone(&inner.host);
+            stream(&mut send, |progress| async move {
+                host.resolve(chat, card, decision, progress).await
+            })
+            .await
         }
     };
     let response = response.unwrap_or_else(|code| Response::Error { code });
@@ -478,16 +537,17 @@ async fn answer(
     drop(connection);
 }
 
-/// Pide la respuesta en una tarea propia, que sigue si el celular se desconecta.
-async fn reply(
-    inner: &Arc<Inner>,
+/// Corre un pedido largo en una tarea propia, que sigue si el celular se desconecta, y le va
+/// mandando lo que avanza.
+async fn stream<F>(
     send: &mut SendStream,
-    chat: Option<String>,
-    text: String,
-) -> Result<Response, String> {
+    start: impl FnOnce(mpsc::UnboundedSender<Progress>) -> F,
+) -> Result<Response, String>
+where
+    F: Future<Output = Result<RemoteMessage, String>> + Send + 'static,
+{
     let (progress, mut events) = mpsc::unbounded_channel();
-    let host = Arc::clone(&inner.host);
-    let work = tokio::spawn(async move { host.send(chat, text, progress).await });
+    let work = tokio::spawn(start(progress));
     while let Some(event) = events.recv().await {
         let response = match event {
             Progress::Accepted(message) => Response::Accepted { message },

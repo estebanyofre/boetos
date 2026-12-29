@@ -1,6 +1,6 @@
 # Boetos en el teléfono
 
-App Android que se vincula con la PC por QR y conversa con el agente ([ADR-0018](../Docs/adr/0018-acceso-desde-el-celular.md)). Es un proyecto aparte, con su `package.json` y su `Cargo.lock`: no entra en las compilaciones de escritorio. iOS no se compila ni se probó.
+App Android que se vincula con la PC por QR y conversa con el agente ([ADR-0018](../Docs/adr/0018-acceso-desde-el-celular.md), [ADR-0020](../Docs/adr/0020-el-telefono-decide-y-usa-los-niveles.md)). Es un proyecto aparte, con su `package.json` y su `Cargo.lock`: no entra en las compilaciones de escritorio. iOS no se compila ni se probó.
 
 ## Requisitos
 
@@ -26,12 +26,21 @@ El APK es de desarrollo, firmado con la llave de depuración de esta máquina. S
 | Archivo | Rol |
 |---|---|
 | `src/` | Pantallas (Svelte). `state.ts` es el estado de la conversación, sin DOM |
+| `src-tauri/gen/android/.../res` | Icono de la app: capas vectoriales (`drawable/ic_launcher_*`), sin PNG |
 | `src-tauri/src/lib.rs` | Comandos sobre el `Client` de `boetos-remote` |
 | `src-tauri/gen/android/.../VaultPlugin.kt` | Huella o PIN y la llave cifrada con Android Keystore |
+| `src-tauri/gen/android/.../VoicePlugin.kt` | Dictado y lectura con los motores del teléfono |
 
 La llave privada del teléfono solo pasa por Rust: la parte web no la recibe. La app vuelve a pedir huella o PIN tras un minuto en segundo plano.
 
 Los mensajes se interpretan y el Markdown se dibuja con el código del escritorio (`../src/shared`), así que antes de compilar la app hay que tener `npm ci` hecho también en la raíz.
+
+## Qué puede hacer
+
+- Chats agrupados por proyecto; abre chats nuevos de un proyecto con su botón `+`.
+- En el chat, las fichas debajo del título cambian el nivel de aprobación y el proyecto. Un chat nuevo se crea en la PC con el primer mensaje.
+- Las tarjetas de acciones y de herramientas se aprueban o rechazan con los botones de la tarjeta. Las demás se deciden en la PC.
+- La barra de escritura tiene una sola acción: dictar (sin texto), enviar (con texto) o detener (mientras responde). El icono de voz del encabezado alterna entre nada, leer las respuestas y manos libres.
 
 ## Voz
 

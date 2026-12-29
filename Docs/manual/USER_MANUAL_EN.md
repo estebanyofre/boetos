@@ -310,10 +310,12 @@ If something you approved fails, the card says "Could not apply" and why, and th
 
 ### Access from your phone
 
-In Settings > Phones you can let your own phone chat with Boetos. It is off by default. **The Android app is not published yet**: it is built from the repository ([how](../../mobile/README.md)). In it you can dictate, listen to replies or talk hands-free, and answer the agent's questions.
+In Settings > Phones you can let your own phone chat with Boetos. It is off by default. **The Android app is not published yet**: it is built from the repository ([how](../../mobile/README.md)). In it you can dictate, listen to replies or talk hands-free, answer the agent's questions, change the chat's level and project, and approve what the agent asks for.
 
 - To pair: turn access on, press “Pair a phone”, scan the QR with the app and accept only if the phone shows the same 6-digit number.
-- The phone can see the chats, write and stop a reply. It cannot touch settings or keys, or approve actions: cards are decided on the computer.
+- The phone shows the chats grouped by project and opens new chats of one. Below the title you choose the chat's approval level and project.
+- It can approve or reject the agent's actions and tool calls. What asks for keys or changes settings, servers or "always" permissions is decided on the computer.
+- Be careful with an "Automatic" chat from the phone: nobody reviews what the agent does, and if the chat has a project it writes files and runs commands there without asking.
 - It cannot write in a chat set to “Automatic”.
 - The computer must be on with Boetos open.
 - The connection is end-to-end encrypted. To find each other it uses the public iroh (n0) servers, which see IP addresses and data volume, not the content.

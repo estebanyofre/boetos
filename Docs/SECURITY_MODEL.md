@@ -68,12 +68,13 @@ Un intento con efectos se registra antes de delegar al host. Un reintento puede 
 
 ## Acceso desde el celular
 
-Apagado de fábrica; decisión y riesgos en [ADR-0018](adr/0018-acceso-desde-el-celular.md).
+Apagado de fábrica; decisión y riesgos en [ADR-0018](adr/0018-acceso-desde-el-celular.md) y [ADR-0020](adr/0020-el-telefono-decide-y-usa-los-niveles.md).
 
 - Solo entran las llaves vinculadas con el QR y el código de 6 dígitos confirmado en la PC. La llave privada de la PC queda en el almacén de credenciales del SO; `<datos>\remote.json` guarda las llaves públicas de los teléfonos.
-- Un teléfono solo puede listar chats, leerlos, enviar texto y cancelar. **No puede** ver ni cambiar claves, ajustes o servidores MCP, ni aprobar tarjetas.
-- **No puede escribir en un chat en «Automático»**, y los chats que abre nunca nacen en ese nivel. Lo que necesite aprobación queda en la tarjeta de la PC.
-- Un teléfono vinculado y desbloqueado en manos ajenas puede leer las conversaciones y pedir lecturas al agente. Se corta con «Olvidar este celular» en Ajustes > Celulares.
+- Un teléfono puede listar chats, leerlos, crearlos, cambiar su nivel y su proyecto, enviar texto y cancelar. **No puede** ver ni cambiar claves, ajustes o servidores MCP.
+- Decide las tarjetas de acciones y de llamadas a herramientas («una vez» o «rechazar»). Las que piden claves, cambian ajustes o servidores MCP, o quedan «siempre», se deciden en la PC.
+- Los chats nuevos nacen en el nivel de fábrica de la PC; la persona puede pasarlos a «Automático» también desde el teléfono.
+- Un teléfono vinculado y desbloqueado en manos ajenas puede leer las conversaciones, pedir lecturas, aprobar acciones y, en un chat de proyecto en «Automático», hacer que el agente escriba archivos y ejecute comandos. Se corta con «Olvidar este celular» en Ajustes > Celulares.
 
 ## Antes de integrar acciones o agentes externos
 

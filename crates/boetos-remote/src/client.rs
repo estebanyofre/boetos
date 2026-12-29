@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use crate::{
     Network,
     pairing::Offer,
-    protocol::{self, ALPN, ChatSummary, MAX_FRAME, RemoteMessage, Request, Response},
+    protocol::{self, ALPN, ChatSummary, MAX_FRAME, Overview, RemoteMessage, Request, Response},
     server::Progress,
 };
 
@@ -135,10 +135,56 @@ impl Client {
         }
     }
 
-    /// La lista de chats.
-    pub async fn chats(&self) -> Result<Vec<ChatSummary>, ClientError> {
+    /// Los chats, los proyectos y el nivel de los chats nuevos.
+    pub async fn chats(&self) -> Result<Overview, ClientError> {
         match self.ask(Request::Chats).await? {
-            Response::Chats { chats } => Ok(chats),
+            Response::Chats(overview) => Ok(overview),
+            _ => Err(ClientError::Unreachable),
+        }
+    }
+
+    /// Un pedido que no se puede repetir: antes se comprueba la conexión, que se rehace si
+    /// hace falta.
+    async fn checked(&self, request: &Request) -> Result<RecvStream, ClientError> {
+        if self.connected().await {
+            self.chats().await?;
+        }
+        self.request(request).await
+    }
+
+    /// Crea un chat con ese nivel y proyecto (vacío: ninguno).
+    pub async fn create(
+        &self,
+        title: &str,
+        approval: &str,
+        project: &str,
+    ) -> Result<ChatSummary, ClientError> {
+        let request = Request::Create {
+            title: title.to_owned(),
+            approval: approval.to_owned(),
+            project: project.to_owned(),
+        };
+        let mut recv = self.checked(&request).await?;
+        match Self::response(&mut recv).await? {
+            Response::Chat { chat } => Ok(chat),
+            _ => Err(ClientError::Unreachable),
+        }
+    }
+
+    /// Cambia el nivel o el proyecto de un chat; `None` deja como está.
+    pub async fn configure(
+        &self,
+        chat: &str,
+        approval: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<ChatSummary, ClientError> {
+        let request = Request::Configure {
+            chat: chat.to_owned(),
+            approval: approval.map(str::to_owned),
+            project: project.map(str::to_owned),
+        };
+        match self.ask(request).await? {
+            Response::Chat { chat } => Ok(chat),
             _ => Err(ClientError::Unreachable),
         }
     }
@@ -154,23 +200,43 @@ impl Client {
         }
     }
 
-    /// Envía un mensaje (en un chat nuevo si `chat` es `None`), avisa por `progress` y devuelve
-    /// la respuesta. Si se corta, la PC la termina igual: hay que volver a pedir los mensajes.
+    /// Envía un mensaje, avisa por `progress` y devuelve la respuesta. Si se corta, la PC la
+    /// termina igual: hay que volver a pedir los mensajes.
     pub async fn send(
         &self,
-        chat: Option<&str>,
+        chat: &str,
         text: &str,
-        mut progress: impl FnMut(Progress),
+        progress: impl FnMut(Progress),
     ) -> Result<RemoteMessage, ClientError> {
         let request = Request::Send {
-            chat: chat.map(str::to_owned),
+            chat: chat.to_owned(),
             text: text.to_owned(),
         };
-        // Un envío no se repite: antes se comprueba la conexión, que se rehace si hace falta.
-        if self.connected().await {
-            self.chats().await?;
-        }
-        let mut recv = self.request(&request).await?;
+        self.follow(request, progress).await
+    }
+
+    /// Decide una tarjeta (`once` o `reject`) y sigue como [`send`](Self::send).
+    pub async fn resolve(
+        &self,
+        chat: &str,
+        card: &str,
+        decision: &str,
+        progress: impl FnMut(Progress),
+    ) -> Result<RemoteMessage, ClientError> {
+        let request = Request::Resolve {
+            chat: chat.to_owned(),
+            card: card.to_owned(),
+            decision: decision.to_owned(),
+        };
+        self.follow(request, progress).await
+    }
+
+    async fn follow(
+        &self,
+        request: Request,
+        mut progress: impl FnMut(Progress),
+    ) -> Result<RemoteMessage, ClientError> {
+        let mut recv = self.checked(&request).await?;
         loop {
             match Self::response(&mut recv).await? {
                 Response::Accepted { message } => progress(Progress::Accepted(message)),

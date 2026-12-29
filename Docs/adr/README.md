@@ -21,7 +21,8 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0015](0015-cambios-sin-la-persona-delante.md) | Lo que cambia la app sin la persona delante siempre deja una tarjeta | Aceptada | TK #120 |
 | [0016](0016-aislamiento-de-servidores-mcp-locales.md) | Servidores MCP locales aislados en Windows con un AppContainer por servidor | Aceptada | TK #145 |
 | [0017](0017-conectores-por-mcp-y-envio-con-aprobacion.md) | Correo y calendario por MCP; enviar o invitar siempre pregunta | Propuesta | TK #149 |
-| [0018](0018-acceso-desde-el-celular.md) | Acceso desde el celular por iroh, con vinculación por QR | Aceptada | TK #159 a #161 |
+| [0018](0018-acceso-desde-el-celular.md) | Acceso desde el celular por iroh, con vinculación por QR | Aceptada; reemplazado en parte por ADR-0020 | TK #159 a #161 |
 | [0019](0019-chats-de-proyecto.md) | Chats de proyecto, con archivos y comandos en su carpeta | Aceptada | TK #165 |
+| [0020](0020-el-telefono-decide-y-usa-los-niveles.md) | El teléfono decide tarjetas y usa los tres niveles | Aceptada | TK #166 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

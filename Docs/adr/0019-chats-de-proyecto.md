@@ -31,4 +31,4 @@ Opción 3, elegida por la persona.
 
 ## Validación
 
-Pruebas del confinamiento de rutas, del corte por tiempo y de un chat de proyecto que no escribe sin permiso. **Falta** probarlo a mano con un proveedor real.
+Pruebas del confinamiento de rutas, del corte por tiempo y de un chat de proyecto que no escribe sin permiso. Probado a mano por la persona el 29-12-2026 con el proveedor real: un chat de proyecto leyendo o editando archivos de la carpeta.
