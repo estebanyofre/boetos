@@ -38,4 +38,4 @@ El crate `boetos-remote` implementa los dos extremos y no depende de Tauri.
 
 ## Validación
 
-Pruebas con dos extremos reales en loopback (vinculación, rechazo, QR gastado, llave desconocida, olvido y respuesta que termina sin el teléfono). **Falta** probar a través de NAT real con un teléfono (TK #163); si iroh no funciona en Android, este ADR se reemplaza.
+Pruebas con dos extremos reales en loopback (vinculación, rechazo, QR gastado, llave desconocida, olvido y respuesta que termina sin el teléfono). Probado a mano por la persona (TK #163) en un Motorola Edge 60 Fusion con datos móviles, detrás de NAT real: vincular, chatear, cambiar de red y reconectar tras reiniciar la PC. Lo que este ADR restringía sobre «Automático» y las tarjetas lo reemplaza [ADR-0020](0020-el-telefono-decide-y-usa-los-niveles.md).

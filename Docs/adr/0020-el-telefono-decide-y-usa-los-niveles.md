@@ -21,4 +21,4 @@ ADR-0018 dejó al teléfono fuera de lo que tiene efectos: no escribía en chats
 
 ## Validación
 
-Pruebas de los dos extremos sobre loopback (crear, cambiar nivel y proyecto, decidir) y de qué tarjetas acepta la PC. **Falta** probarlo a mano en el teléfono con un proveedor real.
+Pruebas de los dos extremos sobre loopback (crear, cambiar nivel y proyecto, decidir) y de qué tarjetas acepta la PC. Probado a mano por la persona el 29-12-2026 en su teléfono, con la lista de pruebas de la entrega: lista por proyectos, fichas de nivel y proyecto, tarjetas decididas desde el teléfono y barra de escritura única.
