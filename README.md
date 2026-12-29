@@ -21,7 +21,7 @@
 
 Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Ahora además tiene una [app para Android](#app-para-android) para hablar desde el teléfono con el agente de tu computadora. El escritorio está hecho para Windows y macOS, pero solo se probó en Windows ([Estado](Docs/IMPLEMENTATION_STATUS.md)).
 
-> Estado: implementación en curso (v1.0.3).
+> Estado: implementación en curso (v1.0.4).
 
 ## Índice
 
@@ -78,7 +78,7 @@ flowchart LR
 
 Claves, ajustes y servidores MCP solo se tocan en la PC. Ojo: un chat de proyecto en «Automático» escribe archivos y ejecuta comandos sin preguntar, también desde el teléfono.
 
-> **Todavía no está publicada** ni entra en los instaladores de la 1.0.3: el soporte está en el código de `main`. Hay que compilar la PC desde el código y el APK de desarrollo (`scripts\build-apk.ps1` y `scripts\install-apk.ps1`, ver [mobile/README.md](mobile/README.md)).
+> Desde la 1.0.4, el APK está en la [página de versiones](https://github.com/estebanyofre/boetos/releases), junto a los instaladores: usá la misma versión en la PC y en el teléfono (Android 11 o más nuevo, arm64). Es una compilación de desarrollo, firmada con una llave de depuración, y no está en Google Play. Para compilarla: [mobile/README.md](mobile/README.md).
 
 Cómo está armada y cómo trabaja con el agente: [La app del teléfono](Docs/MOBILE.md).
 
