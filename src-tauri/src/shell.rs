@@ -175,6 +175,7 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
             conversation_ipc::set_conversation_approval,
+            conversation_ipc::set_conversation_project,
             conversation_ipc::attach_task,
             profile_ipc::list_profiles,
             chat_ipc::chat_get_config,

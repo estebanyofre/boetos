@@ -73,6 +73,7 @@
 //! de inicio se almacena en claro y debe estar libre de credenciales.
 //! Agente (solo panel): `proposal_resolve({ id, decision, secrets, assign })` → ProposalResult
 //! (decide una propuesta: ajuste sensible, servidor MCP o permiso de herramienta),
+//! `set_conversation_project({ conversationId, projectId })`  Conversation
 //! `set_conversation_approval({ conversationId, level })` → Conversation,
 //! `setting_undo({ changeId })` → ProposalResult, `mcp_grants({ request })` → McpGrantView[],
 //! `ui_settings_get()` → objeto, `ui_settings_set({ patch })` → objeto. Eventos al panel:

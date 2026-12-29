@@ -61,6 +61,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0022_agent_profile.sql"),
     include_str!("../migrations/0023_temporary_agent.sql"),
     include_str!("../migrations/0024_agent_result.sql"),
+    include_str!("../migrations/0025_conversation_project.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -784,7 +785,8 @@ impl PreferencesRepository for SqliteRepository {
     }
 }
 
-const CONVERSATION_SQL: &str = "SELECT id, title, created_at, pinned, approval FROM conversation";
+const CONVERSATION_SQL: &str =
+    "SELECT id, title, created_at, pinned, approval, project_id FROM conversation";
 
 fn read_conversation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
     Ok(Conversation {
@@ -793,6 +795,7 @@ fn read_conversation(row: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> 
         created_at: row.get(2)?,
         pinned: row.get(3)?,
         approval: approval::read_level(row, 4)?,
+        project_id: row.get(5)?,
     })
 }
 
@@ -868,6 +871,33 @@ impl ConversationRepository for SqliteRepository {
                 .prepare_cached("UPDATE conversation SET approval = ? WHERE id = ?")
                 .map_err(storage)?
                 .execute(params![level.as_str(), id])
+                .map_err(storage)?;
+            conversation(connection, &id)
+        })
+        .await
+    }
+
+    async fn set_conversation_project(
+        &self,
+        conversation_id: &str,
+        project_id: Option<String>,
+    ) -> Result<Conversation, RepositoryError> {
+        let id = conversation_id.to_owned();
+        self.write(move |connection| {
+            if let Some(project) = &project_id {
+                let known: bool = connection
+                    .prepare_cached("SELECT EXISTS(SELECT 1 FROM project WHERE id = ?)")
+                    .map_err(storage)?
+                    .query_row([project], |row| row.get(0))
+                    .map_err(storage)?;
+                if !known {
+                    return Err(RepositoryError::NotFound);
+                }
+            }
+            connection
+                .prepare_cached("UPDATE conversation SET project_id = ? WHERE id = ?")
+                .map_err(storage)?
+                .execute(params![project_id, id])
                 .map_err(storage)?;
             conversation(connection, &id)
         })

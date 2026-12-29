@@ -633,6 +633,11 @@ window.__TAURI_INTERNALS__ = {
         found.pinned = args.pinned;
         return clone(found);
       }
+      case 'set_conversation_project': {
+        const found = window.backend.conversations.find((c) => c.id === args.conversationId);
+        found.project_id = args.projectId;
+        return clone(found);
+      }
       case 'set_conversation_approval': {
         const found = window.backend.conversations.find((c) => c.id === args.conversationId);
         found.approval = args.level;

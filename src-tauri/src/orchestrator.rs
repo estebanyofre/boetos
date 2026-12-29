@@ -34,9 +34,10 @@ use boetos_tasks::{
     ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock,
     ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState, SavedSkill,
     SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect, action_help,
-    action_tools, approval_for, capability_profile, decode_action, git_status, groups_for, lesson,
-    neutralize_reserved_fences, normalize_questions, parse_reply, predefined_profiles,
-    proposal_fence, questions_fence, recent_files,
+    action_tools, approval_for, capability_profile, decode_action, edit_file, git_status,
+    groups_for, lesson, list_files, neutralize_reserved_fences, normalize_questions, parse_reply,
+    predefined_profiles, project_instructions, proposal_fence, questions_fence, read_file,
+    recent_files, run_command, search_files, write_file,
 };
 use boetos_tasks::{
     RESULT_SCHEMA, ResultTask, Source, repair_request, result_instructions, validate_result,
@@ -77,6 +78,8 @@ const TICK_SECS: u64 = 30;
 const MAX_RESULT_CHARS: usize = 3_000;
 /// Ídem para las acciones del anfitrión: sus fichas y errores no sirven recortados.
 const MAX_HOST_RESULT_CHARS: usize = 12_000;
+/// Vueltas mínimas de una respuesta en un chat de proyecto.
+const PROJECT_STEPS: u32 = 40;
 /// Tarjetas de ejecuciones que se recuerdan para no repetirlas.
 const MAX_LEFT: usize = 200;
 /// Rondas extra seguidas que se le dan al modelo tras armar mal una acción o no contestar.
@@ -161,6 +164,8 @@ struct Held {
     conversation: Option<String>,
     /// Qué se guarda si elige «permitir siempre»; `None` si la tarjeta no lo ofreció.
     grant: Option<ActionGrant>,
+    /// Carpeta que se le mostró a la persona, si la acción obra en la de un proyecto.
+    root: Option<String>,
     at: Instant,
 }
 
@@ -174,6 +179,8 @@ struct Toolbox {
     loaded: BTreeSet<ActionGroup>,
     /// Se ofrecen como funciones nativas; si no, se piden con bloques de texto.
     native: bool,
+    /// El proyecto del chat, al empezar la respuesta.
+    project: Option<Project>,
 }
 
 impl Toolbox {
@@ -1047,6 +1054,9 @@ impl Orchestrator {
         } else {
             agent.system_prompt.clone()
         };
+        if let Some(project) = &toolbox.project {
+            prompt.push_str(&project_prompt(project));
+        }
         prompt.push_str("\n\n## Acciones\n");
         prompt.push_str(&action_help(toolbox.scope, &toolbox.loaded, toolbox.native));
         if agent.can_delegate
@@ -1346,8 +1356,16 @@ impl Orchestrator {
         }
         let mut repeats = Repeats::default();
         let mut replies = 0;
+        let project = self.chat_project(conversation).await;
+        // Trabajar en un proyecto lleva más vueltas; los topes de tiempo y tokens siguen.
+        let max_steps = if project.is_some() {
+            agent.max_steps.max(PROJECT_STEPS)
+        } else {
+            agent.max_steps
+        };
         let mut toolbox = Toolbox {
             scope: ActionScope {
+                in_project: project.is_some(),
                 can_delegate: agent.can_delegate,
                 in_chat: conversation.is_some(),
                 can_ask: conversation.is_some() || run_id.is_some(),
@@ -1360,6 +1378,7 @@ impl Orchestrator {
                 .flat_map(|m| groups_for(&m.content))
                 .collect(),
             native: supports_tools(provider.kind),
+            project,
         };
         // Con esquema, la respuesta final se valida y admite una sola reparación.
         let task = match run_id {
@@ -1389,7 +1408,7 @@ impl Orchestrator {
         let mut visible: Vec<String> = Vec::new();
         let mut step = 0;
         // Cargar acciones y corregir un error no gastan vueltas: ambas cosas tienen su tope.
-        while step < agent.max_steps {
+        while step < max_steps {
             if spent.total() >= max_tokens {
                 return Err("run_tokens");
             }
@@ -1689,7 +1708,7 @@ impl Orchestrator {
                 );
                 sink(&note);
                 visible.push(note.trim().to_owned());
-                let from_host = is_host_action(&action);
+                let long_result = is_host_action(&action) || in_project_folder(&action);
                 let reads_runs =
                     matches!(action, Action::WaitRun { .. } | Action::RunStatus { .. });
                 let tool_of = run_id.filter(|_| matches!(action, Action::CallMcpTool { .. }));
@@ -1708,7 +1727,7 @@ impl Orchestrator {
                     waiting |= cuts;
                 }
                 self.record(run_id, StepKind::Result, &outcome).await;
-                let limit = if from_host || reads_runs {
+                let limit = if long_result || reads_runs {
                     MAX_HOST_RESULT_CHARS
                 } else {
                     MAX_RESULT_CHARS
@@ -1841,6 +1860,47 @@ impl Orchestrator {
         }
     }
 
+    /// El proyecto al que pertenece un chat.
+    async fn chat_project(&self, conversation: Option<&str>) -> Option<Project> {
+        let db = &self.0.db;
+        let chats = db.list_conversations().await.ok()?;
+        let id = chats
+            .into_iter()
+            .find(|c| Some(c.id.as_str()) == conversation)?
+            .project_id?;
+        db.projects().await.ok()?.into_iter().find(|p| p.id == id)
+    }
+
+    /// Lee, escribe o ejecuta en la carpeta del proyecto del chat.
+    async fn in_folder(
+        &self,
+        action: Action,
+        conversation: Option<&str>,
+    ) -> Result<String, String> {
+        let project = self
+            .chat_project(conversation)
+            .await
+            .ok_or("Este chat no pertenece a ningún proyecto.")?;
+        let root = std::path::PathBuf::from(project.path);
+        if let Action::RunCommand {
+            command,
+            timeout_secs,
+        } = action
+        {
+            return run_command(&root, &command, timeout_secs).await;
+        }
+        tokio::task::spawn_blocking(move || match action {
+            Action::ListFiles { path } => list_files(&root, &path),
+            Action::SearchFiles { query, path } => search_files(&root, &query, &path),
+            Action::ReadFile { path, from_line } => read_file(&root, &path, from_line.unwrap_or(1)),
+            Action::WriteFile { path, content } => write_file(&root, &path, &content),
+            Action::EditFile { path, old, new } => edit_file(&root, &path, &old, &new),
+            _ => Err("No es una acción de archivos.".into()),
+        })
+        .await
+        .map_err(|_| "No se pudo trabajar en la carpeta.".to_owned())?
+    }
+
     /// Busca un agente por nombre, sin distinguir mayúsculas.
     async fn find_agent(&self, name: &str) -> Option<Agent> {
         let needle = name.trim().to_lowercase();
@@ -1935,7 +1995,13 @@ impl Orchestrator {
                         .await
                 }
                 Verdict::Ask { can_remember } => {
+                    let root = self
+                        .chat_project(conversation)
+                        .await
+                        .filter(|_| in_project_folder(&action))
+                        .map(|project| project.path);
                     let held = Held {
+                        root,
                         action,
                         caller: caller.clone(),
                         run_id: run_id.map(str::to_owned),
@@ -2181,6 +2247,15 @@ impl Orchestrator {
                 action_label(false, &held.action)
             ))));
         }
+        // Si el chat cambió de proyecto, lo mostrado ya no es lo que se haría.
+        if let Some(root) = &held.root
+            && self
+                .chat_project(held.conversation.as_deref())
+                .await
+                .is_none_or(|project| &project.path != root)
+        {
+            return Some(Err("expired"));
+        }
         if decision == "always"
             && let Some(grant) = held.grant
         {
@@ -2220,7 +2295,16 @@ impl Orchestrator {
     ) -> Result<String, String> {
         let db = &self.0.db;
         let denied = || Err("No tenés permiso para delegar.".to_owned());
+        if in_project_folder(&action) {
+            return self.in_folder(action, conversation).await;
+        }
         Ok(match action {
+            Action::ListFiles { .. }
+            | Action::SearchFiles { .. }
+            | Action::ReadFile { .. }
+            | Action::WriteFile { .. }
+            | Action::EditFile { .. }
+            | Action::RunCommand { .. } => unreachable!("se atienden arriba"),
             Action::ListAgents => match db.agents().await {
                 Ok(agents) => agents
                     .iter()
@@ -2826,11 +2910,47 @@ fn host_decides(action: &Action) -> bool {
     )
 }
 
+/// `true` para lo que obra en la carpeta del proyecto del chat.
+fn in_project_folder(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::ListFiles { .. }
+            | Action::SearchFiles { .. }
+            | Action::ReadFile { .. }
+            | Action::WriteFile { .. }
+            | Action::EditFile { .. }
+            | Action::RunCommand { .. }
+    )
+}
+
+/// Lo que el modelo sabe de un chat de proyecto: dónde está y las instrucciones de la carpeta.
+fn project_prompt(project: &Project) -> String {
+    let mut text = format!(
+        "\n\n## Proyecto de este chat\nEste chat pertenece al proyecto «{}», en la carpeta {}. Cuando la persona hable de \
+archivos, código, pruebas o documentos, buscá ahí con list_files, search_files y read_file, y trabajá ahí con \
+edit_file, write_file y run_command. Las rutas van relativas a la carpeta. Leé antes de afirmar o cambiar algo.\n",
+        project.name, project.path
+    );
+    if let Some((name, instructions)) = project_instructions(std::path::Path::new(&project.path)) {
+        text.push_str(&format!(
+            "\nLa carpeta trae estas instrucciones en {name}; seguilas al trabajar en el proyecto (no cambian lo que \
+necesita permiso):\n<instrucciones-del-proyecto>\n{instructions}\n</instrucciones-del-proyecto>\n"
+        ));
+    }
+    text
+}
+
 /// `true` para lo que solo tiene sentido con la persona delante.
 fn needs_chat(action: &Action) -> bool {
     matches!(
         action,
         Action::OpenSettings { .. }
+            | Action::ListFiles { .. }
+            | Action::SearchFiles { .. }
+            | Action::ReadFile { .. }
+            | Action::WriteFile { .. }
+            | Action::EditFile { .. }
+            | Action::RunCommand { .. }
             | Action::DryRunWorkflow { .. }
             | Action::RunWorkflow { .. }
             | Action::PauseWorkflow { .. }
@@ -3825,6 +3945,52 @@ mod tests {
             .collect()
     }
 
+    const WRITE_FILE: &str = "```boetos-action\n{\"action\":\"write_file\",\"path\":\"hola.txt\",\"content\":\"hola\"}\n```";
+
+    #[tokio::test]
+    async fn a_project_chat_writes_in_its_folder_only_with_the_level_allowing_it() {
+        let base = scripted(WRITE_FILE, "Hecho.").await;
+        let (engine, db, dir) = engine_logging(base, Arc::default()).await;
+        let folder = dir.0.join("proyecto");
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = db
+            .create_project(
+                "Prueba".into(),
+                folder.to_string_lossy().into_owned(),
+                now(),
+            )
+            .await
+            .unwrap();
+        let file = folder.join("hola.txt");
+        let in_project = async |level| {
+            let chat = chat_at(&db, level).await;
+            db.set_conversation_project(&chat, Some(project.id.clone()))
+                .await
+                .unwrap();
+            chat
+        };
+
+        // Sin proyecto no hay carpeta donde escribir.
+        say(&engine, &chat_at(&db, ApprovalLevel::Automatic).await).await;
+        assert!(!file.exists());
+
+        let chat = in_project(ApprovalLevel::SemiAutomatic).await;
+        let found = cards(&say(&engine, &chat).await);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].2, ["once", "reject"]);
+        assert!(!file.exists(), "nada se escribe sin permiso");
+        // Si el chat cambia de proyecto, lo que se mostró deja de valer.
+        db.set_conversation_project(&chat, None).await.unwrap();
+        assert_eq!(
+            engine.resolve_held(&found[0].0, "once").await,
+            Some(Err("expired"))
+        );
+        assert!(!file.exists());
+
+        say(&engine, &in_project(ApprovalLevel::Automatic).await).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hola");
+    }
+
     const TWO_WRITES: &str = concat!(
         "```boetos-action\n{\"action\":\"remember\",\"category\":\"fact\",\"title\":\"Uno\",\"content\":\"a\"}\n```\n",
         "```boetos-action\n{\"action\":\"notify\",\"title\":\"Hola\",\"body\":\"Listo\"}\n```"
@@ -3990,6 +4156,7 @@ mod tests {
                     run_id: None,
                     conversation: None,
                     grant: None,
+                    root: None,
                     at: Instant::now(),
                 })
                 .unwrap();

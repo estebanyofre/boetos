@@ -478,7 +478,11 @@ pinned: boolean,
 /**
  * Cuándo pide permiso el agente en este chat.
  */
-approval: ApprovalLevel, };
+approval: ApprovalLevel,
+/**
+ * Proyecto al que pertenece: el agente trabaja en su carpeta.
+ */
+project_id: string | null, };
 export type MessageRole = "user" | "assistant" | "system";
 export type Message = { id: string, conversation_id: string,
 /**

@@ -19,11 +19,12 @@ En el MVP, el host Rust media toda operación sensible. En la revisión, el mode
 
 ## Qué puede tocar un agente
 
-Un agente no tiene terminal, sistema de archivos ni red propios. Todo efecto pasa por una de estas vías:
+Un agente no tiene terminal, sistema de archivos ni red propios, salvo en un chat de proyecto. Todo efecto pasa por una de estas vías:
 
 | Vía | Alcance real |
 |---|---|
 | Acciones de Boetos ([protocolo](AGENT_PROTOCOL.md#protocolo-de-acciones)) | Lista cerrada: memoria, avisos, otros agentes, automatizaciones, ajustes y lectura de proyectos. |
+| Chat de proyecto ([ADR-0019](adr/0019-chats-de-proyecto.md)) | Archivos: solo dentro de la carpeta. **Comandos: todo lo que puede hacer la persona**; el único freno es el nivel del chat (escribir y ejecutar piden permiso en Manual y Semiautomático). |
 | Servidor MCP local | **Aislado** (predeterminado en Windows): solo ve su carpeta propia, su propio archivo, los programas que lo ejecutan y las carpetas que la persona permitió; internet solo si lo permite, y nunca `localhost` ([ADR-0016](adr/0016-aislamiento-de-servidores-mcp-locales.md)). **De confianza:** un programa que corre con los permisos de la persona: puede leer y modificar sus archivos y usar la red, más allá de lo que declaren sus herramientas. Boetos controla qué herramienta se llama, no qué hace el programa. |
 | Servidor MCP remoto | Lo que haga el servicio con los argumentos recibidos y la sesión iniciada. |
 | Workflow | Lo declarado en sus permisos, que el motor aplica ([Workflows](#workflows)). Sus herramientas MCP tienen el mismo alcance que en las filas anteriores. |

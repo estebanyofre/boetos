@@ -23,7 +23,7 @@
 
   export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles' | 'devices';
 
-  let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool, openConversation = undefined }: {
+  let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool, openConversation = undefined, openProjectChat = undefined }: {
     review: ReviewApi;
     view: AppSettingsView | undefined;
     onchange: (view: AppSettingsView) => void;
@@ -34,6 +34,8 @@
     reviewTool: Snippet;
     /** Abre una conversación en el chat (para ver de dónde salió una memoria). */
     openConversation?: (id: string) => void;
+    /** Abre un chat en blanco de un proyecto. */
+    openProjectChat?: (project: string) => void;
   } = $props();
 
   type TabInfo = { id: Tab; icon: IconName; native: boolean };
@@ -137,7 +139,7 @@
     {:else if tab === 'memory'}
       <MemoryTab {openConversation} />
     {:else if tab === 'projects'}
-      <ProjectsTab />
+      <ProjectsTab onchat={openProjectChat} />
     {:else if tab === 'triggers'}
       <TriggersTab />
     {:else if tab === 'profiles'}

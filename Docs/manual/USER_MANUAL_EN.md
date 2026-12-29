@@ -239,7 +239,9 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 ## 9. Projects
 
-**Settings › Projects.** A project is a working folder. Register the folders you want Boetos to be able to look at.
+**Settings › Projects.** A project is a working folder. Register the folders you want Boetos to be able to use.
+
+**Project chats.** Pick the project below the chat box, or use **New chat in this project** in the tab. In that chat the agent reads the folder's `AGENTS.md` and can list, search, read and edit files and run commands there. The chat level decides when it asks you: in **Semi-automatic**, before writing or running; in **Automatic**, never. Files stay inside the folder, but **a command can do anything on your PC**.
 
 Ask about a project and Boetos tells you its **git status** and which **files changed** in the last 15 minutes. It only looks: it changes nothing in the folder and runs no tools in it.
 
