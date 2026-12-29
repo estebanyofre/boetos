@@ -19,11 +19,11 @@ pwsh -File scripts\install-apk.ps1   # lo instala en el teléfono conectado por 
 
 El primero no necesita el teléfono; instala las dependencias de npm si faltan y busca el JDK, el SDK y el NDK en `C:\Android` si las variables no están definidas. El segundo usa el APK más nuevo de `installer\` (`-Apk` elige otro y `-Serial`, el teléfono).
 
-El APK es de desarrollo, firmado con la llave de depuración de esta máquina: uno compilado en otra no se instala encima. Las pruebas de la app son `npm test` en `mobile/`.
+El APK es de desarrollo, firmado con la llave de depuración de esta máquina: uno compilado en otra no se instala encima, tampoco sobre el publicado. Incluye los avisos de licencias de terceros, y el script falla si quedan rutas de la carpeta personal. Las pruebas de la app son `npm test` en `mobile/`.
 
 ## Probarla con la PC
 
-1. En la PC, compilá y abrí Boetos desde este código (la 1.0.3 publicada no trae la pestaña Celulares).
+1. En la PC, compilá y abrí Boetos desde este código (o instalá la misma versión publicada, desde la 1.0.4).
 2. **Ajustes › Celulares:** activá el acceso y tocá «Vincular un celular».
 3. En la app, escaneá el QR y confirmá en la PC si el código de 6 dígitos coincide.
 

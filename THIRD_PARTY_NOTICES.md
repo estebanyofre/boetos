@@ -52,7 +52,7 @@ No están copiadas en el repositorio: se descargan según `package-lock.json` y 
 | `elkjs` | EPL-2.0 (o GPL-3.0-or-later) | [kieler/elkjs](https://github.com/kieler/elkjs) |
 | `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors` | MPL-2.0 | [crates.io](https://crates.io), con el nombre de cada paquete |
 
-Los instaladores de Windows incluyen `THIRD_PARTY_LICENSES.txt`, con el texto de la licencia de cada componente que viaja en la app. Lo genera [third-party-licenses.mjs](scripts/third-party-licenses.mjs) al empaquetar; los componentes que no figuran como paquete (iconos, WebView2, biblioteca estándar de Rust) se agregan ahí a mano.
+Los instaladores de Windows y el APK de Android (en `assets/`) incluyen `THIRD_PARTY_LICENSES.txt`, con el texto de la licencia de cada componente que viaja en la app. Lo genera [third-party-licenses.mjs](scripts/third-party-licenses.mjs) al empaquetar; los componentes que no figuran como paquete (iconos, WebView2, biblioteca estándar de Rust, bibliotecas de Android) se agregan ahí a mano.
 
 ## Arte
 
