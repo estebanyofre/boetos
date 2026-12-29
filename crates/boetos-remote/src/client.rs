@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use iroh::{
     Endpoint,
-    endpoint::{Connection, RecvStream},
+    endpoint::{Connection, ConnectionError, RecvStream, VarInt},
 };
 use tokio::sync::Mutex;
 
 use crate::{
-    Network,
+    Network, Route,
     pairing::Offer,
     protocol::{self, ALPN, ChatSummary, MAX_FRAME, Overview, RemoteMessage, Request, Response},
     server::Progress,
@@ -22,12 +22,33 @@ const STALE_LIMIT: Duration = Duration::from_secs(6);
 /// Fallos que la app distingue.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ClientError {
-    /// No se llega a la PC: apagada, sin red, acceso apagado o este aparato no está vinculado.
+    /// No se llega a la PC: apagada, sin red o con el acceso apagado.
     #[error("no se pudo conectar con la computadora")]
     Unreachable,
+    /// La PC contestó que no conoce este aparato: se lo olvidó o nunca se vinculó.
+    #[error("la computadora no reconoce este aparato")]
+    Unlinked,
     /// La PC rechazó el pedido, con su código.
     #[error("la computadora respondió: {0}")]
     Refused(String),
+}
+
+/// Si la PC cerró la conexión por no conocer este aparato (los códigos de `server.rs`).
+fn unlinked(connection: &Connection) -> bool {
+    matches!(
+        connection.close_reason(),
+        Some(ConnectionError::ApplicationClosed(close))
+            if close.error_code == VarInt::from_u32(1) || close.error_code == VarInt::from_u32(2)
+    )
+}
+
+/// Por qué falló un pedido que no llegó a tener respuesta.
+fn lost(connection: &Connection) -> ClientError {
+    if unlinked(connection) {
+        ClientError::Unlinked
+    } else {
+        ClientError::Unreachable
+    }
 }
 
 /// Conexión de un celular con su PC. Reconecta sola en el pedido siguiente a un corte.
@@ -71,30 +92,29 @@ impl Client {
         Ok(connection)
     }
 
-    async fn request(&self, request: &Request) -> Result<RecvStream, ClientError> {
+    async fn request(&self, request: &Request) -> Result<(Connection, RecvStream), ClientError> {
         let connection = self.connection().await?;
-        let (mut send, recv) = connection
-            .open_bi()
-            .await
-            .map_err(|_| ClientError::Unreachable)?;
-        protocol::write(&mut send, request)
-            .await
-            .map_err(|()| ClientError::Unreachable)?;
-        send.finish().map_err(|_| ClientError::Unreachable)?;
-        Ok(recv)
+        let (mut send, recv) = connection.open_bi().await.map_err(|_| lost(&connection))?;
+        // Si la PC ya cerró, escribir falla: se averigua el motivo al leer.
+        let _ = protocol::write(&mut send, request).await;
+        let _ = send.finish();
+        Ok((connection, recv))
     }
 
-    async fn response(recv: &mut RecvStream) -> Result<Response, ClientError> {
+    async fn response(
+        connection: &Connection,
+        recv: &mut RecvStream,
+    ) -> Result<Response, ClientError> {
         match protocol::read(recv, MAX_FRAME).await {
             Ok(Response::Error { code }) => Err(ClientError::Refused(code)),
             Ok(response) => Ok(response),
-            Err(()) => Err(ClientError::Unreachable),
+            Err(()) => Err(lost(connection)),
         }
     }
 
     async fn ask_once(&self, request: &Request) -> Result<Response, ClientError> {
-        let mut recv = self.request(request).await?;
-        Self::response(&mut recv).await
+        let (connection, mut recv) = self.request(request).await?;
+        Self::response(&connection, &mut recv).await
     }
 
     /// Un pedido que se puede repetir: si falla sobre una conexión reutilizada, la suelta,
@@ -105,14 +125,22 @@ impl Client {
         }
         match tokio::time::timeout(STALE_LIMIT, self.ask_once(&request)).await {
             Ok(Ok(response)) => Ok(response),
-            Ok(Err(refused @ ClientError::Refused(_))) => Err(refused),
             Ok(Err(ClientError::Unreachable)) | Err(_) => {
                 // Se suelta sin cerrar: una respuesta en curso sobre ella sigue si está viva.
                 self.connection.lock().await.take();
                 self.endpoint.network_change().await;
                 self.ask_once(&request).await
             }
+            Ok(Err(refused)) => Err(refused),
         }
+    }
+
+    /// Por dónde va hoy la conexión; `None` si no hay ninguna abierta.
+    pub async fn route(&self) -> Option<Route> {
+        let slot = self.connection.lock().await;
+        slot.as_ref()
+            .filter(|c| c.close_reason().is_none())
+            .and_then(crate::route_of)
     }
 
     async fn connected(&self) -> bool {
@@ -129,9 +157,12 @@ impl Client {
             token: self.computer.token.clone(),
             name: name.to_owned(),
         };
-        match self.ask_once(&request).await? {
-            Response::Paired => Ok(()),
-            _ => Err(ClientError::Unreachable),
+        match self.ask_once(&request).await {
+            Ok(Response::Paired) => Ok(()),
+            // Sin un QR vigente la PC corta como a cualquier desconocido.
+            Err(ClientError::Unlinked) => Err(ClientError::Refused("pairing_rejected".into())),
+            Err(error) => Err(error),
+            Ok(_) => Err(ClientError::Unreachable),
         }
     }
 
@@ -145,7 +176,7 @@ impl Client {
 
     /// Un pedido que no se puede repetir: antes se comprueba la conexión, que se rehace si
     /// hace falta.
-    async fn checked(&self, request: &Request) -> Result<RecvStream, ClientError> {
+    async fn checked(&self, request: &Request) -> Result<(Connection, RecvStream), ClientError> {
         if self.connected().await {
             self.chats().await?;
         }
@@ -164,8 +195,8 @@ impl Client {
             approval: approval.to_owned(),
             project: project.to_owned(),
         };
-        let mut recv = self.checked(&request).await?;
-        match Self::response(&mut recv).await? {
+        let (connection, mut recv) = self.checked(&request).await?;
+        match Self::response(&connection, &mut recv).await? {
             Response::Chat { chat } => Ok(chat),
             _ => Err(ClientError::Unreachable),
         }
@@ -236,9 +267,9 @@ impl Client {
         request: Request,
         mut progress: impl FnMut(Progress),
     ) -> Result<RemoteMessage, ClientError> {
-        let mut recv = self.checked(&request).await?;
+        let (connection, mut recv) = self.checked(&request).await?;
         loop {
-            match Self::response(&mut recv).await? {
+            match Self::response(&connection, &mut recv).await? {
                 Response::Accepted { message } => progress(Progress::Accepted(message)),
                 Response::Fragment { text } => progress(Progress::Text(text)),
                 Response::Done { message } => return Ok(message),

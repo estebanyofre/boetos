@@ -129,6 +129,8 @@ La voz usa los motores del teléfono: el audio no pasa por la PC. El reconocedor
 
 - [iroh](https://www.iroh.computer) intenta una conexión directa y, si la red no lo permite, pasa por un relay público. Va cifrada entre los dos aparatos: el relay ve direcciones IP y volumen, no el contenido.
 - Una conexión que se cortó sin aviso (cambió la red o se reinició la PC) se descarta a los 6 segundos y las lecturas se repiten solas. Enviar o decidir nunca se repite: antes se comprueba la conexión.
+- La app muestra bajo la lista de chats si la conexión es directa o por relay, y la PC lo anota en su registro (identifica al teléfono por los primeros 8 caracteres de su llave pública).
+- Si la PC olvidó el teléfono, la app lo dice en vez de informar un fallo de red.
 - La app no recibe avisos: ve lo que pasó en la PC al abrir un chat, al volver a primer plano o al tocar «actualizar».
 - El historial llega recortado a los últimos 200 mensajes o 1 MiB.
 - Un cambio incompatible del protocolo cambia su número: una app vieja no habla con una PC nueva, ni al revés.
