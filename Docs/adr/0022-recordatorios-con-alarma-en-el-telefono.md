@@ -20,3 +20,4 @@ No sube el número del protocolo: es un pedido nuevo.
 - Lo creado o cancelado en la PC llega al teléfono recién cuando se abre la app. El aviso inmediato queda para otra decisión (TK #164).
 - El texto queda guardado en el teléfono fuera del bloqueo por huella y puede verse en la pantalla de bloqueo, según los ajustes de Android.
 - La PC solo avisa con Boetos abierto; al abrirlo suenan los vencidos hace menos de un día.
+- Tras reiniciar el teléfono, las alarmas vuelven recién al desbloquearlo. Una que venció mientras arrancaba aparece unos segundos después y en las pruebas salió sin sonido.

@@ -120,7 +120,7 @@ La app se ve con el [tema](ANIMATION_CATALOG.md#temas-de-personaje) elegido en l
 
 ## Recordatorios
 
-Al pedirle al agente «avisame a las 9», desde el teléfono o la PC, suena en los dos. La app programa una alarma propia, que funciona cerrada, sin conexión y tras reiniciar. Lo creado o cancelado en la PC llega al abrir la app. La primera vez pide permiso para mostrar avisos ([ADR-0022](adr/0022-recordatorios-con-alarma-en-el-telefono.md)).
+Al pedirle al agente «avisame a las 9», desde el teléfono o la PC, suena en los dos. La app programa una alarma propia, que funciona cerrada, sin conexión y tras reiniciar (una vez desbloqueado el teléfono; si la hora cae durante el arranque, el aviso puede aparecer sin sonido). Lo creado o cancelado en la PC llega al abrir la app. La primera vez pide permiso para mostrar avisos ([ADR-0022](adr/0022-recordatorios-con-alarma-en-el-telefono.md)).
 
 ## Qué puede y qué no
 
