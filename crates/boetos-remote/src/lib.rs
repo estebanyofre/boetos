@@ -14,7 +14,9 @@ use iroh::endpoint::presets;
 
 pub use client::{Client, ClientError};
 pub use pairing::{Offer, OfferError, pairing_code};
-pub use protocol::{ChatSummary, MAX_TEXT_BYTES, Overview, ProjectSummary, RemoteMessage};
+pub use protocol::{
+    ChatSummary, MAX_TEXT_BYTES, Overview, ProjectSummary, RemoteMessage, ThemeSummary,
+};
 pub use server::{Device, DeviceStore, PairingStatus, Progress, RemoteHost, Server};
 
 /// Por dónde viajan hoy los datos de una conexión. Suele empezar por relay y pasar a directa

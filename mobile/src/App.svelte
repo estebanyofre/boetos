@@ -4,10 +4,11 @@
   import { onBackButtonPress } from '@tauri-apps/api/app';
   import { cancel as cancelScan, checkPermissions, Format, requestPermissions, scan } from '@tauri-apps/plugin-barcode-scanner';
   import { blocksAsText, blockStatuses, proposalStatuses } from '../../src/shared/questions';
-  import AppMark from '../../src/shared/AppMark.svelte';
   import Btn from '../../src/shared/Btn.svelte';
   import Icon from '../../src/shared/Icon.svelte';
+  import Mascot from './Mascot.svelte';
   import Rich from './Rich.svelte';
+  import { look, restoreTheme, syncTheme } from './theme.svelte.ts';
   import * as conversation from './state.ts';
   import { APPROVALS, grouped, titleOf, type Approval, type Chat, type Message, type Overview, type Progress, type VoiceMode } from './state.ts';
   import { errorText, language, t } from './texts.ts';
@@ -167,6 +168,7 @@
       const list = await invoke<Overview>('chats');
       if (mine === generation) overview = list;
       void showRoute(mine);
+      void syncTheme();
     } catch (failure) {
       if (mine === generation) fail(failure);
     }
@@ -373,7 +375,11 @@
     if (lockNow) {
       await lock();
       await unlock();
-    } else if (screen === 'chat' && current.chat && !current.sending) {
+      return;
+    }
+    // El tema pudo cambiar en la PC mientras la app estaba atrás.
+    if (screen === 'chats' || screen === 'chat') void syncTheme();
+    if (screen === 'chat' && current.chat && !current.sending) {
       // Al volver solo importa enterarse de que la PC olvidó el teléfono; otro corte no se muestra.
       await load(current.chat, generation).catch((failure) => { if (failure === 'unlinked') fail(failure); });
     }
@@ -381,6 +387,7 @@
 
   onMount(() => {
     document.documentElement.lang = language;
+    restoreTheme();
     void unlock();
   });
 </script>
@@ -390,14 +397,14 @@
 <main>
   {#if screen === 'locked'}
     <section class="center">
-      <AppMark size={96} />
+      <Mascot size={132} />
       <h1>Boetos</h1>
       <p>{t('locked')}</p>
       <Btn icon="shield" label={t('unlock')} variant="solid" size={34} disabled={busy} onclick={unlock} />
     </section>
   {:else if screen === 'unpaired'}
     <section class="center">
-      <AppMark size={96} />
+      <Mascot size={132} />
       <h1>Boetos</h1>
       <p>{t('lead')}</p>
       <Btn icon="qr" label={t('scan')} variant="solid" size={34} onclick={pair} />
@@ -414,6 +421,7 @@
     </section>
   {:else if screen === 'chats'}
     <header>
+      <Mascot size={40} />
       <h1>{t('chats')}</h1>
       <Btn icon="refresh" label={t('refresh')} onclick={showChats} />
       <Btn icon="trash" label={t('forget')} variant="danger" onclick={forget} />
@@ -473,6 +481,12 @@
     </div>
     <div class="scroll" bind:this={log} role="log">
       {#if earlier}<p class="muted">{t('earlier')}</p>{/if}
+      {#if current.messages.length === 0 && !current.sending}
+        <div class="center">
+          <Mascot size={132} />
+          {#if look.greeting}<p>{look.greeting}</p>{/if}
+        </div>
+      {/if}
       {#each current.messages as message (message.id)}
         <div class="message {message.role}">
           <Rich content={message.content} {proposals} {questions}
@@ -487,6 +501,7 @@
         </div>
       {/each}
       {#if current.sending}
+        <Mascot size={56} pose="thinking" />
         <div class="message assistant" aria-busy="true">
           <Rich content={conversation.visibleDraft(current.draft) || t('thinking')} {proposals} {questions} />
         </div>

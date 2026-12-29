@@ -19,6 +19,7 @@ use crate::{
     pairing::{Offer, code},
     protocol::{
         self, ALPN, ChatSummary, MAX_TEXT_BYTES, Overview, RemoteMessage, Request, Response,
+        ThemeSummary,
     },
 };
 
@@ -70,6 +71,9 @@ pub enum Progress {
 pub trait RemoteHost: Send + Sync + 'static {
     /// Los chats (el más relevante primero) y los proyectos.
     async fn chats(&self) -> Result<Overview, String>;
+
+    /// El tema elegido en la PC.
+    async fn theme(&self) -> Result<ThemeSummary, String>;
 
     /// Crea un chat con ese nivel y proyecto (vacío: ninguno).
     async fn create(
@@ -505,6 +509,7 @@ async fn answer(
     let response = match request {
         Request::Pair { .. } => Err("invalid_input".to_owned()),
         Request::Chats => inner.host.chats().await.map(Response::Chats),
+        Request::Theme => inner.host.theme().await.map(Response::Theme),
         Request::Messages { chat } => inner
             .host
             .messages(&chat)

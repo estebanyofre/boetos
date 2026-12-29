@@ -8,7 +8,8 @@ use std::{
 use async_trait::async_trait;
 use boetos_remote::{
     ChatSummary, Client, ClientError, Device, DeviceStore, Network, Offer, Overview, PairingStatus,
-    Progress, ProjectSummary, RemoteHost, RemoteMessage, Route, Server, new_secret, pairing_code,
+    Progress, ProjectSummary, RemoteHost, RemoteMessage, Route, Server, ThemeSummary, new_secret,
+    pairing_code,
 };
 use tokio::sync::{Notify, mpsc};
 
@@ -49,6 +50,15 @@ impl RemoteHost for Host {
                 name: "Pro".into(),
             }],
             default_approval: "semi_automatic".into(),
+        })
+    }
+
+    async fn theme(&self) -> Result<ThemeSummary, String> {
+        Ok(ThemeSummary {
+            id: "rosa".into(),
+            palette: [("base".to_owned(), "#000000".to_owned())].into(),
+            greeting: Default::default(),
+            svg: Some("<svg/>".into()),
         })
     }
 
@@ -194,6 +204,12 @@ async fn a_paired_phone_reads_and_writes() {
     assert_eq!(server.devices().len(), 1);
     assert_eq!(server.pairing(), PairingStatus::Idle);
 
+    let theme = phone.theme().await.unwrap();
+    assert_eq!(
+        (theme.id.as_str(), theme.svg.as_deref()),
+        ("rosa", Some("<svg/>"))
+    );
+    assert_eq!(theme.palette["base"], "#000000");
     let overview = phone.chats().await.unwrap();
     assert_eq!(overview.chats[0].title, "Uno");
     assert_eq!(

@@ -99,6 +99,14 @@ impl ThemeService {
             .collect()
     }
 
+    /// El tema vigente completo (ADR-0021: también lo pide un celular vinculado). `None` si ni
+    /// el integrado se puede leer.
+    pub(crate) fn current(&self) -> Option<Theme> {
+        let (all, _) = themes::all_themes(&self.data);
+        let saved = themes::read_default(&self.data);
+        themes::default_theme(&all, saved.as_deref()).cloned()
+    }
+
     /// Id del tema por defecto vigente.
     pub(crate) fn default_id(&self) -> Option<String> {
         self.list().ok().map(|list| list.default_id)

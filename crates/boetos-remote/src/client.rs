@@ -11,7 +11,10 @@ use tokio::sync::Mutex;
 use crate::{
     Network, Route,
     pairing::Offer,
-    protocol::{self, ALPN, ChatSummary, MAX_FRAME, Overview, RemoteMessage, Request, Response},
+    protocol::{
+        self, ALPN, ChatSummary, MAX_FRAME, Overview, RemoteMessage, Request, Response,
+        ThemeSummary,
+    },
     server::Progress,
 };
 
@@ -170,6 +173,15 @@ impl Client {
     pub async fn chats(&self) -> Result<Overview, ClientError> {
         match self.ask(Request::Chats).await? {
             Response::Chats(overview) => Ok(overview),
+            _ => Err(ClientError::Unreachable),
+        }
+    }
+
+    /// El tema elegido en la PC. Una PC anterior a ADR-0021 no contesta: queda como
+    /// [`ClientError::Unreachable`] y el teléfono sigue con el que tenía.
+    pub async fn theme(&self) -> Result<ThemeSummary, ClientError> {
+        match self.ask(Request::Theme).await? {
+            Response::Theme(theme) => Ok(theme),
             _ => Err(ClientError::Unreachable),
         }
     }
