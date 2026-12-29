@@ -7,8 +7,8 @@ use std::{
 
 use async_trait::async_trait;
 use boetos_remote::{
-    ChatSummary, Client, ClientError, Device, DeviceStore, Network, Offer, PairingStatus, Progress,
-    RemoteHost, RemoteMessage, Server, new_secret, pairing_code,
+    ChatSummary, Client, ClientError, Device, DeviceStore, Network, Offer, Overview, PairingStatus,
+    Progress, ProjectSummary, RemoteHost, RemoteMessage, Server, new_secret, pairing_code,
 };
 use tokio::sync::{Notify, mpsc};
 
@@ -25,6 +25,8 @@ fn message(chat: &str, role: &str, content: &str) -> RemoteMessage {
 #[derive(Default)]
 struct Host {
     received: Mutex<Vec<String>>,
+    /// Lo que decidió el celular: (chat, tarjeta, decisión).
+    decided: Mutex<Vec<(String, String, String)>>,
     /// Si está puesto, la respuesta espera este aviso después de aceptar el mensaje.
     hold: Option<Arc<Notify>>,
     finished: Arc<Notify>,
@@ -32,16 +34,55 @@ struct Host {
 
 #[async_trait]
 impl RemoteHost for Host {
-    async fn chats(&self) -> Result<Vec<ChatSummary>, String> {
-        Ok(vec![ChatSummary {
-            id: "c1".into(),
+    async fn chats(&self) -> Result<Overview, String> {
+        Ok(Overview {
+            chats: vec![ChatSummary {
+                id: "c1".into(),
+                title: "Uno".into(),
+                approval: "semi_automatic".into(),
+                project: String::new(),
+            }],
+            projects: vec![ProjectSummary {
+                id: "p1".into(),
+                name: "Pro".into(),
+            }],
+            default_approval: "semi_automatic".into(),
+        })
+    }
+
+    async fn create(
+        &self,
+        title: String,
+        approval: String,
+        project: String,
+    ) -> Result<ChatSummary, String> {
+        Ok(ChatSummary {
+            id: "nuevo".into(),
+            title: title.trim().into(),
+            approval,
+            project,
+        })
+    }
+
+    async fn configure(
+        &self,
+        chat: &str,
+        approval: Option<String>,
+        project: Option<String>,
+    ) -> Result<ChatSummary, String> {
+        if chat != "c1" && chat != "nuevo" {
+            return Err("not_found".into());
+        }
+        Ok(ChatSummary {
+            id: chat.into(),
             title: "Uno".into(),
-            writable: true,
-        }])
+            approval: approval.unwrap_or_else(|| "semi_automatic".into()),
+            project: project.unwrap_or_default(),
+        })
     }
 
     async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String> {
-        if chat != "c1" {
+        if chat != "c1" && chat != "nuevo" {
             return Err("not_found".into());
         }
         Ok((vec![message(chat, "user", "hola")], false))
@@ -49,11 +90,10 @@ impl RemoteHost for Host {
 
     async fn send(
         &self,
-        chat: Option<String>,
+        chat: String,
         text: String,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
-        let chat = chat.unwrap_or_else(|| "nuevo".into());
         let _ = progress.send(Progress::Accepted(message(&chat, "user", &text)));
         if let Some(hold) = &self.hold {
             hold.notified().await;
@@ -64,6 +104,25 @@ impl RemoteHost for Host {
         }
         self.finished.notify_one();
         Ok(message(&chat, "assistant", "buenas"))
+    }
+
+    async fn resolve(
+        &self,
+        chat: String,
+        card: String,
+        decision: String,
+        progress: mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String> {
+        // Como la PC: «siempre» y lo que pide datos se decide en la computadora.
+        if decision == "always" || chat != "c1" {
+            return Err("on_computer".into());
+        }
+        self.decided
+            .lock()
+            .unwrap()
+            .push((chat.clone(), card, decision.clone()));
+        let _ = progress.send(Progress::Accepted(message(&chat, "user", &decision)));
+        Ok(message(&chat, "assistant", "siguió"))
     }
 
     async fn cancel(&self, _chat: &str) -> Result<(), String> {
@@ -129,7 +188,15 @@ async fn a_paired_phone_reads_and_writes() {
     assert_eq!(server.devices().len(), 1);
     assert_eq!(server.pairing(), PairingStatus::Idle);
 
-    assert_eq!(phone.chats().await.unwrap()[0].title, "Uno");
+    let overview = phone.chats().await.unwrap();
+    assert_eq!(overview.chats[0].title, "Uno");
+    assert_eq!(
+        (
+            overview.projects[0].name.as_str(),
+            overview.default_approval.as_str()
+        ),
+        ("Pro", "semi_automatic")
+    );
     assert_eq!(phone.messages("c1").await.unwrap().0[0].content, "hola");
     assert_eq!(
         phone.messages("otro").await.unwrap_err(),
@@ -137,7 +204,7 @@ async fn a_paired_phone_reads_and_writes() {
     );
     let mut seen = Vec::new();
     let reply = phone
-        .send(None, "buen día", |progress| {
+        .send("c1", "buen día", |progress| {
             seen.push(match progress {
                 Progress::Accepted(message) => message.content,
                 Progress::Text(text) => text,
@@ -150,10 +217,56 @@ async fn a_paired_phone_reads_and_writes() {
     phone.cancel("c1").await.unwrap();
     for text in [" ", &"x".repeat(boetos_remote::MAX_TEXT_BYTES + 1)] {
         assert_eq!(
-            phone.send(None, text, |_| {}).await.unwrap_err(),
+            phone.send("c1", text, |_| {}).await.unwrap_err(),
             ClientError::Refused("invalid_input".into())
         );
     }
+    phone.close().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_creates_configures_and_decides_cards() {
+    let (host, store) = (Arc::new(Host::default()), Arc::new(Store::default()));
+    let server = server(host.clone(), store).await;
+    let (phone, _, _) = paired(&server).await;
+
+    let created = phone.create("  Notas ", "automatic", "p1").await.unwrap();
+    assert_eq!(
+        (
+            created.id.as_str(),
+            created.title.as_str(),
+            created.approval.as_str(),
+            created.project.as_str()
+        ),
+        ("nuevo", "Notas", "automatic", "p1")
+    );
+    let changed = phone
+        .configure("nuevo", Some("manual"), Some(""))
+        .await
+        .unwrap();
+    assert_eq!(
+        (changed.approval.as_str(), changed.project.as_str()),
+        ("manual", "")
+    );
+    assert_eq!(
+        phone.configure("otro", None, None).await.unwrap_err(),
+        ClientError::Refused("not_found".into())
+    );
+
+    let reply = phone.resolve("c1", "pa-1", "once", |_| {}).await.unwrap();
+    assert_eq!(reply.content, "siguió");
+    assert_eq!(
+        phone
+            .resolve("c1", "pa-1", "always", |_| {})
+            .await
+            .unwrap_err(),
+        ClientError::Refused("on_computer".into())
+    );
+    assert_eq!(
+        *host.decided.lock().unwrap(),
+        [("c1".to_owned(), "pa-1".into(), "once".into())]
+    );
     phone.close().await;
     server.shutdown().await;
 }
@@ -223,11 +336,7 @@ async fn the_reply_finishes_even_if_the_phone_leaves() {
     let accepted = Arc::new(Notify::new());
     let sending = tokio::spawn({
         let (phone, accepted) = (phone.clone(), accepted.clone());
-        async move {
-            phone
-                .send(Some("c1"), "sigue", |_| accepted.notify_one())
-                .await
-        }
+        async move { phone.send("c1", "sigue", |_| accepted.notify_one()).await }
     });
     accepted.notified().await;
     sending.abort();
@@ -263,7 +372,7 @@ async fn it_connects_through_the_public_network() {
         assert!(server.confirm(&waiting_code(&server).await, true));
     });
     result.unwrap();
-    assert_eq!(phone.chats().await.unwrap().len(), 1);
+    assert_eq!(phone.chats().await.unwrap().chats.len(), 1);
     phone.close().await;
     server.shutdown().await;
 }

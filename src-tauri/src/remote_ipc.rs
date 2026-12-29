@@ -5,29 +5,33 @@
 //! aparatos vinculados, en `<datos>/remote.json`.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use async_trait::async_trait;
 use boetos_remote::{
-    ChatSummary, Device, DeviceStore, Network, PairingStatus, Progress, RemoteHost, RemoteMessage,
-    Server,
+    ChatSummary, Device, DeviceStore, Network, Overview, PairingStatus, Progress, ProjectSummary,
+    RemoteHost, RemoteMessage, Server,
 };
-use boetos_tasks::{ApprovalLevel, ConversationRepository, Message, MessageRole, SqliteRepository};
+use boetos_tasks::{
+    ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, SqliteRepository,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
 
 use crate::{
-    chat_ipc::ChatService,
+    chat_ipc::{ChatService, Lease},
     contract::{
         CONVERSATION_MESSAGE_EVENT, PANEL_LABEL, REMOTE_CHANGED_EVENT, RemoteAction,
         RemoteDeviceView, RemotePairingView, RemoteView,
     },
     credential_ipc::DesktopCredentials,
     credentials::CredentialStore,
+    desktop_host::{DesktopHost, resolve_proposal},
     orchestrator::Orchestrator,
     shell,
 };
@@ -140,41 +144,99 @@ fn node_key(store: &CredentialStore, reference: &str) -> Reply<[u8; 32]> {
     }
 }
 
-/// En «Automático» nadie aprueba nada: un teléfono robado actuaría libre.
-fn writable(level: ApprovalLevel) -> bool {
-    level != ApprovalLevel::Automatic
+fn storage<E>(_: E) -> String {
+    "storage".to_owned()
 }
 
-/// El chat donde escribir: el pedido, si admite mensajes remotos, o uno nuevo que no nace en
-/// «Automático».
-async fn target_chat(
-    db: &dyn ConversationRepository,
-    chat: Option<String>,
-    text: &str,
-) -> Result<String, String> {
-    let storage = |_| "storage".to_owned();
-    if let Some(chat) = chat {
-        let found = db
-            .list_conversations()
-            .await
-            .map_err(storage)?
-            .into_iter()
-            .find(|c| c.id == chat)
-            .ok_or("not_found")?;
-        return if writable(found.approval) {
-            Ok(found.id)
-        } else {
-            Err("approval_automatic".into())
-        };
+fn summary(chat: Conversation) -> ChatSummary {
+    ChatSummary {
+        id: chat.id,
+        title: chat.title,
+        approval: chat.approval.as_str().to_owned(),
+        project: chat.project_id.unwrap_or_default(),
     }
-    let title: String = text.trim().chars().take(TITLE_CHARS).collect();
-    let created = db.create_conversation(&title).await.map_err(storage)?;
-    if !writable(created.approval) {
-        db.set_conversation_approval(&created.id, ApprovalLevel::SemiAutomatic)
+}
+
+/// Cambia nivel y proyecto de un chat; lo que venga en `None` queda igual.
+async fn configure_chat(
+    db: &dyn ConversationRepository,
+    chat: &str,
+    approval: Option<String>,
+    project: Option<String>,
+) -> Result<ChatSummary, String> {
+    let mut found = db
+        .list_conversations()
+        .await
+        .map_err(storage)?
+        .into_iter()
+        .find(|c| c.id == chat)
+        .ok_or("not_found")?;
+    if let Some(level) = approval {
+        let level = ApprovalLevel::parse(&level).ok_or("invalid_input")?;
+        found = db
+            .set_conversation_approval(chat, level)
             .await
             .map_err(storage)?;
     }
-    Ok(created.id)
+    if let Some(project) = project {
+        let project = Some(project).filter(|id| !id.is_empty());
+        found = db
+            .set_conversation_project(chat, project)
+            .await
+            .map_err(|_| "not_found")?;
+    }
+    Ok(summary(found))
+}
+
+/// Los bloques de un tipo dentro de un mensaje.
+fn blocks(content: &str, kind: &str) -> Vec<serde_json::Value> {
+    content
+        .split(&format!("```boetos-{kind}\n"))
+        .skip(1)
+        .filter_map(|rest| serde_json::from_str(rest.lines().next()?).ok())
+        .collect()
+}
+
+/// Lo que hay que saber de una tarjeta antes de decidirla desde el celular: si se puede, y si
+/// al hacerlo queda otra del mismo mensaje sin decidir. Se aprueban desde el celular las
+/// acciones y las llamadas a herramientas; lo que pide claves, cambia ajustes, suma
+/// capacidades o queda «siempre» se decide en la PC.
+fn phone_card(messages: &[Message], card: &str, decision: &str) -> Result<bool, String> {
+    let resolved: Vec<String> = messages
+        .iter()
+        .filter(|m| m.role == MessageRole::User)
+        .flat_map(|m| blocks(&m.content, "resolution"))
+        .filter_map(|block| block["proposal"].as_str().map(str::to_owned))
+        .collect();
+    let (message, block) = messages
+        .iter()
+        .filter(|m| m.role == MessageRole::Assistant)
+        .find_map(|m| {
+            let block = blocks(&m.content, "proposal")
+                .into_iter()
+                .find(|b| b["id"] == card)?;
+            Some((m, block))
+        })
+        .ok_or("not_found")?;
+    let offered = block["buttons"]
+        .as_array()
+        .is_some_and(|buttons| buttons.iter().any(|b| b == decision));
+    let allowed = matches!(block["kind"].as_str(), Some("action" | "mcp_call"))
+        && block["secrets"].as_array().is_none_or(Vec::is_empty)
+        && matches!(decision, "once" | "reject");
+    if !offered || !allowed {
+        return Err("on_computer".into());
+    }
+    if resolved.iter().any(|id| id == card) {
+        return Err("expired".into());
+    }
+    Ok(blocks(&message.content, "proposal")
+        .into_iter()
+        .any(|other| {
+            other["id"]
+                .as_str()
+                .is_some_and(|id| id != card && !resolved.iter().any(|done| done == id))
+        }))
 }
 
 fn remote_message(message: Message) -> RemoteMessage {
@@ -216,19 +278,90 @@ struct Host {
     db: Arc<SqliteRepository>,
 }
 
+impl Host {
+    /// Pide la respuesta de un chat ya reservado, avisando los tramos.
+    async fn answer(
+        &self,
+        orchestrator: &Orchestrator,
+        lease: Lease<'_>,
+        progress: &mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String> {
+        let service = self.app.state::<ChatService>();
+        let reply = service
+            .answer(&self.app, orchestrator, lease, &|fragment| {
+                if !fragment.text.is_empty() {
+                    let _ = progress.send(Progress::Text(fragment.text));
+                }
+            })
+            .await?;
+        Ok(remote_message(reply))
+    }
+
+    /// Guarda un mensaje de la persona, lo muestra en el panel y lo confirma al celular.
+    async fn write(
+        &self,
+        chat: &str,
+        text: &str,
+        progress: &mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String> {
+        let message = self
+            .db
+            .append_message(chat, MessageRole::User, text)
+            .await
+            .map_err(storage)?;
+        shell::report(
+            self.app
+                .emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()),
+        );
+        // Que el celular ya no esté escuchando no detiene la respuesta.
+        let message = remote_message(message);
+        let _ = progress.send(Progress::Accepted(message.clone()));
+        Ok(message)
+    }
+}
+
 #[async_trait]
 impl RemoteHost for Host {
-    async fn chats(&self) -> Result<Vec<ChatSummary>, String> {
-        let chats = self.db.list_conversations().await.map_err(|_| "storage")?;
-        Ok(chats
-            .into_iter()
-            .take(MAX_CHATS)
-            .map(|chat| ChatSummary {
-                writable: writable(chat.approval),
-                id: chat.id,
-                title: chat.title,
-            })
-            .collect())
+    async fn chats(&self) -> Result<Overview, String> {
+        let chats = self.db.list_conversations().await.map_err(storage)?;
+        let projects = self.db.projects().await.map_err(storage)?;
+        Ok(Overview {
+            chats: chats.into_iter().take(MAX_CHATS).map(summary).collect(),
+            projects: projects
+                .into_iter()
+                .map(|p| ProjectSummary {
+                    id: p.id,
+                    name: p.name,
+                })
+                .collect(),
+            default_approval: self
+                .db
+                .default_approval()
+                .await
+                .map_err(storage)?
+                .as_str()
+                .to_owned(),
+        })
+    }
+
+    async fn create(
+        &self,
+        title: String,
+        approval: String,
+        project: String,
+    ) -> Result<ChatSummary, String> {
+        let title: String = title.trim().chars().take(TITLE_CHARS).collect();
+        let created = self.db.create_conversation(&title).await.map_err(storage)?;
+        configure_chat(self.db.as_ref(), &created.id, Some(approval), Some(project)).await
+    }
+
+    async fn configure(
+        &self,
+        chat: &str,
+        approval: Option<String>,
+        project: Option<String>,
+    ) -> Result<ChatSummary, String> {
+        configure_chat(self.db.as_ref(), chat, approval, project).await
     }
 
     async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String> {
@@ -238,34 +371,57 @@ impl RemoteHost for Host {
 
     async fn send(
         &self,
-        chat: Option<String>,
+        chat: String,
         text: String,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
-        let chat = target_chat(self.db.as_ref(), chat, &text).await?;
         let service = self.app.state::<ChatService>();
         let orchestrator = self.app.state::<Orchestrator>();
         // Primero la reserva: en un chat ocupado no se guarda nada.
         let lease = service.claim(&orchestrator, &chat)?;
+        self.write(&chat, &text, &progress).await?;
+        self.answer(&orchestrator, lease, &progress).await
+    }
+
+    async fn resolve(
+        &self,
+        chat: String,
+        card: String,
+        decision: String,
+        progress: mpsc::UnboundedSender<Progress>,
+    ) -> Result<RemoteMessage, String> {
+        let service = self.app.state::<ChatService>();
+        let orchestrator = self.app.state::<Orchestrator>();
+        let lease = service.claim(&orchestrator, &chat)?;
+        let messages = self.db.messages(&chat).await.map_err(|_| "not_found")?;
+        let waiting = phone_card(&messages, &card, &decision)?;
+        let desktop = self.app.state::<Arc<DesktopHost>>();
+        let result = resolve_proposal(
+            &desktop,
+            &orchestrator,
+            card.clone(),
+            decision.clone(),
+            &BTreeMap::new(),
+            false,
+        )
+        .await?;
+        // El mismo mensaje que guarda el panel: sin comillas invertidas que cierren el bloque.
+        let resolution = serde_json::json!({
+            "proposal": card, "decision": decision, "ok": result.ok, "text": result.text,
+        })
+        .to_string()
+        .replace('`', "\\u0060");
         let message = self
-            .db
-            .append_message(&chat, MessageRole::User, &text)
-            .await
-            .map_err(|_| "storage")?;
-        shell::report(
-            self.app
-                .emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()),
-        );
-        // Que el celular ya no esté escuchando no detiene la respuesta.
-        let _ = progress.send(Progress::Accepted(remote_message(message)));
-        let reply = service
-            .answer(&self.app, &orchestrator, lease, &|fragment| {
-                if !fragment.text.is_empty() {
-                    let _ = progress.send(Progress::Text(fragment.text));
-                }
-            })
+            .write(
+                &chat,
+                &format!("```boetos-resolution\n{resolution}\n```"),
+                &progress,
+            )
             .await?;
-        Ok(remote_message(reply))
+        if waiting {
+            return Ok(message);
+        }
+        self.answer(&orchestrator, lease, &progress).await
     }
 
     async fn cancel(&self, chat: &str) -> Result<(), String> {
@@ -503,31 +659,82 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_automatic_chat_does_not_take_remote_messages() {
+    async fn a_phone_sets_level_and_project_of_a_chat() {
         let db = SqliteRepository::open(&temporary().join("t.db"))
             .await
             .unwrap();
+        let project = db
+            .create_project("Uno".into(), temporary().to_string_lossy().into_owned(), 1)
+            .await
+            .unwrap();
         let chat = db.create_conversation("uno").await.unwrap();
+        let set = configure_chat(
+            &db,
+            &chat.id,
+            Some("automatic".into()),
+            Some(project.id.clone()),
+        )
+        .await
+        .unwrap();
         assert_eq!(
-            target_chat(&db, Some(chat.id.clone()), "hola").await,
-            Ok(chat.id.clone())
+            (set.approval.as_str(), set.project.as_str()),
+            ("automatic", project.id.as_str())
         );
-        db.set_conversation_approval(&chat.id, ApprovalLevel::Automatic)
+        let cleared = configure_chat(&db, &chat.id, None, Some(String::new()))
             .await
             .unwrap();
         assert_eq!(
-            target_chat(&db, Some(chat.id), "hola").await,
-            Err("approval_automatic".into())
+            (cleared.approval.as_str(), cleared.project.as_str()),
+            ("automatic", "")
         );
-        assert_eq!(
-            target_chat(&db, Some("otro".into()), "hola").await,
-            Err("not_found".into())
-        );
-        let new = target_chat(&db, None, "  chat nuevo  ").await.unwrap();
-        let chats = db.list_conversations().await.unwrap();
-        let new = chats.iter().find(|c| c.id == new).unwrap();
-        assert_eq!(new.title, "chat nuevo");
-        assert!(writable(new.approval));
+        for (chat, level, project) in [
+            ("otro", None, None),
+            (chat.id.as_str(), Some("total"), None),
+            (chat.id.as_str(), None, Some("no-existe")),
+        ] {
+            assert!(
+                configure_chat(&db, chat, level.map(Into::into), project.map(Into::into))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn a_phone_decides_only_the_cards_it_may() {
+        let card = |id: &str, kind: &str, secrets: &str| {
+            format!(
+                "```boetos-proposal\n{{\"id\":\"{id}\",\"kind\":\"{kind}\",\"secrets\":{secrets},\"buttons\":[\"once\",\"always\",\"reject\"]}}\n```"
+            )
+        };
+        let message = |role, content: String| Message {
+            id: "m".into(),
+            conversation_id: "c".into(),
+            role,
+            content,
+            ordinal: 1,
+        };
+        let cards = [
+            card("a", "action", "[]"),
+            card("b", "mcp_call", "[]"),
+            card("s", "setting", "[]"),
+            card("k", "action", "[\"TOKEN\"]"),
+        ]
+        .join("\n");
+        let mut chat = vec![message(MessageRole::Assistant, cards)];
+        assert_eq!(phone_card(&chat, "a", "once"), Ok(true));
+        for (id, decision) in [("s", "once"), ("k", "once"), ("a", "always")] {
+            assert_eq!(phone_card(&chat, id, decision), Err("on_computer".into()));
+        }
+        assert_eq!(phone_card(&chat, "z", "once"), Err("not_found".into()));
+        for id in ["b", "s", "k"] {
+            chat.push(message(
+                MessageRole::User,
+                format!("```boetos-resolution\n{{\"proposal\":\"{id}\"}}\n```"),
+            ));
+        }
+        assert_eq!(phone_card(&chat, "a", "reject"), Ok(false));
+        assert_eq!(phone_card(&chat, "b", "once"), Err("expired".into()));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Un cambio incompatible del protocolo cambia el número.
-pub(crate) const ALPN: &[u8] = b"boetos/remote/1";
+pub(crate) const ALPN: &[u8] = b"boetos/remote/2";
 /// Tope de una trama en cualquier sentido.
 pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
 /// Tope del pedido de un aparato todavía sin vincular.
@@ -13,24 +13,52 @@ pub(crate) const MAX_PAIR_FRAME: usize = 4 * 1024;
 /// Tope del texto que el celular puede escribir, igual que el del panel.
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
 
-/// Lo único que un celular puede pedir. Claves, ajustes, servidores MCP y aprobaciones no
-/// tienen pedido a propósito.
+/// Lo único que un celular puede pedir. Claves, ajustes y servidores MCP no tienen pedido a
+/// propósito. `approval` es `manual`, `semi_automatic` o `automatic`; un proyecto vacío es
+/// ninguno.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub(crate) enum Request {
-    Pair { token: String, name: String },
+    Pair {
+        token: String,
+        name: String,
+    },
     Chats,
-    Messages { chat: String },
-    Send { chat: Option<String>, text: String },
-    Cancel { chat: String },
+    Messages {
+        chat: String,
+    },
+    Create {
+        title: String,
+        approval: String,
+        project: String,
+    },
+    Configure {
+        chat: String,
+        approval: Option<String>,
+        project: Option<String>,
+    },
+    Send {
+        chat: String,
+        text: String,
+    },
+    /// Decidir una tarjeta; `decision` es `once` o `reject`.
+    Resolve {
+        chat: String,
+        card: String,
+        decision: String,
+    },
+    Cancel {
+        chat: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub(crate) enum Response {
     Paired,
-    Chats {
-        chats: Vec<ChatSummary>,
+    Chats(Overview),
+    Chat {
+        chat: ChatSummary,
     },
     Messages {
         messages: Vec<RemoteMessage>,
@@ -58,8 +86,26 @@ pub(crate) enum Response {
 pub struct ChatSummary {
     pub id: String,
     pub title: String,
-    /// `false` si no admite mensajes desde el celular.
-    pub writable: bool,
+    /// Nivel de aprobación: `manual`, `semi_automatic` o `automatic`.
+    pub approval: String,
+    /// Id de su proyecto; vacío sin proyecto.
+    pub project: String,
+}
+
+/// Un proyecto registrado en la PC. La carpeta no viaja.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    pub id: String,
+    pub name: String,
+}
+
+/// Lo que muestra la pantalla de inicio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overview {
+    pub chats: Vec<ChatSummary>,
+    pub projects: Vec<ProjectSummary>,
+    /// Nivel con el que nacen los chats.
+    pub default_approval: String,
 }
 
 /// Un mensaje de un chat.

@@ -2376,6 +2376,18 @@ pub async fn proposal_resolve(
     assign: bool,
 ) -> Reply<ProposalResult> {
     panel(&window)?;
+    resolve_proposal(&host, &engine, id, decision, &secrets, assign).await
+}
+
+/// La decisión sobre una tarjeta, venga del panel o del celular (ver [`proposal_resolve`]).
+pub(crate) async fn resolve_proposal(
+    host: &DesktopHost,
+    engine: &Orchestrator,
+    id: String,
+    decision: String,
+    secrets: &BTreeMap<String, String>,
+    assign: bool,
+) -> Reply<ProposalResult> {
     if !["apply", "once", "always", "reject"].contains(&decision.as_str()) {
         return Err("invalid");
     }
@@ -2420,7 +2432,7 @@ pub async fn proposal_resolve(
         );
         return Err("missing_secret");
     }
-    let result = host.execute(pending, &decision, &secrets, assign).await;
+    let result = host.execute(pending, &decision, secrets, assign).await;
     if result.is_err() {
         log_warn!("agente: propuesta {id} no se pudo aplicar");
     }
