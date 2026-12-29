@@ -2,6 +2,7 @@
 
 [![versión](https://img.shields.io/github/v/release/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=versi%C3%B3n)](https://github.com/estebanyofre/boetos/releases/latest)
 [![descargas](https://img.shields.io/github/downloads/estebanyofre/boetos/total?color=63d68a&labelColor=12161c&label=descargas)](https://github.com/estebanyofre/boetos/releases)
+[![Android](https://img.shields.io/badge/Android-app%20compañera-63d68a?labelColor=12161c&logo=android&logoColor=white)](#app-para-android)
 [![personajes](https://img.shields.io/badge/personajes-5-63d68a?labelColor=12161c)](Docs/ANIMATION_CATALOG.md#temas-de-personaje)
 [![licencia](https://img.shields.io/badge/licencia-MIT-63d68a?labelColor=12161c)](LICENSE)
 [![estrellas](https://img.shields.io/github/stars/estebanyofre/boetos?color=63d68a&labelColor=12161c&label=estrellas)](https://github.com/estebanyofre/boetos/stargazers)
@@ -18,13 +19,14 @@
 
 > **«Dejá, yo me encargo».**
 
-Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Está hecho para Windows y macOS, pero solo se probó en Windows ([Estado](Docs/IMPLEMENTATION_STATUS.md)).
+Boetos es un asistente de escritorio con un avatar 2D siempre a mano y un panel de conversación. Le pedís cosas en lenguaje natural, delega el trabajo en agentes que podés supervisar y te muestra en todo momento qué está haciendo. Ahora además tiene una [app para Android](#app-para-android) para hablar desde el teléfono con el agente de tu computadora. El escritorio está hecho para Windows y macOS, pero solo se probó en Windows ([Estado](Docs/IMPLEMENTATION_STATUS.md)).
 
 > Estado: implementación en curso (v1.0.3). Nombre anterior: «Brújula».
 
 ## Índice
 
 - [Para qué sirve y qué podés hacer](#para-qué-sirve-y-qué-podés-hacer)
+- [App para Android](#app-para-android)
 - [Instalación](#instalación)
 - [Cómo se compila](#cómo-se-compila)
 - [Desarrollo local](#desarrollo-local)
@@ -46,12 +48,37 @@ Boetos vive en el escritorio como un avatar que no roba el foco y un panel que s
 - **Automatizar:** cron y hooks (corren con la app abierta).
 - **Armar workflows:** grafos de pasos que corren solos, pedidos en el chat o dibujados en un editor visual ([Workflows](Docs/WORKFLOWS.md)).
 - **Decidir cuánto control querés:** cada chat es Manual, Semiautomático o Automático ([Aprobaciones](Docs/SECURITY_MODEL.md#aprobaciones)).
-- **Seguir proyectos:** registrar carpetas y preguntarle por su estado de git y sus archivos recientes (solo lectura).
+- **Trabajar en proyectos:** registrar carpetas, preguntarle por su estado de git y sus archivos recientes, y abrir chats de proyecto donde el agente lee su `AGENTS.md`, edita archivos y ejecuta comandos en esa carpeta.
+- **Usarlo desde el teléfono:** chatear y aprobar lo que pide el agente desde Android ([abajo](#app-para-android)).
 - **Extender:** skills (instrucciones), servidores MCP (locales, aislados en Windows, y remotos) con permisos revocables y perfiles de modelo.
 - **Voz:** dictado y respuestas habladas y escucha activa, con motores locales o de nube.
 - **Personalizar:** temas de personaje (`theme.json` + `character.svg`), idioma español/inglés, inicio con el sistema, tamaño y sonidos.
 
 El avatar refleja lo que pasa (pensando, trabajando, terminó, error) sin que tengas que abrir el panel. Cerrar las ventanas no cancela el trabajo.
+
+## App para Android
+
+La app es un control remoto del Boetos de tu computadora: **el agente, las claves y los archivos siguen en la PC**, que tiene que estar encendida y con Boetos abierto. No hay servidor propio ni hace falta IP pública: los dos aparatos se conectan cifrados con [iroh](https://www.iroh.computer), directo o por un relay.
+
+```mermaid
+flowchart LR
+  Phone["App Android"] <-->|"conexión cifrada, vinculada por QR"| PC["Boetos en tu computadora"]
+  PC --> Agent["Agente"]
+  Agent --> Model["Modelo"]
+  Agent --> Things["Tus proyectos, memoria y herramientas"]
+```
+
+- Chats agrupados por proyecto, con respuestas en vivo.
+- Nivel de aprobación y proyecto de cada chat, como en el escritorio.
+- Aprobar o rechazar lo que pide el agente.
+- Dictado, lectura de respuestas y conversación manos libres.
+- Vinculación por QR con código de 6 dígitos, y huella o PIN para abrir la app.
+
+Claves, ajustes y servidores MCP solo se tocan en la PC. Ojo: un chat de proyecto en «Automático» escribe archivos y ejecuta comandos sin preguntar, también desde el teléfono.
+
+> **Todavía no está publicada** ni entra en los instaladores de la 1.0.3: el soporte está en el código de `main`. Hay que compilar la PC desde el código y el APK de desarrollo según [mobile/README.md](mobile/README.md).
+
+Cómo está armada y cómo trabaja con el agente: [La app del teléfono](Docs/MOBILE.md).
 
 ## Instalación
 
@@ -134,6 +161,11 @@ cargo run --locked -p boetos-workflows --bin export-types -- src/shared/workflow
 - [Manual de usuario (español)](Docs/manual/MANUAL_USUARIO_ES.md)
 - [User manual (English)](Docs/manual/USER_MANUAL_EN.md)
 
+**App Android**
+
+- [Arquitectura y cómo trabaja con el agente](Docs/MOBILE.md)
+- [Compilar e instalar](mobile/README.md)
+
 **Especificación**
 
 | Documento | Contenido |
@@ -168,7 +200,8 @@ cargo run --locked -p boetos-workflows --bin export-types -- src/shared/workflow
 | Voz | whisper.cpp ([ADR-0005](Docs/adr/0005-whisper-local.md)) o faster-whisper locales, reconocimiento de Windows, Web Speech, OpenAI y Gemini |
 | Extensiones | Model Context Protocol (MCP) por stdio y HTTP, skills y temas de personaje |
 | Pruebas | `cargo test`, Playwright sobre Edge headless, E2E nativa con proveedor stub |
-| Empaquetado | MSI (WiX) y NSIS en Windows; app y dmg en macOS |
+| Teléfono | App Android con Tauri 2 y Svelte; túnel [iroh](https://www.iroh.computer) ([ADR-0018](Docs/adr/0018-acceso-desde-el-celular.md)) |
+| Empaquetado | MSI (WiX) y NSIS en Windows; app y dmg en macOS; APK de desarrollo en Android |
 
 ## Cómo está construido y arquitectura
 
@@ -179,6 +212,7 @@ flowchart LR
   Avatar["Svelte: ventana avatar"] --> Shell["Tauri: IPC, bandeja, atajo y ventanas"]
   Panel["Svelte: ventana panel"] --> Shell
   Tray["Bandeja del SO"] --> Shell
+  Phone["App Android"] -->|"boetos-remote"| Shell
   Shell --> App["Servicio de tareas (casos de uso Rust)"]
   App --> Domain["Dominio: tareas, intentos y etapas"]
   App --> Quality["Preparación de entrada y validación de salida"]
@@ -200,6 +234,7 @@ Crates del workspace:
 | `boetos-provider` | Proveedores de modelos, prompts, streaming y respuestas grabadas |
 | `boetos-voice` | Reconocimiento y síntesis de voz |
 | `boetos-workflows` | Workflows: modelo, validación, catálogo de componentes, motor y planificador |
+| `boetos-remote` | Acceso desde el teléfono: protocolo, vinculación y túnel, para la PC y para la app |
 
 Ideas clave:
 
@@ -207,7 +242,7 @@ Ideas clave:
 - **Calidad verificable:** en la revisión, Rust numera archivos y hunks, el modelo responde con salida estructurada y un validador comprueba esquema y referencias, con un único reintento de reparación.
 - **Puertos y adaptadores:** repositorios, ejecutor, proveedor y credenciales son intercambiables; hay perfiles de producción (SQLite + credenciales del SO), demo (ejecutor simulado) y pruebas (memoria + respuestas grabadas).
 - **Ventanas:** las crea el shell; el avatar no es activable y es click-through. El gesto pertenece al host y la UI solo proyecta la actividad persistida.
-- **Sin red en el WebView:** la CSP solo permite IPC; no hay terminal genérica.
+- **Sin red en el WebView:** la CSP solo permite IPC y la interfaz no tiene una terminal; los comandos solo los ejecuta el agente, en un chat de proyecto y según su nivel.
 
 Detalle completo en [Arquitectura](Docs/ARCHITECTURE.md), [DER](Docs/DER.md) y [UML](Docs/UML.md).
 
@@ -217,7 +252,8 @@ Detalle completo en [Arquitectura](Docs/ARCHITECTURE.md), [DER](Docs/DER.md) y [
 Cargo.toml, package.json, vite.config.ts   # Workspace Cargo y proyecto npm en la raíz
 src/                                       # Frontend Svelte: avatar/, panel/, workflows/, shared/ (avatar, temas, i18n es/en, IPC generado)
 src-tauri/                                 # Shell Tauri: IPC, ventanas, bandeja, native/ (windows, macos), themes/, capabilities/
-crates/                                    # boetos-tasks, boetos-review, boetos-provider, boetos-voice, boetos-workflows
+crates/                                    # boetos-tasks, boetos-review, boetos-provider, boetos-voice, boetos-workflows, boetos-remote
+mobile/                                    # App Android: proyecto Tauri aparte
 tests/                                     # unit/ (frontend, permisos, documentos) y e2e/ (navegador y app real)
 scripts/                                   # Instalador, medición y pruebas locales
 Docs/                                      # Especificación, manuales, ADR y registros
@@ -229,6 +265,8 @@ Docs/                                      # Especificación, manuales, ADR y re
 - Las credenciales viven en el almacén del sistema, por referencia, y nunca vuelven a la interfaz ni a SQLite.
 - Lo que envía a un proveedor remoto lo decidís vos; hay opción local con Ollama y voz local.
 - **Los servidores MCP locales corren aislados en Windows:** solo ven su carpeta, su archivo, los programas que los ejecutan y las carpetas que permitas, y nunca llegan a `localhost`. Podés pasar uno a modo de confianza a mano, y en macOS corren con tus permisos ([Seguridad](Docs/SECURITY_MODEL.md#qué-puede-tocar-un-agente)).
+- **Los chats de proyecto ejecutan comandos con tus permisos:** los archivos no salen de la carpeta, un comando sí puede.
+- El acceso desde el teléfono viene apagado y solo entran los aparatos que vincules ([Seguridad](Docs/SECURITY_MODEL.md#acceso-desde-el-celular)).
 - El registro nunca contiene secretos ni contenido de personas.
 
 ## Contribuir

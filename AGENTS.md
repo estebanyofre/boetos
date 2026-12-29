@@ -1,6 +1,6 @@
 # Boetos
 
-Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript. Nombre anterior: «Brújula» (queda en el nombre de la investigación original, `proyecto_brujula_investigacion_y_base_de_diseno.md`).
+Asistente de escritorio («Dejá, yo me encargo»): avatar 2D + panel sobre Tauri 2, monolito modular Rust con frontend Svelte/TypeScript, y una app Android (`mobile/`) que conversa con el agente de la PC ([Docs/MOBILE.md](Docs/MOBILE.md)). Nombre anterior: «Brújula» (queda en el nombre de la investigación original, `proyecto_brujula_investigacion_y_base_de_diseno.md`).
 
 La raíz del repo **es** el proyecto npm (entradas `avatar.html`, `panel.html` y `workflows.html` vía `vite.config.ts`); el shell es `src-tauri` y el dominio vive en seis crates (`boetos-tasks`, `boetos-review`, `boetos-provider`, `boetos-voice`, `boetos-workflows`, `boetos-remote`). El árbol real, con el rol de cada carpeta, está en [Arquitectura](Docs/ARCHITECTURE.md#estructura).
 
@@ -22,7 +22,7 @@ La raíz del repo **es** el proyecto npm (entradas `avatar.html`, `panel.html` y
 - `npm ci` (nunca instalar sin lock); `npm run check` (svelte-check); `npm run build` (check + `vite build` → `dist/`). **El frontend va primero**: `tauri-build` exige que exista `frontendDist` (`../dist`); sin `dist/`, buildeá el frontend antes que Rust.
 - `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`; `cargo test --workspace --locked`; `cargo build --release --workspace --locked --features boetos/custom-protocol` (incluye el frontend empaquetado). Los `cargo` que resuelven dependencias llevan `--locked`: un `Cargo.lock` desactualizado debe fallar, no resolverse contra la red.
 - Acceso desde el celular por los relays públicos reales (usa internet, llaves al azar, sin datos de la persona): `cargo test -p boetos-remote --locked -- --ignored`. Las demás pruebas del crate usan solo loopback.
-- App del teléfono: proyecto aparte en `mobile/` (fuera del workspace y del CI); requisitos y comandos en [mobile/README.md](mobile/README.md).
+- App del teléfono: proyecto aparte en `mobile/` (fuera del workspace y del CI, con su `package-lock.json` y su `Cargo.lock`). En `mobile/`: `npm ci`, `npm test` y `npm run tauri android build -- --debug --apk --target aarch64`; antes hace falta `npm ci` en la raíz (usa `src/shared`). Requisitos en [mobile/README.md](mobile/README.md). Un cambio en `boetos-remote`, `remote_ipc.rs` o `src/shared` que use la app se valida también ahí; `release.yml` no la compila ni la publica.
 - Un solo paquete/prueba: `cargo test -p boetos-tasks --test migrations --locked`.
 - Instalador MSI (solo Windows, necesita red la primera vez para WiX): `pwsh -File scripts\build-installer.ps1` (`-SkipFrontend` reutiliza `dist/`); deja el `.msi` y su SHA-256 en `installer/` (gitignored). Incluye los avisos de licencias de terceros y falla si un paquete no trae el suyo (`scripts/third-party-licenses.mjs`). Desde PowerShell, `.\scripts\build-installer.ps1 -Bundles msi, nsis` genera también el NSIS.
 - Publicar una versión (solo el mantenedor): subir la versión en `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`; integrarla en `main`; crear y subir el tag `vX.Y.Z`. [release.yml](.github/workflows/release.yml) corre las pruebas y deja el MSI y el NSIS, sin firmar, en un release **en borrador** que se revisa y publica a mano. Solo Windows; no depende de `ci.yml`. Comprobar las versiones antes del tag: `node .github/workflows/scripts/check-release-tag.mjs vX.Y.Z`.
@@ -68,6 +68,11 @@ No son las skills del producto (ver [GLOSSARY.md](GLOSSARY.md)): son instruccion
 - Los personajes son **temas** (`theme.json` + `character.svg`): integrados en `src-tauri/themes/` y de la persona en `<datos>\themes\` (respeta `BOETOS_DATA_DIR`), validados por `src-tauri/src/themes.rs` ([ADR-0006](Docs/adr/0006-temas-de-personaje.md)). Los colores de la UI van en variables CSS (`--base`, `--aqua`…), nunca en literales, para seguir al tema; los temas de prueba del e2e están en `tests/e2e/frontend_smoke.py`.
 - Un servidor MCP local corre **aislado** en Windows (un AppContainer por servidor, `crates/boetos-tasks/src/mcp/sandbox.rs`, [ADR-0016](Docs/adr/0016-aislamiento-de-servidores-mcp-locales.md)) o en **modo de confianza**. El modo está en su definición, un servidor nuevo queda aislado y solo la persona lo cambia desde el panel: el agente no puede quitarlo. Una carpeta que no se puede permitir es un error, nunca una advertencia. `npx_and_uvx_servers_install_and_answer_isolated` (`crates/boetos-tasks/tests/mcp_stdio.rs`) descarga paquetes y corre aparte, con `-- --ignored`; el contenedor se registra en el perfil de Windows, fuera de `BOETOS_DATA_DIR`, y se borra al dar de baja el servidor.
 - Las ventanas las crea el shell (`windows: []` en `tauri.conf.json`): avatar no activable y click-through. El gesto del avatar pertenece al host (`gesture.rs`, `src-tauri/src/native/`); la UI proyecta la actividad persistida sin controlar el ciclo de vida de las tareas. Detalle por SO de hit-test, foco y tamaños: [src-tauri/README.md](src-tauri/README.md).
+
+## Teléfono
+
+- La app no tiene agente: cada pedido pasa por `boetos-remote` y `src-tauri/src/remote_ipc.rs`, que usa el mismo `ChatService` y `resolve_proposal` que el panel. Lo que el teléfono puede pedir es una lista cerrada ([ADR-0020](Docs/adr/0020-el-telefono-decide-y-usa-los-niveles.md)): ampliarla necesita ADR, y los permisos los comprueba la PC, no la app.
+- Un cambio incompatible del protocolo sube el número de `ALPN` en `crates/boetos-remote/src/protocol.rs`.
 
 ## Documentación (se mantiene junto con el código)
 

@@ -53,6 +53,7 @@ de errores; la ventana de workflows, lo suyo; el resto es del panel.
 | Workflows | `workflow_ipc.rs`, `local_triggers.rs` | Motor, webhook y carpeta vigilada |
 | Límites | `limits_ipc.rs` | Topes y retención |
 | Voz y temas | `voice_ipc.rs`, `theme_ipc.rs` | Motores de voz y personajes |
+| Teléfono | `remote_ipc.rs` | Acceso, vinculación y lo que puede pedir un teléfono sobre los chats ([arquitectura](../Docs/MOBILE.md)) |
 
 Un cambio se guarda primero y se avisa después: la ventana vuelve a pedir el
 estado al recibir el evento. La actividad de tareas tiene además secuencia
