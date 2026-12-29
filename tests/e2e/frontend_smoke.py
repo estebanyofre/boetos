@@ -1911,6 +1911,8 @@ with sync_playwright() as playwright:
     page.get_by_test_id("proposal:apply").click()
     resolve = args_of(page, "proposal_resolve")
     assert resolve["id"] == "pp-1" and resolve["decision"] == "apply" and resolve["assign"] is True, resolve
+    # El host solo decide una tarjeta desde el chat que la mostró.
+    assert resolve["conversationId"], resolve
     assert resolve["secrets"] == {"TOKEN": "tok-123"}, resolve
     sent = [i["args"]["content"] for i in page.evaluate("invocations") if i["command"] == "append_message"]
     assert sent[-1].startswith("```boetos-resolution\n") and "tok-123" not in sent[-1], sent[-1]
