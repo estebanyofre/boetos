@@ -1079,6 +1079,8 @@ mod tests {
     #[test]
     fn only_a_program_that_is_not_a_launcher_has_an_entry_file() {
         let dir = tempfile::tempdir().unwrap();
+        // La carpeta temporal puede venir con nombre corto (`RUNNER~1`) y se compara la ruta real.
+        let root = crate::mcp::folders::canonical(dir.path()).unwrap();
         let wrap = |path: &Path| {
             definition(
                 Path::new(r"C:\Windows\System32\cmd.exe"),
@@ -1086,21 +1088,21 @@ mod tests {
             )
         };
         for name in ["npx.cmd", "uvx.exe", "node.exe"] {
-            let path = dir.path().join(name);
+            let path = root.join(name);
             fs::write(&path, "").unwrap();
             // Un lanzador se reconoce por su nombre, suelto o envuelto.
             assert_eq!(entry(&definition(&path, &[])).unwrap(), None, "{name}");
             assert_eq!(entry(&wrap(&path)).unwrap(), None, "{name}");
         }
         // Un python.exe sin su biblioteca al lado no es una instalación: es un ejecutable suelto.
-        let loose = dir.path().join("python.exe");
+        let loose = root.join("python.exe");
         fs::write(&loose, "").unwrap();
         assert_eq!(entry(&definition(&loose, &[])).unwrap(), Some(loose));
-        let script = dir.path().join("server.cmd");
+        let script = root.join("server.cmd");
         fs::write(&script, "").unwrap();
         assert_eq!(entry(&wrap(&script)).unwrap(), Some(script));
         // Si el archivo propio no existe, no hay nada que abrir ni que retirar.
-        assert!(entry(&definition(&dir.path().join("falta.exe"), &[])).is_err());
+        assert!(entry(&definition(&root.join("falta.exe"), &[])).is_err());
     }
 
     #[test]

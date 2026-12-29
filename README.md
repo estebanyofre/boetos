@@ -135,7 +135,7 @@ Al subir un tag `vX.Y.Z` que coincida con la versión del código, [release.yml]
 | Evaluaciones grabadas (sin red ni claves) | `cargo run --locked -p boetos-review --bin review-evals` y `cargo run --locked -p boetos-provider --bin real-evals -- --replay` |
 | Bundle por ventana | `node .github/workflows/scripts/check-bundle-size.mjs --dist dist --entries avatar,panel,workflows` |
 
-La evaluación con proveedor real (`real-evals -- --i-accept-billing ...`) es facturable y solo se corre a mano ([Calidad y evaluaciones](Docs/QUALITY_AND_EVALS.md)). El CI de GitHub Actions está desactivado hasta tener una corrida en verde: se valida en local.
+La evaluación con proveedor real (`real-evals -- --i-accept-billing ...`) es facturable y solo se corre a mano ([Calidad y evaluaciones](Docs/QUALITY_AND_EVALS.md)). El CI de GitHub Actions repite las validaciones locales en `main`, `develop` y los PR que las apuntan.
 
 ### Contrato IPC generado
 

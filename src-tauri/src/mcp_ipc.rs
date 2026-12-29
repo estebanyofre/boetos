@@ -630,6 +630,9 @@ mod tests {
         };
         let notes = dir.join("notas");
         std::fs::create_dir_all(&notes).unwrap();
+        // La app guarda la ruta real; la carpeta temporal puede venir con nombre corto (`RUNNER~1`).
+        let notes = std::fs::canonicalize(&notes).unwrap();
+        let notes = std::path::PathBuf::from(notes.to_string_lossy().trim_start_matches(r"\\?\"));
         let sandbox = |path: &std::path::Path, write| McpSandboxView {
             network: false,
             folders: vec![McpFolderView {

@@ -130,8 +130,9 @@ jobs:
       - name: Lints (cargo clippy)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # --no-fail-fast: una sola corrida muestra todas las pruebas que fallan.
       - name: Pruebas (cargo test)
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Contrato IPC generado sin drift
         # Regenera el contrato del shell (src-tauri/src/contract.rs vía ts-rs) y lo
