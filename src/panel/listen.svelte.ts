@@ -167,6 +167,8 @@ export class Listener {
   #lastPhrase = $state('');
   /** `true` mientras se abre el micrófono: evita abrir dos reconocedores a la vez. */
   #opening = false;
+  /** `false` si se soltó el push-to-talk antes de que el dictado pedido llegara a empezar. */
+  #wanted = false;
   /** Fallos pasajeros seguidos y momento del próximo intento (0 = no hay que reintentar). */
   #failures = 0;
   #retryAt = 0;
@@ -192,14 +194,18 @@ export class Listener {
   /** Empieza a dictar ahora (botón del micrófono). Con la escucha activa encendida, salta la frase. */
   async dictate(hooks: ListenHooks) {
     if (this.mode === 'dictate') return;
+    // Antes de cualquier espera: apretar otra vez mientras abre anula el haber soltado.
+    this.#wanted = true;
     if (this.mode === 'wake') {
       if (!this.#recognizer && !(await this.#reopen())) return;
+      if (!this.#wanted) return;
       this.#recognizer?.reset();
       this.#session = '';
       this.#beginDictation(false);
       return;
     }
     if (!(await this.#open(hooks))) return;
+    if (!this.#wanted) return this.stop();
     this.#beginDictation(false);
   }
 
@@ -213,9 +219,13 @@ export class Listener {
     this.#enterWake();
   }
 
-  /** Termina el dictado en curso y lo envía (suelta el push-to-talk). */
+  /**
+   * Termina el dictado en curso y lo envía (suelta el push-to-talk). Si el micrófono todavía se
+   * está abriendo, se cierra apenas abra y no se envía nada.
+   */
   async finishAndSend() {
     if (this.mode === 'dictate') await this.#finish(true);
+    else this.#wanted = false;
   }
 
   /** Termina el dictado en curso y deja el texto en el campo, sin enviarlo. La escucha activa sigue. */
@@ -383,8 +393,10 @@ export class Listener {
     const hasText = this.#heard || this.#base !== '' || this.#spoken() !== '';
     if (silence > 0 && hasText && quiet > silence) {
       await this.#finish(true);
-    } else if (this.handsFree && !hasText && now - this.#segmentStart > DICTATE_IDLE_MS) {
-      this.#enterWake();
+    } else if (!hasText && now - this.#segmentStart > DICTATE_IDLE_MS) {
+      // Nadie habló: la escucha activa vuelve a esperar la frase; un dictado suelto se apaga.
+      if (this.handsFree) this.#enterWake();
+      else this.stop();
     }
   }
 
