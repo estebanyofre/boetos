@@ -53,6 +53,9 @@ pub struct AddServer {
 /// solo alcanza los servidores asignados a él.
 #[async_trait]
 pub trait AgentHost: Send + Sync {
+    /// Avisa que la propuesta `id` se muestra en el chat `chat`: solo desde ahí se puede decidir.
+    /// Un anfitrión que no guarda propuestas no tiene nada que hacer.
+    fn place_card(&self, _id: &str, _chat: &str) {}
     /// Ajustes con su valor actual y lo que admiten (todos si `ids` está vacío).
     async fn get_settings(&self, ids: &[String]) -> String;
     /// Cambia un ajuste: lo aplica con un bloque «Deshacer» o lo deja propuesto, según `level`.

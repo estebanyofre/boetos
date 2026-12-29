@@ -429,6 +429,7 @@ impl RemoteHost for Host {
         let result = resolve_proposal(
             &desktop,
             &orchestrator,
+            &chat,
             card.clone(),
             decision.clone(),
             &BTreeMap::new(),

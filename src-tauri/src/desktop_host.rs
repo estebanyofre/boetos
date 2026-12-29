@@ -125,7 +125,17 @@ struct Entry {
     pending: Pending,
     /// Decisiones que ofrece la tarjeta; ninguna otra se acepta.
     buttons: Vec<String>,
+    /// Chat donde se mostró la tarjeta; `None` hasta que se publica.
+    chat: Option<String>,
     at: Instant,
+}
+
+impl Entry {
+    /// Si `decision`, tomada desde `chat`, es una de las que ofreció la tarjeta que se mostró
+    /// ahí. Una tarjeta sin publicar o de otro chat no se decide.
+    fn accepts(&self, decision: &str, chat: &str) -> bool {
+        self.chat.as_deref() == Some(chat) && self.buttons.iter().any(|b| b == decision)
+    }
 }
 
 /// Anfitrión del agente sobre los servicios de escritorio.
@@ -518,6 +528,7 @@ impl DesktopHost {
             Entry {
                 pending,
                 buttons: buttons.iter().map(|b| (*b).to_owned()).collect(),
+                chat: None,
                 at: Instant::now(),
             },
         );
@@ -1204,6 +1215,14 @@ fn sandbox_for(gateway: &ToolGateway, request: &AddServer) -> Result<Option<McpS
 
 #[async_trait]
 impl AgentHost for DesktopHost {
+    fn place_card(&self, id: &str, chat: &str) {
+        if let Ok(mut map) = self.pending.lock()
+            && let Some(entry) = map.get_mut(id)
+        {
+            entry.chat = Some(chat.to_owned());
+        }
+    }
+
     async fn get_settings(&self, ids: &[String]) -> String {
         let wanted: Vec<&str> = if ids.is_empty() {
             settings_registry::SPECS.iter().map(|s| s.id).collect()
@@ -2359,30 +2378,35 @@ pub async fn get_language(
 
 /// La persona decide una propuesta del agente (solo panel).
 ///
+/// `conversation_id` es el chat desde el que se decide: tiene que ser el que mostró la tarjeta.
 /// `decision` es `apply`, `once`, `always` o `reject`; `secrets` lleva los valores que la
 /// tarjeta pidió (nombre → valor) y `assign` la casilla «dejar que el agente use este
 /// servidor». Devuelve el texto que el panel pone en el mensaje de resolución para el agente.
 /// `ok` es falso si no se pudo aplicar; una propuesta vencida o inexistente es `Err("expired")`.
-/// `Err("invalid")` si la tarjeta no ofrecía esa decisión. Un valor faltante deja la propuesta
-/// pendiente para reintentar.
+/// `Err("invalid")` si la tarjeta no ofrecía esa decisión o no es de ese chat. Un valor faltante
+/// deja la propuesta pendiente para reintentar.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn proposal_resolve(
     window: WebviewWindow,
     host: State<'_, Arc<DesktopHost>>,
     engine: State<'_, Orchestrator>,
+    conversation_id: String,
     id: String,
     decision: String,
     secrets: BTreeMap<String, String>,
     assign: bool,
 ) -> Reply<ProposalResult> {
     panel(&window)?;
-    resolve_proposal(&host, &engine, id, decision, &secrets, assign).await
+    let chat = &conversation_id;
+    resolve_proposal(&host, &engine, chat, id, decision, &secrets, assign).await
 }
 
 /// La decisión sobre una tarjeta, venga del panel o del celular (ver [`proposal_resolve`]).
 pub(crate) async fn resolve_proposal(
     host: &DesktopHost,
     engine: &Orchestrator,
+    chat: &str,
     id: String,
     decision: String,
     secrets: &BTreeMap<String, String>,
@@ -2391,7 +2415,7 @@ pub(crate) async fn resolve_proposal(
     if !["apply", "once", "always", "reject"].contains(&decision.as_str()) {
         return Err("invalid");
     }
-    if let Some(result) = engine.resolve_held(&id, &decision).await {
+    if let Some(result) = engine.resolve_held(&id, &decision, chat).await {
         return result.map(ProposalResult::from);
     }
     let offered = host
@@ -2399,12 +2423,15 @@ pub(crate) async fn resolve_proposal(
         .lock()
         .map_err(|_| "storage")?
         .get(&id)
-        .is_none_or(|entry| entry.buttons.contains(&decision));
+        .is_none_or(|entry| entry.accepts(&decision, chat));
     if !offered {
         return Err("invalid");
     }
     let Entry {
-        pending, buttons, ..
+        pending,
+        buttons,
+        chat: shown,
+        ..
     } = host.take(&id).ok_or("expired")?;
     let workflow = matches!(pending, Pending::Workflow { .. });
     if decision == "reject" {
@@ -2427,6 +2454,7 @@ pub(crate) async fn resolve_proposal(
             Entry {
                 pending,
                 buttons,
+                chat: shown,
                 at: Instant::now(),
             },
         );
@@ -2520,6 +2548,21 @@ pub async fn mcp_grants(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_card_is_decided_only_from_the_chat_that_showed_it() {
+        let mut entry = Entry {
+            pending: Pending::McpRemove { id: "s".into() },
+            buttons: vec!["apply".into()],
+            chat: None,
+            at: Instant::now(),
+        };
+        assert!(!entry.accepts("apply", "a"), "sin publicar no se decide");
+        entry.chat = Some("a".into());
+        assert!(entry.accepts("apply", "a"));
+        assert!(!entry.accepts("apply", "b"));
+        assert!(!entry.accepts("always", "a"));
+    }
 
     #[test]
     fn a_tool_that_reports_an_error_is_a_failure_and_keeps_its_text() {
