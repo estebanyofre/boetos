@@ -13,7 +13,7 @@ use std::{
 use async_trait::async_trait;
 use boetos_remote::{
     ChatSummary, Device, DeviceStore, Network, Overview, PairingStatus, Progress, ProjectSummary,
-    RemoteHost, RemoteMessage, Route, Server,
+    RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
 };
 use boetos_tasks::{
     ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, SqliteRepository,
@@ -34,6 +34,8 @@ use crate::{
     desktop_host::{DesktopHost, resolve_proposal},
     orchestrator::Orchestrator,
     shell,
+    theme_ipc::ThemeService,
+    themes::Theme,
 };
 
 type Reply<T> = Result<T, &'static str>;
@@ -186,6 +188,17 @@ async fn configure_chat(
             .map_err(|_| "not_found")?;
     }
     Ok(summary(found))
+}
+
+/// Lo que viaja del tema: colores, saludo y dibujo; no el resto del manifiesto.
+fn theme_summary(theme: Theme) -> Result<ThemeSummary, String> {
+    let palette = serde_json::to_value(&theme.manifest.palette).map_err(storage)?;
+    Ok(ThemeSummary {
+        id: theme.id,
+        palette: serde_json::from_value(palette).map_err(storage)?,
+        greeting: theme.manifest.greeting,
+        svg: theme.svg,
+    })
 }
 
 /// Los bloques de un tipo dentro de un mensaje.
@@ -342,6 +355,11 @@ impl RemoteHost for Host {
                 .as_str()
                 .to_owned(),
         })
+    }
+
+    async fn theme(&self) -> Result<ThemeSummary, String> {
+        let theme = self.app.state::<ThemeService>().current();
+        theme_summary(theme.ok_or("storage")?)
     }
 
     async fn create(
@@ -743,6 +761,20 @@ mod tests {
         }
         assert_eq!(phone_card(&chat, "a", "reject"), Ok(false));
         assert_eq!(phone_card(&chat, "b", "once"), Err("expired".into()));
+    }
+
+    #[test]
+    fn every_builtin_theme_can_travel_to_a_phone() {
+        let (themes, warnings) = crate::themes::builtin_themes();
+        assert!(warnings.is_empty());
+        for theme in themes {
+            let drawn = theme.svg.is_some();
+            let sent = theme_summary(theme).unwrap();
+            assert_eq!(sent.svg.is_some(), drawn, "{}", sent.id);
+            for name in ["base", "surface", "ink", "accent", "accent_ink"] {
+                assert!(sent.palette.contains_key(name), "{}: {name}", sent.id);
+            }
+        }
     }
 
     #[test]

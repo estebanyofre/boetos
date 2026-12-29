@@ -8,7 +8,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use boetos_remote::{
     ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, RemoteMessage, Route,
-    pairing_code,
+    ThemeSummary, pairing_code,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, ipc::Channel};
@@ -153,6 +153,12 @@ async fn chats(session: State<'_, Session>) -> Reply<Overview> {
     within(REQUEST_TIMEOUT, session.client().await?.chats()).await
 }
 
+/// El tema elegido en la PC.
+#[tauri::command]
+async fn theme(session: State<'_, Session>) -> Reply<ThemeSummary> {
+    within(REQUEST_TIMEOUT, session.client().await?.theme()).await
+}
+
 #[tauri::command]
 async fn messages(session: State<'_, Session>, chat: String) -> Reply<(Vec<RemoteMessage>, bool)> {
     within(REQUEST_TIMEOUT, session.client().await?.messages(&chat)).await
@@ -265,6 +271,7 @@ pub fn run() {
             confirm_pairing,
             forget,
             chats,
+            theme,
             messages,
             create_chat,
             configure_chat,
