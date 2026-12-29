@@ -26,6 +26,8 @@ Estas reglas viven en la configuración del repositorio (Settings → Rules → 
 - Los workflows de un PR de una persona externa no corren hasta que el mantenedor los aprueba.
 - Las acciones de GitHub van fijadas por SHA completo: con un tag o una rama, el workflow falla.
 - GitHub rechaza un push que contenga un secreto que reconozca. Si pasa, sacalo del commit y rotá la clave.
+- Un release publicado es inmutable: no se le pueden agregar, cambiar ni quitar archivos, ni mover su tag. El APK y su `.sha256` se suben mientras está en borrador; un error después de publicar se corrige con una versión nueva.
+- CodeQL analiza el código (JavaScript/TypeScript, Rust, Python y workflows) con la configuración predeterminada de GitHub; no cubre el código Android en Java/Kotlin. Los resultados están en Security → Code scanning.
 - No hay checks obligatorios mientras `ci.yml` siga desactivado: bloquearían todos los PR. Al rehabilitarlo, sumalos al primer ruleset.
 
 ## Reportar un problema
