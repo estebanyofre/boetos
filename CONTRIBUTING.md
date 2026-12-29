@@ -28,7 +28,7 @@ Estas reglas viven en la configuración del repositorio (Settings → Rules → 
 - GitHub rechaza un push que contenga un secreto que reconozca. Si pasa, sacalo del commit y rotá la clave.
 - Un release publicado es inmutable: no se le pueden agregar, cambiar ni quitar archivos, ni mover su tag. El APK y su `.sha256` se suben mientras está en borrador; un error después de publicar se corrige con una versión nueva.
 - CodeQL analiza el código (JavaScript/TypeScript, Rust, Python y workflows) con la configuración predeterminada de GitHub; no cubre el código Android en Java/Kotlin. Los resultados están en Security → Code scanning.
-- No hay checks obligatorios mientras `ci.yml` siga desactivado: bloquearían todos los PR. Al rehabilitarlo, sumalos al primer ruleset.
+- `ci.yml` corre en cada PR hacia `main` o `develop`. Todavía no es un check obligatorio: el mantenedor mira el resultado antes de integrar.
 
 ## Reportar un problema
 
@@ -74,7 +74,7 @@ Nunca publiques claves, tokens, rutas con nombres de personas ni contenido de pe
 1. Esperá a que el issue esté aprobado por el mantenedor.
 2. Creá una rama `tk/<número>-<resumen>` desde `develop` (en tu fork si no tenés acceso de escritura).
 3. Cada commit referencia el issue: `(#N)`.
-4. Corré las validaciones locales de [AGENTS.md](AGENTS.md) (sección «Comandos»). El CI de GitHub está desactivado hasta tener una corrida en verde.
+4. Corré las validaciones locales de [AGENTS.md](AGENTS.md) (sección «Comandos»). El CI de GitHub las repite en el PR, en Windows y macOS.
 5. Abrí el PR hacia `develop` con la plantilla completa: qué cambia, issue, cómo se probó y entorno de las pruebas manuales.
 6. Cambios de UI, foco o gestos: adjuntá evidencia según [Pruebas gráficas locales](Docs/LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
 7. Actualizá en el mismo PR los documentos que el cambio invalide.
