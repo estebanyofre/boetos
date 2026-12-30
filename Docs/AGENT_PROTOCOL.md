@@ -54,6 +54,8 @@ Los tokens se marcan como aproximados si el proveedor no los informa.
 
 **Cancelar** una ejecución detiene lo que delegó, la llamada al modelo y la acción en curso (herramienta MCP o workflow incluidos); lo que no responde se abandona a los 3 s. Detener la respuesta de un chat hace lo mismo con lo que delegó esa respuesta. Salir de la app cancela todo, con un plazo de 4 s. Un pánico deja solo a esa ejecución en `failed` (`internal`).
 
+**Detener** un chat (panel o teléfono) corta además el comando que esté corriendo en su carpeta, también uno aprobado desde una tarjeta, con todo lo que haya arrancado. Mientras corre, el panel lo muestra con su botón para detenerlo. El resultado queda como «detenido», ni éxito ni falla del comando (lo que ya hubiera cambiado queda), y el agente no sigue solo.
+
 ### Preguntas a la persona (`ask_user`)
 
 Cuando el agente no puede seguir sin un dato, pide `ask_user` con un bloque de preguntas:

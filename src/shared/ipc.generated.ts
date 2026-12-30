@@ -263,7 +263,11 @@ default_approval: ApprovalLevel,
 /**
  * Permisos «siempre» de acciones (los de herramientas MCP van aparte).
  */
-grants: Array<ActionGrantView>, };
+grants: Array<ActionGrantView>,
+/**
+ * Chats con un comando de proyecto corriendo (`chat_cancel` lo detiene).
+ */
+commands: Array<string>, };
 export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, confirm_widening: boolean, } | { "action": "version", id: string, version: number, } | { "action": "approve", id: string, version: number,
 /**
  * La persona confirmó dar permiso «siempre» a las herramientas que faltan.
@@ -331,7 +335,7 @@ export type McpView = {
 isolation: boolean, servers: Array<McpServerView>, audit: Array<McpAuditView>, };
 export type McpApproval = { token: string, profile_id: string, name: string, version: string, command: string, args: Array<string>, tool: string, arguments: string, };
 export type McpResult = { text: string, is_error: boolean, };
-export type ProposalResult = { ok: boolean, text: string, };
+export type ProposalResult = { ok: boolean, text: string, stopped: boolean, };
 export type McpGrantAction = { "action": "list" } | { "action": "revoke", item_id: string, tool: string, skill: boolean, };
 export type McpGrantView = { item_id: string, server: string,
 /**

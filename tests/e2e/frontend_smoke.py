@@ -437,7 +437,7 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
-        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, default_approval: o.default_approval, grants: o.grants});
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, default_approval: o.default_approval, grants: o.grants, commands: o.commands ?? []});
       }      case 'client_log':
         return null;
       case 'memory_manage': {
@@ -1980,6 +1980,21 @@ with sync_playwright() as playwright:
     page.evaluate("mockEvent('window_visibility', {visible: false}); mockEvent('window_visibility', {visible: true})")
     expect(page.locator("#history-panel")).to_have_count(0)
     expect(page.locator("#chat-input")).to_be_focused()
+    page.close()
+    # Un comando en curso (TK #186), aprobado acá o en el teléfono, se ve en su chat y se puede detener.
+    page = native_panel(browser, snapshot_of(1), conversations=[{"id": "c1", "title": "Proyecto", "created_at": "2026-12-17T10:00:00Z"}], view=None)
+    running = page.get_by_test_id("panel:command-running")
+    page.get_by_test_id("panel:history-toggle").click()
+    page.get_by_role("button", name="Abrir la conversación Proyecto").click()
+    wait_command(page, "orchestra_manage")
+    expect(running).to_have_count(0)
+    page.evaluate("window.backend.orch.commands = ['c1']; mockEvent('orchestra_changed', null)")
+    expect(running).to_contain_text("Hay un comando en curso")
+    page.get_by_test_id("panel:command-stop").click()
+    assert args_of(page, "chat_cancel") == {"conversationId": "c1"}
+    page.screenshot(path=shots / "command-running.png")
+    page.evaluate("window.backend.orch.commands = []; mockEvent('orchestra_changed', null)")
+    expect(running).to_have_count(0)
     page.close()
     # Niveles de aprobación (TK #94): el selector es de cada chat y no se mezcla entre ellos.
     page = native_panel(browser, snapshot_of(1), view=None)

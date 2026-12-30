@@ -299,7 +299,9 @@ export class ConversationSync {
     for (const resolution of waiting) {
       try {
         this.#receive(await this.#api.append(conversationId, resolutionMessage(resolution)));
-        next = readyToContinue(await this.#api.messages(conversationId), resolution.proposal) || next;
+        const ready = readyToContinue(await this.#api.messages(conversationId), resolution.proposal);
+        // Lo que la persona detuvo no hace seguir al agente.
+        next = (ready && !resolution.stopped) || next;
       } catch (failure) {
         this.#fail(conversationId, errorCode(failure) ?? 'storage');
       }
