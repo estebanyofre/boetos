@@ -46,6 +46,102 @@ export interface Conversation {
   sending: boolean;
 }
 
+interface NewChat {
+  approval: Approval;
+  project: string;
+}
+
+export interface Room {
+  conversation: Conversation;
+  config: NewChat;
+  text: string;
+  earlier: boolean;
+  waitingForText: boolean;
+  sendError: unknown;
+  /** Id por texto que la PC aún no confirmó; se reutiliza al reintentar. */
+  pending: Record<string, string>;
+}
+
+/** Vive en memoria durante la vinculación; bloquear solo oculta el chat seleccionado. */
+export interface ChatSession {
+  rooms: Record<string, Room>;
+  selected: Room | null;
+}
+
+/** Selecciona un chat guardado o el borrador de chat nuevo del proyecto `of` (vacío: ninguno). */
+export function selectRoom(session: ChatSession, chat: Chat | null, approval: Approval, of = ''): Room {
+  const key = chat ? `chat:${chat.id}` : `new:${of}`;
+  session.rooms[key] ??= {
+    conversation: open(chat?.id ?? null),
+    config: { approval: chat?.approval ?? approval, project: chat?.project ?? of },
+    text: '', earlier: false, waitingForText: false, sendError: null, pending: {},
+  };
+  const room = session.rooms[key]!;
+  session.selected = room;
+  return room;
+}
+
+interface SendTransport {
+  create(config: NewChat & { title: string }): Promise<Chat>;
+  send(chat: string, text: string, requestId: string, update: (event: Progress) => void): Promise<Message>;
+  created?(chat: Chat): void;
+  updated?(): void;
+}
+
+/**
+ * Envía el texto de `room` o unas `answers` sin depender del chat que esté seleccionado.
+ * Retiene el texto hasta que la PC lo confirme y conserva el id al reintentar el mismo envío.
+ * Devuelve la respuesta, o `undefined` si no había qué enviar o el chat estaba ocupado.
+ * Si el transporte falla, deja el error en su chat y lo propaga para que la UI pueda avisar.
+ */
+export async function sendMessage(
+  session: ChatSession, room: Room, transport: SendTransport, answers?: string,
+): Promise<Message | undefined> {
+  const content = answers ?? room.text.trim();
+  if (!content || room.conversation.sending) return;
+  const key = `text:${content}`;
+  const fromComposer = answers === undefined;
+  room.conversation = start(room.conversation);
+  room.waitingForText = fromComposer;
+  room.sendError = null;
+  let settled = false;
+  /** Consume el borrador solo una vez, incluso si llegan tanto la confirmación como la respuesta. */
+  function confirm() {
+    delete room.pending[key];
+    if (room.waitingForText) room.text = '';
+    room.waitingForText = false;
+  }
+  try {
+    let chat = room.conversation.chat;
+    if (chat === null) {
+      const created = await transport.create({ ...room.config, title: titleOf(content) });
+      chat = created.id;
+      room.conversation = { ...room.conversation, chat };
+      session.rooms[`chat:${chat}`] = room;
+      const previous = Object.keys(session.rooms).find((at) => at.startsWith('new:') && session.rooms[at] === room);
+      if (previous) delete session.rooms[previous];
+      transport.created?.(created);
+    }
+    const requestId = room.pending[key] ??= crypto.randomUUID();
+    const reply = await transport.send(chat, content, requestId, (event) => {
+      if (settled) return;
+      if (event.kind === 'accepted') confirm();
+      room.conversation = progress(room.conversation, event);
+      transport.updated?.();
+    });
+    confirm();
+    room.conversation = done(room.conversation, reply);
+    return reply;
+  } catch (failure) {
+    room.conversation = failed(room.conversation);
+    room.sendError = failure;
+    throw failure;
+  } finally {
+    settled = true;
+    room.waitingForText = false;
+  }
+}
+
 /** Cuánta voz se usa: nada, leer las respuestas, o leer y dictar sin tocar la pantalla. */
 export type VoiceMode = 'off' | 'read' | 'free';
 export const VOICE_MODES: readonly VoiceMode[] = ['off', 'read', 'free'];
@@ -54,9 +150,9 @@ export function open(chat: string | null, messages: Message[] = []): Conversatio
   return { chat, messages, draft: '', sending: false };
 }
 
-/** Título de un chat nuevo a partir de su primer mensaje. */
+/** Título de un chat nuevo: hasta 60 caracteres Unicode de la primera línea del mensaje. */
 export function titleOf(text: string): string {
-  return text.trim().split('\n')[0].slice(0, 60);
+  return Array.from(text.trim().split('\n', 1)[0]).slice(0, 60).join('');
 }
 
 /** Los chats por proyecto, cada proyecto en su lugar y al final los que no tienen ninguno. */

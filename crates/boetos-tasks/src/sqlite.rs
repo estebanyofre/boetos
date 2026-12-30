@@ -812,6 +812,114 @@ fn conversation(connection: &Connection, id: &str) -> Result<Conversation, Repos
         .ok_or(RepositoryError::NotFound)
 }
 
+/// Acepta ausencia de proyecto; devuelve `NotFound` si el id elegido no existe.
+fn require_project(connection: &Connection, project: Option<&str>) -> Result<(), RepositoryError> {
+    if let Some(project) = project {
+        let known: bool = connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM project WHERE id = ?)")
+            .map_err(storage)?
+            .query_row([project], |row| row.get(0))
+            .map_err(storage)?;
+        if !known {
+            return Err(RepositoryError::NotFound);
+        }
+    }
+    Ok(())
+}
+
+/// Inserta un mensaje con su id y el próximo ordinal dentro de la transacción del escritor.
+fn insert_message(
+    connection: &Connection,
+    message_id: &str,
+    chat: &str,
+    role: MessageRole,
+    content: &str,
+) -> Result<Message, RepositoryError> {
+    // Single writer plus the UNIQUE(conversation_id, ordinal) key keeps ordinals gapless.
+    connection
+        .prepare_cached(
+            "INSERT INTO message (id, conversation_id, ordinal, role, content)
+             SELECT ?, ?, COALESCE(MAX(ordinal), 0) + 1, ?, ?
+             FROM message WHERE conversation_id = ?
+             RETURNING id, conversation_id, ordinal, role, content",
+        )
+        .map_err(storage)?
+        .query_row(
+            params![message_id, chat, enum_text(role)?, content, chat],
+            read_message,
+        )
+        .map_err(storage)
+}
+
+impl SqliteRepository {
+    /// Crea un chat con nivel y proyecto explícitos en una sola transacción.
+    /// Devuelve el chat y si el nivel difiere del predeterminado. No inserta nada si el
+    /// proyecto no existe (`NotFound`), el título no es válido o falla la persistencia.
+    pub async fn create_configured_conversation(
+        &self,
+        title: &str,
+        approval: crate::ApprovalLevel,
+        project_id: Option<String>,
+    ) -> Result<(Conversation, bool), RepositoryError> {
+        let (id, title) = (uuid::Uuid::new_v4().to_string(), validate_title(title)?);
+        self.write(move |connection| {
+            require_project(connection, project_id.as_deref())?;
+            let changed = connection
+                .query_row(
+                    "SELECT level != ? FROM approval_default",
+                    [approval.as_str()],
+                    |row| row.get(0),
+                )
+                .map_err(storage)?;
+            connection
+                .prepare_cached(
+                    "INSERT INTO conversation (id, title, created_at, approval, project_id)
+                     VALUES (?, ?, ?, ?, ?)",
+                )
+                .map_err(storage)?
+                .execute(params![id, title, utc_now(), approval.as_str(), project_id])
+                .map_err(storage)?;
+            Ok((conversation(connection, &id)?, changed))
+        })
+        .await
+    }
+
+    /// Guarda un mensaje remoto con un id ya separado por dispositivo. Si el mismo id
+    /// ya se guardó con este chat y texto, devuelve ese mensaje con `false` en vez de insertar.
+    /// Un id reusado para otro mensaje da `RequestConflict`; un chat ausente, `NotFound`.
+    pub async fn append_phone_message(
+        &self,
+        chat: &str,
+        message_id: String,
+        text: &str,
+    ) -> Result<(Message, bool), RepositoryError> {
+        let (chat, text) = (chat.to_owned(), text.to_owned());
+        self.write(move |connection| {
+            require_conversation(connection, &chat)?;
+            let existing = connection
+                .prepare_cached(
+                    "SELECT id, conversation_id, ordinal, role, content FROM message WHERE id = ?",
+                )
+                .map_err(storage)?
+                .query_row([&message_id], read_message)
+                .optional()
+                .map_err(storage)?;
+            if let Some(message) = existing {
+                if message.conversation_id != chat
+                    || message.role != MessageRole::User
+                    || message.content != text
+                {
+                    return Err(RepositoryError::RequestConflict);
+                }
+                return Ok((message, false));
+            }
+            insert_message(connection, &message_id, &chat, MessageRole::User, &text)
+                .map(|message| (message, true))
+        })
+        .await
+    }
+}
+
 #[async_trait]
 impl ConversationRepository for SqliteRepository {
     async fn create_conversation(&self, title: &str) -> Result<Conversation, RepositoryError> {
@@ -879,6 +987,7 @@ impl ConversationRepository for SqliteRepository {
         .await
     }
 
+    /// Asigna el proyecto o lo quita; un chat o proyecto ausente da `NotFound`.
     async fn set_conversation_project(
         &self,
         conversation_id: &str,
@@ -886,16 +995,7 @@ impl ConversationRepository for SqliteRepository {
     ) -> Result<Conversation, RepositoryError> {
         let id = conversation_id.to_owned();
         self.write(move |connection| {
-            if let Some(project) = &project_id {
-                let known: bool = connection
-                    .prepare_cached("SELECT EXISTS(SELECT 1 FROM project WHERE id = ?)")
-                    .map_err(storage)?
-                    .query_row([project], |row| row.get(0))
-                    .map_err(storage)?;
-                if !known {
-                    return Err(RepositoryError::NotFound);
-                }
-            }
+            require_project(connection, project_id.as_deref())?;
             connection
                 .prepare_cached("UPDATE conversation SET project_id = ? WHERE id = ?")
                 .map_err(storage)?
@@ -924,6 +1024,7 @@ impl ConversationRepository for SqliteRepository {
         .await
     }
 
+    /// Agrega el mensaje con un id nuevo; propaga `NotFound` si no existe el chat.
     async fn append_message(
         &self,
         conversation_id: &str,
@@ -934,21 +1035,13 @@ impl ConversationRepository for SqliteRepository {
         let content = content.to_owned();
         self.write(move |connection| {
             require_conversation(connection, &id)?;
-            let message_id = uuid::Uuid::new_v4().to_string();
-            // Single writer plus the UNIQUE(conversation_id, ordinal) key keeps ordinals gapless.
-            connection
-                .prepare_cached(
-                    "INSERT INTO message (id, conversation_id, ordinal, role, content)
-                     SELECT ?, ?, COALESCE(MAX(ordinal), 0) + 1, ?, ?
-                     FROM message WHERE conversation_id = ?
-                     RETURNING id, conversation_id, ordinal, role, content",
-                )
-                .map_err(storage)?
-                .query_row(
-                    params![message_id, id, enum_text(role)?, content, id],
-                    read_message,
-                )
-                .map_err(storage)
+            insert_message(
+                connection,
+                &uuid::Uuid::new_v4().to_string(),
+                &id,
+                role,
+                &content,
+            )
         })
         .await
     }

@@ -13,6 +13,8 @@ use boetos_remote::{
 };
 use tokio::sync::{Notify, mpsc};
 
+const REQUEST_ID: &str = "d1bff38b-7f0f-45b3-aced-48992f871e4c";
+
 fn message(chat: &str, role: &str, content: &str) -> RemoteMessage {
     RemoteMessage {
         id: format!("{role}-{content}"),
@@ -112,13 +114,16 @@ impl RemoteHost for Host {
         Ok((vec![message(chat, "user", "hola")], false))
     }
 
+    /// Confirma el UUID recibido y simula una respuesta larga sin un proveedor real.
     async fn send(
         &self,
         _device: String,
         chat: String,
         text: String,
+        request_id: String,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
+        assert_eq!(request_id, REQUEST_ID);
         let _ = progress.send(Progress::Accepted(message(&chat, "user", &text)));
         if let Some(hold) = &self.hold {
             hold.notified().await;
@@ -247,7 +252,7 @@ async fn a_paired_phone_reads_and_writes() {
     );
     let mut seen = Vec::new();
     let reply = phone
-        .send("c1", "buen día", |progress| {
+        .send("c1", "buen día", REQUEST_ID, |progress| {
             seen.push(match progress {
                 Progress::Accepted(message) => message.content,
                 Progress::Text(text) => text,
@@ -260,7 +265,10 @@ async fn a_paired_phone_reads_and_writes() {
     phone.cancel("c1").await.unwrap();
     for text in [" ", &"x".repeat(boetos_remote::MAX_TEXT_BYTES + 1)] {
         assert_eq!(
-            phone.send("c1", text, |_| {}).await.unwrap_err(),
+            phone
+                .send("c1", text, REQUEST_ID, |_| {})
+                .await
+                .unwrap_err(),
             ClientError::Refused("invalid_input".into())
         );
     }
@@ -366,7 +374,10 @@ async fn forgetting_a_phone_cuts_its_access() {
         assert_eq!(phone.chats().await.unwrap_err(), ClientError::Unlinked);
     }
     assert_eq!(
-        phone.send("c1", "hola", |_| {}).await.unwrap_err(),
+        phone
+            .send("c1", "hola", REQUEST_ID, |_| {})
+            .await
+            .unwrap_err(),
         ClientError::Unlinked
     );
     phone.close().await;
@@ -389,7 +400,7 @@ async fn only_forgetting_stops_what_a_phone_left_running() {
         let phone = Arc::clone(&phone);
         async move {
             let _ = phone
-                .send("c1", "tarea larga", move |_| {
+                .send("c1", "tarea larga", REQUEST_ID, move |_| {
                     let _ = accepted.send(());
                 })
                 .await;
@@ -446,7 +457,11 @@ async fn the_reply_finishes_even_if_the_phone_leaves() {
     let accepted = Arc::new(Notify::new());
     let sending = tokio::spawn({
         let (phone, accepted) = (phone.clone(), accepted.clone());
-        async move { phone.send("c1", "sigue", |_| accepted.notify_one()).await }
+        async move {
+            phone
+                .send("c1", "sigue", REQUEST_ID, |_| accepted.notify_one())
+                .await
+        }
     });
     accepted.notified().await;
     sending.abort();

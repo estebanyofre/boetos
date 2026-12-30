@@ -251,17 +251,20 @@ impl Client {
         }
     }
 
-    /// Envía un mensaje, avisa por `progress` y devuelve la respuesta. Si se corta, la PC la
-    /// termina igual: hay que volver a pedir los mensajes.
+    /// Envía un mensaje con el UUID `request_id`, avisa por `progress` y devuelve la respuesta.
+    /// Si se corta, la PC la termina igual. Reutilizar el id confirma el mensaje ya guardado
+    /// sin enviarlo de nuevo; en ese caso devuelve ese mensaje y se puede recargar el historial.
     pub async fn send(
         &self,
         chat: &str,
         text: &str,
+        request_id: &str,
         progress: impl FnMut(Progress),
     ) -> Result<RemoteMessage, ClientError> {
         let request = Request::Send {
             chat: chat.to_owned(),
             text: text.to_owned(),
+            request_id: request_id.to_owned(),
         };
         self.follow(request, progress).await
     }
