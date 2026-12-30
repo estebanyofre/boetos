@@ -230,6 +230,57 @@ async fn live_runs_are_failed_after_a_restart_and_listed_first() {
     ));
 }
 
+/// La purga de la raíz corta el vínculo histórico sin cambiar el origen de una nieta viva.
+#[tokio::test]
+async fn a_delegation_keeps_its_hook_origin_after_the_root_is_purged() {
+    let (repo, _dir) = repo().await;
+    let agent = repo.create_agent(draft("Agente"), 1).await.unwrap();
+    let root = repo
+        .create_run(
+            agent.id.clone(),
+            None,
+            RunSource::Hook,
+            "raíz".into(),
+            RunAuthority::default(),
+            2,
+        )
+        .await
+        .unwrap();
+    let child = repo
+        .create_run(
+            agent.id.clone(),
+            Some(root.id.clone()),
+            RunSource::Delegate,
+            "hija".into(),
+            RunAuthority::default(),
+            3,
+        )
+        .await
+        .unwrap();
+    let grandchild = repo
+        .create_run(
+            agent.id,
+            Some(child.id.clone()),
+            RunSource::Delegate,
+            "nieta".into(),
+            RunAuthority::default(),
+            4,
+        )
+        .await
+        .unwrap();
+    repo.finish_run(root.id, RunState::Completed, None, None, 5)
+        .await
+        .unwrap();
+    repo.finish_run(child.id.clone(), RunState::Completed, None, None, 6)
+        .await
+        .unwrap();
+    assert_eq!(repo.purge_runs_before(7, 10).await.unwrap().runs, 1);
+    let child = repo.run(child.id).await.unwrap();
+    assert_eq!(child.parent_run_id, None);
+    let grandchild = repo.run(grandchild.id).await.unwrap();
+    assert_eq!(grandchild.root_source, RunSource::Hook);
+}
+
 fn schedule(name: &str, cron: &str) -> TriggerDraft {
     TriggerDraft {
         kind: TriggerKind::Schedule,

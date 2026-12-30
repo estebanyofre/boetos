@@ -73,6 +73,41 @@ async fn opening_a_database_with_a_newer_schema_is_rejected() {
     assert_eq!(version, 99);
 }
 
+/// La migración reconstruye el origen a más de un nivel y reconoce una delegación desde chat.
+#[tokio::test]
+async fn v27_run_lineage_is_backfilled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    repo.ensure_main_agent("Boetos".into(), "p".into(), 1)
+        .await
+        .unwrap();
+    drop(repo);
+    {
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "ALTER TABLE agent_run DROP COLUMN root_source;
+             PRAGMA user_version=27;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'hook', id, NULL, 'hook', 'raíz', 'completed', 2 FROM agent;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'child', id, 'hook', 'delegate', 'hija', 'completed', 3 FROM agent;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'grandchild', id, 'child', 'delegate', 'nieta', 'failed', 4 FROM agent;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'chat', id, NULL, 'delegate', 'chat', 'completed', 5 FROM agent;",
+        )
+        .unwrap();
+    }
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    for (id, source) in [("grandchild", "hook"), ("chat", "chat")] {
+        assert_eq!(
+            repo.run(id.into()).await.unwrap().root_source.as_str(),
+            source
+        );
+    }
+}
+
 #[tokio::test]
 async fn failure_to_append_an_event_rolls_back_the_attempt_and_result() {
     let dir = tempfile::tempdir().unwrap();
@@ -149,7 +184,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
 }
 
 #[tokio::test]
@@ -188,7 +223,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
 }
 
 #[tokio::test]
@@ -228,7 +263,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
 }
 
 #[tokio::test]
@@ -327,7 +362,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

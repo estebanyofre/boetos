@@ -19,7 +19,7 @@ const AGENT_COLUMNS: &str = "id,name,role,system_prompt,model,max_steps,can_dele
 const RUN_SELECT: &str = "SELECT r.id,r.agent_id,a.name,r.parent_run_id,r.source,r.goal,r.state,r.result,\
     r.error,r.steps,r.created_at,r.started_at,r.finished_at,r.conversation_id,\
     r.provider,r.model,r.input_tokens,r.output_tokens,r.tokens_estimated,\
-    r.profile_id,r.reasoning FROM agent_run r JOIN agent a ON a.id=r.agent_id";
+    r.profile_id,r.reasoning,r.root_source FROM agent_run r JOIN agent a ON a.id=r.agent_id";
 const TRIGGER_SELECT: &str = "SELECT t.id,t.kind,t.name,t.agent_id,a.name,t.prompt,t.cron,t.event,\
     t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at,t.approval FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
 
@@ -59,6 +59,7 @@ fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
         tokens_estimated: r.get(18)?,
         profile_id: r.get(19)?,
         reasoning: r.get(20)?,
+        root_source: RunSource::parse(&r.get::<_, String>(21)?).unwrap_or(RunSource::Chat),
     })
 }
 
@@ -257,9 +258,11 @@ impl SqliteRepository {
         .await
     }
 
-    /// Crea una ejecución en cola. `goal` no puede estar vacío ni pasar de
-    /// [`MAX_GOAL_CHARS`]. `NotFound` si el agente o el padre no existen, o si el agente es
-    /// temporal y ya tuvo su ejecución.
+    /// Crea y devuelve una ejecución en cola para `agent_id` con su `source`, `authority` y
+    /// momento de creación `now` (segundos Unix). Si tiene `parent_run_id`, hereda su origen
+    /// raíz en el mismo INSERT; una delegación sin padre nace del chat.
+    /// `InvalidInput` si `goal` está vacío o supera [`MAX_GOAL_CHARS`]. `NotFound` si el
+    /// agente o el padre no existen, o si el agente es temporal y ya tuvo su ejecución.
     pub async fn create_run(
         &self,
         agent_id: String,
@@ -276,8 +279,10 @@ impl SqliteRepository {
             let id = uuid::Uuid::new_v4().to_string();
             let inserted = db
                 .execute(
-                    "INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at,conversation_id,approval)
-                     SELECT ?1,?2,?3,?4,?5,'queued',?6,?7,?8
+                    "INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at,conversation_id,approval,root_source)
+                     SELECT ?1,?2,?3,?4,?5,'queued',?6,?7,?8,
+                            CASE WHEN ?3 IS NOT NULL THEN (SELECT root_source FROM agent_run WHERE id=?3)
+                                 WHEN ?4='delegate' THEN 'chat' ELSE ?4 END
                      WHERE NOT EXISTS(SELECT 1 FROM agent a JOIN agent_run r ON r.agent_id=a.id
                                       WHERE a.id=?2 AND a.temporary)",
                     params![id, agent_id, parent_run_id, source.as_str(), goal, now,
