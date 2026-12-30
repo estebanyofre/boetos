@@ -1346,6 +1346,29 @@ with sync_playwright() as playwright:
     expect(avatar_native.locator(".fx .spark")).to_have_count(12)
     expect(avatar_native.locator(".fx .ring")).to_have_count(0)
     avatar_native.screenshot(path=shots / "avatar-theme-orange.png")
+    # Un dibujo con geometría enorme y estilo en la raíz no pinta ni recibe clics fuera de su margen (#190).
+    hostile = {**THEME_ORANGE, "id": "invasor", "svg": '<svg viewBox="0 0 200 200" class="pcard" style="position:fixed;inset:-500px">'
+               '<g class="body-rig"><rect id="invasor" x="-5000" y="-5000" width="10000" height="10000" fill="#f00"/></g></svg>'}
+    avatar_native.set_viewport_size({"width": 900, "height": 900})
+    avatar_native.evaluate(f"window.mockTheme = {json.dumps(hostile)}; mockEvent('theme_changed', null)")
+    expect(avatar_native.locator("#invasor")).to_have_count(1)
+    painted = avatar_native.evaluate("""() => {
+      const host = document.querySelector('.theme-character');
+      // Con tamaño fijo y lejos de los bordes, para tener puntos alrededor que mirar.
+      Object.assign(host.style, {position: 'fixed', left: '300px', top: '300px', width: '200px', height: '200px'});
+      document.head.insertAdjacentHTML('beforeend', '<style id="hit-all">* { pointer-events: auto !important; }</style>');
+      const r = host.getBoundingClientRect();
+      const root = host.querySelector('svg'), at = (x, y) => document.elementsFromPoint(x, y).some(e => host.contains(e));
+      // Puntos a 30 % del lado hacia afuera de cada borde, dentro de la ventana.
+      const out = [[r.left - r.width * .3, r.top + r.height / 2], [r.right + r.width * .3, r.top + r.height / 2],
+        [r.left + r.width / 2, r.top - r.height * .3], [r.left + r.width / 2, r.bottom + r.height * .3]]
+        .filter(([x, y]) => x > 0 && y > 0 && x < innerWidth && y < innerHeight);
+      return {inside: at(r.left + r.width / 2, r.top + r.height / 2), points: out.length,
+        outside: out.filter(([x, y]) => at(x, y)).length, attrs: [root.getAttribute('style'), root.getAttribute('class')]};
+    }""")
+    assert painted["inside"] and painted["points"] > 0 and painted["outside"] == 0, painted
+    assert painted["attrs"] == [None, None], painted
+    avatar_native.evaluate("document.getElementById('hit-all').remove(); document.querySelector('.theme-character').removeAttribute('style')")
     # Personajes integrados con dibujo propio: cada uno se renderiza con la tubería real (ThemeCharacter),
     # muestra una expresión por pose, conserva su zona clicable y se ve en reposo, éxito, error y pensando.
     optional = ["bar", "hover", "active", "raised", "raised_hover", "outline", "field"]

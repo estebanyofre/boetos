@@ -57,6 +57,9 @@
     if (!root) return;
     root.removeAttribute('width');
     root.removeAttribute('height');
+    // La raíz no puede traer estilo propio ni clases de la app: la dimensiona este componente.
+    root.removeAttribute('style');
+    root.removeAttribute('class');
     root.setAttribute('aria-hidden', 'true');
   });
 
@@ -115,7 +118,9 @@
   data-pose={pose} style={motionStyle}></div>
 
 <style>
-  .theme-character { width: 100%; height: 100%; }
+  /* Nada del tema se pinta ni recibe clics fuera de este margen, ni con `position: fixed`
+     ni con geometría o transformaciones enormes (ver Docs/SECURITY_MODEL.md). */
+  .theme-character { width: 100%; height: 100%; contain: layout; clip-path: inset(-15%); }
   .theme-character :global(svg) { width: 100%; height: 100%; display: block; overflow: visible; --prop: #a6fff2; }
   .theme-character :global(.body-rig) { transform-box: view-box; }
   .theme-character[data-pose='thinking'] :global(.left-arm) { transform: rotate(-84deg) translate(3px, -5px); }

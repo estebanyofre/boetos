@@ -268,6 +268,10 @@ fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
 ///
 /// Debe tener raíz `<svg` con `viewBox` y un elemento de clase `body-rig`, que es
 /// el ancla de las animaciones. La comparación es insensible a mayúsculas.
+///
+/// Solo admite elementos de dibujo ([`ALLOWED_ELEMENTS`]) y de otros espacios de
+/// nombres (`sodipodi:…`): un `<style>` aplicaría a toda la ventana y una
+/// etiqueta HTML saldría del `<svg>` al montarse.
 pub(crate) fn validate_svg(svg: &str) -> Result<(), String> {
     let lower = svg.to_ascii_lowercase();
     if !lower.trim_start().starts_with("<svg") && !lower.trim_start().starts_with("<?xml") {
@@ -301,6 +305,9 @@ pub(crate) fn validate_svg(svg: &str) -> Result<(), String> {
             return Err(format!("contenido no permitido: {banned}"));
         }
     }
+    if let Some(name) = forbidden_element(&lower) {
+        return Err(format!("elemento no permitido: <{name}>"));
+    }
     if has_event_handler(&lower) {
         return Err("atributo de evento (on*) no permitido".into());
     }
@@ -308,6 +315,56 @@ pub(crate) fn validate_svg(svg: &str) -> Result<(), String> {
         return Err(format!("referencia externa no permitida: {bad}"));
     }
     Ok(())
+}
+
+/// Elementos de dibujo sin prefijo admitidos, además de los filtros `fe*`.
+const ALLOWED_ELEMENTS: &[&str] = &[
+    "svg",
+    "g",
+    "defs",
+    "symbol",
+    "use",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+    "tspan",
+    "textpath",
+    "title",
+    "desc",
+    "metadata",
+    "lineargradient",
+    "radialgradient",
+    "stop",
+    "pattern",
+    "clippath",
+    "mask",
+    "marker",
+    "filter",
+];
+
+/// Primer elemento no admitido, mirando aperturas y cierres (`</p>` también saca
+/// al analizador de HTML fuera del SVG). No salta comentarios a propósito: su fin
+/// no se interpreta igual en XML y en HTML.
+fn forbidden_element(lower: &str) -> Option<&str> {
+    lower.split('<').skip(1).find_map(|rest| {
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        if !rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let name = rest
+            .split(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+            .next()?;
+        let allowed = match name.rsplit_once(':') {
+            Some((_, local)) => local != "style",
+            None => ALLOWED_ELEMENTS.contains(&name) || name.starts_with("fe"),
+        };
+        (!allowed).then_some(name)
+    })
 }
 
 /// `true` si algún atributo empieza con `on` (`onload=`, `onclick =`…).
@@ -594,6 +651,28 @@ mod tests {
         ] {
             assert!(validate_svg(bad).is_err(), "debía rechazarse: {bad}");
         }
+    }
+
+    #[test]
+    fn style_elements_and_html_are_rejected_with_the_reason() {
+        for bad in [
+            "<style>.pcard .warn{display:none}</style>",
+            "<STYLE>g{}</STYLE>",
+            "<svg:style>g{}</svg:style>",
+            "<div style=\"position:fixed\">x</div>",
+            "<img src=x>",
+            "</p>",
+            "<!--> <b>x</b> -->",
+        ] {
+            let svg = SVG.replace("</svg>", &format!("{bad}</svg>"));
+            let reason = validate_svg(&svg).unwrap_err();
+            assert!(reason.contains("elemento no permitido"), "{bad}: {reason}");
+        }
+        let drawing = SVG.replace(
+            "</svg>",
+            "<!-- nota --><sodipodi:namedview/><filter><feGaussianBlur/></filter></svg>",
+        );
+        assert_eq!(validate_svg(&drawing), Ok(()));
     }
 
     #[test]

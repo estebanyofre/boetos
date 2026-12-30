@@ -54,6 +54,8 @@ Los tokens se marcan como aproximados si el proveedor no los informa.
 
 **Cancelar** una ejecución detiene lo que delegó, la llamada al modelo y la acción en curso (herramienta MCP o workflow incluidos); lo que no responde se abandona a los 3 s. Detener la respuesta de un chat hace lo mismo con lo que delegó esa respuesta. Salir de la app cancela todo, con un plazo de 4 s. Un pánico deja solo a esa ejecución en `failed` (`internal`).
 
+**Archivos del proyecto.** `write_file` crea archivos; reemplazar o editar uno existente exige que ese chat haya leído su contenido actual con `read_file` (la huella vive en memoria: tras reabrir la app hay que releer). Si cambió o nunca se leyó, no se escribe y el agente recibe el motivo. Se escribe en un temporal de la misma carpeta que sustituye al archivo de una vez, conservando permisos, BOM y fines de línea (en uno mixto, las líneas sin cambios del principio y del final mantienen el suyo); un enlace duro deja de estarlo. La tarjeta dice si crea o reemplaza y cuántas líneas tenía, y `search_files` informa lo que no miró.
+
 **Detener** un chat (panel o teléfono) corta además el comando que esté corriendo en su carpeta, también uno aprobado desde una tarjeta, con todo lo que haya arrancado. Mientras corre, el panel lo muestra con su botón para detenerlo. El resultado queda como «detenido», ni éxito ni falla del comando (lo que ya hubiera cambiado queda), y el agente no sigue solo.
 
 ### Preguntas a la persona (`ask_user`)
