@@ -67,7 +67,7 @@ type ModelsFn = Box<dyn Fn() -> Vec<ModelOption> + Send + Sync>;
 type StageFn = Box<dyn Fn(Option<&'static str>) + Send + Sync>;
 const CONCURRENT_RUNS: usize = 4;
 /// Ejecuciones vivas (en cola o corriendo) que se admiten a la vez.
-const MAX_LIVE_RUNS: usize = 12;
+const MAX_LIVE_RUNS: u32 = 12;
 /// Disparos automáticos (schedules y hooks) por hora.
 const AUTOMATIC_PER_HOUR: usize = 30;
 /// Cuánto se espera a que una respuesta cancelada termine sola antes de abandonarla.
@@ -410,6 +410,7 @@ fn clip(text: &str, max: usize) -> String {
 /// Registra el motor, marca como fallidas las ejecuciones que quedaron vivas
 /// y arranca el reloj de schedules. Debe ir después de `chat_ipc::setup`.
 pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
+    let opened_at = now();
     tauri::async_runtime::block_on(async {
         db.ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), now())
             .await?;
@@ -481,7 +482,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
                 () = tokio::time::sleep(Duration::from_secs(TICK_SECS)) => {}
             }
             // Un pánico en una vuelta no puede dejar sin schedules al resto del día.
-            if AssertUnwindSafe(ticker.tick())
+            if AssertUnwindSafe(ticker.tick(now(), opened_at))
                 .catch_unwind()
                 .await
                 .is_err()
@@ -630,19 +631,17 @@ impl Orchestrator {
             .map_err(|_| "storage")
     }
 
-    /// Cuenta un disparo automático; `false` si ya se alcanzó el tope por hora.
-    fn allow_automatic(&self) -> bool {
+    /// Reserva un disparo en la ventana de una hora hasta `at` (segundos Unix).
+    /// Devuelve `false` si no hay lugar.
+    fn allow_automatic(&self, at: u64) -> bool {
         let Ok(mut window) = self.0.automatic.lock() else {
             return false;
         };
-        let t = now();
-        while window.front().is_some_and(|s| t.saturating_sub(*s) >= 3600) {
-            window.pop_front();
-        }
+        window.retain(|&s| at.saturating_sub(s) < 3600);
         if window.len() >= AUTOMATIC_PER_HOUR {
             return false;
         }
-        window.push_back(t);
+        window.push_back(at);
         true
     }
 
@@ -713,9 +712,13 @@ impl Orchestrator {
         }
     }
 
-    /// Revisa los schedules vencidos y los pone a correr.
-    async fn tick(&self) {
-        let due = match self.0.db.claim_due_schedules(now()).await {
+    /// Atiende los schedules observados antes de `at` desde `opened_at` (segundos Unix).
+    /// Conserva los bloqueados hasta su plazo; al agotarlo registra y avisa la omisión.
+    async fn tick(&self, at: u64, opened_at: u64) {
+        if self.0.root.is_cancelled() {
+            return;
+        }
+        let due = match self.0.db.due_schedules(at, opened_at).await {
             Ok(due) => due,
             Err(error) => {
                 log_warn!("orquestación: no se pudieron leer los schedules: {error}");
@@ -723,28 +726,57 @@ impl Orchestrator {
             }
         };
         for trigger in due {
-            if !self.allow_automatic() {
-                log_warn!(
-                    "orquestación: tope horario alcanzado; se omite «{}»",
-                    trigger.name
-                );
+            let (Some(scheduled_at), Some(until)) = (trigger.pending_at, trigger.pending_until)
+            else {
                 continue;
-            }
-            log_info!("orquestación: schedule «{}» vencido", trigger.name);
-            let authority = RunAuthority {
-                conversation_id: None,
-                approval: trigger.approval,
             };
-            self.start(
-                trigger.agent_id,
-                None,
-                RunSource::Schedule,
-                trigger.prompt,
-                authority,
-                &self.0.root,
-            )
-            .await
-            .ok();
+            let expired = at >= until;
+            let reason = if expired {
+                trigger.pending_reason.as_deref().unwrap_or("deadline")
+            } else if !self.allow_automatic(at) {
+                "hour_limit"
+            } else {
+                let admitted = self
+                    .0
+                    .db
+                    .admit_schedule(trigger.id.clone(), scheduled_at, at, MAX_LIVE_RUNS)
+                    .await;
+                if let Ok(Some(run)) = admitted {
+                    self.queue_run(&run, &self.0.root);
+                    continue;
+                }
+                if let Ok(mut window) = self.0.automatic.lock()
+                    && let Some(index) = window.iter().rposition(|&slot| slot == at)
+                {
+                    window.remove(index);
+                }
+                match admitted {
+                    Ok(_) => continue,
+                    Err(RepositoryError::Busy) => "busy",
+                    Err(error) => {
+                        log_warn!("orquestación: no se pudo admitir un schedule: {error}");
+                        "storage"
+                    }
+                }
+            };
+            match self
+                .0
+                .db
+                .block_schedule(trigger.id, scheduled_at, reason.to_owned(), expired)
+                .await
+            {
+                Ok(true) if expired => {
+                    (self.0.alert)(
+                        Text::ScheduleMissed.get(),
+                        &crate::host_text::schedule_miss(&trigger.name, scheduled_at, reason),
+                    );
+                    self.changed();
+                }
+                Err(error) => {
+                    log_warn!("orquestación: no se pudo anotar el estado del schedule: {error}")
+                }
+                _ => {}
+            }
         }
     }
 
@@ -761,7 +793,7 @@ impl Orchestrator {
             }
         };
         for hook in hooks {
-            if !self.allow_automatic() {
+            if !self.allow_automatic(now()) {
                 log_warn!(
                     "orquestación: tope horario alcanzado; se omite el hook «{}»",
                     hook.name
@@ -831,7 +863,7 @@ impl Orchestrator {
             return Err("unavailable");
         }
         let live = self.0.db.live_runs().await.map_err(|_| "storage")?;
-        if live as usize >= MAX_LIVE_RUNS {
+        if live >= MAX_LIVE_RUNS {
             return Err("busy");
         }
         let run = self
@@ -858,7 +890,13 @@ impl Orchestrator {
                 .await;
             return Err("storage");
         }
-        let from_chat = source == RunSource::Delegate && run.parent_run_id.is_none();
+        self.queue_run(&run, owner);
+        Ok(run)
+    }
+
+    /// Registra la ejecución ya admitida y la lanza bajo el token `owner`.
+    fn queue_run(&self, run: &Run, owner: &CancellationToken) {
+        let from_chat = run.source == RunSource::Delegate && run.parent_run_id.is_none();
         if from_chat && run.conversation_id.is_some() {
             self.stage(|all| all.start(&run.id));
         }
@@ -876,7 +914,6 @@ impl Orchestrator {
         }
         self.spawn_run(run.id.clone(), token);
         self.changed();
-        Ok(run)
     }
 
     /// Lanza `execute_run` fuera del futuro actual (con tipo borrado: la
@@ -3324,8 +3361,19 @@ mod tests {
         db.set_default_approval(ApprovalLevel::Automatic)
             .await
             .unwrap();
-        let engine = Orchestrator::build(
-            Arc::clone(&db),
+        let engine = test_orchestrator(Arc::clone(&db), kind, base, log);
+        (engine, db, dir)
+    }
+
+    /// Conecta un repositorio (también uno reabierto), el proveedor de prueba y los avisos del test.
+    fn test_orchestrator(
+        db: Arc<SqliteRepository>,
+        kind: ProviderKind,
+        base: String,
+        log: Arc<Mutex<Vec<String>>>,
+    ) -> Orchestrator {
+        Orchestrator::build(
+            db,
             Box::new(|| {}),
             {
                 let log = Arc::clone(&log);
@@ -3354,8 +3402,7 @@ mod tests {
                 })
             }),
             Box::new(move |event, _| log.lock().unwrap().push(format!("hook:{event}"))),
-        );
-        (engine, db, dir)
+        )
     }
 
     fn user(text: &str) -> Vec<ChatMessage> {
@@ -3374,6 +3421,158 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("la condición no se cumplió a tiempo");
+    }
+
+    /// Programa un minuto sintético, con primer vencimiento en el segundo Unix 120.
+    async fn simple_schedule(db: &SqliteRepository) -> boetos_tasks::Trigger {
+        db.create_trigger(
+            TriggerDraft {
+                kind: TriggerKind::Schedule,
+                name: "Revisión".into(),
+                agent_id: None,
+                prompt: "Mirá si hay algo nuevo".into(),
+                cron: Some("* * * * *".into()),
+                event: None,
+                approval: ApprovalLevel::Automatic,
+            },
+            Origin::User,
+            100,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Espera el único run programado, sin contar las ejecuciones que ocupan el cupo.
+    async fn scheduled_result(db: &SqliteRepository) -> Run {
+        wait_for(async || {
+            db.runs(50)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|run| run.source == RunSource::Schedule && run.state.is_terminal())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_schedule_retries_when_a_live_run_slot_frees_up() {
+        let (engine, db, _dir) = engine(fake_model(|_| "Listo.".into()).await).await;
+        let schedule = simple_schedule(&db).await;
+        let mut live = Vec::new();
+        for _ in 0..MAX_LIVE_RUNS {
+            let run = db
+                .create_run(
+                    schedule.agent_id.clone(),
+                    None,
+                    RunSource::Chat,
+                    "ocupado".into(),
+                    RunAuthority::default(),
+                    100,
+                )
+                .await
+                .unwrap();
+            live.push(run.id);
+        }
+        engine.tick(120, 100).await;
+        let blocked = db.triggers().await.unwrap().pop().unwrap();
+        assert_eq!(blocked.pending_at, Some(120));
+        assert_eq!(blocked.pending_reason.as_deref(), Some("busy"));
+        db.finish_run(live.pop().unwrap(), RunState::Cancelled, None, None, 125)
+            .await
+            .unwrap();
+        engine.tick(130, 100).await;
+        assert_eq!(scheduled_result(&db).await.created_at, 130);
+        assert_eq!(db.triggers().await.unwrap()[0].last_run_at, Some(130));
+    }
+
+    #[tokio::test]
+    async fn an_hourly_limit_delays_a_schedule_until_the_window_has_room() {
+        let (engine, db, _dir) = engine(fake_model(|_| "Listo.".into()).await).await;
+        let schedule = simple_schedule(&db).await;
+        let due = 3720;
+        db.set_trigger(schedule.id, true, false, due - 10)
+            .await
+            .unwrap();
+        for _ in 0..AUTOMATIC_PER_HOUR {
+            assert!(engine.allow_automatic(due - 3590));
+        }
+        engine.tick(due, due - 10).await;
+        assert_eq!(
+            db.triggers().await.unwrap()[0].pending_reason.as_deref(),
+            Some("hour_limit")
+        );
+        engine.tick(due + 10, due - 10).await;
+        assert_eq!(scheduled_result(&db).await.created_at, due + 10);
+    }
+
+    #[tokio::test]
+    async fn a_schedule_reports_when_the_next_occurrence_supersedes_its_deadline() {
+        let base = fake_model(|_| "Listo.".into()).await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (engine, db, _dir) = engine_logging(base, Arc::clone(&log)).await;
+        simple_schedule(&db).await;
+        for _ in 0..AUTOMATIC_PER_HOUR {
+            assert!(engine.allow_automatic(120));
+        }
+        engine.tick(120, 100).await;
+        engine.tick(180, 100).await;
+        let trigger = db.triggers().await.unwrap().pop().unwrap();
+        assert_eq!(trigger.last_skip_at, Some(120));
+        assert_eq!(trigger.last_skip_reason.as_deref(), Some("hour_limit"));
+        assert_eq!(trigger.pending_at, None);
+        let entries = log.lock().unwrap();
+        assert_eq!(
+            entries.as_slice(),
+            [format!(
+                "alert:{}|{}",
+                Text::ScheduleMissed.get(),
+                crate::host_text::schedule_miss("Revisión", 120, "hour_limit")
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_saved_schedule_survives_restart_but_an_admitted_one_does_not_repeat() {
+        let base = fake_model(|_| "Listo.".into()).await;
+        let (engine, db, dir) = engine(base.clone()).await;
+        simple_schedule(&db).await;
+        for _ in 0..AUTOMATIC_PER_HOUR {
+            assert!(engine.allow_automatic(120));
+        }
+        engine.tick(120, 100).await;
+        drop(engine);
+        drop(db);
+        let db = Arc::new(
+            SqliteRepository::open(dir.0.join("t.sqlite"))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(db.fail_interrupted_runs(140).await.unwrap(), 0);
+        let restarted = test_orchestrator(
+            Arc::clone(&db),
+            ProviderKind::Compatible,
+            base.clone(),
+            Arc::default(),
+        );
+        restarted.tick(140, 140).await;
+        let fired = scheduled_result(&db).await;
+
+        let reopened = test_orchestrator(
+            Arc::clone(&db),
+            ProviderKind::Compatible,
+            base,
+            Arc::default(),
+        );
+        reopened.tick(150, 150).await;
+        assert_eq!(
+            db.runs(10)
+                .await
+                .unwrap()
+                .iter()
+                .map(|run| &run.id)
+                .collect::<Vec<_>>(),
+            [&fired.id]
+        );
     }
 
     #[tokio::test]
@@ -3538,7 +3737,7 @@ mod tests {
     async fn the_automatic_budget_caps_firing_per_hour() {
         let (engine, _db, _dir) = engine("http://127.0.0.1:9".into()).await;
         let allowed = (0..AUTOMATIC_PER_HOUR + 5)
-            .filter(|_| engine.allow_automatic())
+            .filter(|_| engine.allow_automatic(now()))
             .count();
         assert_eq!(allowed, AUTOMATIC_PER_HOUR);
     }

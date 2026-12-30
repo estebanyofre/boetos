@@ -384,6 +384,95 @@ async fn an_interval_waits_one_period_and_then_counts_from_the_last_run() {
     assert_eq!(h.runs_of("cada_minuto").await.len(), 2);
 }
 
+/// Consume el único cupo horario con un hook a `at` (segundos Unix).
+async fn occupy_hourly_slot(h: &Harness, at: u64) {
+    h.add(
+        "cupo",
+        json!([{"id": "h", "type": "trigger.hook", "params": {"event": "app_started"}}]),
+        json!([notify("n", "cupo")]),
+        json!([]),
+    )
+    .await;
+    h.activate("cupo").await;
+    h.clock.store(at, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        h.scheduler
+            .hook("app_started", None, "", &[])
+            .await
+            .unwrap(),
+        1
+    );
+    h.settle().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cron_retries_its_pending_occurrence_when_the_hourly_cap_frees_up() {
+    let h = Harness::new(SchedulerConfig {
+        runs_per_hour: 1,
+        ..SchedulerConfig::default()
+    });
+    let due = nine_am();
+    occupy_hourly_slot(&h, due - HOUR + 10).await;
+    h.add(
+        "diario",
+        json!([{"id": "t", "type": "trigger.schedule", "params": {"cron": "0 9 * * *", "catchup": "skip"}}]),
+        json!([notify("n", "diario")]),
+        json!([]),
+    ).await;
+    h.activate("diario").await;
+    h.tick(due - 30).await;
+    h.tick(due).await;
+    let pending = h.cursor("diario", "t").await.unwrap();
+    assert_eq!(pending.pending_at, Some(due));
+    assert_eq!(pending.pending_reason.as_deref(), Some("hour_limit"));
+    assert!(h.runs_of("diario").await.is_empty());
+
+    h.tick(due + 10).await;
+    h.tick(due + 20).await;
+    assert_eq!(scheduled(&h.runs_of("diario").await), [due]);
+    assert_eq!(h.cursor("diario", "t").await.unwrap().pending_at, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interval_reports_the_expired_occurrence_and_keeps_only_the_next_one() {
+    let mut h = Harness::new(SchedulerConfig {
+        runs_per_hour: 1,
+        ..SchedulerConfig::default()
+    });
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&log);
+    h.scheduler = h
+        .scheduler
+        .clone()
+        .on_schedule_missed(move |name, at, reason| {
+            seen.lock()
+                .unwrap()
+                .push((name.to_owned(), at, reason.to_owned()));
+        });
+    let start = nine_am();
+    occupy_hourly_slot(&h, start).await;
+    h.add(
+        "intervalo",
+        json!([{"id": "i", "type": "trigger.interval", "params": {"every": "1m"}}]),
+        json!([notify("n", "intervalo")]),
+        json!([]),
+    )
+    .await;
+    h.activate("intervalo").await;
+    h.tick(start).await;
+    h.tick(start + MINUTE).await;
+    h.tick(start + 2 * MINUTE).await;
+    h.tick(start + 2 * MINUTE + 10).await;
+    let cursor = h.cursor("intervalo", "i").await.unwrap();
+    assert_eq!(cursor.last_skip_at, Some(start + MINUTE));
+    assert_eq!(cursor.pending_at, Some(start + 2 * MINUTE));
+    assert_eq!(
+        log.lock().unwrap().as_slice(),
+        &[("intervalo · i".into(), start + MINUTE, "hour_limit".into())]
+    );
+    assert!(h.runs_of("intervalo").await.is_empty());
+}
+
 /// El caso del correo: la sonda lee un contador del estado y solo avisa si cambió.
 async fn mail(h: &Harness, detect: Value) {
     h.add(

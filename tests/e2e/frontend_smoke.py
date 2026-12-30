@@ -388,7 +388,8 @@ window.__TAURI_INTERNALS__ = {
             {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
              cron: null, event: 'run_failed', approval: 'semi_automatic', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
             {id: 't-2', kind: 'schedule', name: 'Resumen diario', agent_id: 'a-inv', agent_name: 'Investigador', prompt: 'Resumí las novedades.',
-             cron: '0 9 * * *', event: null, approval: 'automatic', enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
+             cron: '0 9 * * *', event: null, approval: 'automatic', enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null,
+             last_skip_at: 1766000000, last_skip_reason: 'busy'},
           ],
           runs: [
             {id: 'r-1', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'delegate', goal: 'Buscar tres ideas para el avatar',
@@ -2731,6 +2732,11 @@ with sync_playwright() as playwright:
     page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("project-list")).not_to_contain_text("mi-app")
     settings_tab(page, "triggers")
+    missed = page.get_by_test_id("schedule-miss")
+    expect(missed).to_be_visible()
+    expect(missed).to_contain_text("Última omisión")
+    expect(missed).to_contain_text("no había cupo de ejecuciones")
+    missed.locator("..").locator("..").screenshot(path=shots / "schedule-miss.png")
     expect(page.get_by_test_id("trigger-pending")).to_contain_text("no se ejecuta hasta que lo apruebes")
     page.get_by_test_id("trigger-approve").click()
     expect(page.get_by_test_id("trigger-pending")).to_have_count(0)

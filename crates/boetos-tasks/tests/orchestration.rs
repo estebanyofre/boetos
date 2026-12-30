@@ -310,25 +310,41 @@ async fn agent_triggers_wait_for_approval_and_schedules_fire_once_per_cron_tick(
     assert!(mine.approved && !theirs.approved);
     // Cada minuto en punto: desde el segundo 100 el próximo es el 120.
     assert_eq!(mine.next_run_at, Some(120));
-    assert!(repo.claim_due_schedules(119).await.unwrap().is_empty());
-    let due = repo.claim_due_schedules(120).await.unwrap();
+    assert!(repo.due_schedules(119, 100).await.unwrap().is_empty());
+    let due = repo.due_schedules(120, 100).await.unwrap();
     assert_eq!(
         due.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["mío"]
     );
+    assert_eq!(
+        repo.due_schedules(121, 100).await.unwrap()[0].pending_at,
+        Some(120)
+    );
     assert!(
-        repo.claim_due_schedules(121).await.unwrap().is_empty(),
+        repo.admit_schedule(mine.id.clone(), 120, 121, 12)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        repo.admit_schedule(mine.id, 120, 122, 12)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        repo.due_schedules(122, 100).await.unwrap().is_empty(),
         "no se dispara dos veces"
     );
     repo.set_trigger(theirs.id.clone(), true, true, 200)
         .await
         .unwrap();
-    assert_eq!(repo.claim_due_schedules(240).await.unwrap().len(), 2);
+    assert_eq!(repo.due_schedules(240, 100).await.unwrap().len(), 2);
     repo.set_trigger(theirs.id, false, false, 300)
         .await
         .unwrap();
     assert!(
-        repo.claim_due_schedules(10_000)
+        repo.due_schedules(10_000, 100)
             .await
             .unwrap()
             .iter()
@@ -349,6 +365,57 @@ async fn agent_triggers_wait_for_approval_and_schedules_fire_once_per_cron_tick(
             "{bad}"
         );
     }
+}
+
+/// Una falla al insertar conserva el pendiente; al reabrir, solo un intento puede confirmarlo.
+#[tokio::test]
+async fn schedule_admission_is_atomic_and_survives_reopening() {
+    let (repo, dir) = repo().await;
+    repo.ensure_main_agent("Boetos".into(), "p".into(), 1)
+        .await
+        .unwrap();
+    let observed = repo
+        .create_trigger(schedule("observado", "* * * * *"), Origin::User, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo.due_schedules(120, 100).await.unwrap()[0].pending_at,
+        Some(120)
+    );
+    repo.create_trigger(schedule("cerrado", "* * * * *"), Origin::User, 130)
+        .await
+        .unwrap();
+    let path = dir.path().join("t.sqlite");
+    {
+        let sql = rusqlite::Connection::open(&path).unwrap();
+        sql.execute_batch(
+            "CREATE TRIGGER abort_admission BEFORE INSERT ON agent_run
+            BEGIN SELECT RAISE(ABORT,'prueba'); END;",
+        )
+        .unwrap();
+        assert!(
+            repo.admit_schedule(observed.id.clone(), 120, 121, 12)
+                .await
+                .is_err()
+        );
+        sql.execute_batch("DROP TRIGGER abort_admission;").unwrap();
+    }
+    drop(repo);
+    let repo = SqliteRepository::open(path).await.unwrap();
+    let due = repo.due_schedules(151, 150).await.unwrap();
+    assert_eq!(
+        due.len(),
+        1,
+        "solo el observado antes de cerrar quedó pendiente"
+    );
+    assert_eq!(due[0].pending_at, Some(120));
+    let (one, two) = tokio::join!(
+        repo.admit_schedule(observed.id.clone(), 120, 151, 12),
+        repo.admit_schedule(observed.id, 120, 151, 12)
+    );
+    assert_ne!(one.unwrap().is_some(), two.unwrap().is_some());
+    assert_eq!(repo.runs(10).await.unwrap().len(), 1);
+    assert!(repo.due_schedules(250, 241).await.unwrap().is_empty());
 }
 
 #[tokio::test]

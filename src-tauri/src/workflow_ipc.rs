@@ -388,7 +388,22 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     );
     tauri::async_runtime::block_on(engine.recover())?;
     let config = tauri::async_runtime::block_on(db.config())?;
-    let scheduler = Scheduler::new(engine.clone(), db.clone(), config);
+    let scheduler = Scheduler::new(engine.clone(), db.clone(), config).on_schedule_missed({
+        let app = app.clone();
+        move |name, at, reason| {
+            let detail = crate::host_text::schedule_miss(name, at, reason);
+            if let Err(error) = app
+                .notification()
+                .builder()
+                .title(Text::ScheduleMissed.get())
+                .body(detail)
+                .show()
+            {
+                log_warn!("workflows: no se pudo mostrar el aviso del sistema: {error}");
+            }
+            changed(&app);
+        }
+    });
     let _ = SCHEDULER.set(Arc::new(scheduler.clone()));
     // Webhook local y carpetas vigiladas (TK #62), con el token en el almacén
     // del SO. Sin credenciales (plataforma no soportada) el planificador sigue.

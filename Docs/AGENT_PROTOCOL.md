@@ -135,7 +135,9 @@ Una skill es texto con instrucciones: no ejecuta nada ni concede permisos. La pe
 
 ## Disparadores
 
-Un **schedule** despierta a un agente según una expresión cron en hora local (como mínimo cada 60 segundos); un **hook**, cuando ocurre `app_started`, `run_completed`, `run_failed` o `conversation_message`. Cada automatización tiene su propio nivel de aprobación. Lo que propone un agente no se dispara hasta estar aprobado. Solo corren con la app abierta y lo perdido se descarta. Los workflows tienen [disparadores propios](WORKFLOWS.md#disparadores).
+Un **schedule** despierta a un agente según una expresión cron en hora local (como mínimo cada 60 segundos); un **hook**, cuando ocurre `app_started`, `run_completed`, `run_failed` o `conversation_message`. Cada automatización tiene su propio nivel de aprobación. Lo que propone un agente no se dispara hasta estar aprobado. Solo corren con la app abierta. Los workflows tienen [disparadores propios](WORKFLOWS.md#disparadores).
+
+Si un schedule vence con la app abierta y no puede iniciar, Boetos guarda un solo vencimiento pendiente por schedule y lo intenta cada 30 segundos, hasta una hora después de su fecha o hasta el siguiente vencimiento, lo que ocurra primero. Al admitirlo lo confirma junto con la nueva ejecución, así que no lo vuelve a disparar tras reiniciar. Los vencimientos ocurridos con la app cerrada se descartan; uno que ya estaba pendiente se retoma dentro de su plazo. Si vence el plazo, Boetos avisa con el nombre, la hora prevista y el motivo, y deja la última omisión en Ajustes › Automatizaciones.
 
 Una ejecución iniciada por un hook y todas sus delegaciones, a cualquier profundidad, guardan ese origen raíz. Al terminar no emiten `run_completed` ni `run_failed` para hooks de agentes ni para `trigger.hook` de workflows, aunque se haya purgado la ejecución que originó la cadena. Si fallan, la persona recibe el aviso habitual. Una delegación iniciada desde el chat sí emite esos eventos.
 

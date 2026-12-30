@@ -304,6 +304,14 @@ pub struct Trigger {
     pub origin: Origin,
     pub next_run_at: Option<u64>,
     pub last_run_at: Option<u64>,
+    /// Vencimiento pendiente de admisión y último motivo por el que no entró.
+    pub pending_at: Option<u64>,
+    /// Último instante excluido de admisión, en segundos Unix.
+    pub pending_until: Option<u64>,
+    pub pending_reason: Option<String>,
+    /// Hora Unix del último vencimiento abandonado y motivo.
+    pub last_skip_at: Option<u64>,
+    pub last_skip_reason: Option<String>,
     /// Nivel con el que corre cada disparo.
     pub approval: crate::ApprovalLevel,
 }

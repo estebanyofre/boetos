@@ -29,6 +29,8 @@ Solo se dispara un workflow `active`, y solo con la app abierta.
 
 Los topes de disparos automáticos (por hora y simultáneos) son globales y se cambian en la ventana, junto con «Pausar todos». Son independientes de los schedules y hooks de agentes ([Disparadores de agentes](AGENT_PROTOCOL.md#disparadores)). Un workflow con disparador automático no puede declarar entradas obligatorias sin `default`.
 
+Los disparadores de cron e intervalo reintentan cada 30 segundos si no hay cupo, si un límite del workflow impide admitirlos o si falla el almacenamiento. Cada disparador guarda como máximo un vencimiento pendiente; el plazo termina al pasar una hora o al llegar el próximo vencimiento, lo que ocurra primero. Para fechas recuperadas tras apagado o suspensión, el plazo empieza al observarlas y tampoco pasa del próximo vencimiento futuro. `catchup: all` admite hasta diez fechas seguidas mientras haya cupo; si una queda pendiente, no se encolan más fechas de esa tanda. Un pendiente ya observado sobrevive un reinicio; un vencimiento admitido se confirma al registrar el run, para que no se repita. Cuando se agota el plazo, la app avisa y la lista muestra la última omisión con su hora y motivo.
+
 ## Ejecución
 
 - **Efectos.** Cada intento con efectos se registra antes de hacerlo. Si la app se corta en el medio, el reintento queda bloqueado hasta que la persona revise qué pasó.

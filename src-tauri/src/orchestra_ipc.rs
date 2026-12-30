@@ -121,6 +121,8 @@ fn trigger_view(t: Trigger) -> TriggerView {
         origin: t.origin.as_str().into(),
         next_run_at: t.next_run_at,
         last_run_at: t.last_run_at,
+        last_skip_at: t.last_skip_at,
+        last_skip_reason: t.last_skip_reason,
     }
 }
 

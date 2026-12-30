@@ -83,7 +83,12 @@ fn step_of(row: &Row<'_>) -> rusqlite::Result<StepRecord> {
     })
 }
 
-fn write_run(db: &Connection, run: &RunRecord, insert: bool) -> Result<usize, RepositoryError> {
+/// Escribe el registro en la conexión o transacción `db`: inserta o actualiza según `insert`.
+pub(super) fn write_run(
+    db: &Connection,
+    run: &RunRecord,
+    insert: bool,
+) -> Result<usize, RepositoryError> {
     let inputs = serde_json::to_string(&run.inputs).map_err(storage)?;
     let trigger = serde_json::to_string(&run.trigger).map_err(storage)?;
     let output = serde_json::to_string(&run.output).map_err(storage)?;

@@ -50,6 +50,12 @@ texts! {
     Cancelled: "Cancelado", "Cancelled";
     Interrupted: "Interrumpido", "Interrupted";
     AgentFailed: "Un agente falló", "An agent failed";
+    ScheduleMissed: "Automatización omitida", "Automation skipped";
+    ScheduleBusy: "no había cupo de ejecuciones", "no execution slot was available";
+    ScheduleHourLimit: "se alcanzó el tope horario", "the hourly limit was reached";
+    ScheduleStorage: "el almacenamiento no estaba disponible", "storage was unavailable";
+    ScheduleWorkflowLimit: "se alcanzó un límite del workflow", "a workflow limit was reached";
+    ScheduleDeadline: "venció el plazo para iniciarla", "the time to start it expired";
     SignInAgain: "Hay que iniciar sesión otra vez", "You need to sign in again";
     SignInAgainHow: "La sesión de un servidor MCP venció y un workflow no pudo usarlo. Pedile a Boetos en el chat que vuelva a iniciar sesión en:", "An MCP server session expired and a workflow could not use it. Ask Boetos in the chat to sign in again to:";
     AgentNeedsPermission: "Un agente necesita tu permiso", "An agent needs your permission";
@@ -107,6 +113,22 @@ pub(crate) fn system_language() -> &'static str {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let spanish = true;
     if spanish { "es" } else { "en" }
+}
+
+/// Texto del aviso sobre `name`, su vencimiento Unix `at` y el motivo del planificador.
+pub(crate) fn schedule_miss(name: &str, at: u64, reason: &str) -> String {
+    let reason = match reason {
+        "busy" => Text::ScheduleBusy,
+        "hour_limit" => Text::ScheduleHourLimit,
+        "storage" => Text::ScheduleStorage,
+        "workflow_limit" => Text::ScheduleWorkflowLimit,
+        _ => Text::ScheduleDeadline,
+    };
+    format!(
+        "{name} · {} · {}",
+        boetos_tasks::local_time(at),
+        reason.get()
+    )
 }
 
 #[cfg(test)]

@@ -34,6 +34,8 @@ La migración 0022 (TK #147) guarda en `agent` el perfil con el que corre (`prof
 
 La migración 0028 (TK #197) agrega `agent_run.root_source`, el origen inicial que cada delegación hereda. Se conserva aunque se borre un antepasado de la cadena. Al migrar se recupera el origen de las cadenas aún presentes.
 
+La migración 0029 (TK #196) guarda un vencimiento pendiente y la última omisión en `agent_trigger` y `workflow_trigger_state`. Los cursores anteriores se conservan: al migrar no se inventa un pendiente. Admitir un vencimiento consume el pendiente y registra la ejecución en una transacción.
+
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context
@@ -332,6 +334,11 @@ erDiagram
       TEXT approval
       INTEGER next_run_at
       INTEGER last_run_at
+      INTEGER pending_at
+      INTEGER pending_until
+      TEXT pending_reason
+      INTEGER last_skip_at
+      TEXT last_skip_reason
       INTEGER created_at
     }
     WORKFLOW {
@@ -403,6 +410,11 @@ erDiagram
       INTEGER measurements
       TEXT last_error
       TEXT poll
+      INTEGER pending_at
+      INTEGER pending_until
+      TEXT pending_reason
+      INTEGER last_skip_at
+      TEXT last_skip_reason
     }
     WORKFLOW_SCHEDULER {
       INTEGER id PK

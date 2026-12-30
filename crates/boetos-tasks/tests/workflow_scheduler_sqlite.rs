@@ -58,6 +58,11 @@ fn loaded() -> TriggerState {
             "pending": {"value": {"unread": 3}, "since": 1_700_000_000}
         }))
         .unwrap(),
+        pending_at: None,
+        pending_until: None,
+        pending_reason: None,
+        last_skip_at: None,
+        last_skip_reason: None,
     }
 }
 
@@ -80,6 +85,11 @@ async fn a_cursor_round_trips_with_every_field() {
         measurements: 0,
         last_error: Some("la sonda no midió".into()),
         poll: PollState::default(),
+        pending_at: None,
+        pending_until: None,
+        pending_reason: None,
+        last_skip_at: None,
+        last_skip_reason: None,
     };
     repo.save_trigger("wf", "sondeo", &empty).await.unwrap();
     assert_eq!(
