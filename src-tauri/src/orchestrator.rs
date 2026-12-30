@@ -31,13 +31,13 @@ use boetos_tasks::{
     Action, ActionGrant, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, ApprovalLevel,
     ConversationRepository, DAY_SECS, Effect, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
     MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, ModelOption,
-    ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock,
+    ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock, Reads,
     ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState, SavedSkill,
     SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect, action_help,
     action_tools, approval_for, capability_profile, decode_action, edit_file, git_status,
     groups_for, lesson, list_files, neutralize_reserved_fences, normalize_questions, parse_reply,
     predefined_profiles, project_instructions, proposal_fence, proposal_id, questions_fence,
-    read_file, recent_files, run_command, search_files, write_file,
+    read_file, recent_files, replaced_lines, run_command, search_files, write_file,
 };
 use boetos_tasks::{
     RESULT_SCHEMA, ResultTask, Source, repair_request, result_instructions, validate_result,
@@ -138,6 +138,8 @@ struct Inner {
     root: CancellationToken,
     /// Respuestas del modelo en curso, de chats y de ejecuciones.
     working: AtomicUsize,
+    /// Lo que cada chat leyó de la carpeta de su proyecto.
+    reads: Arc<Reads>,
     /// Detalle técnico del último fallo del modelo por chat, hasta que lo retira quien responde.
     failed: Mutex<HashMap<String, String>>,
 }
@@ -492,6 +494,7 @@ impl Orchestrator {
             reminders: Notify::new(),
             root: CancellationToken::new(),
             working: AtomicUsize::new(0),
+            reads: Arc::default(),
             failed: Mutex::default(),
             held: Mutex::default(),
             left: Mutex::default(),
@@ -1939,12 +1942,20 @@ impl Orchestrator {
         {
             return run_command(&root, &command, timeout_secs).await;
         }
+        let reads = Arc::clone(&self.0.reads);
+        let chat = conversation.unwrap_or_default().to_owned();
         tokio::task::spawn_blocking(move || match action {
             Action::ListFiles { path } => list_files(&root, &path),
             Action::SearchFiles { query, path } => search_files(&root, &query, &path),
-            Action::ReadFile { path, from_line } => read_file(&root, &path, from_line.unwrap_or(1)),
-            Action::WriteFile { path, content } => write_file(&root, &path, &content),
-            Action::EditFile { path, old, new } => edit_file(&root, &path, &old, &new),
+            Action::ReadFile { path, from_line } => {
+                read_file(&reads, &chat, &root, &path, from_line.unwrap_or(1))
+            }
+            Action::WriteFile { path, content } => {
+                write_file(&reads, &chat, &root, &path, &content)
+            }
+            Action::EditFile { path, old, new } => {
+                edit_file(&reads, &chat, &root, &path, &old, &new)
+            }
             _ => Err("No es una acción de archivos.".into()),
         })
         .await
@@ -2189,6 +2200,10 @@ impl Orchestrator {
     fn hold(&self, held: Held) -> Option<String> {
         let en = english();
         let mut rows = cards::action_rows(en, &held.action);
+        if let (Action::WriteFile { path, .. }, Some(root)) = (&held.action, &held.root) {
+            let replaced = replaced_lines(std::path::Path::new(root), path);
+            rows.insert(0, cards::write_row(en, replaced));
+        }
         if held.run_id.is_some() {
             rows.insert(0, cards::asker_row(en, &held.caller.name));
         }
@@ -4142,6 +4157,23 @@ mod tests {
 
         say(&engine, &in_project(ApprovalLevel::Automatic).await).await;
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "hola");
+
+        // Con el archivo ahí y sin haberlo leído, ni la tarjeta aprobada lo pisa.
+        std::fs::write(&file, "de la persona\nsegunda").unwrap();
+        let chat = in_project(ApprovalLevel::SemiAutomatic).await;
+        let text = say(&engine, &chat).await;
+        assert!(text.contains("reemplaza un archivo de 2 líneas"), "{text}");
+        let refused = engine
+            .resolve_held(&cards(&text)[0].0, "once", &chat)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(refused.contains("no lo leíste"), "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "de la persona\nsegunda"
+        );
     }
 
     const TWO_WRITES: &str = concat!(

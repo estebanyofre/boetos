@@ -657,6 +657,17 @@ pub(crate) fn asker_row(en: bool, agent: &str) -> ProposalRow {
     row(say!(en; "Lo pide", "Requested by"), agent)
 }
 
+/// Si escribir crea el archivo o reemplaza uno, y cuántas líneas tenía ese.
+pub(crate) fn write_row(en: bool, replaced: Option<usize>) -> ProposalRow {
+    let value = match replaced {
+        None => say!(en; "crea un archivo nuevo", "creates a new file").to_owned(),
+        Some(lines) => {
+            say!(en; "reemplaza un archivo de {} líneas", "replaces a file of {} lines", lines)
+        }
+    };
+    row(say!(en; "Qué hace", "What it does"), &value)
+}
+
 /// Hasta dónde llega «siempre» en esta tarjeta.
 pub(crate) fn always_row(en: bool, scope: &str) -> ProposalRow {
     row(
