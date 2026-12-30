@@ -62,7 +62,7 @@
       {#if busy && busy !== 'reject'}<span class="state" role="status">{t('proposal.working')}</span>{/if}
     </div>
   {:else}
-    <p class="state" class:fail={!resolved.ok} data-testid="proposal:state">{resolved.ok ? t(`proposal.done.${resolved.decision}`) : t('proposal.failed')}{raw ? '' : ` — ${said}`}</p>
+    <p class="state" class:fail={!resolved.ok && !resolved.stopped} data-testid="proposal:state">{resolved.stopped ? t('proposal.stopped') : resolved.ok ? t(`proposal.done.${resolved.decision}`) : t('proposal.failed')}{raw ? '' : ` — ${said}`}</p>
     {#if raw}<details class="raw" data-testid="proposal:raw"><summary>{t('proposal.raw')}</summary><p class="state">{said}</p></details>{/if}
   {/if}
 </section>

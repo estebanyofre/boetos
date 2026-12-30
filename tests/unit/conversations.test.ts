@@ -1,4 +1,5 @@
 // Estado del chat del panel (TK #96): cada respuesta, borrador y error es de su conversación.
+import { resolutionOf } from '../../src/shared/questions.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversationApi } from '../../src/panel/conversation-api.ts';
@@ -158,6 +159,18 @@ test('el agente sigue recién cuando se decidieron todas las tarjetas del mensaj
   await decide('p2');
   await settled();
   assert.deepEqual(state.replies, ['a', 'a'], 'sigue aunque se esté mirando otro chat');
+});
+
+test('lo que la persona detiene queda registrado y el agente no sigue solo', async () => {
+  const { sync, open, state } = await opened();
+  const card = `\`\`\`boetos-proposal\n${JSON.stringify({ id: 'p1', kind: 'action', title: 'p1', rows: [], warning: '', secrets: [], assign: null, buttons: ['once', 'reject'] })}\n\`\`\``;
+  await sync.send('corré esto');
+  open.a.end(card);
+  await settled();
+  await sync.resolve('a', { proposal: 'p1', decision: 'once', ok: false, text: 'Detenido', stopped: true });
+  await settled();
+  assert.deepEqual(state.replies, ['a']);
+  assert.equal(resolutionOf(sync.messages.at(-1)!.content)?.stopped, true);
 });
 
 test('un chat largo dibuja lo último y suma lo anterior de a tandas', async () => {

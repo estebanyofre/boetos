@@ -78,9 +78,11 @@ pub trait RemoteHost: Send + Sync + 'static {
     /// Los recordatorios que todavía no sonaron.
     async fn reminders(&self) -> Result<Vec<Reminder>, String>;
 
-    /// Crea un chat con ese nivel y proyecto (vacío: ninguno).
+    /// Crea un chat con ese nivel y proyecto (vacío: ninguno). `device` es la llave pública
+    /// del aparato que lo pide, como en [`Device::id`].
     async fn create(
         &self,
+        device: &str,
         title: String,
         approval: String,
         project: String,
@@ -89,6 +91,7 @@ pub trait RemoteHost: Send + Sync + 'static {
     /// Cambia el nivel o el proyecto de un chat; lo que venga en `None` queda igual.
     async fn configure(
         &self,
+        device: &str,
         chat: &str,
         approval: Option<String>,
         project: Option<String>,
@@ -102,6 +105,7 @@ pub trait RemoteHost: Send + Sync + 'static {
     /// conexión: termina aunque el celular se desconecte.
     async fn send(
         &self,
+        device: String,
         chat: String,
         text: String,
         progress: mpsc::UnboundedSender<Progress>,
@@ -112,6 +116,7 @@ pub trait RemoteHost: Send + Sync + 'static {
     /// Devuelve el último mensaje guardado. Como [`send`](Self::send), no depende de la conexión.
     async fn resolve(
         &self,
+        device: String,
         chat: String,
         card: String,
         decision: String,
@@ -123,6 +128,13 @@ pub trait RemoteHost: Send + Sync + 'static {
 
     /// Cambió la vinculación o la lista de aparatos.
     fn changed(&self);
+
+    /// Se vinculó `device`: vuelve a poder dejar trabajo en marcha.
+    fn paired(&self, device: &str);
+
+    /// La persona olvidó `device`: hay que detener todo lo que haya puesto en marcha, también
+    /// lo que siga corriendo después de contestarle. Una desconexión no llama a esto.
+    fn forgotten(&self, device: &str);
 
     /// Un aparato vinculado quedó conectado por `route`, o cambió de ruta. `device` son los
     /// primeros 8 caracteres de su llave pública: sirve para distinguirlo sin nombrarlo.
@@ -327,6 +339,7 @@ impl Server {
             !gone
         });
         drop(state);
+        self.0.host.forgotten(id);
         self.0.host.changed();
         Ok(())
     }
@@ -490,7 +503,10 @@ fn add(inner: &Arc<Inner>, peer: PublicKey, name: String) -> bool {
     if inner.store.save(&devices).is_err() {
         return false;
     }
+    let id = peer.to_string();
     state.devices = devices;
+    drop(state);
+    inner.host.paired(&id);
     true
 }
 
@@ -509,6 +525,7 @@ async fn answer(
     else {
         return;
     };
+    let device = connection.remote_id().to_string();
     let response = match request {
         Request::Pair { .. } => Err("invalid_input".to_owned()),
         Request::Chats => inner.host.chats().await.map(Response::Chats),
@@ -529,7 +546,7 @@ async fn answer(
             project,
         } => inner
             .host
-            .create(title, approval, project)
+            .create(&device, title, approval, project)
             .await
             .map(|chat| Response::Chat { chat }),
         Request::Configure {
@@ -538,7 +555,7 @@ async fn answer(
             project,
         } => inner
             .host
-            .configure(&chat, approval, project)
+            .configure(&device, &chat, approval, project)
             .await
             .map(|chat| Response::Chat { chat }),
         Request::Cancel { chat } => inner.host.cancel(&chat).await.map(|()| Response::Cancelled),
@@ -548,7 +565,7 @@ async fn answer(
             } else {
                 let host = Arc::clone(&inner.host);
                 stream(&mut send, |progress| async move {
-                    host.send(chat, text, progress).await
+                    host.send(device, chat, text, progress).await
                 })
                 .await
             }
@@ -560,7 +577,7 @@ async fn answer(
         } => {
             let host = Arc::clone(&inner.host);
             stream(&mut send, |progress| async move {
-                host.resolve(chat, card, decision, progress).await
+                host.resolve(device, chat, card, decision, progress).await
             })
             .await
         }

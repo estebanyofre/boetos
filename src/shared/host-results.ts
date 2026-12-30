@@ -18,6 +18,7 @@ export const PHRASES: readonly (readonly [string, string])[] = [
   ['No existe el ajuste «{}».', 'There is no setting “{}”.'],
   ['No se pudo guardar el ajuste.', 'Could not save the setting.'],
   ['No pude guardar el permiso.', 'Could not save the permission.'],
+  ['Detenido a pedido de la persona: el comando y lo que había arrancado se cortaron antes de terminar.', 'Stopped at your request: the command and everything it started were cut off before finishing.'],
   ['Error de almacenamiento.', 'Storage error.'],
   // Servidores MCP
   ['Servidor «{}» registrado (id {}).', 'Server “{}” registered (id {}).'],

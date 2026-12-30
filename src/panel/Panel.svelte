@@ -16,7 +16,7 @@
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
-  import type { AppSettingsView } from '../shared/ipc.generated';
+  import { REMOTE_CHANGED_EVENT, type AppSettingsView } from '../shared/ipc.generated';
   import { watchLanguage } from '../shared/language';
   import { duration, ease } from '../shared/motion';
   import { playChime } from './chime';
@@ -294,7 +294,12 @@
           if (payload.speak && voice.view) void voice.speak(payload.speak);
         })
       : undefined;
+    // Un celular (o esta PC, al deshacerlo) cambió cuándo pide permiso un chat.
+    const stopRemote = native
+      ? listen(REMOTE_CHANGED_EVENT, () => void conversations?.refresh())
+      : undefined;
     return () => {
+      void stopRemote?.then((stop) => stop());
       void stopInbox?.then((stop) => stop());
       void stopTalk?.then((stop) => stop());
       closed = true;
@@ -477,15 +482,20 @@
   async function resolveProposal(block: ProposalBlock, decision: ProposalButton, secrets: Record<string, string>, assign: boolean): Promise<boolean> {
     const conversationId = conversations?.selected;
     if (!conversations || !conversationId) return false;
-    let result = { ok: false, text: t('proposal.failed') };
+    let result: { ok: boolean; text: string; stopped?: boolean } = { ok: false, text: t('proposal.failed') };
     try {
-      result = await invoke<{ ok: boolean; text: string }>('proposal_resolve', { conversationId, id: block.id, decision, secrets, assign });
+      result = await invoke<typeof result>('proposal_resolve', { conversationId, id: block.id, decision, secrets, assign });
     } catch (error) {
       if (error === 'missing_secret' || error === 'invalid') return false;
       if (error === 'expired') result = { ok: false, text: t('proposal.expired') };
     }
-    await conversations.resolve(conversationId, { proposal: block.id, decision, ok: result.ok, text: result.text });
+    await conversations.resolve(conversationId, { proposal: block.id, decision, ok: result.ok, text: result.text, stopped: result.stopped || undefined });
     return true;
+  }
+
+  /** Detiene el comando que corre en el chat elegido, lo haya aprobado la persona acá o en el teléfono. */
+  function stopCommand() {
+    void invoke('chat_cancel', { conversationId: conversations?.selected }).catch(() => {});
   }
 
   /** Deshace un cambio de ajuste del agente. */
@@ -693,6 +703,13 @@
           </p>
         {/if}
         {#if native}<ChatGptStrip failure={conversations?.error} />{/if}
+        {#if conversations?.selected && orchestra.view?.commands?.includes(conversations.selected)}
+          <p class="listen-status command-status" role="status" data-testid="panel:command-running">
+            {t('conv.commandRunning')}
+            <button type="button" class="icon-btn mini" title={t('conv.stop')} aria-label={t('conv.stop')}
+              data-testid="panel:command-stop" onclick={stopCommand}><Icon name="stop" size={14} /></button>
+          </p>
+        {/if}
         <form class="composer" onsubmit={sendMessage}>
           <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
           <textarea id="chat-input" bind:this={chatField} bind:value={chat} rows="1"

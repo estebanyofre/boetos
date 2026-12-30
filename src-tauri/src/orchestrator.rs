@@ -16,7 +16,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -31,13 +31,13 @@ use boetos_tasks::{
     Action, ActionGrant, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, ApprovalLevel,
     ConversationRepository, DAY_SECS, Effect, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
     MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, ModelOption,
-    ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock,
+    ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock, Reads,
     ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState, SavedSkill,
     SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect, action_help,
     action_tools, approval_for, capability_profile, decode_action, edit_file, git_status,
     groups_for, lesson, list_files, neutralize_reserved_fences, normalize_questions, parse_reply,
     predefined_profiles, project_instructions, proposal_fence, proposal_id, questions_fence,
-    read_file, recent_files, run_command, search_files, write_file,
+    read_file, recent_files, replaced_lines, run_command, search_files, write_file,
 };
 use boetos_tasks::{
     RESULT_SCHEMA, ResultTask, Source, repair_request, result_instructions, validate_result,
@@ -138,6 +138,11 @@ struct Inner {
     root: CancellationToken,
     /// Respuestas del modelo en curso, de chats y de ejecuciones.
     working: AtomicUsize,
+    /// Lo que cada chat leyó de la carpeta de su proyecto.
+    reads: Arc<Reads>,
+    /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
+    commands: Mutex<HashMap<u64, (String, CancellationToken)>>,
+    command_seq: AtomicU64,
     /// Detalle técnico del último fallo del modelo por chat, hasta que lo retira quien responde.
     failed: Mutex<HashMap<String, String>>,
 }
@@ -155,6 +160,25 @@ struct Working<'a>(&'a AtomicUsize);
 impl Drop for Working<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Lo que recibe el agente y la persona cuando un comando se detiene a pedido.
+pub(crate) const COMMAND_STOPPED: &str = "Detenido a pedido de la persona: el comando y lo que había arrancado se cortaron antes de terminar.";
+
+/// Un comando en curso; al soltarlo deja de figurar, aunque se abandone.
+struct Running<'a> {
+    engine: &'a Orchestrator,
+    id: u64,
+    _working: Working<'a>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.engine.0.commands.lock() {
+            all.remove(&self.id);
+        }
+        self.engine.changed();
     }
 }
 
@@ -492,6 +516,9 @@ impl Orchestrator {
             reminders: Notify::new(),
             root: CancellationToken::new(),
             working: AtomicUsize::new(0),
+            reads: Arc::default(),
+            commands: Mutex::default(),
+            command_seq: AtomicU64::new(0),
             failed: Mutex::default(),
             held: Mutex::default(),
             left: Mutex::default(),
@@ -530,6 +557,41 @@ impl Orchestrator {
     /// Token para un trabajo que pide la persona: se cancela solo o al cerrar la app.
     pub fn token(&self) -> CancellationToken {
         self.0.root.child_token()
+    }
+
+    /// Detiene los comandos de proyecto en curso de ese chat, con todo lo que arrancaron.
+    pub fn stop_commands(&self, chat: &str) {
+        if let Ok(all) = self.0.commands.lock() {
+            for (_, token) in all.values().filter(|(of, _)| of == chat) {
+                token.cancel();
+            }
+        }
+    }
+
+    /// Chats con un comando de proyecto corriendo, sin repetir y ordenados.
+    pub fn running_commands(&self) -> Vec<String> {
+        let mut chats: Vec<String> = self.0.commands.lock().map_or_else(
+            |_| Vec::new(),
+            |all| all.values().map(|(chat, _)| chat.clone()).collect(),
+        );
+        chats.sort();
+        chats.dedup();
+        chats
+    }
+
+    /// Anota un comando que empieza; `token` es el que lo detiene.
+    fn running(&self, chat: &str, token: CancellationToken) -> Running<'_> {
+        self.0.working.fetch_add(1, Ordering::AcqRel);
+        let id = self.0.command_seq.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut all) = self.0.commands.lock() {
+            all.insert(id, (chat.to_owned(), token));
+        }
+        self.changed();
+        Running {
+            engine: self,
+            id,
+            _working: Working(&self.0.working),
+        }
     }
 
     /// Cancela todo lo que esté corriendo y no admite nada nuevo. Vuelve cuando terminó o al
@@ -1926,6 +1988,7 @@ impl Orchestrator {
         &self,
         action: Action,
         conversation: Option<&str>,
+        cancel: &CancellationToken,
     ) -> Result<String, String> {
         let project = self
             .chat_project(conversation)
@@ -1937,14 +2000,29 @@ impl Orchestrator {
             timeout_secs,
         } = action
         {
-            return run_command(&root, &command, timeout_secs).await;
+            let stop = cancel.child_token();
+            let _running = self.running(conversation.unwrap_or_default(), stop.clone());
+            // Soltar el futuro de `run_command` termina todo el árbol de procesos.
+            return tokio::select! {
+                biased;
+                () = stop.cancelled() => Err(COMMAND_STOPPED.into()),
+                done = run_command(&root, &command, timeout_secs) => done,
+            };
         }
+        let reads = Arc::clone(&self.0.reads);
+        let chat = conversation.unwrap_or_default().to_owned();
         tokio::task::spawn_blocking(move || match action {
             Action::ListFiles { path } => list_files(&root, &path),
             Action::SearchFiles { query, path } => search_files(&root, &query, &path),
-            Action::ReadFile { path, from_line } => read_file(&root, &path, from_line.unwrap_or(1)),
-            Action::WriteFile { path, content } => write_file(&root, &path, &content),
-            Action::EditFile { path, old, new } => edit_file(&root, &path, &old, &new),
+            Action::ReadFile { path, from_line } => {
+                read_file(&reads, &chat, &root, &path, from_line.unwrap_or(1))
+            }
+            Action::WriteFile { path, content } => {
+                write_file(&reads, &chat, &root, &path, &content)
+            }
+            Action::EditFile { path, old, new } => {
+                edit_file(&reads, &chat, &root, &path, &old, &new)
+            }
             _ => Err("No es una acción de archivos.".into()),
         })
         .await
@@ -2189,6 +2267,10 @@ impl Orchestrator {
     fn hold(&self, held: Held) -> Option<String> {
         let en = english();
         let mut rows = cards::action_rows(en, &held.action);
+        if let (Action::WriteFile { path, .. }, Some(root)) = (&held.action, &held.root) {
+            let replaced = replaced_lines(std::path::Path::new(root), path);
+            rows.insert(0, cards::write_row(en, replaced));
+        }
         if held.run_id.is_some() {
             rows.insert(0, cards::asker_row(en, &held.caller.name));
         }
@@ -2288,6 +2370,17 @@ impl Orchestrator {
         }
     }
 
+    /// [`resolve_held_under`](Self::resolve_held_under) sin dueño, como desde el panel.
+    #[cfg(test)]
+    pub async fn resolve_held(
+        &self,
+        id: &str,
+        decision: &str,
+        chat: &str,
+    ) -> Option<Result<Result<String, String>, &'static str>> {
+        self.resolve_held_under(id, decision, chat, None).await
+    }
+
     /// Aplica la decisión de la persona sobre la tarjeta de una acción. `None` si la tarjeta no
     /// es de acá. `decision` es `once`, `always` o `reject`; `chat`, la conversación desde la
     /// que se decide.
@@ -2295,11 +2388,13 @@ impl Orchestrator {
     /// # Errores
     /// `expired` si venció; `invalid` si la tarjeta no ofrecía «siempre» o no se mostró en ese
     /// chat (sigue pendiente); `storage` si no se pudo guardar el permiso (no se ejecuta).
-    pub async fn resolve_held(
+    /// Lo aprobado, y lo que delegue, se detiene al cancelar `owner`, si viene.
+    pub async fn resolve_held_under(
         &self,
         id: &str,
         decision: &str,
         chat: &str,
+        owner: Option<&CancellationToken>,
     ) -> Option<Result<Result<String, String>, &'static str>> {
         let held = {
             let mut all = self.0.held.lock().ok()?;
@@ -2340,11 +2435,16 @@ impl Orchestrator {
             self.changed();
         }
         // Lo aprobado depende de la ejecución que lo pidió, si sigue viva.
-        let cancel = held
-            .run_id
-            .as_deref()
-            .and_then(|run| self.live_token(run))
-            .unwrap_or_else(|| self.token());
+        // Si viene de un teléfono cuelga de él: olvidarlo lo detiene.
+        let cancel = owner.map_or_else(
+            || {
+                held.run_id
+                    .as_deref()
+                    .and_then(|run| self.live_token(run))
+                    .unwrap_or_else(|| self.token())
+            },
+            CancellationToken::child_token,
+        );
         let (result, _) = self
             .execute(
                 held.action,
@@ -2371,7 +2471,7 @@ impl Orchestrator {
         let db = &self.0.db;
         let denied = || Err("No tenés permiso para delegar.".to_owned());
         if in_project_folder(&action) {
-            return self.in_folder(action, conversation).await;
+            return self.in_folder(action, conversation, cancel).await;
         }
         Ok(match action {
             Action::ListFiles { .. }
@@ -4142,6 +4242,57 @@ mod tests {
 
         say(&engine, &in_project(ApprovalLevel::Automatic).await).await;
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "hola");
+
+        // Con el archivo ahí y sin haberlo leído, ni la tarjeta aprobada lo pisa.
+        std::fs::write(&file, "de la persona\nsegunda").unwrap();
+        let chat = in_project(ApprovalLevel::SemiAutomatic).await;
+        let text = say(&engine, &chat).await;
+        assert!(text.contains("reemplaza un archivo de 2 líneas"), "{text}");
+        let refused = engine
+            .resolve_held(&cards(&text)[0].0, "once", &chat)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(refused.contains("no lo leíste"), "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "de la persona\nsegunda"
+        );
+    }
+
+    #[cfg(windows)]
+    const SLOW_COMMAND: &str = "```boetos-action\n{\"action\":\"run_command\",\"command\":\"Set-Content empezo.txt 1; Start-Sleep 60\"}\n```";
+    #[cfg(not(windows))]
+    const SLOW_COMMAND: &str = "```boetos-action\n{\"action\":\"run_command\",\"command\":\"echo 1 > empezo.txt; sleep 60\"}\n```";
+
+    #[tokio::test]
+    async fn an_approved_command_is_stopped_from_its_chat_and_reported_as_stopped() {
+        let base = scripted(SLOW_COMMAND, "Hecho.").await;
+        let (engine, db, dir) = engine_logging(base, Arc::default()).await;
+        let project = db
+            .create_project("Prueba".into(), dir.0.to_string_lossy().into_owned(), now())
+            .await
+            .unwrap();
+        let chat = chat_at(&db, ApprovalLevel::SemiAutomatic).await;
+        db.set_conversation_project(&chat, Some(project.id))
+            .await
+            .unwrap();
+        let found = cards(&say(&engine, &chat).await);
+        let approved = engine.resolve_held(&found[0].0, "once", &chat);
+        let stop = async {
+            while !dir.0.join("empezo.txt").exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(engine.running_commands(), std::slice::from_ref(&chat));
+            engine.stop_commands("otro chat");
+            assert_eq!(engine.running_commands(), std::slice::from_ref(&chat));
+            engine.stop_commands(&chat);
+        };
+        let (result, ()) = tokio::join!(approved, stop);
+        assert_eq!(result, Some(Ok(Err(COMMAND_STOPPED.to_owned()))));
+        assert!(engine.running_commands().is_empty());
+        assert_eq!(engine.0.working.load(Ordering::Acquire), 0);
     }
 
     const TWO_WRITES: &str = concat!(

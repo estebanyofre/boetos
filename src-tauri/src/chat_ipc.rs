@@ -76,6 +76,13 @@ pub(crate) struct Lease<'a> {
     cancel: CancellationToken,
 }
 
+impl Lease<'_> {
+    /// El que detiene esta respuesta.
+    pub(crate) fn token(&self) -> &CancellationToken {
+        &self.cancel
+    }
+}
+
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         if let Ok(mut active) = self.active.lock() {
@@ -570,15 +577,17 @@ pub async fn workflow_output_cap(
         .is_none_or(|config| config.kind != ChatProviderKind::ChatGpt))
 }
 
-/// Cancela la respuesta en curso de ese chat, si la hay.
+/// Cancela la respuesta en curso de ese chat y los comandos que esté corriendo, si los hay.
 #[tauri::command]
 pub fn chat_cancel(
     window: WebviewWindow,
     service: State<'_, ChatService>,
+    orchestrator: State<'_, Orchestrator>,
     conversation_id: String,
 ) -> Reply<()> {
     panel(window.label())?;
     service.cancel(&conversation_id);
+    orchestrator.stop_commands(&conversation_id);
     Ok(())
 }
 
@@ -616,7 +625,20 @@ impl ChatService {
         orchestrator: &Orchestrator,
         conversation_id: &str,
     ) -> Reply<Lease<'_>> {
-        let cancel = orchestrator.token();
+        self.claim_under(&orchestrator.token(), conversation_id)
+    }
+
+    /// Como [`claim`](Self::claim), pero la respuesta y todo lo que arranque cuelgan de
+    /// `owner`: cancelarlo los detiene aunque la reserva ya se haya soltado.
+    ///
+    /// # Errores
+    /// `busy` si ya se está respondiendo en ese chat.
+    pub(crate) fn claim_under(
+        &self,
+        owner: &CancellationToken,
+        conversation_id: &str,
+    ) -> Reply<Lease<'_>> {
+        let cancel = owner.child_token();
         let mut active = self.active.lock().map_err(|_| "unavailable")?;
         if active.contains_key(conversation_id) {
             return Err("busy");

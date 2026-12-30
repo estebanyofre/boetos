@@ -592,7 +592,7 @@ static ACTIONS: &[Spec] = &[
         group: ActionGroup::Core,
         needs: Needs::Project,
         effect: Effect::Write,
-        help: "Crea un archivo del proyecto o reemplaza todo su contenido. Para cambiar una parte usá edit_file.",
+        help: "Crea un archivo del proyecto o reemplaza todo su contenido; si ya existe, leelo antes. Para cambiar una parte usá edit_file.",
         params: &[
             req(
                 "path",

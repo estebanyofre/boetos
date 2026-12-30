@@ -81,18 +81,27 @@ export type ChatFragment = { text: string,
  */
 detail?: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
-export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, };
+export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, } | { "action": "reset_level", chat: string, };
 export type RemoteView = { enabled: boolean,
 /**
  * Encendido y con la red abierta.
  */
-running: boolean, pairing: RemotePairingView, devices: Array<RemoteDeviceView>, };
+running: boolean, pairing: RemotePairingView, devices: Array<RemoteDeviceView>,
+/**
+ * Chats que conservan el nivel que les puso un celular, también uno ya olvidado.
+ */
+levels: Array<RemoteLevelView>, };
 export type RemotePairingView = { "state": "idle" } | { "state": "offered", qr_svg: string, seconds_left: number, } | { "state": "confirm", name: string, code: string, };
 export type RemoteDeviceView = { id: string, name: string,
 /**
  * Segundos desde 1970.
  */
 added_at: number, };
+export type RemoteLevelView = { chat: string, title: string,
+/**
+ * Nombre del aparato cuando lo cambió; puede estar vacío.
+ */
+device: string, level: ApprovalLevel, };
 export type ThemeEffectView = {
 /**
  * `ring`, `burst`, `bubbles`, `glitch` o `fade`.
@@ -263,7 +272,11 @@ default_approval: ApprovalLevel,
 /**
  * Permisos «siempre» de acciones (los de herramientas MCP van aparte).
  */
-grants: Array<ActionGrantView>, };
+grants: Array<ActionGrantView>,
+/**
+ * Chats con un comando de proyecto corriendo (`chat_cancel` lo detiene).
+ */
+commands: Array<string>, };
 export type WorkflowAction = { "action": "list" } | { "action": "get", id: string, } | { "action": "save", definition: Workflow, confirm_widening: boolean, } | { "action": "version", id: string, version: number, } | { "action": "approve", id: string, version: number,
 /**
  * La persona confirmó dar permiso «siempre» a las herramientas que faltan.
@@ -331,7 +344,7 @@ export type McpView = {
 isolation: boolean, servers: Array<McpServerView>, audit: Array<McpAuditView>, };
 export type McpApproval = { token: string, profile_id: string, name: string, version: string, command: string, args: Array<string>, tool: string, arguments: string, };
 export type McpResult = { text: string, is_error: boolean, };
-export type ProposalResult = { ok: boolean, text: string, };
+export type ProposalResult = { ok: boolean, text: string, stopped: boolean, };
 export type McpGrantAction = { "action": "list" } | { "action": "revoke", item_id: string, tool: string, skill: boolean, };
 export type McpGrantView = { item_id: string, server: string,
 /**

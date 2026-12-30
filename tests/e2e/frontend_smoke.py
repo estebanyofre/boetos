@@ -338,7 +338,7 @@ window.__TAURI_INTERNALS__ = {
         return clone(message);
       }
       case 'remote_manage': {
-        const remote = (window.backend.remote ??= {enabled: false, running: false, pairing: {state: 'idle'}, devices: []});
+        const remote = (window.backend.remote ??= {enabled: false, running: false, pairing: {state: 'idle'}, devices: [], levels: []});
         const request = args.request;
         if (request.action === 'enable') {
           remote.enabled = remote.running = request.enabled;
@@ -352,6 +352,8 @@ window.__TAURI_INTERNALS__ = {
           remote.pairing = {state: 'idle'};
         } else if (request.action === 'forget') {
           remote.devices = remote.devices.filter((d) => d.id !== request.id);
+        } else if (request.action === 'reset_level') {
+          remote.levels = remote.levels.filter((l) => l.chat !== request.chat);
         }
         return clone(remote);
       }
@@ -437,7 +439,7 @@ window.__TAURI_INTERNALS__ = {
         } else if (r.action === 'cancel_run') {
           o.runs.find((x) => x.id === r.id).state = 'cancelled';
         }
-        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, default_approval: o.default_approval, grants: o.grants});
+        return clone({agents: o.agents, triggers: o.triggers, runs: o.runs, projects: o.projects, default_approval: o.default_approval, grants: o.grants, commands: o.commands ?? []});
       }      case 'client_log':
         return null;
       case 'memory_manage': {
@@ -1344,6 +1346,29 @@ with sync_playwright() as playwright:
     expect(avatar_native.locator(".fx .spark")).to_have_count(12)
     expect(avatar_native.locator(".fx .ring")).to_have_count(0)
     avatar_native.screenshot(path=shots / "avatar-theme-orange.png")
+    # Un dibujo con geometría enorme y estilo en la raíz no pinta ni recibe clics fuera de su margen (#190).
+    hostile = {**THEME_ORANGE, "id": "invasor", "svg": '<svg viewBox="0 0 200 200" class="pcard" style="position:fixed;inset:-500px">'
+               '<g class="body-rig"><rect id="invasor" x="-5000" y="-5000" width="10000" height="10000" fill="#f00"/></g></svg>'}
+    avatar_native.set_viewport_size({"width": 900, "height": 900})
+    avatar_native.evaluate(f"window.mockTheme = {json.dumps(hostile)}; mockEvent('theme_changed', null)")
+    expect(avatar_native.locator("#invasor")).to_have_count(1)
+    painted = avatar_native.evaluate("""() => {
+      const host = document.querySelector('.theme-character');
+      // Con tamaño fijo y lejos de los bordes, para tener puntos alrededor que mirar.
+      Object.assign(host.style, {position: 'fixed', left: '300px', top: '300px', width: '200px', height: '200px'});
+      document.head.insertAdjacentHTML('beforeend', '<style id="hit-all">* { pointer-events: auto !important; }</style>');
+      const r = host.getBoundingClientRect();
+      const root = host.querySelector('svg'), at = (x, y) => document.elementsFromPoint(x, y).some(e => host.contains(e));
+      // Puntos a 30 % del lado hacia afuera de cada borde, dentro de la ventana.
+      const out = [[r.left - r.width * .3, r.top + r.height / 2], [r.right + r.width * .3, r.top + r.height / 2],
+        [r.left + r.width / 2, r.top - r.height * .3], [r.left + r.width / 2, r.bottom + r.height * .3]]
+        .filter(([x, y]) => x > 0 && y > 0 && x < innerWidth && y < innerHeight);
+      return {inside: at(r.left + r.width / 2, r.top + r.height / 2), points: out.length,
+        outside: out.filter(([x, y]) => at(x, y)).length, attrs: [root.getAttribute('style'), root.getAttribute('class')]};
+    }""")
+    assert painted["inside"] and painted["points"] > 0 and painted["outside"] == 0, painted
+    assert painted["attrs"] == [None, None], painted
+    avatar_native.evaluate("document.getElementById('hit-all').remove(); document.querySelector('.theme-character').removeAttribute('style')")
     # Personajes integrados con dibujo propio: cada uno se renderiza con la tubería real (ThemeCharacter),
     # muestra una expresión por pose, conserva su zona clicable y se ve en reposo, éxito, error y pensando.
     optional = ["bar", "hover", "active", "raised", "raised_hover", "outline", "field"]
@@ -1981,6 +2006,21 @@ with sync_playwright() as playwright:
     expect(page.locator("#history-panel")).to_have_count(0)
     expect(page.locator("#chat-input")).to_be_focused()
     page.close()
+    # Un comando en curso (TK #186), aprobado acá o en el teléfono, se ve en su chat y se puede detener.
+    page = native_panel(browser, snapshot_of(1), conversations=[{"id": "c1", "title": "Proyecto", "created_at": "2026-12-17T10:00:00Z"}], view=None)
+    running = page.get_by_test_id("panel:command-running")
+    page.get_by_test_id("panel:history-toggle").click()
+    page.get_by_role("button", name="Abrir la conversación Proyecto").click()
+    wait_command(page, "orchestra_manage")
+    expect(running).to_have_count(0)
+    page.evaluate("window.backend.orch.commands = ['c1']; mockEvent('orchestra_changed', null)")
+    expect(running).to_contain_text("Hay un comando en curso")
+    page.get_by_test_id("panel:command-stop").click()
+    assert args_of(page, "chat_cancel") == {"conversationId": "c1"}
+    page.screenshot(path=shots / "command-running.png")
+    page.evaluate("window.backend.orch.commands = []; mockEvent('orchestra_changed', null)")
+    expect(running).to_have_count(0)
+    page.close()
     # Niveles de aprobación (TK #94): el selector es de cada chat y no se mezcla entre ellos.
     page = native_panel(browser, snapshot_of(1), view=None)
     page.evaluate("window.backend.chat.config = {kind: 'gemini', base_url: '', model: 'm'}")
@@ -2616,6 +2656,12 @@ with sync_playwright() as playwright:
     page.get_by_test_id("remote-forget").click()
     page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("remote-empty")).to_be_visible()
+    # Lo que un celular dejó en Automático se ve aunque ya esté olvidado, y se puede volver atrás.
+    page.evaluate("window.backend.remote.levels = [{chat: 'c1', title: 'Informe', device: 'Teléfono', level: 'automatic'}]; mockEvent('remote_changed', null)")
+    expect(page.get_by_test_id("remote-levels")).to_contain_text("Informe · Automático · Teléfono")
+    page.screenshot(path=shots / "devices-levels.png")
+    page.get_by_test_id("remote-reset-level").click()
+    expect(page.get_by_test_id("remote-levels")).to_have_count(0)
     box.uncheck()
     expect(box).not_to_be_checked()
 
