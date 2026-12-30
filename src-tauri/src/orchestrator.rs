@@ -16,7 +16,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -140,6 +140,9 @@ struct Inner {
     working: AtomicUsize,
     /// Lo que cada chat leyó de la carpeta de su proyecto.
     reads: Arc<Reads>,
+    /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
+    commands: Mutex<HashMap<u64, (String, CancellationToken)>>,
+    command_seq: AtomicU64,
     /// Detalle técnico del último fallo del modelo por chat, hasta que lo retira quien responde.
     failed: Mutex<HashMap<String, String>>,
 }
@@ -157,6 +160,25 @@ struct Working<'a>(&'a AtomicUsize);
 impl Drop for Working<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Lo que recibe el agente y la persona cuando un comando se detiene a pedido.
+pub(crate) const COMMAND_STOPPED: &str = "Detenido a pedido de la persona: el comando y lo que había arrancado se cortaron antes de terminar.";
+
+/// Un comando en curso; al soltarlo deja de figurar, aunque se abandone.
+struct Running<'a> {
+    engine: &'a Orchestrator,
+    id: u64,
+    _working: Working<'a>,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.engine.0.commands.lock() {
+            all.remove(&self.id);
+        }
+        self.engine.changed();
     }
 }
 
@@ -495,6 +517,8 @@ impl Orchestrator {
             root: CancellationToken::new(),
             working: AtomicUsize::new(0),
             reads: Arc::default(),
+            commands: Mutex::default(),
+            command_seq: AtomicU64::new(0),
             failed: Mutex::default(),
             held: Mutex::default(),
             left: Mutex::default(),
@@ -533,6 +557,41 @@ impl Orchestrator {
     /// Token para un trabajo que pide la persona: se cancela solo o al cerrar la app.
     pub fn token(&self) -> CancellationToken {
         self.0.root.child_token()
+    }
+
+    /// Detiene los comandos de proyecto en curso de ese chat, con todo lo que arrancaron.
+    pub fn stop_commands(&self, chat: &str) {
+        if let Ok(all) = self.0.commands.lock() {
+            for (_, token) in all.values().filter(|(of, _)| of == chat) {
+                token.cancel();
+            }
+        }
+    }
+
+    /// Chats con un comando de proyecto corriendo, sin repetir y ordenados.
+    pub fn running_commands(&self) -> Vec<String> {
+        let mut chats: Vec<String> = self.0.commands.lock().map_or_else(
+            |_| Vec::new(),
+            |all| all.values().map(|(chat, _)| chat.clone()).collect(),
+        );
+        chats.sort();
+        chats.dedup();
+        chats
+    }
+
+    /// Anota un comando que empieza; `token` es el que lo detiene.
+    fn running(&self, chat: &str, token: CancellationToken) -> Running<'_> {
+        self.0.working.fetch_add(1, Ordering::AcqRel);
+        let id = self.0.command_seq.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut all) = self.0.commands.lock() {
+            all.insert(id, (chat.to_owned(), token));
+        }
+        self.changed();
+        Running {
+            engine: self,
+            id,
+            _working: Working(&self.0.working),
+        }
     }
 
     /// Cancela todo lo que esté corriendo y no admite nada nuevo. Vuelve cuando terminó o al
@@ -1929,6 +1988,7 @@ impl Orchestrator {
         &self,
         action: Action,
         conversation: Option<&str>,
+        cancel: &CancellationToken,
     ) -> Result<String, String> {
         let project = self
             .chat_project(conversation)
@@ -1940,7 +2000,14 @@ impl Orchestrator {
             timeout_secs,
         } = action
         {
-            return run_command(&root, &command, timeout_secs).await;
+            let stop = cancel.child_token();
+            let _running = self.running(conversation.unwrap_or_default(), stop.clone());
+            // Soltar el futuro de `run_command` termina todo el árbol de procesos.
+            return tokio::select! {
+                biased;
+                () = stop.cancelled() => Err(COMMAND_STOPPED.into()),
+                done = run_command(&root, &command, timeout_secs) => done,
+            };
         }
         let reads = Arc::clone(&self.0.reads);
         let chat = conversation.unwrap_or_default().to_owned();
@@ -2386,7 +2453,7 @@ impl Orchestrator {
         let db = &self.0.db;
         let denied = || Err("No tenés permiso para delegar.".to_owned());
         if in_project_folder(&action) {
-            return self.in_folder(action, conversation).await;
+            return self.in_folder(action, conversation, cancel).await;
         }
         Ok(match action {
             Action::ListFiles { .. }
@@ -4174,6 +4241,40 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "de la persona\nsegunda"
         );
+    }
+
+    #[cfg(windows)]
+    const SLOW_COMMAND: &str = "```boetos-action\n{\"action\":\"run_command\",\"command\":\"Set-Content empezo.txt 1; Start-Sleep 60\"}\n```";
+    #[cfg(not(windows))]
+    const SLOW_COMMAND: &str = "```boetos-action\n{\"action\":\"run_command\",\"command\":\"echo 1 > empezo.txt; sleep 60\"}\n```";
+
+    #[tokio::test]
+    async fn an_approved_command_is_stopped_from_its_chat_and_reported_as_stopped() {
+        let base = scripted(SLOW_COMMAND, "Hecho.").await;
+        let (engine, db, dir) = engine_logging(base, Arc::default()).await;
+        let project = db
+            .create_project("Prueba".into(), dir.0.to_string_lossy().into_owned(), now())
+            .await
+            .unwrap();
+        let chat = chat_at(&db, ApprovalLevel::SemiAutomatic).await;
+        db.set_conversation_project(&chat, Some(project.id))
+            .await
+            .unwrap();
+        let found = cards(&say(&engine, &chat).await);
+        let approved = engine.resolve_held(&found[0].0, "once", &chat);
+        let stop = async {
+            while !dir.0.join("empezo.txt").exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert_eq!(engine.running_commands(), std::slice::from_ref(&chat));
+            engine.stop_commands("otro chat");
+            assert_eq!(engine.running_commands(), std::slice::from_ref(&chat));
+            engine.stop_commands(&chat);
+        };
+        let (result, ()) = tokio::join!(approved, stop);
+        assert_eq!(result, Some(Ok(Err(COMMAND_STOPPED.to_owned()))));
+        assert!(engine.running_commands().is_empty());
+        assert_eq!(engine.0.working.load(Ordering::Acquire), 0);
     }
 
     const TWO_WRITES: &str = concat!(

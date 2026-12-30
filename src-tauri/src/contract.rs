@@ -1401,6 +1401,8 @@ pub struct OrchestraView {
     pub default_approval: ApprovalLevel,
     /// Permisos «siempre» de acciones (los de herramientas MCP van aparte).
     pub grants: Vec<ActionGrantView>,
+    /// Chats con un comando de proyecto corriendo (`chat_cancel` lo detiene).
+    pub commands: Vec<String>,
 }
 
 /// Permiso «siempre» de una acción del agente.
@@ -1411,11 +1413,13 @@ pub struct ActionGrantView {
 }
 
 /// Resultado de decidir una propuesta del agente. `text` es lo que el panel guarda en el
-/// mensaje de resolución para que el agente lo lea; `ok` es falso si no se pudo aplicar.
+/// mensaje de resolución para que el agente lo lea; `ok` es falso si no se pudo aplicar o si
+/// la persona detuvo lo que había aprobado (`stopped`), que no es un éxito ni una falla.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct ProposalResult {
     pub ok: bool,
     pub text: String,
+    pub stopped: bool,
 }
 
 /// Operaciones sobre los permisos «siempre» del agente.

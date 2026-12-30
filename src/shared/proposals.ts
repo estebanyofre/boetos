@@ -34,7 +34,14 @@ export type ProposalBlock = {
 export type ChangeBlock = { id: string; title: string; from: string; to: string };
 
 /** Lo que la persona decidió, para que el agente lo lea en el próximo mensaje. */
-export type Resolution = { proposal: string; decision: ProposalButton; ok: boolean; text: string };
+export type Resolution = {
+  proposal: string;
+  decision: ProposalButton;
+  ok: boolean;
+  text: string;
+  /** La persona detuvo lo aprobado antes de que terminara: ni éxito ni falla. */
+  stopped?: boolean;
+};
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 const BUTTONS: readonly string[] = ['apply', 'once', 'always', 'reject'];
@@ -71,7 +78,8 @@ export function asResolution(value: unknown): Resolution | undefined {
   const block = value as Partial<Resolution> | null;
   return block && isText(block.proposal) && isText(block.text) && typeof block.ok === 'boolean'
     && isText(block.decision) && BUTTONS.includes(block.decision)
-    ? { proposal: block.proposal, decision: block.decision as ProposalButton, ok: block.ok, text: block.text }
+    ? { proposal: block.proposal, decision: block.decision as ProposalButton, ok: block.ok, text: block.text,
+        ...(block.stopped === true ? { stopped: true } : {}) }
     : undefined;
 }
 

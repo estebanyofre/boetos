@@ -33,7 +33,8 @@ pub struct FetchRequest {
     pub method: String,
     /// URL `http` o `https` completa.
     pub url: String,
-    /// Cabeceras extra; `Host` y `Content-Length` no se aceptan.
+    /// Cabeceras extra; `Host` y `Content-Length` no se aceptan. Solo viajan al
+    /// origen (esquema, host y puerto) de `url`: tras salir de él no se envían.
     pub headers: Vec<(String, String)>,
     /// Cuerpo opcional.
     pub body: Option<String>,
@@ -48,6 +49,7 @@ pub struct FetchRequest {
 ///
 /// # Errores
 /// Texto para la persona: URL o cabecera inválida, destino no permitido,
+/// redirección de `https` a `http`,
 /// demasiadas redirecciones, plazo vencido o falla de red. No incluye el
 /// cuerpo ni las cabeceras del pedido.
 pub async fn fetch(
@@ -66,7 +68,7 @@ pub async fn fetch(
         .map_err(|_| format!("el método «{}» no es válido", request.method))?;
     let mut url = Url::parse(&request.url).map_err(|_| "la URL no es válida".to_owned())?;
     let mut body = request.body.clone();
-    let origin_host = url.host_str().map(str::to_owned);
+    let origin = url.origin();
     for hop in 0..=MAX_REDIRECTS {
         allow(url.as_str())?;
         let mut builder = client.request(method.clone(), url.clone());
@@ -75,10 +77,9 @@ pub async fn fetch(
             if lower == "host" || lower == "content-length" {
                 return Err(format!("la cabecera «{name}» no se puede fijar"));
             }
-            // Las credenciales no viajan a otro dominio aunque la lista lo permita.
-            if url.host_str().map(str::to_owned) != origin_host
-                && (lower == "authorization" || lower == "cookie")
-            {
+            // Cualquier cabecera propia puede llevar una credencial: ninguna va a
+            // otro origen, aunque la lista de dominios lo permita.
+            if url.origin() != origin {
                 continue;
             }
             builder = builder.header(
@@ -108,9 +109,11 @@ pub async fn fetch(
             let location = location
                 .to_str()
                 .map_err(|_| "la redirección no es válida".to_owned())?;
-            url = url
+            let next = url
                 .join(location)
                 .map_err(|_| "la redirección no es válida".to_owned())?;
+            check_redirect(&url, &next)?;
+            url = next;
             if matches!(status.as_u16(), 301..=303) {
                 method = Method::GET;
                 body = None;
@@ -141,8 +144,21 @@ pub async fn fetch(
     Err("demasiadas redirecciones".into())
 }
 
+/// Rechaza las redirecciones que quitan el cifrado.
+///
+/// # Errores
+/// `from` es `https` y `to` es `http`.
+fn check_redirect(from: &Url, to: &Url) -> Result<(), String> {
+    if from.scheme() == "https" && to.scheme() == "http" {
+        return Err("el sitio redirige de https a http".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -218,5 +234,62 @@ mod tests {
         assert_eq!(fetched.status, 200);
         assert_eq!(fetched.body.len(), 1024);
         assert!(fetched.truncated);
+    }
+
+    /// Redirige al destino `location` y devuelve las cabeceras que llegaron a `b`.
+    async fn head_after_redirect(location_host: &str) -> String {
+        let seen = Arc::new(Mutex::new(String::new()));
+        let record = seen.clone();
+        let other = serve(move |head| {
+            *record.lock().unwrap() = head.to_owned();
+            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into()
+        })
+        .await;
+        let location = format!("http://{location_host}:{other}/b");
+        let port = serve(move |_| {
+            format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\n\r\n")
+        })
+        .await;
+        let mut request = get(format!("http://127.0.0.1:{port}/a"));
+        request.headers = vec![
+            ("X-Api-Key".into(), "secreto".into()),
+            ("Authorization".into(), "Bearer secreto".into()),
+        ];
+        fetch(&request, |_| Ok(())).await.unwrap();
+        seen.lock().unwrap().to_ascii_lowercase()
+    }
+
+    #[tokio::test]
+    async fn no_custom_header_reaches_another_port_or_host() {
+        for host in ["127.0.0.1", "localhost"] {
+            let head = head_after_redirect(host).await;
+            assert!(head.starts_with("get /b "), "{head}");
+            assert!(!head.contains("secreto"), "{head}");
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_headers_follow_a_redirect_within_the_origin() {
+        let port = serve(|head| {
+            if head.starts_with("GET /a ") {
+                "HTTP/1.1 302 Found\r\nLocation: /b\r\nContent-Length: 0\r\n\r\n".into()
+            } else {
+                let status = if head.contains("secreto") { 200 } else { 401 };
+                format!("HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n")
+            }
+        })
+        .await;
+        let mut request = get(format!("http://127.0.0.1:{port}/a"));
+        request.headers = vec![("x-api-key".into(), "secreto".into())];
+        assert_eq!(fetch(&request, |_| Ok(())).await.unwrap().status, 200);
+    }
+
+    #[test]
+    fn a_redirect_from_https_to_http_is_rejected() {
+        let url = |text: &str| Url::parse(text).unwrap();
+        let secure = url("https://example.test/a");
+        assert!(check_redirect(&secure, &url("http://example.test/a")).is_err());
+        assert!(check_redirect(&secure, &url("https://other.test/")).is_ok());
+        assert!(check_redirect(&url("http://example.test/"), &secure).is_ok());
     }
 }

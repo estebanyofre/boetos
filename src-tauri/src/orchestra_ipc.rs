@@ -207,6 +207,7 @@ impl OrchestraService {
                     label: g.label,
                 })
                 .collect(),
+            commands: Vec::new(),
         })
     }
 
@@ -286,7 +287,9 @@ impl OrchestraService {
                 self.db.revoke_action_grant(key).await.map_err(storage)?
             }
         }
-        self.view().await
+        let mut view = self.view().await?;
+        view.commands = engine.running_commands();
+        Ok(view)
     }
 }
 
