@@ -533,7 +533,7 @@ fn builtin_components() -> Vec<ComponentSpec> {
             "trigger.file_watch",
             Trigger,
             "Carpeta vigilada",
-            "Vigia una carpeta (o un archivo) dentro de las rutas de `permissions.fs` y despierta el workflow cuando algo que coincide con el glob se crea, se modifica o se borra. Varios cambios seguidos se juntan en un solo disparo con `debounce_secs`. Al activar, la primera foto solo guarda el estado: no dispara por lo que ya estaba.",
+            "Vigila una carpeta (o un archivo) dentro de las rutas de `permissions.fs`. Dispara una ejecución por cambio que coincide con el glob y agrupa las repeticiones del mismo evento y archivo dentro de `debounce_secs`. Al activar, la primera foto solo guarda el estado: no dispara por lo que ya estaba.",
         )
         .tags(&[
             "file watch", "carpeta", "vigilar", "watch", "archivo nuevo", "cuando se crea",

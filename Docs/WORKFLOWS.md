@@ -25,11 +25,15 @@ Solo se dispara un workflow `active`, y solo con la app abierta.
 | `trigger.poll` | Mide cada cierto tiempo y sigue solo si el resultado cambió (`changed`, `unique`, `greatest`); `for` pide que el cambio se sostenga. La primera medición solo fija la referencia. El cursor se confirma si el run terminó bien. |
 | `trigger.hook` | Eventos de la app más `workflow_finished` y `workflow_failed`, sin ciclos. Los [hooks de agentes y sus delegaciones](AGENT_PROTOCOL.md#disparadores) no emiten `run_completed` ni `run_failed`. |
 | `trigger.webhook` | `POST http://127.0.0.1:47821/w/<workflow>/<disparador>` con la cabecera `x-boetos-token`. Solo escucha en el equipo. El token se genera en la ventana y se muestra una sola vez; generar otro anula el anterior. |
-| `trigger.file_watch` | Sondea cada segundo una ruta de `permissions.fs`; la primera foto solo fija la referencia. |
+| `trigger.file_watch` | Sondea cada segundo una ruta activa de `permissions.fs`; la primera foto solo fija la referencia. |
 
 Los topes de disparos automáticos (por hora y simultáneos) son globales y se cambian en la ventana, junto con «Pausar todos». Son independientes de los schedules y hooks de agentes ([Disparadores de agentes](AGENT_PROTOCOL.md#disparadores)). Un workflow con disparador automático no puede declarar entradas obligatorias sin `default`.
 
 Los disparadores de cron e intervalo reintentan cada 30 segundos si no hay cupo, si un límite del workflow impide admitirlos o si falla el almacenamiento. Cada disparador guarda como máximo un vencimiento pendiente; el plazo termina al pasar una hora o al llegar el próximo vencimiento, lo que ocurra primero. Para fechas recuperadas tras apagado o suspensión, el plazo empieza al observarlas y tampoco pasa del próximo vencimiento futuro. `catchup: all` admite hasta diez fechas seguidas mientras haya cupo; si una queda pendiente, no se encolan más fechas de esa tanda. Un pendiente ya observado sobrevive un reinicio; un vencimiento admitido se confirma al registrar el run, para que no se repita. Cuando se agota el plazo, la app avisa y la lista muestra la última omisión con su hora y motivo.
+
+La carpeta vigilada recorre hasta 5.000 entradas por disparador (también cuenta directorios y archivos que no coinciden con el glob) fuera del runtime async. Si falla la lectura o se supera el tope, la app avisa y conserva la última foto completa; al recuperarse, compara con esa foto y solo informa cambios reales. Un error de lectura se vuelve a sondear con espera creciente, hasta un minuto entre intentos. Si no hay carpetas activas, el vigilante espera a que cambie una definición o su estado.
+
+Tras agrupar repeticiones del mismo evento y archivo durante el debounce, cada cambio se conserva hasta que se registra su ejecución. Si no hay cupo, se reintenta con esperas crecientes, de un segundo a un minuto. Cada disparador admite hasta 256 cambios en espera: si se llena la cola, conserva los más antiguos y avisa cuántos descartó. Los avisos de lectura y descarte quedan como ejecuciones omitidas en el historial del workflow. La foto y la cola están en memoria: al reactivar una carpeta o reiniciar Boetos, la primera foto vuelve a fijar la referencia sin generar eventos.
 
 ## Ejecución
 

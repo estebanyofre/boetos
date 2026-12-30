@@ -170,6 +170,10 @@ def step(seq, node, state, ports=None, output=None, error=None, tokens=0):
 RUN = {"id": "r1", "workflow_id": "correo_nuevo", "version": 1, "hash": "h", "trigger_kind": "poll", "state": "completed",
        "dry_run": False, "inputs": {}, "trigger": {}, "output": None, "error": None, "started_at": 1766000000,
        "ended_at": 1766000001, "duration_ms": 900, "tokens": 0, "resumed_from": None}
+WATCH_NOTICE = {**RUN, "id": "aviso_carpeta", "trigger_kind": "file_watch", "state": "ignored",
+                "trigger": {"kind": "file_watch", "trigger_id": "carpeta", "discarded": 20},
+                "error": "carpeta · Eventos descartados porque se llenó la cola: 20",
+                "started_at": 1765900000, "ended_at": 1765900000, "duration_ms": 0}
 
 BACKEND = {
     "catalog": CATALOG,
@@ -182,7 +186,7 @@ BACKEND = {
                   "last_skip_at": 1766000000, "last_skip_reason": "hour_limit"}],
     "list": [summary(CORREO, "active"), summary(LIMPIEZA, "draft", "agent")],
     "defs": {"correo_nuevo": CORREO, "limpieza": LIMPIEZA},
-    "runs": {"correo_nuevo": [RUN]},
+    "runs": {"correo_nuevo": [RUN, WATCH_NOTICE]},
     "steps": {"r1": [step(1, "contar", "completed", ["out"], {"unread": 3}), step(2, "hay", "completed", ["true"], True),
                       step(3, "avisar", "failed", [], None, "el aviso no se pudo mostrar")]},
 }
@@ -254,6 +258,11 @@ with sync_playwright() as playwright:
     page.get_by_test_id("wf:view:canvas").click()
 
     # Trazas: el camino recorrido, el estado de cada nodo y el detalle del paso.
+    page.get_by_test_id("wf:run:aviso_carpeta").click()
+    watch_trace = page.get_by_test_id("wf:trace")
+    expect(watch_trace.get_by_role("alert")).to_have_text(WATCH_NOTICE["error"])
+    expect(page.get_by_test_id("wf:retry")).to_have_count(0)
+    watch_trace.screenshot(path=shots / "file-watch-overflow.png")
     page.get_by_test_id("wf:run:r1").click()
     expect(page.get_by_test_id("wf:trace")).to_contain_text("Terminó")
     expect(page.get_by_test_id("wf:node:contar")).to_contain_text("Completo")
