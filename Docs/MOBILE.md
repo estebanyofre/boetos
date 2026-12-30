@@ -2,7 +2,7 @@
 
 La app Android **no tiene un agente propio**: es un control remoto del Boetos de tu computadora. El modelo, las herramientas, las claves, los archivos y el historial siguen en la PC; el teléfono escribe, muestra y decide. Por eso la PC tiene que estar encendida, con Boetos abierto y con el acceso activado.
 
-Decisiones: [ADR-0018](adr/0018-acceso-desde-el-celular.md) (túnel y vinculación), [ADR-0020](adr/0020-el-telefono-decide-y-usa-los-niveles.md) (niveles y tarjetas) y [ADR-0023](adr/0023-envios-del-telefono-sin-duplicados.md) (reintentos de envío). Compilar e instalar: [mobile/README.md](../mobile/README.md). Solo Android (11 o más nuevo); iOS no se compila.
+Decisiones: [ADR-0018](adr/0018-acceso-desde-el-celular.md) (túnel y vinculación), [ADR-0020](adr/0020-el-telefono-decide-y-usa-los-niveles.md) (niveles y tarjetas), [ADR-0023](adr/0023-envios-del-telefono-sin-duplicados.md) (reintentos de envío) y [ADR-0024](adr/0024-actividad-y-paginas-para-el-telefono.md) (respuesta en curso y páginas). Compilar e instalar: [mobile/README.md](../mobile/README.md). Solo Android (11 o más nuevo); iOS no se compila.
 
 ## Arquitectura
 
@@ -33,7 +33,7 @@ flowchart LR
 |---|---|---|
 | Pantallas | `mobile/src/` | Lista de chats por proyecto, conversación, tarjetas y voz. `state.ts` es el estado sin DOM; el Markdown y los bloques del agente se interpretan con el código del escritorio (`src/shared`) |
 | Comandos | `mobile/src-tauri/src/lib.rs` | Lo único que la parte web puede pedir: desbloquear, vincular, olvidar, listar, leer, crear, configurar, enviar, decidir y cancelar, más la voz |
-| Protocolo y túnel | `crates/boetos-remote/` | Los dos extremos, sin Tauri ni SQLite. Protocolo `boetos/remote/3` |
+| Protocolo y túnel | `crates/boetos-remote/` | Los dos extremos, sin Tauri ni SQLite. Protocolo `boetos/remote/4` |
 | Puerta de entrada en la PC | `src-tauri/src/remote_ipc.rs` | Implementa `RemoteHost`: traduce cada pedido a las mismas operaciones que usa el panel y aplica los límites del teléfono |
 | Agente | `src-tauri/src/chat_ipc.rs`, `orchestrator.rs` | El mismo del escritorio: no distingue de dónde vino el mensaje |
 
@@ -120,7 +120,7 @@ La app muestra los botones, pero **quien decide qué se puede es la PC** (`phone
 
 ## Proyectos
 
-Un chat vinculado a un proyecto hace que el agente lea su `AGENTS.md` y pueda listar, buscar, leer y editar archivos, y ejecutar comandos en esa carpeta de la PC ([ADR-0019](adr/0019-chats-de-proyecto.md)). Desde el teléfono ves los chats agrupados por proyecto, abrís uno nuevo y cambiás el proyecto de un chat. Si el proyecto elegido para un chat nuevo ya no existe, la PC avisa y no crea el chat. Al teléfono solo viaja el nombre del proyecto y su identificador, no la carpeta.
+Un chat vinculado a un proyecto hace que el agente lea su `AGENTS.md` y pueda listar, buscar, leer y editar archivos, y ejecutar comandos en esa carpeta de la PC ([ADR-0019](adr/0019-chats-de-proyecto.md)). Desde el teléfono ves los chats agrupados por proyecto, primero el grupo con actividad más reciente, abrís uno nuevo y cambiás el proyecto de un chat. Si el proyecto elegido para un chat nuevo ya no existe, la PC avisa y no crea el chat. Al teléfono solo viaja el nombre del proyecto y su identificador, no la carpeta.
 
 ## Tema
 
@@ -147,9 +147,9 @@ La voz usa los motores del teléfono: el audio no pasa por la PC. El reconocedor
 - Una conexión que se cortó sin aviso (cambió la red o se reinició la PC) se descarta a los 6 segundos y las lecturas se repiten solas. Enviar o decidir no se reintenta automáticamente: antes se comprueba la conexión.
 - La app muestra bajo la lista de chats si la conexión es directa o por relay, y la PC lo anota en su registro (identifica al teléfono por los primeros 8 caracteres de su llave pública).
 - Si la PC olvidó el teléfono, el pedido siguiente lleva la app a la pantalla del QR, con el motivo, para vincular de nuevo.
-- La app no recibe avisos: ve lo que pasó en la PC al abrir un chat, al volver a primer plano o al tocar «actualizar».
-- El historial llega recortado a los últimos 200 mensajes o 1 MiB.
-- Para usar el protocolo `boetos/remote/3`, actualizá la app Android y el Boetos de la PC juntos. La vinculación guardada no cambia.
+- La app no recibe avisos de la PC: con un chat o la lista a la vista, pregunta cada 3 s y muestra si la PC está respondiendo (también si la respuesta empezó allá) y el botón de detener. Al reconectar no se sigue el texto en vivo: aparece la respuesta terminada.
+- Un chat abre con lo último (hasta 40 mensajes o 256 KiB) y «Cargar mensajes anteriores» trae el resto. La lista llega de a 50 chats, ordenados por actividad, con «Cargar más chats». Una lectura se descarta solo tras 6 s sin recibir nada.
+- Para usar el protocolo `boetos/remote/4`, actualizá la app Android y el Boetos de la PC juntos; una app anterior recibe el aviso de versión incompatible. La vinculación guardada no cambia.
 
 ## Seguridad y límites
 

@@ -284,3 +284,27 @@ async fn futures_join<T>(futures: impl IntoIterator<Item = impl Future<Output = 
     .await;
     results.into_iter().flatten().collect()
 }
+
+/// El teléfono pagina por actividad: un mensaje o un chat nuevo suben al principio.
+#[tokio::test]
+async fn chats_are_paged_by_their_latest_activity() {
+    let dir = std::env::temp_dir().join(format!("boetos-activity-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = SqliteRepository::open(&dir.join("t.db")).await.unwrap();
+    let old = db.create_conversation("vieja").await.unwrap();
+    db.create_conversation("media").await.unwrap();
+    db.create_conversation("nueva").await.unwrap();
+    db.append_message(&old.id, MessageRole::User, "hola")
+        .await
+        .unwrap();
+
+    let first = db.conversations_by_activity(None, 2).await.unwrap();
+    let titles: Vec<_> = first.iter().map(|(chat, _)| chat.title.as_str()).collect();
+    assert_eq!(titles, ["vieja", "nueva"]);
+    let (chat, activity) = first.last().unwrap();
+    let cursor = (*activity, chat.created_at.clone(), chat.id.clone());
+    let rest = db.conversations_by_activity(Some(cursor), 2).await.unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].0.title, "media");
+    let _ = std::fs::remove_dir_all(dir);
+}

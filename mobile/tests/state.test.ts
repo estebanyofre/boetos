@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backgroundLock, dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, reminderChanges, LOCK_AFTER_MS, open, parkDrafts, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession, type Progress } from '../src/state.ts';
+import { backgroundLock, dictated, grouped, phoneDecidable, speakable, titleOf, applyMessagePage, mergeChatPage, done, failed, reminderChanges, LOCK_AFTER_MS, open, parkDrafts, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession, type Progress } from '../src/state.ts';
 
 const message = (id: string, ordinal: number, role = 'user', chat = 'c1'): Message =>
   ({ id, ordinal, role, chat, content: id });
@@ -203,14 +203,14 @@ test('el dictado se suma a lo escrito', () => {
   assert.equal(dictated('che', ''), 'che');
 });
 
-test('la lista junta cada proyecto con sus chats y deja al final los que no tienen', () => {
+test('la lista junta cada proyecto con sus chats y pone primero el grupo con actividad más reciente', () => {
   const chat = (id: string, project = ''): Chat => ({ id, title: id, approval: 'semi_automatic', project });
   const groups = grouped({
     chats: [chat('a', 'p1'), chat('b'), chat('c', 'p2'), chat('d', 'p1')],
     projects: [{ id: 'p1', name: 'Uno' }, { id: 'p2', name: 'Dos' }],
     default_approval: 'semi_automatic',
   });
-  assert.deepEqual(groups.map((group) => [group.id, group.chats.map((item) => item.id)]), [['p1', ['a', 'd']], ['p2', ['c']], ['', ['b']]]);
+  assert.deepEqual(groups.map((group) => [group.id, group.chats.map((item) => item.id)]), [['p1', ['a', 'd']], ['', ['b']], ['p2', ['c']]]);
 });
 
 test('desde el teléfono se deciden las tarjetas de acciones y herramientas, sin claves ni siempre', () => {
@@ -240,4 +240,26 @@ test('las alarmas siguen a los recordatorios de la PC', () => {
   // La 3 está por sonar y la 4 ya sonó: no se tocan.
   assert.deepEqual(stale, [2]);
   assert.deepEqual(upcoming.map((item) => item.id), [1, 5]);
+});
+
+test('las páginas se unen sin duplicar ni perder lo ya cargado', () => {
+  const room = selectRoom({ rooms: {}, selected: null }, chat('c1'), 'manual');
+  applyMessagePage(room, { messages: [message('c', 3)], more: true, responding: true }, 'latest');
+  applyMessagePage(room, { messages: [message('a', 1), message('b', 2)], more: false, responding: true }, 'earlier');
+  applyMessagePage(room, { messages: [message('c', 3), message('d', 4)], more: false, responding: false }, 'newer');
+  assert.deepEqual(room.conversation.messages.map((m) => m.id), ['a', 'b', 'c', 'd']);
+  assert.equal(room.earlier, false);
+  assert.equal(room.responding, false);
+  assert.deepEqual(mergeChatPage([chat('a'), chat('b')], [chat('b'), chat('c')], true).map((c) => c.id), ['b', 'c', 'a']);
+  assert.deepEqual(mergeChatPage([chat('a'), chat('b')], [chat('b'), chat('c')], false).map((c) => c.id), ['a', 'b', 'c']);
+});
+
+test('mientras la PC responde no se envía y el borrador queda', async () => {
+  const session: ChatSession = { rooms: {}, selected: null };
+  const room = selectRoom(session, chat('c1'), 'manual');
+  room.text = 'otra cosa';
+  room.responding = true;
+  const never = () => assert.fail('no debía enviar');
+  assert.equal(await sendMessage(session, room, { create: never, send: never }), undefined);
+  assert.equal(room.text, 'otra cosa');
 });

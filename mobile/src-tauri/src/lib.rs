@@ -7,8 +7,8 @@ mod voice;
 use std::{future::Future, sync::Arc, time::Duration};
 
 use boetos_remote::{
-    ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, Reminder, RemoteMessage,
-    Route, ThemeSummary, pairing_code,
+    ChatCursor, ChatSummary, Client, ClientError, MessagePage, Network, Offer, Overview, Progress,
+    Reminder, RemoteMessage, Route, ThemeSummary, pairing_code,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, ipc::Channel};
@@ -149,8 +149,9 @@ async fn forget(app: AppHandle, session: State<'_, Session>) -> Reply<()> {
 }
 
 #[tauri::command]
-async fn chats(session: State<'_, Session>) -> Reply<Overview> {
-    within(REQUEST_TIMEOUT, session.client().await?.chats()).await
+/// Lee los chats desde el inicio o tras el cursor exclusivo. El cliente vigila la inactividad.
+async fn chats(session: State<'_, Session>, after: Option<ChatCursor>) -> Reply<Overview> {
+    session.client().await?.chats(after).await.map_err(code)
 }
 
 /// Los recordatorios pendientes de la PC.
@@ -166,8 +167,12 @@ async fn theme(session: State<'_, Session>) -> Reply<ThemeSummary> {
 }
 
 #[tauri::command]
-async fn messages(session: State<'_, Session>, chat: String) -> Reply<(Vec<RemoteMessage>, bool)> {
-    within(REQUEST_TIMEOUT, session.client().await?.messages(&chat)).await
+/// Lee los últimos mensajes, o una página antes/después de un ordinal exclusivo.
+/// No hay plazo total: una lectura que avanza completa la página.
+async fn messages(
+    session: State<'_, Session>, chat: String, before: Option<u32>, after: Option<u32>,
+) -> Reply<MessagePage> {
+    session.client().await?.messages(&chat, before, after).await.map_err(code)
 }
 
 /// Crea un chat en la PC con su nivel y su proyecto (vacío: ninguno).

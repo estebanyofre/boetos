@@ -7,9 +7,11 @@ use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Un cambio incompatible del protocolo cambia el número.
-pub(crate) const ALPN: &[u8] = b"boetos/remote/3";
+pub(crate) const ALPN: &[u8] = b"boetos/remote/4";
+/// Se negocian únicamente para informar la incompatibilidad al APK anterior.
+pub(crate) const OLD_ALPNS: [&[u8]; 2] = [b"boetos/remote/2", b"boetos/remote/3"];
 /// Tope de una trama en cualquier sentido.
-pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
+pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 /// Tope del pedido de un aparato todavía sin vincular.
 pub(crate) const MAX_PAIR_FRAME: usize = 4 * 1024;
 /// Tope del texto que el celular puede escribir, igual que el del panel.
@@ -25,13 +27,17 @@ pub(crate) enum Request {
         token: String,
         name: String,
     },
-    Chats,
+    Chats {
+        after: Option<ChatCursor>,
+    },
     /// El tema elegido en la PC, para verse igual.
     Theme,
     /// Los recordatorios pendientes, para que el teléfono programe sus alarmas.
     Reminders,
     Messages {
         chat: String,
+        before: Option<u32>,
+        after: Option<u32>,
     },
     Create {
         title: String,
@@ -72,10 +78,7 @@ pub(crate) enum Response {
     Chat {
         chat: ChatSummary,
     },
-    Messages {
-        messages: Vec<RemoteMessage>,
-        earlier: bool,
-    },
+    Messages(MessagePage),
     /// El mensaje del celular quedó guardado; la respuesta sigue aunque se corte la conexión.
     Accepted {
         message: RemoteMessage,
@@ -104,6 +107,14 @@ pub struct ChatSummary {
     pub project: String,
 }
 
+/// Límite exclusivo de una página de chats, en el orden de actividad de la PC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatCursor {
+    pub activity: i64,
+    pub created_at: String,
+    pub id: String,
+}
+
 /// Un proyecto registrado en la PC. La carpeta no viaja.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSummary {
@@ -118,6 +129,19 @@ pub struct Overview {
     pub projects: Vec<ProjectSummary>,
     /// Nivel con el que nacen los chats.
     pub default_approval: String,
+    /// Siguiente página, o `None` si esta es la última.
+    pub next: Option<ChatCursor>,
+    /// Ids de chats que están respondiendo, incluso fuera de esta página.
+    pub responding: Vec<String>,
+}
+
+/// Mensajes de una página, del más antiguo al más nuevo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessagePage {
+    pub messages: Vec<RemoteMessage>,
+    /// Quedan mensajes en la dirección solicitada.
+    pub more: bool,
+    pub responding: bool,
 }
 
 /// El tema elegido en la PC (ADR-0021): solo datos, ya validados por ella.
@@ -181,4 +205,39 @@ pub(crate) async fn read<T: DeserializeOwned>(
     let mut body = vec![0; length];
     stream.read_exact(&mut body).await.map_err(|_| ())?;
     serde_json::from_slice(&body).map_err(|_| ())
+}
+
+/// Lee una trama con un límite por pausa, no por tamaño de la transferencia.
+/// Un encabezado o cuerpo incompleto, sin bytes nuevos por `idle`, da error.
+pub(crate) async fn read_with_idle<T: DeserializeOwned>(
+    stream: &mut RecvStream,
+    idle: std::time::Duration,
+) -> Result<T, ()> {
+    let mut length = [0; 4];
+    fill_with_idle(stream, &mut length, idle).await?;
+    let length = u32::from_be_bytes(length) as usize;
+    if length > MAX_FRAME {
+        return Err(());
+    }
+    let mut body = vec![0; length];
+    fill_with_idle(stream, &mut body, idle).await?;
+    serde_json::from_slice(&body).map_err(|_| ())
+}
+
+/// Llena el tramo pendiente; cada lectura con bytes renueva `idle`.
+async fn fill_with_idle(
+    stream: &mut RecvStream,
+    mut remaining: &mut [u8],
+    idle: std::time::Duration,
+) -> Result<(), ()> {
+    while !remaining.is_empty() {
+        let size = tokio::time::timeout(idle, stream.read(remaining))
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?
+            .filter(|size| *size != 0)
+            .ok_or(())?;
+        remaining = &mut remaining[size..];
+    }
+    Ok(())
 }

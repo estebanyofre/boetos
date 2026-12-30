@@ -13,8 +13,9 @@ use std::{
 use async_trait::async_trait;
 use boetos_provider::CancellationToken;
 use boetos_remote::{
-    ChatSummary, Device, DeviceStore, Network, Overview, PairingStatus, Progress, ProjectSummary,
-    Reminder, RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
+    ChatCursor, ChatSummary, Device, DeviceStore, MAX_FRAME, MessagePage, Network, Overview,
+    PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage, Route, Server,
+    ThemeSummary,
 };
 use boetos_tasks::{
     ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, RepositoryError,
@@ -45,10 +46,12 @@ type Reply<T> = Result<T, &'static str>;
 const KEY_REFERENCE: &str = "remote-node-key";
 const FILE: &str = "remote.json";
 const TITLE_CHARS: usize = 60;
-const MAX_CHATS: usize = 200;
-const MAX_MESSAGES: usize = 200;
-/// Contenido que entra en una respuesta, holgado respecto de la trama del protocolo.
-const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+const MAX_CHATS: usize = 50;
+const MAX_MESSAGES: usize = 40;
+/// Presupuesto habitual de página, medido en JSON, antes de la cabecera.
+const MAX_HISTORY_BYTES: usize = 256 * 1024;
+/// Deja espacio para el sobre JSON de `Messages`.
+const PAGE_HEADER_BYTES: usize = 128;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Saved {
@@ -344,23 +347,32 @@ fn remote_message(message: Message) -> RemoteMessage {
     }
 }
 
-/// Los últimos mensajes que entran en una respuesta, en orden, y si quedaron anteriores.
-fn page(messages: Vec<Message>) -> (Vec<RemoteMessage>, bool) {
+/// Recorta los mensajes en el orden de lectura y presenta el resultado en orden cronológico.
+/// Un mensaje mayor que el presupuesto normal viaja solo; si ni siquiera cabe en la trama,
+/// devuelve `message_too_large` en vez de saltarlo o dejar un cursor que no avance.
+fn page(messages: Vec<Message>, forwards: bool, responding: bool) -> Result<MessagePage, String> {
     let total = messages.len();
-    let mut bytes = 0;
-    let mut kept: Vec<RemoteMessage> = messages
-        .into_iter()
-        .rev()
-        .take(MAX_MESSAGES)
-        .take_while(|message| {
-            bytes += message.content.len();
-            bytes <= MAX_HISTORY_BYTES
-        })
-        .map(remote_message)
-        .collect();
-    kept.reverse();
-    let earlier = kept.len() < total;
-    (kept, earlier)
+    let mut bytes = PAGE_HEADER_BYTES;
+    let mut kept = Vec::new();
+    for message in messages.into_iter().take(MAX_MESSAGES).map(remote_message) {
+        let size = serde_json::to_vec(&message).map_err(storage)?.len() + 1;
+        if !kept.is_empty() && bytes + size > MAX_HISTORY_BYTES {
+            break;
+        }
+        if bytes + size > MAX_FRAME {
+            return Err("message_too_large".into());
+        }
+        bytes += size;
+        kept.push(message);
+    }
+    if !forwards {
+        kept.reverse();
+    }
+    Ok(MessagePage {
+        more: kept.len() < total,
+        messages: kept,
+        responding,
+    })
 }
 
 struct Host {
@@ -433,11 +445,27 @@ impl Host {
 
 #[async_trait]
 impl RemoteHost for Host {
-    async fn chats(&self) -> Result<Overview, String> {
-        let chats = self.db.list_conversations().await.map_err(storage)?;
+    /// Devuelve los chats por actividad, su siguiente cursor y las reservas del panel o móvil.
+    async fn chats(&self, after: Option<ChatCursor>) -> Result<Overview, String> {
+        let after = after.map(|cursor| (cursor.activity, cursor.created_at, cursor.id));
+        let mut chats = self
+            .db
+            .conversations_by_activity(after, MAX_CHATS + 1)
+            .await
+            .map_err(storage)?;
+        let next = if chats.len() > MAX_CHATS {
+            chats.pop();
+            chats.last().map(|(chat, activity)| ChatCursor {
+                activity: *activity,
+                created_at: chat.created_at.clone(),
+                id: chat.id.clone(),
+            })
+        } else {
+            None
+        };
         let projects = self.db.projects().await.map_err(storage)?;
         Ok(Overview {
-            chats: chats.into_iter().take(MAX_CHATS).map(summary).collect(),
+            chats: chats.into_iter().map(|(chat, _)| summary(chat)).collect(),
             projects: projects
                 .into_iter()
                 .map(|p| ProjectSummary {
@@ -452,6 +480,8 @@ impl RemoteHost for Host {
                 .map_err(storage)?
                 .as_str()
                 .to_owned(),
+            next,
+            responding: self.app.state::<ChatService>().responding(),
         })
     }
 
@@ -504,9 +534,27 @@ impl RemoteHost for Host {
         Ok(found)
     }
 
-    async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String> {
-        let messages = self.db.messages(chat).await.map_err(|_| "not_found")?;
-        Ok(page(messages))
+    /// Lee una página por ordinal. Toma la reserva antes de leer SQLite: si ya terminó
+    /// la respuesta, la lectura incluye lo que se guardó antes de soltarla.
+    async fn messages(
+        &self,
+        chat: &str,
+        before: Option<u32>,
+        after: Option<u32>,
+    ) -> Result<MessagePage, String> {
+        let responding = self.app.state::<ChatService>().is_responding(chat);
+        let messages = self
+            .db
+            .message_page(chat, before, after, MAX_MESSAGES + 1)
+            .await
+            .map_err(|failure| {
+                if matches!(failure, RepositoryError::NotFound) {
+                    "not_found".to_owned()
+                } else {
+                    storage(failure)
+                }
+            })?;
+        page(messages, after.is_some(), responding)
     }
 
     /// Reserva el chat y guarda el mensaje con el UUID del intento y su dispositivo.
@@ -1077,7 +1125,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_history_keeps_the_newest() {
+    fn pages_are_cut_by_count_and_size_without_skipping_messages() {
         let message = |n: usize, size: usize| Message {
             id: n.to_string(),
             conversation_id: "c".into(),
@@ -1085,13 +1133,34 @@ mod tests {
             content: "x".repeat(size),
             ordinal: n as u32,
         };
-        let (kept, earlier) = page((0..MAX_MESSAGES + 5).map(|n| message(n, 1)).collect());
-        assert_eq!((kept.len(), earlier), (MAX_MESSAGES, true));
-        assert_eq!(kept.last().unwrap().id, (MAX_MESSAGES + 4).to_string());
+        // Leídos hacia atrás: quedan los más nuevos, en orden cronológico.
+        let older = (0..MAX_MESSAGES + 5).rev().map(|n| message(n, 1)).collect();
+        let found = page(older, false, false).unwrap();
+        assert_eq!((found.messages.len(), found.more), (MAX_MESSAGES, true));
+        assert_eq!(found.messages[0].id, "5");
+        assert_eq!(
+            found.messages.last().unwrap().id,
+            (MAX_MESSAGES + 4).to_string()
+        );
         let big = MAX_HISTORY_BYTES / 2 + 1;
-        let (kept, earlier) = page(vec![message(0, big), message(1, big)]);
-        assert_eq!((kept.len(), earlier, kept[0].id.as_str()), (1, true, "1"));
-        let (kept, earlier) = page(vec![message(0, 1)]);
-        assert_eq!((kept.len(), earlier), (1, false));
+        let found = page(vec![message(1, big), message(0, big)], false, false).unwrap();
+        assert_eq!(
+            (
+                found.messages.len(),
+                found.more,
+                found.messages[0].id.as_str()
+            ),
+            (1, true, "1")
+        );
+        // Uno más grande que la página viaja solo; el que no entra en la trama se dice.
+        let found = page(vec![message(1, MAX_HISTORY_BYTES * 2)], true, true).unwrap();
+        assert_eq!(
+            (found.messages.len(), found.more, found.responding),
+            (1, false, true)
+        );
+        assert_eq!(
+            page(vec![message(1, MAX_FRAME)], true, false),
+            Err("message_too_large".into())
+        );
     }
 }

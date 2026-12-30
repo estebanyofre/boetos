@@ -18,8 +18,8 @@ use crate::{
     Network, Route,
     pairing::{Offer, code},
     protocol::{
-        self, ALPN, ChatSummary, MAX_TEXT_BYTES, Overview, Reminder, RemoteMessage, Request,
-        Response, ThemeSummary,
+        self, ALPN, ChatCursor, ChatSummary, MAX_TEXT_BYTES, MessagePage, OLD_ALPNS, Overview,
+        Reminder, RemoteMessage, Request, Response, ThemeSummary,
     },
 };
 
@@ -70,7 +70,7 @@ pub enum Progress {
 #[async_trait]
 pub trait RemoteHost: Send + Sync + 'static {
     /// Los chats (el más relevante primero) y los proyectos.
-    async fn chats(&self) -> Result<Overview, String>;
+    async fn chats(&self, after: Option<ChatCursor>) -> Result<Overview, String>;
 
     /// El tema elegido en la PC.
     async fn theme(&self) -> Result<ThemeSummary, String>;
@@ -97,9 +97,14 @@ pub trait RemoteHost: Send + Sync + 'static {
         project: Option<String>,
     ) -> Result<ChatSummary, String>;
 
-    /// Los últimos mensajes de un chat y si quedaron anteriores sin mandar. El total tiene que
-    /// entrar en una trama.
-    async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String>;
+    /// Una página de `chat`: últimos mensajes, anteriores a `before` o posteriores a `after`.
+    /// Los límites son ordinales exclusivos y solo se admite uno. El total entra en una trama.
+    async fn messages(
+        &self,
+        chat: &str,
+        before: Option<u32>,
+        after: Option<u32>,
+    ) -> Result<MessagePage, String>;
 
     /// Guarda `text`, pide la respuesta y la devuelve ya guardada. Un reintento con el mismo
     /// `request_id` del mismo `device` devuelve el mensaje guardado sin repetir la respuesta.
@@ -220,7 +225,11 @@ impl Server {
         store: Arc<dyn DeviceStore>,
         devices: Vec<Device>,
     ) -> Result<Self, String> {
-        let endpoint = crate::bind(secret, network, vec![ALPN.to_vec()]).await?;
+        let alpns = std::iter::once(ALPN)
+            .chain(OLD_ALPNS)
+            .map(<[u8]>::to_vec)
+            .collect();
+        let endpoint = crate::bind(secret, network, alpns).await?;
         let server = Self(Arc::new(Inner {
             endpoint: endpoint.clone(),
             network,
@@ -368,6 +377,10 @@ async fn serve(inner: Arc<Inner>, connection: Connection) {
             }
         }
     };
+    if connection.alpn() != ALPN {
+        reject_old_version(&connection).await;
+        return;
+    }
     {
         let mut state = inner.state();
         state.open.retain(|open| open.close_reason().is_none());
@@ -402,6 +415,22 @@ async fn serve(inner: Arc<Inner>, connection: Connection) {
         }
         tokio::spawn(answer(Arc::clone(&inner), connection.clone(), send, recv));
     }
+}
+
+/// Devuelve solo el error con la forma que entienden los APK anteriores. No interpreta su pedido.
+async fn reject_old_version(connection: &Connection) {
+    if let Ok(Ok((mut send, _recv))) =
+        tokio::time::timeout(REQUEST_TIMEOUT, connection.accept_bi()).await
+    {
+        let response = Response::Error {
+            code: "versión incompatible / incompatible version".into(),
+        };
+        if protocol::write(&mut send, &response).await.is_ok() {
+            let _ = send.finish();
+            let _ = tokio::time::timeout(REQUEST_TIMEOUT, send.stopped()).await;
+        }
+    }
+    connection.close(3u32.into(), b"incompatible version");
 }
 
 /// Avisa la ruta de una conexión y cada cambio, hasta que se cierre.
@@ -530,18 +559,27 @@ async fn answer(
     let device = connection.remote_id().to_string();
     let response = match request {
         Request::Pair { .. } => Err("invalid_input".to_owned()),
-        Request::Chats => inner.host.chats().await.map(Response::Chats),
+        Request::Chats { after } => inner.host.chats(after).await.map(Response::Chats),
         Request::Theme => inner.host.theme().await.map(Response::Theme),
         Request::Reminders => inner
             .host
             .reminders()
             .await
             .map(|items| Response::Reminders { items }),
-        Request::Messages { chat } => inner
+        Request::Messages {
+            before: Some(_),
+            after: Some(_),
+            ..
+        } => Err("invalid_input".into()),
+        Request::Messages {
+            chat,
+            before,
+            after,
+        } => inner
             .host
-            .messages(&chat)
+            .messages(&chat, before, after)
             .await
-            .map(|(messages, earlier)| Response::Messages { messages, earlier }),
+            .map(Response::Messages),
         Request::Create {
             title,
             approval,
