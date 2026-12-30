@@ -245,18 +245,26 @@ pub enum FireOutcome {
     Fired,
     /// No existe el workflow o el disparador, o no es de ese tipo.
     NotFound,
-    /// No está activo, hay pausa general o no hay cupo en los topes.
+    /// El disparo ya no corresponde o la app se está cerrando.
     Skipped,
+    /// Un tope o la concurrencia del workflow impide admitir el disparo por ahora.
+    AtCapacity,
+    /// El planificador está en pausa general; el vigilante puede retener el evento.
+    Paused,
     /// El cuerpo no cumple las entradas declaradas del workflow.
     Invalid(String),
 }
 
 /// Un disparador `trigger.file_watch` activo, tal como lo lee el watcher del
 /// host para sondear la carpeta.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WatchSpec {
     pub workflow_id: String,
+    pub workflow_name: String,
     pub trigger_id: String,
+    pub version: u32,
+    /// Cambia al editar o volver a activar, incluso si la versión sigue siendo la misma.
+    pub epoch: u64,
     pub path: String,
     /// Filtro sobre la ruta relativa; `None` = todo.
     pub glob: Option<String>,
@@ -274,6 +282,7 @@ pub struct Scheduler {
     /// Reloj, en segundos Unix. El de producción es el del sistema.
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     missed: Option<Arc<MissedFn>>,
+    watch_changes: tokio::sync::watch::Sender<()>,
 }
 
 type MissedFn = dyn Fn(&str, u64, &str) + Send + Sync;
@@ -293,6 +302,7 @@ struct Control {
     agenda: Mutex<HashMap<String, u64>>,
     /// Validación por workflow y versión, para no repetirla en cada tick.
     validated: Mutex<HashMap<String, (u32, bool)>>,
+    watch_epochs: Mutex<HashMap<String, u64>>,
 }
 
 /// Saca el lugar reservado de un disparador al terminar, aunque la tarea se
@@ -370,6 +380,7 @@ impl Scheduler {
             }),
             clock,
             missed: None,
+            watch_changes: tokio::sync::watch::channel(()).0,
         }
     }
 
@@ -425,10 +436,34 @@ impl Scheduler {
     ) -> Result<WorkflowSummary, StoreError> {
         let summary = self.engine.inner.workflows.set_status(id, to, now).await?;
         self.forget(id);
+        self.invalidate_watchers(id);
         if to == WorkflowStatus::Active {
             self.store.reset_triggers(id).await?;
         }
         Ok(summary)
+    }
+
+    /// Invalida la configuración de carpeta de `id` tras guardar, borrar o cambiar su estado.
+    /// Despierta al vigilante aunque antes no hubiera carpetas activas.
+    pub fn invalidate_watchers(&self, id: &str) {
+        unlocked(self.control.validated.lock()).remove(id);
+        let mut epochs = unlocked(self.control.watch_epochs.lock());
+        let epoch = epochs.entry(id.to_owned()).or_default();
+        *epoch = epoch.saturating_add(1);
+        self.watch_changes.send_replace(());
+    }
+
+    /// Devuelve una suscripción para volver a leer la lista solo cuando se invalida.
+    pub fn watch_changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.watch_changes.subscribe()
+    }
+
+    /// Incarnación en memoria del vigilante del workflow `id`.
+    fn watch_epoch(&self, id: &str) -> u64 {
+        unlocked(self.control.watch_epochs.lock())
+            .get(id)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Atiende lo que vence a `now` (segundos Unix). `recovering` marca una
@@ -601,11 +636,12 @@ impl Scheduler {
         Ok(self.fire_run(&record, data, inputs))
     }
 
-    /// Dispara un `trigger.file_watch` cuando el watcher del host detectó un
-    /// cambio (`created`, `modified` o `deleted`) en `path`.
+    /// Admite un cambio (`created`, `modified` o `deleted`) detectado en `path`
+    /// para el disparador `trigger_id` de la versión activa de `workflow_id`.
+    /// `Fired` significa que el motor ya registró el run.
     ///
     /// # Errores
-    /// Los del almacén al leer el workflow.
+    /// Los del almacén al leer el workflow o registrar el run: se puede reintentar.
     pub async fn file_watch(
         &self,
         workflow_id: &str,
@@ -613,13 +649,48 @@ impl Scheduler {
         event: &str,
         path: &str,
     ) -> Result<FireOutcome, StoreError> {
-        if self.paused() {
+        self.fire_file_watch(workflow_id, trigger_id, event, path, None)
+            .await
+    }
+
+    /// Como [`Self::file_watch`], pero también exige que siga vigente la `spec`
+    /// bajo la que se observó el cambio (versión y activación).
+    pub async fn file_watch_for(
+        &self,
+        spec: &WatchSpec,
+        event: &str,
+        path: &str,
+    ) -> Result<FireOutcome, StoreError> {
+        self.fire_file_watch(&spec.workflow_id, &spec.trigger_id, event, path, Some(spec))
+            .await
+    }
+
+    /// Implementa la admisión con los topes del planificador y del motor. `observed` es
+    /// la configuración que vio el vigilante, si el evento salió de una cola local.
+    async fn fire_file_watch(
+        &self,
+        workflow_id: &str,
+        trigger_id: &str,
+        event: &str,
+        path: &str,
+        observed: Option<&WatchSpec>,
+    ) -> Result<FireOutcome, StoreError> {
+        if self.engine.closing()
+            || observed.is_some_and(|spec| self.watch_epoch(workflow_id) != spec.epoch)
+        {
             return Ok(FireOutcome::Skipped);
+        }
+        if self.paused() {
+            return Ok(FireOutcome::Paused);
         }
         let Some(record) = self.engine.inner.workflows.get(workflow_id).await? else {
             return Ok(FireOutcome::NotFound);
         };
-        if record.summary.status != WorkflowStatus::Active || !self.valid(&record) {
+        let version = record.summary.current_version;
+        if record.summary.status != WorkflowStatus::Active
+            || observed.is_some_and(|spec| spec.version != version)
+            || !self.valid(&record)
+        {
             return Ok(FireOutcome::Skipped);
         }
         let listens = record.definition.triggers.iter().any(|trigger| {
@@ -629,11 +700,66 @@ impl Scheduler {
         if !listens {
             return Ok(FireOutcome::NotFound);
         }
+        let Some(permit) = self.admit() else {
+            return Ok(FireOutcome::AtCapacity);
+        };
+        let now = self.now();
+        if !self.take_hour_slot(now) {
+            return Ok(FireOutcome::AtCapacity);
+        }
         let data = json!({
             "kind": "file_watch", "trigger_id": trigger_id,
             "event": event, "path": path,
         });
-        Ok(self.fire_run(&record, data, json!({})))
+        match self
+            .engine
+            .start_file_watch(workflow_id, version, data)
+            .await
+        {
+            Ok(done) => {
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let _ = done.await;
+                });
+                Ok(FireOutcome::Fired)
+            }
+            Err(error) => {
+                self.refund_hour_slot(now);
+                match error {
+                    EngineError::Deferred => Ok(FireOutcome::AtCapacity),
+                    EngineError::NotFound => Ok(FireOutcome::NotFound),
+                    EngineError::NotApproved | EngineError::Closing => Ok(FireOutcome::Skipped),
+                    EngineError::Store(error) => Err(error),
+                    _ => Ok(FireOutcome::Invalid(error.to_string())),
+                }
+            }
+        }
+    }
+
+    /// Deja `message` en el historial de la `spec` vigente, con el total `discarded` sin rutas.
+    /// Devuelve `false` si el workflow cambió o dejó de estar activo; un error permite reintentar.
+    pub async fn note_file_watch(
+        &self,
+        spec: &WatchSpec,
+        message: &str,
+        discarded: u64,
+    ) -> Result<bool, StoreError> {
+        if self.engine.closing() || self.watch_epoch(&spec.workflow_id) != spec.epoch {
+            return Ok(false);
+        }
+        let data =
+            json!({"kind": "file_watch", "trigger_id": spec.trigger_id, "discarded": discarded});
+        let detail = format!("{} · {message}", spec.trigger_id);
+        match self
+            .engine
+            .note_file_watch(&spec.workflow_id, spec.version, data, &detail)
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(EngineError::NotApproved | EngineError::NotFound) => Ok(false),
+            Err(EngineError::Store(error)) => Err(error),
+            Err(error) => Err(StoreError::Storage(error.to_string())),
+        }
     }
 
     /// Los `trigger.file_watch` de los workflows activos, para que el watcher
@@ -647,9 +773,13 @@ impl Scheduler {
             if summary.status != WorkflowStatus::Active {
                 continue;
             }
+            let epoch = self.watch_epoch(&summary.id);
             let Some(record) = self.engine.inner.workflows.get(&summary.id).await? else {
                 continue;
             };
+            if record.summary.status != WorkflowStatus::Active || !self.valid(&record) {
+                continue;
+            }
             for trigger in &record.definition.triggers {
                 if split_kind(&trigger.kind).map(|(name, _)| name) != Some("trigger.file_watch") {
                     continue;
@@ -678,7 +808,10 @@ impl Scheduler {
                 }
                 specs.push(WatchSpec {
                     workflow_id: summary.id.clone(),
+                    workflow_name: record.summary.name.clone(),
                     trigger_id: trigger.id.clone(),
+                    version: record.summary.current_version,
+                    epoch,
                     path: path.to_owned(),
                     glob,
                     events,
@@ -692,13 +825,13 @@ impl Scheduler {
         Ok(specs)
     }
 
-    /// Lanza el run de un disparo externo respetando los topes comunes.
+    /// Lanza el run de un webhook respetando los topes comunes.
     fn fire_run(&self, record: &WorkflowRecord, data: Value, inputs: Value) -> FireOutcome {
         let Some(permit) = self.admit() else {
-            return FireOutcome::Skipped;
+            return FireOutcome::AtCapacity;
         };
         if !self.take_hour_slot(self.now()) {
-            return FireOutcome::Skipped;
+            return FireOutcome::AtCapacity;
         }
         let engine = self.engine.clone();
         let id = record.summary.id.clone();
@@ -1023,10 +1156,7 @@ impl Scheduler {
                 Ok(())
             }
             Err(error) => {
-                let mut recent = unlocked(self.control.recent.lock());
-                if let Some(index) = recent.iter().rposition(|&slot| slot == now) {
-                    recent.remove(index);
-                }
+                self.refund_hour_slot(now);
                 Err(match error {
                     EngineError::Deferred => Some("workflow_limit"),
                     EngineError::NotApproved | EngineError::NotFound | EngineError::Closing => None,
@@ -1178,6 +1308,14 @@ impl Scheduler {
         }
         recent.push_back(now);
         true
+    }
+
+    /// Devuelve el cupo tomado a `at` (segundos Unix) cuando el motor no admitió el run.
+    fn refund_hour_slot(&self, at: u64) {
+        let mut recent = unlocked(self.control.recent.lock());
+        if let Some(index) = recent.iter().rposition(|&slot| slot == at) {
+            recent.remove(index);
+        }
     }
 
     /// Un workflow se valida una vez por versión: uno inválido nunca se

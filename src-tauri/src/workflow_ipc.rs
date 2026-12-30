@@ -405,10 +405,9 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         }
     });
     let _ = SCHEDULER.set(Arc::new(scheduler.clone()));
-    // Webhook local y carpetas vigiladas (TK #62), con el token en el almacén
-    // del SO. Sin credenciales (plataforma no soportada) el planificador sigue.
+    // El webhook usa el almacén del SO; el vigilante de carpetas no lo necesita.
     if let Some(credentials) = app.try_state::<crate::credential_ipc::DesktopCredentials>() {
-        crate::local_triggers::spawn(scheduler.clone(), credentials.store());
+        crate::local_triggers::spawn_webhook(scheduler.clone(), credentials.store());
     } else {
         log_warn!("workflows: sin almacén de credenciales, el webhook local no arranca");
     }
@@ -457,9 +456,10 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         db,
         engine,
         catalog,
-        scheduler,
+        scheduler: scheduler.clone(),
         edits: Default::default(),
     });
+    crate::local_triggers::spawn_watcher(scheduler, app.clone());
     Ok(())
 }
 
@@ -467,6 +467,13 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
 pub(crate) fn changed(app: &AppHandle) {
     for label in [PANEL_LABEL, WORKFLOWS_LABEL] {
         shell::report(app.emit_to(label, WORKFLOW_CHANGED_EVENT, ()));
+    }
+}
+
+/// Despierta el vigilante si se modificó o borró la definición `id`, sin depender de eventos de runs.
+pub(crate) fn definition_changed(app: &AppHandle, id: &str) {
+    if let Some(service) = app.try_state::<WorkflowService>() {
+        service.scheduler.invalidate_watchers(id);
     }
 }
 
@@ -603,13 +610,15 @@ pub async fn workflow_manage(
             {
                 return Err("widens_permissions".into());
             }
-            db.save(SaveWorkflow {
-                definition: *definition,
-                author: WorkflowOrigin::User,
-                now,
-            })
-            .await
-            .map_err(|error| error.to_string())?;
+            let saved = db
+                .save(SaveWorkflow {
+                    definition: *definition,
+                    author: WorkflowOrigin::User,
+                    now,
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            definition_changed(window.app_handle(), &saved.summary.id);
             changed(window.app_handle());
         }
         WorkflowAction::Delete { id } => {
@@ -617,6 +626,7 @@ pub async fn workflow_manage(
                 return Err("el workflow tiene ejecuciones en marcha".into());
             }
             db.delete(&id).await.map_err(|error| error.to_string())?;
+            definition_changed(window.app_handle(), &id);
             changed(window.app_handle());
         }
         action => {
@@ -667,19 +677,13 @@ pub async fn workflow_manage(
                 WorkflowAction::Pause { id } => (id, WorkflowStatus::Paused),
                 _ => unreachable!(),
             };
-            // Activar o pausar pasa por el planificador: activar reinicia los
-            // cursores, para que un sondeo cebe su primera medición.
-            if status == WorkflowStatus::Approved {
-                db.set_status(&id, status, now)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            } else {
-                service
-                    .scheduler
-                    .set_status(&id, status, now)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
+            // Activar reinicia los cursores e invalida las carpetas; los demás cambios
+            // de estado también actualizan la lista que guarda el vigilante.
+            service
+                .scheduler
+                .set_status(&id, status, now)
+                .await
+                .map_err(|error| error.to_string())?;
             changed(window.app_handle());
         }
     }

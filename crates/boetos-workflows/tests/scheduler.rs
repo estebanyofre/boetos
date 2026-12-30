@@ -1140,6 +1140,101 @@ async fn a_file_watch_event_fires_and_its_spec_is_listed_for_the_watcher() {
     assert_eq!(outcome, FireOutcome::NotFound);
 }
 
+/// Un evento bloqueado por tope se puede retener; uno de un workflow pausado ya no corresponde.
+#[tokio::test(start_paused = true)]
+async fn a_file_watch_distinguishes_capacity_from_an_inactive_workflow() {
+    let h = Harness::new(SchedulerConfig {
+        runs_per_hour: 1,
+        ..SchedulerConfig::default()
+    });
+    save_definition(&h, json!({
+        "schema": "boetos.workflow/v1", "id": "vigia", "name": "Vigía",
+        "permissions": {"fs": {"read": ["C:/vigilada"], "write": []}},
+        "triggers": [{"id": "carpeta", "type": "trigger.file_watch", "params": {"path": "C:/vigilada"}}],
+        "nodes": [notify("avisar", "cambió")], "edges": []
+    })).await;
+    h.activate("vigia").await;
+    let spec = h.scheduler.watch_triggers().await.unwrap().remove(0);
+    assert_eq!(
+        h.scheduler
+            .file_watch_for(&spec, "created", "C:/vigilada/primero.txt")
+            .await
+            .unwrap(),
+        FireOutcome::Fired
+    );
+    h.settle().await;
+    let without_capacity = h
+        .scheduler
+        .file_watch_for(&spec, "created", "C:/vigilada/otro.txt")
+        .await
+        .unwrap();
+    h.scheduler.set_paused(true).await.unwrap();
+    assert_eq!(
+        h.scheduler
+            .file_watch_for(&spec, "created", "C:/vigilada/otro.txt")
+            .await
+            .unwrap(),
+        FireOutcome::Paused
+    );
+    h.scheduler.set_paused(false).await.unwrap();
+    h.scheduler
+        .set_status("vigia", WorkflowStatus::Paused, 4)
+        .await
+        .unwrap();
+    let inactive = h
+        .scheduler
+        .file_watch_for(&spec, "created", "C:/vigilada/otro.txt")
+        .await
+        .unwrap();
+    assert_eq!(without_capacity, FireOutcome::AtCapacity);
+    assert_eq!(inactive, FireOutcome::Skipped);
+    assert_eq!(h.runs_of("vigia").await.len(), 1);
+}
+
+/// Aunque sobre cupo global, `single` rechaza una segunda admisión hasta que termine la primera.
+#[tokio::test]
+async fn a_file_watch_reports_workflow_concurrency_before_claiming_it_fired() {
+    let h = Harness::new(SchedulerConfig::default());
+    save_definition(&h, json!({
+        "schema": "boetos.workflow/v1", "id": "vigia", "name": "Vigía",
+        "permissions": {"fs": {"read": ["C:/vigilada"], "write": []}},
+        "triggers": [{"id": "carpeta", "type": "trigger.file_watch", "params": {"path": "C:/vigilada"}}],
+        "nodes": [{"id": "espera", "type": "flow.wait_for_event", "params": {"event":"run_completed", "timeout":"1m"}}],
+        "edges": []
+    })).await;
+    h.activate("vigia").await;
+    let (event, a, b) = ("created", "C:/vigilada/a.txt", "C:/vigilada/b.txt");
+    assert_eq!(
+        h.scheduler
+            .file_watch("vigia", "carpeta", event, a)
+            .await
+            .unwrap(),
+        FireOutcome::Fired
+    );
+    assert_eq!(
+        h.scheduler
+            .file_watch("vigia", "carpeta", event, b)
+            .await
+            .unwrap(),
+        FireOutcome::AtCapacity
+    );
+    let runs = h.runs_of("vigia").await;
+    assert_eq!(runs.len(), 1);
+    assert!(h.engine.cancel(&runs[0].id).await);
+    h.settle().await;
+    assert_eq!(
+        h.scheduler
+            .file_watch("vigia", "carpeta", event, b)
+            .await
+            .unwrap(),
+        FireOutcome::Fired
+    );
+    let runs = h.runs_of("vigia").await;
+    assert_eq!(runs.len(), 2);
+    assert!(h.engine.cancel(&runs[0].id).await);
+    h.settle().await;
+}
+
 #[tokio::test]
 async fn a_run_waiting_for_the_person_does_not_use_a_simultaneous_slot() {
     let h = Harness::new(SchedulerConfig {

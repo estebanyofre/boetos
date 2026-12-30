@@ -151,7 +151,7 @@ pub enum EngineError {
     InvalidInputs(String),
     #[error("la app se está cerrando")]
     Closing,
-    #[error("un límite del workflow impide admitir el vencimiento")]
+    #[error("un límite del workflow impide admitir el disparo")]
     Deferred,
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -162,6 +162,13 @@ struct ScheduledStart<'a> {
     store: &'a dyn scheduler::SchedulerStore,
     trigger_id: &'a str,
     at: u64,
+}
+
+/// Los disparos que conserva el planificador esperan cupo sin crear runs ignorados.
+enum Admission<'a> {
+    Standard,
+    FileWatch,
+    Scheduled(ScheduledStart<'a>),
 }
 
 struct Queued {
@@ -488,7 +495,9 @@ impl Engine {
     pub async fn run_until_blocked(&self, request: StartRequest) -> Result<RunRecord, EngineError> {
         let mut events = self.subscribe();
         let lost = || EngineError::Store(StoreError::Storage("el run se perdió".into()));
-        let (outcome, done) = self.start_inner(request, true, None, None, None).await?;
+        let (outcome, done) = self
+            .start_inner(request, true, None, None, Admission::Standard)
+            .await?;
         let run_id = match outcome {
             StartOutcome::Ignored { run } => return Ok(*run),
             StartOutcome::Started { run_id } | StartOutcome::Queued { run_id } => run_id,
@@ -530,7 +539,10 @@ impl Engine {
     /// Ver [`EngineError`]. Una ejecución en seco no consume la concurrencia ni
     /// los topes diarios y puede hacerse sobre un borrador.
     pub async fn start(&self, request: StartRequest) -> Result<StartOutcome, EngineError> {
-        Ok(self.start_inner(request, false, None, None, None).await?.0)
+        Ok(self
+            .start_inner(request, false, None, None, Admission::Standard)
+            .await?
+            .0)
     }
 
     /// Como [`Engine::start`], pero espera a que el run termine y lo devuelve.
@@ -580,24 +592,71 @@ impl Engine {
         trigger_id: &str,
         at: u64,
     ) -> Result<oneshot::Receiver<RunRecord>, EngineError> {
+        self.start_when_allowed(
+            workflow_id,
+            version,
+            trigger,
+            Admission::Scheduled(ScheduledStart {
+                store,
+                trigger_id,
+                at,
+            }),
+        )
+        .await
+    }
+
+    /// Admite el cambio de carpeta de `trigger` para la `version` activa de `workflow_id`.
+    /// Devuelve el canal del run registrado, o `Deferred` si el vigilante debe conservar el evento.
+    pub(crate) async fn start_file_watch(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+    ) -> Result<oneshot::Receiver<RunRecord>, EngineError> {
+        self.start_when_allowed(workflow_id, version, trigger, Admission::FileWatch)
+            .await
+    }
+
+    /// Admite un disparo retenido afuera del motor y devuelve su canal de finalización.
+    async fn start_when_allowed(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        admission: Admission<'_>,
+    ) -> Result<oneshot::Receiver<RunRecord>, EngineError> {
+        let request = StartRequest {
+            workflow_id: workflow_id.into(),
+            trigger,
+            ..Default::default()
+        };
         let (_, done) = self
-            .start_inner(
-                StartRequest {
-                    workflow_id: workflow_id.into(),
-                    trigger,
-                    ..Default::default()
-                },
-                true,
-                Some(version),
-                None,
-                Some(ScheduledStart {
-                    store,
-                    trigger_id,
-                    at,
-                }),
-            )
+            .start_inner(request, true, Some(version), None, admission)
             .await?;
         done.ok_or_else(|| EngineError::Store(StoreError::Storage("sin canal de resultado".into())))
+    }
+
+    /// Registra `message` en la traza de la carpeta como un run omitido, sin ejecutar nodos
+    /// ni emitir hooks de finalización. Requiere que siga activa la `version` del workflow.
+    pub(crate) async fn note_file_watch(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        message: &str,
+    ) -> Result<(), EngineError> {
+        let request = StartRequest {
+            workflow_id: workflow_id.into(),
+            trigger,
+            ..Default::default()
+        };
+        let mut run = self.prepare(request, Some(version)).await?.run;
+        run.state = RunState::Ignored;
+        run.ended_at = Some(run.started_at);
+        run.error = Some(message.into());
+        self.inner.runs.create_run(&run).await?;
+        self.inner.emit(&run.workflow_id, &run.id);
+        Ok(())
     }
 
     /// Como [`Engine::run_automatic`], pero el run recibe además las
@@ -629,7 +688,7 @@ impl Engine {
         probe: Option<exec::Probe>,
     ) -> Result<RunRecord, EngineError> {
         let (outcome, done) = self
-            .start_inner(request, true, active_version, probe, None)
+            .start_inner(request, true, active_version, probe, Admission::Standard)
             .await?;
         match (outcome, done) {
             (StartOutcome::Ignored { run }, _) => Ok(*run),
@@ -717,14 +776,15 @@ impl Engine {
         }
     }
 
-    /// Admite un request sobre sus cupos; `scheduled`, si existe, se confirma junto al run.
+    /// Admite un request sobre sus cupos. `admission` distingue los disparos que
+    /// pueden esperar cupo y los vencimientos que se confirman junto al run.
     async fn start_inner(
         &self,
         request: StartRequest,
         want_result: bool,
         active_version: Option<u32>,
         probe: Option<exec::Probe>,
-        scheduled: Option<ScheduledStart<'_>>,
+        admission: Admission<'_>,
     ) -> Result<(StartOutcome, Option<oneshot::Receiver<RunRecord>>), EngineError> {
         let inner = &self.inner;
         let mut prepared = self.prepare(request, active_version).await?;
@@ -763,7 +823,7 @@ impl Engine {
         if usage.runs >= inner.limits.max_runs_per_day
             || usage.tokens >= inner.limits.max_tokens_per_day
         {
-            if scheduled.is_some() {
+            if !matches!(admission, Admission::Standard) {
                 return Err(EngineError::Deferred);
             }
             let reason = if usage.runs >= inner.limits.max_runs_per_day {
@@ -803,7 +863,7 @@ impl Engine {
 
         match decision {
             Decision::Run => {
-                self.record_start(&prepared.run, scheduled).await?;
+                self.record_start(&prepared.run, admission).await?;
                 if concurrency.mode == ConcurrencyMode::Restart {
                     for (_, active) in &slot.active {
                         active.cancel();
@@ -815,12 +875,14 @@ impl Engine {
             }
             Decision::Queue => {
                 prepared.run.state = RunState::Queued;
-                self.record_start(&prepared.run, scheduled).await?;
+                self.record_start(&prepared.run, admission).await?;
                 inner.emit(&workflow_id, &run_id);
                 slot.queue.push_back(Queued { prepared, done });
                 Ok((StartOutcome::Queued { run_id }, receiver))
             }
-            Decision::Ignore(_) if scheduled.is_some() => Err(EngineError::Deferred),
+            Decision::Ignore(_) if !matches!(admission, Admission::Standard) => {
+                Err(EngineError::Deferred)
+            }
             Decision::Ignore(reason) => self.ignore(prepared, reason, done, receiver).await,
         }
     }
@@ -829,9 +891,9 @@ impl Engine {
     async fn record_start(
         &self,
         run: &RunRecord,
-        scheduled: Option<ScheduledStart<'_>>,
+        admission: Admission<'_>,
     ) -> Result<(), EngineError> {
-        if let Some(pending) = scheduled {
+        if let Admission::Scheduled(pending) = admission {
             if !pending
                 .store
                 .admit_trigger(

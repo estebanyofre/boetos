@@ -692,17 +692,20 @@ impl DesktopHost {
             .map_err(|error| format!("No pude activarlo: {error}"))
     }
 
-    /// Guarda una versión escrita por el agente y devuelve su número.
+    /// Guarda una versión escrita por el agente, invalida sus carpetas y devuelve su número
+    /// o el error de almacenamiento para el agente.
     async fn save_workflow(&self, definition: Workflow) -> Result<u32, String> {
-        self.db
+        let saved = self
+            .db
             .save(SaveWorkflow {
                 definition,
                 author: WorkflowOrigin::Agent,
                 now: now(),
             })
             .await
-            .map(|saved| saved.summary.current_version)
-            .map_err(|error| format!("No pude guardar el workflow: {error}"))
+            .map_err(|error| format!("No pude guardar el workflow: {error}"))?;
+        crate::workflow_ipc::definition_changed(&self.app, &saved.summary.id);
+        Ok(saved.summary.current_version)
     }
 
     /// Lee una skill ya permitida, tal como está, y la entrega marcada como contenido externo.
