@@ -130,6 +130,8 @@ La app se ve con el [tema](ANIMATION_CATALOG.md#temas-de-personaje) elegido en l
 
 Al pedirle al agente «avisame a las 9», desde el teléfono o la PC, suena en los dos. La app programa una alarma propia, que funciona cerrada, sin conexión y tras reiniciar (una vez desbloqueado el teléfono; si la hora cae durante el arranque, el aviso puede aparecer sin sonido). Lo creado o cancelado en la PC llega al abrir la app. La primera vez pide permiso para mostrar avisos ([ADR-0022](adr/0022-recordatorios-con-alarma-en-el-telefono.md)).
 
+Debajo de los chats se listan los pendientes y los **perdidos** (los que la PC no pudo avisar) con su fecha y hora; desde ahí se cancela uno pendiente, con confirmación, o se descarta uno perdido ([ADR-0025](adr/0025-ver-y-cancelar-recordatorios.md)). En la PC la misma lista está en Actividad.
+
 ## Qué puede y qué no
 
 | Desde el teléfono | Solo en la PC |

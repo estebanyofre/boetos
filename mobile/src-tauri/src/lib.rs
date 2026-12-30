@@ -154,7 +154,13 @@ async fn chats(session: State<'_, Session>, after: Option<ChatCursor>) -> Reply<
     session.client().await?.chats(after).await.map_err(code)
 }
 
-/// Los recordatorios pendientes de la PC.
+/// Cancela un recordatorio pendiente o descarta uno perdido en la PC.
+#[tauri::command]
+async fn remove_reminder(session: State<'_, Session>, id: u32) -> Reply<()> {
+    within(REQUEST_TIMEOUT, session.client().await?.remove_reminder(id)).await
+}
+
+/// Los recordatorios pendientes y perdidos de la PC.
 #[tauri::command]
 async fn reminders(session: State<'_, Session>) -> Reply<Vec<Reminder>> {
     within(REQUEST_TIMEOUT, session.client().await?.reminders()).await
@@ -288,6 +294,7 @@ pub fn run() {
             chats,
             theme,
             reminders,
+            remove_reminder,
             messages,
             create_chat,
             configure_chat,

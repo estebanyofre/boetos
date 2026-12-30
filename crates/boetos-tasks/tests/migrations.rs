@@ -17,6 +17,10 @@ fn remove_schedule_admission(db: &Connection) {
          ALTER TABLE workflow_trigger_state DROP COLUMN pending_reason;
          ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_at;
          ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_reason;
+         DROP INDEX reminder_pending;
+         ALTER TABLE reminder DROP COLUMN claimed_at;
+         ALTER TABLE reminder DROP COLUMN lost_at;
+         CREATE INDEX reminder_pending ON reminder(at) WHERE fired_at IS NULL;
          PRAGMA user_version=28;",
     )
     .unwrap();
@@ -244,7 +248,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
 }
 
 #[tokio::test]
@@ -283,7 +287,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
 }
 
 #[tokio::test]
@@ -323,7 +327,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
 }
 
 #[tokio::test]
@@ -422,7 +426,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

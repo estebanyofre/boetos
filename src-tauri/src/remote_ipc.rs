@@ -491,15 +491,20 @@ impl RemoteHost for Host {
     }
 
     async fn reminders(&self) -> Result<Vec<Reminder>, String> {
-        let pending = self.db.pending_reminders().await.map_err(storage)?;
-        Ok(pending
+        let open = self.app.state::<Orchestrator>().reminders().await?;
+        Ok(open
             .into_iter()
             .map(|r| Reminder {
                 id: r.id,
                 text: r.text,
                 at: r.at,
+                lost: r.lost,
             })
             .collect())
+    }
+
+    async fn remove_reminder(&self, id: u32) -> Result<(), String> {
+        Ok(self.app.state::<Orchestrator>().remove_reminder(id).await?)
     }
 
     /// Valida y crea el chat configurado; anota el nivel si difiere del predeterminado.

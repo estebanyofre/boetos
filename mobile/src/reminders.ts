@@ -55,13 +55,16 @@ function queued(work: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Pide los pendientes a la PC y deja las alarmas iguales. Falla solo con `'notifications'` (hay
- * recordatorios y no se pueden mostrar); si la PC no contesta quedan las que había.
+ * Pide los recordatorios a la PC, los entrega a `listed` y deja las alarmas iguales. Falla solo
+ * con `'notifications'` (hay recordatorios y no se pueden mostrar); si la PC no contesta quedan
+ * las alarmas y la lista que había.
  */
-export function syncReminders(): Promise<void> {
+export function syncReminders(listed: (items: Reminder[]) => void): Promise<void> {
   return queued(async () => {
     const wanted = await invoke<Reminder[]>('reminders').catch(() => null);
-    if (wanted) await apply(wanted);
+    if (!wanted) return;
+    listed(wanted);
+    await apply(wanted);
   });
 }
 

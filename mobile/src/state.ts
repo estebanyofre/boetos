@@ -347,12 +347,14 @@ export function backgroundLock(expire: () => void) {
   };
 }
 
-/** Un recordatorio pendiente de la PC. */
+/** Un recordatorio pendiente o perdido de la PC. */
 export interface Reminder {
   id: number;
   text: string;
   /** Segundos Unix. */
   at: number;
+  /** Su hora pasó sin que la PC pudiera avisar; una PC anterior no lo manda. */
+  lost?: boolean;
 }
 
 /**
@@ -361,7 +363,7 @@ export interface Reminder {
  * sonada un instante antes que el teléfono.
  */
 export function reminderChanges(had: Reminder[], wanted: Reminder[], now: number) {
-  const upcoming = wanted.filter((item) => item.at * 1000 > now);
+  const upcoming = wanted.filter((item) => !item.lost && item.at * 1000 > now);
   const stale = had
     .filter((old) => old.at * 1000 > now + 60_000 && !upcoming.some((item) => item.id === old.id))
     .map((old) => old.id);

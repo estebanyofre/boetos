@@ -371,6 +371,15 @@ window.__TAURI_INTERNALS__ = {
         }
         return clone(skills);
       }
+      case 'reminder_list':
+        window.backend.reminders ??= [
+          {id: 1, text: 'Llamar al banco', at: 1766000000, lost: true},
+          {id: 2, text: 'Trámite', at: 1896000000, lost: false},
+        ];
+        return window.backend.reminders.map(item => ({...item}));
+      case 'reminder_remove':
+        window.backend.reminders = window.backend.reminders.filter(item => item.id !== args.id);
+        return null;
       case 'orchestra_run_steps': {
         return [
           {ordinal: 1, kind: 'model', text: 'Voy a buscar la información.', created_at: 1766000000},
@@ -531,7 +540,7 @@ window.__TAURI_INTERNALS__ = {
         if (window.backend.limitsFail) throw 'storage';
         return {...(window.backend.limits = args.limits)};
       case 'preview_retention':
-        return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0};
+        return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3, reminders: 1} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0, reminders: 0};
       case 'get_autostart':
         return !!window.backend.autostart;
       case 'set_autostart':
@@ -2599,6 +2608,19 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:live-count")).to_have_text("2")
     page.get_by_test_id("activity-live").get_by_test_id("activity-cancel").first.click()
     expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    # Recordatorios: el perdido se descarta directo y cancelar uno pendiente pide confirmación.
+    reminders = page.get_by_test_id("reminders").locator("li")
+    expect(reminders).to_have_count(2)
+    expect(reminders.first).to_contain_text("Perdido")
+    page.get_by_role("button", name="Descartar recordatorio perdido: Llamar al banco").press("Enter")
+    expect(reminders).to_have_count(1)
+    cancel = page.get_by_role("button", name="Cancelar recordatorio: Trámite")
+    cancel.press("Enter")
+    page.get_by_test_id("confirm-no").click()
+    expect(reminders).to_have_count(1)
+    cancel.press("Enter")
+    page.get_by_test_id("confirm-yes").click()
+    expect(reminders).to_have_count(0)
     page.screenshot(path=shots / "activity.png")
     page.get_by_test_id("panel:activity").click()
     expect(page.locator("#chat-input")).to_be_visible()

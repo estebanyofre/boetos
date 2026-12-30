@@ -8,7 +8,7 @@ pub const MAX_REMINDER_CHARS: usize = 240;
 const MAX_AHEAD_SECS: u64 = 2 * 366 * 24 * 3600;
 const FORMAT: &str = "%Y-%m-%d %H:%M";
 
-/// Un recordatorio pendiente.
+/// Un recordatorio que todavía no se avisó.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reminder {
     /// Creciente y sin reutilizar: identifica también la alarma del teléfono.
@@ -16,6 +16,8 @@ pub struct Reminder {
     pub text: String,
     /// Cuándo suena, en segundos Unix.
     pub at: u64,
+    /// Su hora pasó sin que se pudiera avisar.
+    pub lost: bool,
 }
 
 /// Lee `AAAA-MM-DD HH:MM` (o con `T`) en la hora local de la PC. `None` si no se entiende, no

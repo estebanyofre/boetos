@@ -194,6 +194,7 @@ async fn the_purge_deletes_exactly_what_the_preview_announced() {
         runs: 1,
         tool_calls: 2,
         workflow_runs: 1,
+        reminders: 0,
     };
     assert_eq!(preview, expected);
 

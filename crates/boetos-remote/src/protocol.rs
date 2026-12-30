@@ -32,8 +32,12 @@ pub(crate) enum Request {
     },
     /// El tema elegido en la PC, para verse igual.
     Theme,
-    /// Los recordatorios pendientes, para que el teléfono programe sus alarmas.
+    /// Los recordatorios pendientes y perdidos, para listarlos y programar las alarmas.
     Reminders,
+    /// Cancelar uno pendiente o descartar uno perdido (ADR-0025).
+    RemoveReminder {
+        id: u32,
+    },
     Messages {
         chat: String,
         before: Option<u32>,
@@ -90,6 +94,7 @@ pub(crate) enum Response {
         message: RemoteMessage,
     },
     Cancelled,
+    ReminderRemoved,
     /// `code` es un código estable para que la app lo traduzca.
     Error {
         code: String,
@@ -156,13 +161,16 @@ pub struct ThemeSummary {
     pub svg: Option<String>,
 }
 
-/// Un recordatorio pendiente (ADR-0022).
+/// Un recordatorio pendiente o perdido (ADR-0022, ADR-0025).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reminder {
     pub id: u32,
     pub text: String,
     /// Cuándo suena, en segundos Unix.
     pub at: u64,
+    /// Su hora pasó sin que la PC pudiera avisar. Una PC anterior no lo manda.
+    #[serde(default)]
+    pub lost: bool,
 }
 
 /// Un mensaje de un chat.

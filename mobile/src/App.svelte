@@ -11,7 +11,7 @@
   import Rich from './Rich.svelte';
   import { look, restoreTheme, syncTheme } from './theme.svelte.ts';
   import * as conversation from './state.ts';
-  import { APPROVALS, grouped, type Approval, type Chat, type ChatSession, type Message, type MessagePage, type Overview, type ParkedDrafts, type Progress, type Room, type VoiceMode } from './state.ts';
+  import { APPROVALS, grouped, type Reminder, type Approval, type Chat, type ChatSession, type Message, type MessagePage, type Overview, type ParkedDrafts, type Progress, type Room, type VoiceMode } from './state.ts';
   import { errorText, language, t } from './texts.ts';
 
   let screen = $state<'locked' | 'unpaired' | 'scanning' | 'pairing' | 'chats' | 'chat'>('locked');
@@ -25,6 +25,7 @@
   const emptyOverview: Overview = { chats: [], projects: [], default_approval: 'semi_automatic', next: null, responding: [] };
   let overview = $state<Overview>(emptyOverview);
   let listReading = $state(false);
+  let reminders = $state<Reminder[]>([]);
   let listExtended = false;
   let foreground = $state(!document.hidden);
   let session = $state<ChatSession>({ rooms: {}, selected: null });
@@ -57,10 +58,30 @@
     return saved && conversation.VOICE_MODES.includes(saved) ? saved : 'off';
   }
 
-  /** Programa en el teléfono lo que la PC tenga pendiente; avisa solo si no podrá mostrarlo. */
+  /** Lista lo de la PC y programa en el teléfono lo pendiente; avisa solo si no podrá mostrarlo. */
   async function remind() {
-    await syncReminders().catch((failure) => { error = errorText(failure); });
+    const mine = generation;
+    await syncReminders((items) => { if (mine === generation) reminders = items; })
+      .catch((failure) => { error = errorText(failure); });
   }
+
+  /** Cancela un pendiente (con confirmación) o descarta un perdido, y vuelve a leer la lista. */
+  async function removeReminder(item: Reminder) {
+    if (!item.lost && !window.confirm(t('reminder.cancelAsk', item.text))) return;
+    try {
+      await invoke('remove_reminder', { id: item.id });
+    } catch (failure) {
+      // Si ya no está, alcanza con releer.
+      if (failure !== 'not_found') {
+        fail(failure);
+        return;
+      }
+    }
+    await remind();
+  }
+
+  const when = (seconds: number) =>
+    new Date(seconds * 1000).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' });
 
   async function scrollDown() {
     await tick();
@@ -91,6 +112,7 @@
       generation++;
       void stopVoice();
       void clearReminders();
+      reminders = [];
       overview = emptyOverview;
       clearSession();
       route = null;
@@ -207,6 +229,7 @@
     parked = conversation.parkDrafts(session);
     session = { rooms: {}, selected: null };
     overview = emptyOverview;
+    reminders = [];
     listReading = listExtended = false;
     route = null;
     backgroundSendError = '';
@@ -479,6 +502,7 @@
     await invoke('forget');
     await clearReminders();
     generation++;
+    reminders = [];
     overview = emptyOverview;
     clearSession();
     screen = 'unpaired';
@@ -600,6 +624,21 @@
         </button>
       {/if}
       {#if overview.projects.length === 0}<p class="muted hint">{t('noProjects')}</p>{/if}
+      {#if reminders.length}
+        <section class="group" aria-labelledby="reminders-title">
+          <div class="group-head"><h2 id="reminders-title">{t('reminders')}</h2></div>
+          <ul class="reminders">
+            {#each reminders as item (item.id)}
+              <li class="row">
+                <span><strong>{item.text}</strong>
+                  <small><time datetime={new Date(item.at * 1000).toISOString()}>{when(item.at)}</time>{#if item.lost} · {t('reminder.lost')}{/if}</small></span>
+                <Btn icon={item.lost ? 'close' : 'trash'} variant="danger"
+                  label={t(item.lost ? 'reminder.discard' : 'reminder.cancel', item.text)} onclick={() => removeReminder(item)} />
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
     </div>
     <Btn class="fab" icon="plus" label={t('newChat')} variant="solid" size={26} onclick={() => openChat(null)} />
   {:else if room}

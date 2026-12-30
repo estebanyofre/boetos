@@ -48,9 +48,9 @@
       error = done = '';
       try {
         const count = await invoke<HistoryCountView>('preview_retention', { days });
-        const total = count.tasks + count.runs + count.tool_calls + count.workflow_runs;
+        const total = count.tasks + count.runs + count.tool_calls + count.workflow_runs + count.reminders;
         accepted = await confirmAction(total
-          ? t('limits.confirm', { days, runs: count.runs, tasks: count.tasks, workflows: count.workflow_runs, tools: count.tool_calls })
+          ? t('limits.confirm', { days, runs: count.runs, tasks: count.tasks, workflows: count.workflow_runs, tools: count.tool_calls, reminders: count.reminders })
           : t('limits.confirmEmpty', { days }));
       } catch (code) {
         error = String(code);
