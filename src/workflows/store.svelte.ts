@@ -171,12 +171,16 @@ function scheduleRefresh() {
   pending = setTimeout(() => void refresh(), 150);
 }
 
-/** Arranca: se suscribe a los avisos antes de leer, y abre el workflow del fragmento de la URL. */
-export async function init(): Promise<() => void> {
+/**
+ * Arranca: se suscribe a los avisos antes de leer, y abre el workflow del fragmento de la URL.
+ * `onOpen` atiende el pedido de abrir uno desde el chat, para que la ventana decida qué hacer
+ * con lo que tenga sin guardar.
+ */
+export async function init(onOpen: (id: string) => void = (id) => void open(id, true)): Promise<() => void> {
   const stops: Array<Promise<() => void>> = [];
   if (isTauri()) {
     stops.push(listen('workflow_changed', scheduleRefresh));
-    stops.push(listen<{ id: string }>('workflows_open', (event) => void open(event.payload.id, true)));
+    stops.push(listen<{ id: string }>('workflows_open', (event) => onOpen(event.payload.id)));
   }
   try {
     await Promise.all([loadCatalog(), loadList()]);

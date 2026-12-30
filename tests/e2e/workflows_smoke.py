@@ -402,6 +402,67 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("wf:diff")).to_contain_text("toast")
     assert not errors, errors
     page.close()
+    # Una sola selección, mover varios, JSON pendiente y abrir otro con cambios (TK #198).
+    page, errors = open_window(browser, "#correo_nuevo")
+    definition = "backend.defs.correo_nuevo"
+    page.get_by_test_id("wf:edit").click()
+    page.get_by_test_id("wf:node:avisar").click()
+    page.get_by_test_id("wf:add").click()
+    page.get_by_test_id("wf:palette-query").fill("Aviso")
+    page.get_by_test_id("wf:hit:notify.toast").click()
+    expect(page.get_by_test_id("wf:node:toast")).to_be_visible()
+    page.keyboard.press("Delete")
+    expect(page.get_by_test_id("wf:node:toast")).to_have_count(0)
+    expect(page.get_by_test_id("wf:node:avisar")).to_be_visible()
+
+    page.get_by_test_id("wf:node:avisar").click()
+    page.get_by_test_id("wf:node:contar").click(modifiers=["Control"])
+    flow = page.locator(".svelte-flow__node", has=page.get_by_test_id("wf:node:avisar"))
+    other = page.locator(".svelte-flow__node", has=page.get_by_test_id("wf:node:contar"))
+    before = [flow.get_attribute("style"), other.get_attribute("style")]
+    page.locator(".svelte-flow__selection, .svelte-flow__node.selected").first.focus()
+    page.keyboard.press("ArrowDown")
+    page.wait_for_timeout(300)
+    assert flow.get_attribute("style") != before[0] and other.get_attribute("style") != before[1], "no se movieron"
+    page.get_by_test_id("wf:save").click()
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["definition"]
+    moved = saved["ui"]["positions"]
+    page.get_by_test_id("wf:undo").click()
+    page.get_by_test_id("wf:save").click()
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["definition"]
+    assert all(moved[n]["y"] > saved["ui"]["positions"][n]["y"] for n in ("avisar", "contar")), (moved, saved["ui"])
+
+    page.get_by_test_id("wf:view:json").click()
+    text = page.get_by_test_id("wf:json-edit")
+    text.fill(text.input_value().replace('"name": "', '"name": "Editado ', 1))
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Sin guardar")
+    page.evaluate("mockEvent('workflows_open', {id: 'limpieza'})")
+    expect(page.get_by_test_id("wf:guard")).to_be_visible()
+    page.get_by_test_id("wf:guard").get_by_role("button").first.click()
+    page.get_by_test_id("wf:save").click()
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["definition"]
+    assert saved["name"].startswith("Editado "), saved["name"]
+    text.fill("{ roto")
+    page.get_by_test_id("wf:view:canvas").click()
+    expect(page.get_by_test_id("wf:json-error")).to_be_visible()
+    page.get_by_test_id("wf:discard").click()
+    expect(page.get_by_test_id("wf:guard")).to_be_visible()
+    page.get_by_test_id("wf:guard-discard").click()
+
+    # Duplicar y ensayar muestra la traza del nuevo.
+    page.get_by_test_id("wf:duplicate").click()
+    page.get_by_test_id("wf:rehearse").click()
+    page.get_by_test_id("wf:side:runs").click()
+    copy = calls(page, "workflow_run")[-1]["request"]["workflow_id"]
+    assert copy.startswith("correo_nuevo_copia"), copy
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    assert any(c.get("workflowId") == copy for c in calls(page, "workflow_runs")), "no se leyó la traza del nuevo"
+    assert not errors, errors
+    page.close()
+
     # Cron del inspector, casos de `switch`, salto desde un error y aprobar desde el diff.
     page, errors = open_window(browser, "#correo_nuevo")
     page.evaluate("""backend.defs.correo_nuevo.triggers.push({id: 'hora', type: 'trigger.schedule', params: {cron: '0 9 * * *'}});
@@ -501,7 +562,8 @@ with sync_playwright() as playwright:
         page.get_by_test_id("wf:palette-query").fill("llm")
         page.get_by_test_id("wf:hit:llm.call").click()
         page.get_by_test_id("wf:view:steps").click()
-        page.locator('[data-testid^="wf:step:"]').last.click()
+        # El nodo recién insertado ya queda elegido.
+        expect(page.locator('[data-testid^="wf:step:"]').last).to_have_attribute("aria-pressed", "true")
 
     def saved_llm(page):
         page.get_by_test_id("wf:save").click()
