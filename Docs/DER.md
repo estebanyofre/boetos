@@ -428,6 +428,8 @@ erDiagram
         INTEGER at
         INTEGER created_at
         INTEGER fired_at
+        INTEGER claimed_at
+        INTEGER lost_at
     }
     PROJECT {
       TEXT id PK

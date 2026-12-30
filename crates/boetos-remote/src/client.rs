@@ -355,6 +355,15 @@ impl Client {
         }
     }
 
+    /// Cancela un recordatorio pendiente o descarta uno perdido. `Refused("not_found")` si ya
+    /// no está.
+    pub async fn remove_reminder(&self, id: u32) -> Result<(), ClientError> {
+        match self.ask(Request::RemoveReminder { id }).await? {
+            Response::ReminderRemoved => Ok(()),
+            _ => Err(ClientError::Unreachable),
+        }
+    }
+
     /// Cierra la red del cliente.
     pub async fn close(&self) {
         self.endpoint.close().await;

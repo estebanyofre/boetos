@@ -29,6 +29,9 @@ const STALE_WORKFLOW_RUNS: &str = "FROM workflow_run t
     AND NOT EXISTS (SELECT 1 FROM workflow_run w
         WHERE w.resumed_from=t.id AND w.state IN ('queued','running','waiting_for_human'))";
 
+/// Avisados o perdidos antes de `?1` (segundos); un pendiente nunca vence.
+const STALE_REMINDERS: &str = "FROM reminder t WHERE COALESCE(t.fired_at,t.lost_at)<?1";
+
 fn delete(
     db: &Connection,
     table: &str,
@@ -163,12 +166,13 @@ impl SqliteRepository {
                 runs: count(STALE_RUNS, &cutoff)?,
                 tool_calls: count(STALE_CALLS, &cutoff)?,
                 workflow_runs: count(STALE_WORKFLOW_RUNS, &cutoff)?,
+                reminders: count(STALE_REMINDERS, &cutoff)?,
             })
         })
         .await
     }
 
-    /// Borra hasta `limit` ejecuciones, llamadas MCP y ejecuciones de workflows vencidas de cada
+    /// Borra hasta `limit` ejecuciones, llamadas MCP, ejecuciones de workflows y recordatorios vencidos de cada
     /// tipo, con sus pasos, y devuelve cuántas. Repetir hasta que venga vacío: en lotes, el resto
     /// de la app puede escribir entre medio. Las tareas se purgan con
     /// [`TaskService::purge_history_before`](crate::TaskService::purge_history_before), que avisa.
@@ -183,6 +187,7 @@ impl SqliteRepository {
                 runs: delete(db, "agent_run", STALE_RUNS, cutoff, limit)?,
                 tool_calls: delete(db, "tool_call", STALE_CALLS, cutoff, limit)?,
                 workflow_runs: delete(db, "workflow_run", STALE_WORKFLOW_RUNS, cutoff, limit)?,
+                reminders: delete(db, "reminder", STALE_REMINDERS, cutoff, limit)?,
             })
         })
         .await

@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use crate::{
     contract::{
         ActionGrantView, AgentInput, AgentView, OrchestraAction, OrchestraView, PANEL_LABEL,
-        ProjectView, RunStepView, RunView, TriggerInput, TriggerView,
+        ProjectView, ReminderView, RunStepView, RunView, TriggerInput, TriggerView,
     },
     orchestrator::Orchestrator,
 };
@@ -345,6 +345,43 @@ pub async fn orchestra_manage(
 ) -> Reply<OrchestraView> {
     panel(window.label())?;
     service.manage(&engine, request).await
+}
+
+/// Recordatorios pendientes y perdidos.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn reminder_list(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+) -> Reply<Vec<ReminderView>> {
+    panel(window.label())?;
+    Ok(engine
+        .reminders()
+        .await?
+        .into_iter()
+        .map(|r| ReminderView {
+            id: r.id,
+            text: r.text,
+            at: r.at,
+            lost: r.lost,
+        })
+        .collect())
+}
+
+/// Cancela un recordatorio pendiente o descarta uno perdido.
+///
+/// # Errores
+/// `denied` fuera del panel; `not_found` si ya no está; `storage`.
+#[tauri::command]
+pub async fn reminder_remove(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+    id: u32,
+) -> Reply<()> {
+    panel(window.label())?;
+    engine.remove_reminder(id).await
 }
 
 /// Registro paso a paso de una ejecución.

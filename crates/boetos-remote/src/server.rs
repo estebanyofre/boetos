@@ -77,6 +77,8 @@ pub trait RemoteHost: Send + Sync + 'static {
 
     /// Los recordatorios que todavía no sonaron.
     async fn reminders(&self) -> Result<Vec<Reminder>, String>;
+    /// Cancela un pendiente o descarta un perdido.
+    async fn remove_reminder(&self, id: u32) -> Result<(), String>;
 
     /// Crea un chat con ese nivel y proyecto (vacío: ninguno). `device` es la llave pública
     /// del aparato que lo pide, como en [`Device::id`].
@@ -566,6 +568,11 @@ async fn answer(
             .reminders()
             .await
             .map(|items| Response::Reminders { items }),
+        Request::RemoveReminder { id } => inner
+            .host
+            .remove_reminder(id)
+            .await
+            .map(|()| Response::ReminderRemoved),
         Request::Messages {
             before: Some(_),
             after: Some(_),

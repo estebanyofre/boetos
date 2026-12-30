@@ -202,7 +202,16 @@ max_tokens: number,
  * De 7 a 3650; `null` conserva todo.
  */
 keep_days: number | null, };
-export type HistoryCountView = { tasks: number, runs: number, tool_calls: number, workflow_runs: number, };
+export type HistoryCountView = { tasks: number, runs: number, tool_calls: number, workflow_runs: number, reminders: number, };
+export type ReminderView = { id: number, text: string,
+/**
+ * Cuándo sonaba o va a sonar, en segundos Unix.
+ */
+at: number,
+/**
+ * Su hora pasó sin que se pudiera avisar.
+ */
+lost: boolean, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**

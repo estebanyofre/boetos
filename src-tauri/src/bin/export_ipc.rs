@@ -80,6 +80,7 @@ fn main() -> io::Result<()> {
         contract::RunView::decl(&config),
         contract::LimitsView::decl(&config),
         contract::HistoryCountView::decl(&config),
+        contract::ReminderView::decl(&config),
         contract::RunStepView::decl(&config),
         contract::TriggerView::decl(&config),
         contract::CronPreview::decl(&config),

@@ -82,11 +82,20 @@ impl RemoteHost for Host {
         })
     }
 
+    async fn remove_reminder(&self, id: u32) -> Result<(), String> {
+        if id == 1 {
+            Ok(())
+        } else {
+            Err("not_found".into())
+        }
+    }
+
     async fn reminders(&self) -> Result<Vec<Reminder>, String> {
         Ok(vec![Reminder {
             id: 1,
             text: "Trámite".into(),
             at: 2_000_000_000,
+            lost: false,
         }])
     }
 
@@ -434,6 +443,8 @@ async fn a_paired_phone_reads_and_writes() {
     );
     assert_eq!(theme.palette["base"], "#000000");
     assert_eq!(phone.reminders().await.unwrap()[0].text, "Trámite");
+    phone.remove_reminder(1).await.unwrap();
+    assert!(phone.remove_reminder(2).await.is_err());
     let overview = phone.chats(None).await.unwrap();
     assert_eq!(overview.chats[0].title, "Uno");
     assert_eq!(

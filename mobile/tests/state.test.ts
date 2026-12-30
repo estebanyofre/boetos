@@ -234,10 +234,10 @@ test('las alarmas siguen a los recordatorios de la PC', () => {
   const now = 1_000_000;
   const { stale, upcoming } = reminderChanges(
     [at(1, 5_000), at(2, 5_000), at(3, 1_030), at(4, 500)],
-    [at(1, 5_000), at(5, 2_000), at(6, 999)],
+    [at(1, 5_000), at(5, 2_000), at(6, 999), { ...at(7, 3_000), lost: true }],
     now,
   );
-  // La 3 está por sonar y la 4 ya sonó: no se tocan.
+  // La 3 está por sonar y la 4 ya sonó: no se tocan. La 7, perdida en la PC, no se programa.
   assert.deepEqual(stale, [2]);
   assert.deepEqual(upcoming.map((item) => item.id), [1, 5]);
 });

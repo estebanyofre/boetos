@@ -1269,6 +1269,20 @@ pub struct HistoryCountView {
     pub tool_calls: u64,
     #[ts(type = "number")]
     pub workflow_runs: u64,
+    #[ts(type = "number")]
+    pub reminders: u64,
+}
+
+/// Un recordatorio pendiente o perdido.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ReminderView {
+    pub id: u32,
+    pub text: String,
+    /// Cuándo sonaba o va a sonar, en segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    /// Su hora pasó sin que se pudiera avisar.
+    pub lost: bool,
 }
 
 /// Paso del registro; `kind` ∈ model|action|result|note.

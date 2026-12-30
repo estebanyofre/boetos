@@ -97,7 +97,8 @@ de hacerla, proponé una skill o un hook que ayude a no repetir el error. \
 Solo contás con las acciones descriptas: no afirmes haber hecho nada que no hayas ejecutado.";
 
 /// Aviso del sistema operativo: título y texto.
-type AlertFn = Box<dyn Fn(&str, &str) + Send + Sync>;
+/// Muestra un aviso del sistema (título y texto) y dice si se pudo.
+type AlertFn = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
 /// Entrega al panel un chat nuevo (su id) y/o un texto a leer en voz alta.
 type InboxFn = Box<dyn Fn(Option<String>, Option<String>) + Send + Sync>;
 /// Reenvía al planificador de workflows el nombre y el detalle de un evento.
@@ -432,9 +433,15 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         {
             let app = app.clone();
             Box::new(move |title: &str, body: &str| {
-                if let Err(error) = app.notification().builder().title(title).body(body).show() {
-                    log_warn!("no se pudo mostrar el aviso del sistema: {error}");
-                }
+                app.notification()
+                    .builder()
+                    .title(title)
+                    .body(body)
+                    .show()
+                    .inspect_err(|error| {
+                        log_warn!("no se pudo mostrar el aviso del sistema: {error}")
+                    })
+                    .is_ok()
             })
         },
         {
@@ -688,18 +695,61 @@ impl Orchestrator {
         report
     }
 
+    /// Avisa de a uno los vencidos a `now` (segundos Unix): cada uno queda avisado recién después
+    /// de mostrarlo. Uno atrasado lleva su hora original.
+    async fn ring_due_reminders(&self, now: u64) {
+        loop {
+            let (due, lost) = match self.0.db.claim_due_reminder(now).await {
+                Ok(claim) => claim,
+                Err(error) => {
+                    log_warn!("recordatorios: no se pudieron leer: {error}");
+                    return;
+                }
+            };
+            if lost > 0 {
+                self.changed();
+            }
+            let Some(reminder) = due else { return };
+            let body = if now.saturating_sub(reminder.at) < 60 {
+                reminder.text
+            } else {
+                format!(
+                    "{} · {}",
+                    boetos_tasks::local_time(reminder.at),
+                    reminder.text
+                )
+            };
+            let shown = (self.0.alert)("Recordatorio", &body);
+            if let Err(error) = self.0.db.finish_reminder(reminder.id, shown, now).await {
+                log_warn!("recordatorios: no se pudo anotar el aviso: {error}");
+                return;
+            }
+            self.changed();
+        }
+    }
+
+    /// Pendientes y perdidos, para el panel y el teléfono.
+    pub async fn reminders(&self) -> Result<Vec<boetos_tasks::Reminder>, &'static str> {
+        self.0.db.open_reminders().await.map_err(|_| "storage")
+    }
+
+    /// Cancela un pendiente o descarta un perdido; `not_found` si ya no está.
+    pub async fn remove_reminder(&self, id: u32) -> Result<(), &'static str> {
+        match self.0.db.cancel_reminder(id).await {
+            Ok(()) => {
+                self.changed();
+                Ok(())
+            }
+            Err(RepositoryError::NotFound) => Err("not_found"),
+            Err(_) => Err("storage"),
+        }
+    }
+
     /// Hace sonar los recordatorios a su hora. Duerme hasta el próximo, como mucho una vuelta del
     /// reloj (así alcanza los que vencieron con la PC suspendida).
     async fn run_reminders(&self) {
         loop {
-            match self.0.db.take_due_reminders(now()).await {
-                Ok(due) => {
-                    for reminder in due {
-                        (self.0.alert)("Recordatorio", &reminder.text);
-                    }
-                }
-                Err(error) => log_warn!("recordatorios: no se pudieron leer: {error}"),
-            }
+            self.ring_due_reminders(now()).await;
             let next = self.0.db.pending_reminders().await.ok();
             let wait = next
                 .and_then(|pending| pending.first().map(|r| r.at))
@@ -2742,6 +2792,7 @@ impl Orchestrator {
                 match db.create_reminder(clip(&text, boetos_tasks::MAX_REMINDER_CHARS), at, now).await {
                     Ok(reminder) => {
                         self.0.reminders.notify_one();
+                        self.changed();
                         format!(
                             "Recordatorio {} programado para {}. Suena en esta computadora; en el teléfono, si la app se abre antes de esa hora.",
                             reminder.id,
@@ -2764,7 +2815,10 @@ impl Orchestrator {
                 Err(_) => return Err("Error de almacenamiento.".into()),
             },
             Action::CancelReminder { id } => match db.cancel_reminder(id).await {
-                Ok(()) => "Recordatorio cancelado.".into(),
+                Ok(()) => {
+                    self.changed();
+                    "Recordatorio cancelado.".into()
+                }
                 Err(_) => return Err("No hay un recordatorio pendiente con ese número.".into()),
             },
             Action::NewChat {
@@ -3341,6 +3395,29 @@ mod tests {
         engine_for(ProviderKind::Compatible, base, log).await
     }
 
+    #[tokio::test]
+    async fn a_late_reminder_shows_its_original_time_and_rings_once() {
+        let log = Arc::<Mutex<Vec<String>>>::default();
+        let (engine, db, _dir) = engine_logging(String::new(), log.clone()).await;
+        db.create_reminder("Tarde".into(), 1_000, 10).await.unwrap();
+        db.create_reminder("En hora".into(), 4_600, 10)
+            .await
+            .unwrap();
+        engine.ring_due_reminders(4_600).await;
+        engine.ring_due_reminders(4_600).await;
+        assert_eq!(
+            *log.lock().unwrap(),
+            [
+                format!(
+                    "alert:Recordatorio|{} · Tarde",
+                    boetos_tasks::local_time(1_000)
+                ),
+                "alert:Recordatorio|En hora".to_owned(),
+            ]
+        );
+        assert!(engine.reminders().await.unwrap().is_empty());
+    }
+
     async fn engine_for(
         kind: ProviderKind,
         base: String,
@@ -3378,7 +3455,8 @@ mod tests {
             {
                 let log = Arc::clone(&log);
                 Box::new(move |title: &str, body: &str| {
-                    log.lock().unwrap().push(format!("alert:{title}|{body}"))
+                    log.lock().unwrap().push(format!("alert:{title}|{body}"));
+                    true
                 })
             },
             {

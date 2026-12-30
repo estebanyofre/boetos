@@ -212,6 +212,8 @@ pub fn run() -> tauri::Result<()> {
             crate::limits_ipc::preview_retention,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
+            orchestra_ipc::reminder_list,
+            orchestra_ipc::reminder_remove,
             orchestra_ipc::cron_preview,
             crate::local_triggers::workflow_webhook_token,
             crate::local_triggers::workflow_webhook_status,

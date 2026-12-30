@@ -68,6 +68,8 @@ fn main() {
         "preview_retention",
         "orchestra_manage",
         "orchestra_run_steps",
+        "reminder_list",
+        "reminder_remove",
         "cron_preview",
         "workflow_list_models",
         "workflow_output_cap",

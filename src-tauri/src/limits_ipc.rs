@@ -121,11 +121,12 @@ async fn purge_expired(app: &AppHandle) {
         Ok(gone) if gone.is_empty() => {}
         Ok(gone) => {
             log_info!(
-                "retención de {days} días: se borraron {} tareas, {} ejecuciones, {} llamadas MCP y {} ejecuciones de workflows",
+                "retención de {days} días: se borraron {} tareas, {} ejecuciones, {} llamadas MCP, {} ejecuciones de workflows y {} recordatorios",
                 gone.tasks,
                 gone.runs,
                 gone.tool_calls,
-                gone.workflow_runs
+                gone.workflow_runs,
+                gone.reminders
             );
             shell::report(app.emit_to(PANEL_LABEL, ORCHESTRA_EVENT, ()));
         }
@@ -242,6 +243,7 @@ pub async fn preview_retention(
         runs: count.runs,
         tool_calls: count.tool_calls,
         workflow_runs: count.workflow_runs,
+        reminders: count.reminders,
     })
 }
 
