@@ -17,7 +17,8 @@ use boetos_remote::{
     Reminder, RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
 };
 use boetos_tasks::{
-    ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, SqliteRepository,
+    ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, RepositoryError,
+    SqliteRepository,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -213,6 +214,28 @@ fn summary(chat: Conversation) -> ChatSummary {
     }
 }
 
+/// Crea un chat remoto con su título, nivel y proyecto (vacío significa ninguno).
+/// Devuelve el chat y si el nivel difiere del predeterminado, o un código remoto de error.
+async fn create_chat(
+    db: &SqliteRepository,
+    title: &str,
+    approval: &str,
+    project: &str,
+) -> Result<(ChatSummary, bool), String> {
+    let title: String = title.trim().chars().take(TITLE_CHARS).collect();
+    let approval = ApprovalLevel::parse(approval).ok_or("invalid_input")?;
+    let project = (!project.is_empty()).then(|| project.to_owned());
+    let (chat, changed) = db
+        .create_configured_conversation(&title, approval, project)
+        .await
+        .map_err(|error| match error {
+            RepositoryError::NotFound => "not_found",
+            RepositoryError::InvalidInput => "invalid_input",
+            _ => "storage",
+        })?;
+    Ok((summary(chat), changed))
+}
+
 /// Cambia nivel y proyecto de un chat; lo que venga en `None` queda igual.
 async fn configure_chat(
     db: &dyn ConversationRepository,
@@ -372,7 +395,7 @@ impl Host {
         Ok(remote_message(reply))
     }
 
-    /// Guarda un mensaje de la persona, lo muestra en el panel y lo confirma al celular.
+    /// Guarda la decisión de una tarjeta y la confirma; `storage` si no se pudo guardar.
     async fn write(
         &self,
         chat: &str,
@@ -384,14 +407,27 @@ impl Host {
             .append_message(chat, MessageRole::User, text)
             .await
             .map_err(storage)?;
-        shell::report(
-            self.app
-                .emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()),
-        );
+        Ok(self.accept(message, true, progress))
+    }
+
+    /// Confirma que la PC guardó `message`. Emite al panel solo las inserciones nuevas.
+    fn accept(
+        &self,
+        message: Message,
+        inserted: bool,
+        progress: &mpsc::UnboundedSender<Progress>,
+    ) -> RemoteMessage {
+        if inserted {
+            shell::report(self.app.emit_to(
+                PANEL_LABEL,
+                CONVERSATION_MESSAGE_EVENT,
+                message.clone(),
+            ));
+        }
         // Que el celular ya no esté escuchando no detiene la respuesta.
         let message = remote_message(message);
         let _ = progress.send(Progress::Accepted(message.clone()));
-        Ok(message)
+        message
     }
 }
 
@@ -436,6 +472,7 @@ impl RemoteHost for Host {
             .collect())
     }
 
+    /// Valida y crea el chat configurado; anota el nivel si difiere del predeterminado.
     async fn create(
         &self,
         device: &str,
@@ -443,12 +480,8 @@ impl RemoteHost for Host {
         approval: String,
         project: String,
     ) -> Result<ChatSummary, String> {
-        let title: String = title.trim().chars().take(TITLE_CHARS).collect();
-        let created = self.db.create_conversation(&title).await.map_err(storage)?;
-        let default = self.db.default_approval().await.map_err(storage)?;
-        let chat =
-            configure_chat(self.db.as_ref(), &created.id, Some(approval), Some(project)).await?;
-        if chat.approval != default.as_str() {
+        let (chat, changed) = create_chat(&self.db, &title, &approval, &project).await?;
+        if changed {
             note_level(&self.store, device, &chat.id, &chat.approval);
             self.changed();
         }
@@ -476,18 +509,36 @@ impl RemoteHost for Host {
         Ok(page(messages))
     }
 
+    /// Reserva el chat y guarda el mensaje con el UUID del intento y su dispositivo.
+    /// Si ya estaba guardado lo confirma sin volver a llamar al proveedor; propaga los
+    /// códigos de validación, reserva, persistencia o respuesta al teléfono.
     async fn send(
         &self,
         device: String,
         chat: String,
         text: String,
+        request_id: String,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
+        let request_id = uuid::Uuid::parse_str(&request_id).map_err(|_| "invalid_input")?;
         let service = self.app.state::<ChatService>();
         let orchestrator = self.app.state::<Orchestrator>();
         // Primero la reserva: en un chat ocupado no se guarda nada.
         let lease = service.claim_under(&self.phone(&device), &chat)?;
-        self.write(&chat, &text, &progress).await?;
+        let key = Sha256::digest(format!("{device}:{request_id}").as_bytes());
+        let (message, inserted) = self
+            .db
+            .append_phone_message(&chat, format!("phone:{}", hex(&key)), &text)
+            .await
+            .map_err(|error| match error {
+                RepositoryError::NotFound => "not_found",
+                RepositoryError::RequestConflict => "invalid_input",
+                _ => "storage",
+            })?;
+        let message = self.accept(message, inserted, &progress);
+        if !inserted {
+            return Ok(message);
+        }
         self.answer(&orchestrator, lease, &progress).await
     }
 
@@ -827,6 +878,64 @@ mod tests {
         let other = key_reference(Some(Path::new("C:/prueba")));
         assert_ne!(other, KEY_REFERENCE);
         assert!(node_key(&store, &other).is_ok());
+    }
+
+    #[tokio::test]
+    /// Un proyecto borrado, o un nivel inválido, no dejan un chat a medio configurar.
+    async fn a_phone_cannot_create_a_chat_with_invalid_configuration() {
+        let db = SqliteRepository::open(&temporary().join("t.db"))
+            .await
+            .unwrap();
+        assert_eq!(
+            create_chat(&db, "Uno", "automatic", "no-existe").await,
+            Err("not_found".into())
+        );
+        assert_eq!(
+            create_chat(&db, "Uno", "total", "").await,
+            Err("invalid_input".into())
+        );
+        assert!(db.list_conversations().await.unwrap().is_empty());
+
+        let project = db
+            .create_project("Uno".into(), temporary().to_string_lossy().into_owned(), 1)
+            .await
+            .unwrap();
+        let (chat, changed) = create_chat(&db, " Uno ", "automatic", &project.id)
+            .await
+            .unwrap();
+        assert!(changed);
+        assert_eq!(chat.title, "Uno");
+        assert_eq!(chat.approval, "automatic");
+        assert_eq!(chat.project, project.id);
+    }
+
+    #[tokio::test]
+    /// Si se perdió `Accepted`, repetir el id devuelve el mensaje original sin agregar otro.
+    async fn a_phone_retry_after_a_lost_confirmation_writes_only_one_message() {
+        let file = temporary().join("t.db");
+        let db = SqliteRepository::open(&file).await.unwrap();
+        let chat = db.create_conversation("Uno").await.unwrap();
+        let (first, second) = tokio::join!(
+            db.append_phone_message(&chat.id, "phone:original".into(), "hola"),
+            db.append_phone_message(&chat.id, "phone:original".into(), "hola"),
+        );
+        let (first, inserted_first) = first.unwrap();
+        let (second, inserted_second) = second.unwrap();
+        assert_ne!(inserted_first, inserted_second);
+        assert_eq!(first.id, second.id);
+        let db = SqliteRepository::open(&file).await.unwrap();
+        let (replayed, inserted) = db
+            .append_phone_message(&chat.id, first.id.clone(), "hola")
+            .await
+            .unwrap();
+        assert!(!inserted);
+        assert_eq!(first.id, replayed.id);
+        assert!(matches!(
+            db.append_phone_message(&chat.id, first.id, "otro mensaje")
+                .await,
+            Err(RepositoryError::RequestConflict)
+        ));
+        assert_eq!(db.messages(&chat.id).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

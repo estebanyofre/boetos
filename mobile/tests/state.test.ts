@@ -1,9 +1,83 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, reminderChanges, LOCK_AFTER_MS, mustLock, open, progress, start, visibleDraft, type Chat } from '../src/state.ts';
+import { dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, reminderChanges, LOCK_AFTER_MS, mustLock, open, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession } from '../src/state.ts';
 
 const message = (id: string, ordinal: number, role = 'user', chat = 'c1'): Message =>
   ({ id, ordinal, role, chat, content: id });
+
+const chat = (id: string): Chat => ({ id, title: id, approval: 'semi_automatic', project: '' });
+
+test('volver mientras se crea el chat no interrumpe ni duplica el envío', async () => {
+  const session: ChatSession = { rooms: {}, selected: null };
+  const room = selectRoom(session, null, 'manual', 'p');
+  room.text = 'hola';
+  const creation = Promise.withResolvers<Chat>();
+  const calls: string[][] = [];
+  const transport = {
+    create: () => creation.promise,
+    send: async (id: string, text: string) => {
+      calls.push([id, text]);
+      return message('respuesta', 2, 'assistant');
+    },
+  };
+  const sending = sendMessage(session, room, transport);
+  assert.equal(await sendMessage(session, room, transport), undefined);
+  selectRoom(session, chat('otro'), 'manual');
+  creation.resolve(chat('c1'));
+  await sending;
+  assert.deepEqual(calls, [['c1', 'hola']]);
+  assert.equal(session.selected?.conversation.chat, 'otro');
+  assert.equal(selectRoom(session, chat('c1'), 'manual'), room);
+  assert.equal(room.text, '');
+});
+
+test('un corte conserva el texto exacto de su chat y reintenta con el mismo id', async () => {
+  const session: ChatSession = { rooms: {}, selected: null };
+  const room = selectRoom(session, chat('c1'), 'manual');
+  room.text = '  hola\n';
+  const pending = Promise.withResolvers<Message>();
+  const requestIds: string[] = [];
+  const sending = sendMessage(session, room, {
+    create: async () => assert.fail('el chat ya existe'),
+    send: (_chat, text, requestId) => {
+      assert.equal(text, 'hola');
+      requestIds.push(requestId);
+      return pending.promise;
+    },
+  });
+  const other = selectRoom(session, chat('c2'), 'manual');
+  other.text = 'otro borrador';
+  pending.reject('unreachable');
+  await assert.rejects(sending, (error) => error === 'unreachable');
+  assert.equal(other.text, 'otro borrador');
+  assert.equal(room.text, '  hola\n');
+  assert.equal(room.sendError, 'unreachable');
+  await sendMessage(session, room, {
+    create: async () => assert.fail('el chat ya existe'),
+    send: async (_chat, _text, requestId, update) => {
+      requestIds.push(requestId);
+      update({ kind: 'accepted', message: message('hola', 1) });
+      room.text = 'siguiente';
+      return message('respuesta', 2, 'assistant');
+    },
+  });
+  assert.equal(requestIds[0], requestIds[1]);
+  assert.equal(room.text, 'siguiente');
+  assert.equal(room.sendError, null);
+});
+
+test('los borradores y su configuración se conservan entre chats y al bloquear', () => {
+  const session: ChatSession = { rooms: {}, selected: null };
+  const room = selectRoom(session, chat('c1'), 'manual');
+  room.text = 'borrador uno';
+  const newRoom = selectRoom(session, null, 'manual', 'p');
+  newRoom.text = 'chat por crear';
+  newRoom.config.approval = 'automatic';
+  assert.equal(selectRoom(session, chat('c1'), 'manual').text, 'borrador uno');
+  assert.equal(selectRoom(session, null, 'semi_automatic', 'p').config.approval, 'automatic');
+  assert.equal(session.selected?.text, 'chat por crear');
+  assert.notEqual(selectRoom(session, null, 'manual').text, newRoom.text);
+});
 
 test('un chat nuevo toma el id de la PC y la respuesta reemplaza al borrador', () => {
   let state = start(open(null));
@@ -83,6 +157,7 @@ test('desde el teléfono se deciden las tarjetas de acciones y herramientas, sin
 test('el título de un chat nuevo sale de la primera línea del mensaje', () => {
   assert.equal(titleOf('  Hola, ¿cómo estás?\nY más texto  '), 'Hola, ¿cómo estás?');
   assert.equal(titleOf('x'.repeat(80)).length, 60);
+  assert.equal(titleOf(`${'x'.repeat(59)}😀!`), `${'x'.repeat(59)}😀`);
 });
 
 test('las alarmas siguen a los recordatorios de la PC', () => {

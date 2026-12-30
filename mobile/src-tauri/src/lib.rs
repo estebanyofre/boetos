@@ -224,17 +224,20 @@ fn forwarded(event: Progress) -> Event {
     }
 }
 
-/// Sin plazo total: una respuesta puede tardar minutos y la conexión detecta sola su corte.
+/// Envía texto con el UUID del intento (el mismo al reintentar) y transmite su progreso.
+/// Devuelve la respuesta o el mensaje ya guardado si fue un reintento. Sin plazo total;
+/// si falla la conexión o la PC rechaza el envío, devuelve el código para la pantalla.
 #[tauri::command]
 async fn send(
     session: State<'_, Session>,
     chat: String,
     text: String,
+    request_id: String,
     progress: Channel<Event>,
 ) -> Reply<RemoteMessage> {
     let client = session.client().await?;
     client
-        .send(&chat, &text, |event| {
+        .send(&chat, &text, &request_id, |event| {
             let _ = progress.send(forwarded(event));
         })
         .await

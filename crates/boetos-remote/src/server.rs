@@ -101,13 +101,15 @@ pub trait RemoteHost: Send + Sync + 'static {
     /// entrar en una trama.
     async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String>;
 
-    /// Guarda `text`, pide la respuesta y la devuelve ya guardada. Se ejecuta aparte de la
-    /// conexión: termina aunque el celular se desconecte.
+    /// Guarda `text`, pide la respuesta y la devuelve ya guardada. Un reintento con el mismo
+    /// `request_id` del mismo `device` devuelve el mensaje guardado sin repetir la respuesta.
+    /// Se ejecuta aparte de la conexión: termina aunque el celular se desconecte.
     async fn send(
         &self,
         device: String,
         chat: String,
         text: String,
+        request_id: String,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String>;
 
@@ -559,13 +561,17 @@ async fn answer(
             .await
             .map(|chat| Response::Chat { chat }),
         Request::Cancel { chat } => inner.host.cancel(&chat).await.map(|()| Response::Cancelled),
-        Request::Send { chat, text } => {
-            if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
+        Request::Send {
+            chat,
+            text,
+            request_id,
+        } => {
+            if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES || request_id.len() != 36 {
                 Err("invalid_input".to_owned())
             } else {
                 let host = Arc::clone(&inner.host);
                 stream(&mut send, |progress| async move {
-                    host.send(device, chat, text, progress).await
+                    host.send(device, chat, text, request_id, progress).await
                 })
                 .await
             }

@@ -7,7 +7,7 @@ use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Un cambio incompatible del protocolo cambia el número.
-pub(crate) const ALPN: &[u8] = b"boetos/remote/2";
+pub(crate) const ALPN: &[u8] = b"boetos/remote/3";
 /// Tope de una trama en cualquier sentido.
 pub(crate) const MAX_FRAME: usize = 4 * 1024 * 1024;
 /// Tope del pedido de un aparato todavía sin vincular.
@@ -46,6 +46,8 @@ pub(crate) enum Request {
     Send {
         chat: String,
         text: String,
+        /// UUID de este envío; el teléfono conserva el mismo al reintentar.
+        request_id: String,
     },
     /// Decidir una tarjeta; `decision` es `once` o `reject`.
     Resolve {
