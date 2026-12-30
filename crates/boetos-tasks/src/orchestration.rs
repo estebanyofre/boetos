@@ -185,6 +185,8 @@ pub struct Run {
     /// Chat del que salió o donde dejó sus tarjetas.
     pub conversation_id: Option<String>,
     pub source: RunSource,
+    /// Origen inicial, heredado del padre. Una delegación que nace en el chat tiene raíz `Chat`.
+    pub root_source: RunSource,
     pub goal: String,
     pub state: RunState,
     pub result: Option<String>,

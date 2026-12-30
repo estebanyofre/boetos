@@ -32,6 +32,8 @@ La migración 0021 (TK #98) registra el consumo y los topes. `agent_run` suma pr
 
 La migración 0022 (TK #147) guarda en `agent` el perfil con el que corre (`profile_id`, vacío sin perfil; no es clave foránea: un perfil borrado deja al agente sin poder correr hasta que la persona elija otro) y en `agent_run` el perfil y el nivel de razonamiento usados. La 0023 marca los agentes temporales (`agent.temporary`): admiten una ejecución, no admiten disparadores y, al terminar, dejan de listarse sin borrarse. La 0024 (TK #148) suma a `agent_run` la tarea que exige resultado con esquema (`result_task`), su versión (`result_schema`) y el informe de validación en JSON (`result_report`). La 0025 (TK #165) agrega `conversation.project_id`, el proyecto en cuya carpeta trabaja el agente en ese chat ([ADR-0019](adr/0019-chats-de-proyecto.md)). La 0027 (TK #194) suma `conversation.last_activity`, que se actualiza al insertar mensajes y ordena la lista del teléfono.
 
+La migración 0028 (TK #197) agrega `agent_run.root_source`, el origen inicial que cada delegación hereda. Se conserva aunque se borre un antepasado de la cadena. Al migrar se recupera el origen de las cadenas aún presentes.
+
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context
@@ -276,6 +278,7 @@ erDiagram
       TEXT conversation_id FK
       TEXT approval
       TEXT source
+      TEXT root_source
       TEXT goal
       TEXT state
       TEXT result

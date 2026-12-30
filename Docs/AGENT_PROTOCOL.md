@@ -137,6 +137,8 @@ Una skill es texto con instrucciones: no ejecuta nada ni concede permisos. La pe
 
 Un **schedule** despierta a un agente según una expresión cron en hora local (como mínimo cada 60 segundos); un **hook**, cuando ocurre `app_started`, `run_completed`, `run_failed` o `conversation_message`. Cada automatización tiene su propio nivel de aprobación. Lo que propone un agente no se dispara hasta estar aprobado. Solo corren con la app abierta y lo perdido se descarta. Los workflows tienen [disparadores propios](WORKFLOWS.md#disparadores).
 
+Una ejecución iniciada por un hook y todas sus delegaciones, a cualquier profundidad, guardan ese origen raíz. Al terminar no emiten `run_completed` ni `run_failed` para hooks de agentes ni para `trigger.hook` de workflows, aunque se haya purgado la ejecución que originó la cadena. Si fallan, la persona recibe el aviso habitual. Una delegación iniciada desde el chat sí emite esos eventos.
+
 ## Proyectos
 
 La persona registra **proyectos**: carpetas de trabajo con nombre único (sin distinguir mayúsculas, de hasta 60 caracteres) y ruta absoluta canónica que debe existir. Boetos solo los mira: `list_projects` los enumera y `project_status` resume `git status` y los archivos modificados en los últimos 15 minutos, sin recorrer dependencias ni artefactos. Quitar un proyecto no toca la carpeta.

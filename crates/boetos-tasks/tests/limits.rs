@@ -292,6 +292,7 @@ async fn runs_from_before_the_usage_columns_keep_working() {
          DROP TABLE reminder;
              DROP TRIGGER conversation_activity_on_create; DROP TRIGGER conversation_activity_on_message;
              DROP INDEX conversation_activity_idx; ALTER TABLE conversation DROP COLUMN last_activity;
+             ALTER TABLE agent_run DROP COLUMN root_source;
              PRAGMA user_version=20;",
         )
         .unwrap();

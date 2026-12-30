@@ -23,7 +23,7 @@ Solo se dispara un workflow `active`, y solo con la app abierta.
 | `trigger.schedule` | Cron en hora local. `catchup` decide qué hacer con lo perdido por apagado o suspensión: `skip`, `once` o `all`. |
 | `trigger.interval` | Relativo al último run. |
 | `trigger.poll` | Mide cada cierto tiempo y sigue solo si el resultado cambió (`changed`, `unique`, `greatest`); `for` pide que el cambio se sostenga. La primera medición solo fija la referencia. El cursor se confirma si el run terminó bien. |
-| `trigger.hook` | Eventos de la app más `workflow_finished` y `workflow_failed`, sin ciclos. |
+| `trigger.hook` | Eventos de la app más `workflow_finished` y `workflow_failed`, sin ciclos. Los [hooks de agentes y sus delegaciones](AGENT_PROTOCOL.md#disparadores) no emiten `run_completed` ni `run_failed`. |
 | `trigger.webhook` | `POST http://127.0.0.1:47821/w/<workflow>/<disparador>` con la cabecera `x-boetos-token`. Solo escucha en el equipo. El token se genera en la ventana y se muestra una sola vez; generar otro anula el anterior. |
 | `trigger.file_watch` | Sondea cada segundo una ruta de `permissions.fs`; la primera foto solo fija la referencia. |
 

@@ -100,6 +100,8 @@ Solo contás con las acciones descriptas: no afirmes haber hecho nada que no hay
 type AlertFn = Box<dyn Fn(&str, &str) + Send + Sync>;
 /// Entrega al panel un chat nuevo (su id) y/o un texto a leer en voz alta.
 type InboxFn = Box<dyn Fn(Option<String>, Option<String>) + Send + Sync>;
+/// Reenvía al planificador de workflows el nombre y el detalle de un evento.
+type ForwardHookFn = Box<dyn Fn(&str, &str) + Send + Sync>;
 type Boxed = Pin<Box<dyn Future<Output = ()> + Send>>;
 type ProviderFuture = Pin<Box<dyn Future<Output = Result<Provider, &'static str>> + Send>>;
 
@@ -124,6 +126,7 @@ struct Inner {
     alert: AlertFn,
     /// Avisa al panel de un chat nuevo (id) y/o de un texto para decir en voz alta.
     inbox: InboxFn,
+    forward_hook: ForwardHookFn,
     /// Entrega el proveedor vigente (configuración y clave) en cada llamada.
     provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
     /// Ejecuciones en cola o corriendo, desde que se crean hasta que se guarda su final.
@@ -450,6 +453,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
                 Box::pin(async move { app.state::<ChatService>().provider().await })
             })
         },
+        Box::new(crate::workflow_ipc::forward_hook),
     );
     if let Ok(dir) = crate::data_dir::resolve(app) {
         let catalog = dir.join("modelos.json");
@@ -490,13 +494,15 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
 }
 
 impl Orchestrator {
-    /// Arma el motor con sus dos puertas al exterior (aviso al panel y proveedor).
+    /// Arma el motor sobre `db`. Los puertos reciben cambios, avisos del sistema, entregas
+    /// al panel y eventos para workflows, o devuelven el proveedor vigente con su configuración.
     fn build(
         db: Arc<SqliteRepository>,
         notify: Box<dyn Fn() + Send + Sync>,
         alert: AlertFn,
         inbox: InboxFn,
         provider: Box<dyn Fn() -> ProviderFuture + Send + Sync>,
+        forward_hook: ForwardHookFn,
     ) -> Self {
         Self(Arc::new(Inner {
             db,
@@ -506,6 +512,7 @@ impl Orchestrator {
             alert,
             inbox,
             provider,
+            forward_hook,
             sources: Mutex::default(),
             delegations: Mutex::default(),
             stage: OnceLock::new(),
@@ -741,11 +748,11 @@ impl Orchestrator {
         }
     }
 
-    /// Dispara los hooks aprobados que escuchan `event`, y reenvía el evento
-    /// a los hooks de workflows (`trigger.hook`): comparten los mismos
-    /// nombres de evento, pero no los topes ni la persistencia.
+    /// Despacha un `event` de la app con su `detail` a los hooks aprobados de agentes y de
+    /// workflows (`trigger.hook`). El llamador filtra los cierres originados por hooks antes
+    /// de llegar acá. Si falla el almacenamiento, lo registra y omite los hooks de agentes.
     async fn fire_event(&self, event: &str, detail: &str) {
-        crate::workflow_ipc::forward_hook(event, detail);
+        (self.0.forward_hook)(event, detail);
         let hooks = match self.0.db.claim_hooks(event.to_owned(), now()).await {
             Ok(hooks) => hooks,
             Err(error) => {
@@ -941,7 +948,8 @@ impl Orchestrator {
         closed
     }
 
-    /// Corre una ejecución hasta su estado final y avisa a los hooks.
+    /// Corre la ejecución `id` hasta su estado final (o hasta cancelar `token`). Avisa a la
+    /// persona de un fallo confirmado y publica el resultado solo si no se originó en un hook.
     async fn execute_run(&self, id: String, token: CancellationToken) {
         let started = match self.permit(&token).await {
             Some(permit) => {
@@ -973,37 +981,34 @@ impl Orchestrator {
             "orquestación: ejecución {id} terminó como {}",
             state.as_str()
         );
-        let closed = self.close(&id, state, result, error).await;
-        if let Ok(Some(run)) = &closed
-            && run.source == RunSource::Schedule
-            && state == RunState::Completed
-        {
-            self.deliver_schedule_result(run).await;
+        let Ok(Some(run)) = self.close(&id, state, result, error).await else {
+            return;
+        };
+        if run.source == RunSource::Schedule && state == RunState::Completed {
+            self.deliver_schedule_result(&run).await;
         }
-        if let Ok(Some(run)) = closed
-            && run.source != RunSource::Hook
-            && state != RunState::Cancelled
-        {
-            let event = if state == RunState::Completed {
-                "run_completed"
-            } else {
-                "run_failed"
-            };
-            if state == RunState::Failed {
-                (self.0.alert)(
-                    Text::AgentFailed.get(),
-                    &format!("{}: {}", run.agent_name, clip(&run.goal, 80)),
-                );
-            }
-            let outcome = run.result.as_deref().or(run.error.as_deref()).unwrap_or("");
-            let detail = format!(
-                "Agente «{}», objetivo: {}\nResultado: {}",
-                run.agent_name,
-                clip(&run.goal, 300),
-                clip(outcome, 600)
+        if state == RunState::Failed {
+            (self.0.alert)(
+                Text::AgentFailed.get(),
+                &format!("{}: {}", run.agent_name, clip(&run.goal, 80)),
             );
-            self.fire_event(event, &detail).await;
         }
+        if run.root_source == RunSource::Hook || state == RunState::Cancelled {
+            return;
+        }
+        let event = if state == RunState::Completed {
+            "run_completed"
+        } else {
+            "run_failed"
+        };
+        let outcome = run.result.as_deref().or(run.error.as_deref()).unwrap_or("");
+        let detail = format!(
+            "Agente «{}», objetivo: {}\nResultado: {}",
+            run.agent_name,
+            clip(&run.goal, 300),
+            clip(outcome, 600)
+        );
+        self.fire_event(event, &detail).await;
     }
 
     /// Espera a que termine la ejecución `id`, hasta `limit`, y la describe para el modelo.
@@ -3348,6 +3353,7 @@ mod tests {
                     })
                 })
             }),
+            Box::new(move |event, _| log.lock().unwrap().push(format!("hook:{event}"))),
         );
         (engine, db, dir)
     }
@@ -5370,6 +5376,156 @@ mod tests {
             runs.iter().all(|r| r.state.is_terminal()).then_some(runs)
         })
         .await
+    }
+
+    /// Crea un agente para la cadena de prueba; `can_delegate` habilita el siguiente nivel.
+    async fn hook_test_agent(db: &SqliteRepository, name: &str, can_delegate: bool) -> Agent {
+        db.create_agent(
+            AgentDraft {
+                name: name.into(),
+                system_prompt: "Cumplí el objetivo.".into(),
+                model: String::new(),
+                max_steps: 3,
+                can_delegate,
+                profile_id: String::new(),
+            },
+            2,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Registra un hook ya aprobado, con `goal` como prompt y el nombre del evento como nombre.
+    async fn hook_test_trigger(db: &SqliteRepository, agent: Agent, event: &str, goal: &str) {
+        db.create_trigger(
+            TriggerDraft {
+                kind: TriggerKind::Hook,
+                name: event.into(),
+                agent_id: Some(agent.id),
+                prompt: goal.into(),
+                cron: None,
+                event: Some(event.into()),
+                approval: ApprovalLevel::Automatic,
+            },
+            Origin::User,
+            3,
+        )
+        .await
+        .unwrap();
+    }
+
+    /// Devuelve una acción de delegación para el modelo falso.
+    fn hook_test_delegate(agent: &str, goal: &str) -> String {
+        let action = serde_json::json!({"action": "delegate", "agent": agent, "goal": goal});
+        format!("```boetos-action\n{action}\n```")
+    }
+
+    /// Un chat despierta el hook una vez y la delegación del hook no lo vuelve a despertar.
+    #[tokio::test]
+    async fn hook_lineage_does_not_retrigger_but_chat_delegation_does() {
+        let base = fake_model(|body| {
+            if body.contains("Resultado de tus acciones") {
+                "Terminé de delegar.".into()
+            } else if body.contains("encargo-desde-chat") {
+                hook_test_delegate("Ayudante", "trabajo-del-chat")
+            } else if body.contains("objetivo-del-hook") {
+                hook_test_delegate("Ayudante", "trabajo-del-hook")
+            } else {
+                "Listo.".into()
+            }
+        })
+        .await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (engine, db, _dir) = engine_logging(base, Arc::clone(&log)).await;
+        hook_test_agent(&db, "Ayudante", false).await;
+        let agent = hook_test_agent(&db, "Receptor", true).await;
+        hook_test_trigger(&db, agent, "run_completed", "objetivo-del-hook").await;
+
+        let chat = db.create_conversation("Charla").await.unwrap();
+        engine
+            .converse_in(
+                &engine.main_agent().await.unwrap(),
+                user("encargo-desde-chat"),
+                None,
+                Some(&chat.id),
+                &engine.token(),
+                &mut |_| {},
+            )
+            .await
+            .unwrap();
+
+        wait_for(async || {
+            db.runs(50)
+                .await
+                .unwrap()
+                .iter()
+                .any(|run| run.goal == "trabajo-del-hook" && run.state == RunState::Completed)
+                .then_some(())
+        })
+        .await;
+        // El cierre se guarda antes de despachar el evento: dejá que el reenvío tenga lugar.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let hook_count = db
+            .runs(50)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|run| run.source == RunSource::Hook)
+            .count();
+        assert_eq!(hook_count, 1, "el hook se volvió a disparar");
+        assert_eq!(*log.lock().unwrap(), ["hook:run_completed"]);
+    }
+
+    /// Una nieta de un hook que falla se anuncia a la persona sin despertar ningún otro hook.
+    #[tokio::test]
+    async fn hook_lineage_suppresses_nested_failure_events_but_alerts_the_user() {
+        let base = fake_http(|body| {
+            let text = if body.contains("Resultado de tus acciones") {
+                "Terminé de delegar.".into()
+            } else if body.contains("objetivo-de-raiz") {
+                hook_test_delegate("Intermedio", "objetivo-intermedio")
+            } else if body.contains("objetivo-intermedio") {
+                hook_test_delegate("Hoja", "objetivo-fallido")
+            } else {
+                return (400, "{}".into());
+            };
+            let content = serde_json::to_string(&text).unwrap();
+            (
+                200,
+                format!("data: {{\"choices\":[{{\"delta\":{{\"content\":{content}}}}}]}}\n\ndata: [DONE]\n\n"),
+            )
+        })
+        .await;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (engine, db, _dir) = engine_logging(base, Arc::clone(&log)).await;
+        let root = hook_test_agent(&db, "Raíz", true).await;
+        hook_test_agent(&db, "Intermedio", true).await;
+        hook_test_agent(&db, "Hoja", false).await;
+        hook_test_trigger(&db, root, "app_started", "objetivo-de-raiz").await;
+        engine.fire_event("app_started", "").await;
+
+        wait_for(async || {
+            log.lock()
+                .unwrap()
+                .iter()
+                .any(|entry| {
+                    entry.starts_with("alert:") && entry.ends_with("Hoja: objetivo-fallido")
+                })
+                .then_some(())
+        })
+        .await;
+        let runs = all_closed(&db).await;
+        assert_eq!(runs.len(), 3);
+        assert!(runs.iter().any(|run| run.goal == "objetivo-fallido"
+            && run.state == RunState::Failed
+            && run.parent_run_id.is_some()));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let entries = log.lock().unwrap();
+        let forwarded: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.starts_with("hook:"))
+            .collect();
+        assert_eq!(forwarded, ["hook:app_started"]);
     }
 
     #[tokio::test]
