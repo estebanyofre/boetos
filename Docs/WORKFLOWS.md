@@ -60,7 +60,7 @@ Activar un workflow le permite usar las herramientas de `permissions.mcp`, suyas
 
 Una sola instancia, creada al abrirla por primera vez desde el panel, la bandeja o la tarjeta del agente. Cerrarla la oculta y recuerda tamaño y posición.
 
-- **Editar.** Paleta con la misma búsqueda del agente (Ctrl+K), conexiones que rechazan ciclos y puertos inválidos, formularios generados desde el esquema de cada componente, validación en vivo, deshacer, notas, agrupar en sub-workflow y vista de pasos para teclado y lector de pantalla.
+- **Editar.** Paleta con la misma búsqueda del agente (Ctrl+K), conexiones que rechazan ciclos y puertos inválidos, formularios generados desde el esquema de cada componente, validación en vivo, deshacer, notas, agrupar en sub-workflow y vista de pasos para teclado y lector de pantalla. La selección es una sola: lo resaltado es lo que muestra el inspector y lo que se copia o borra. Lo elegido se mueve arrastrando o con las flechas. El JSON escrito y sin aplicar cuenta como cambio pendiente: se aplica al guardar, al salir de esa vista o antes de cualquier otro cambio, y si no se puede leer se explica el motivo. Abrir otro workflow, también desde el chat, pregunta qué hacer con lo pendiente.
 - **Guardar** crea una versión en borrador; ampliar permisos pide confirmación. Las posiciones y notas no cuentan como contenido.
 - **Trazas.** Elegir un run dibuja el camino recorrido y muestra entrada, salida, error e intentos de cada paso. Los secretos reconocibles por nombre se tapan en la entrada; las salidas no se tapan.
 

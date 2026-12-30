@@ -1,6 +1,7 @@
 /**
  * Estado del editor de workflows (TK #58): la definición en edición, el historial
- * para deshacer y rehacer, la selección, las salidas fijadas y el guardado.
+ * para deshacer y rehacer, el JSON sin aplicar, las salidas fijadas y el guardado. La selección es
+ * una sola, `wf.selection`, para que lo resaltado sea lo que se inspecciona, copia y borra.
  *
  * La verdad sigue siendo la definición guardada: aquí vive un borrador local que
  * `save` convierte en versión nueva (que vuelve a `draft` y exige aprobación).
@@ -28,7 +29,10 @@ export const ed = $state({
   savedId: null as string | null,
   dirty: false,
   issues: [] as Issue[],
-  selection: [] as string[],
+  /** Texto escrito en la vista JSON y todavía sin aplicar; `null` si no hay. */
+  json: null as string | null,
+  /** Por qué no se pudo aplicar `json`: clave `wf.` o el mensaje del lector. */
+  jsonError: null as string | null,
   /** Salidas fijadas por nodo, solo para ensayos en seco. */
   pins: {} as Record<string, unknown>,
   past: [] as string[],
@@ -97,7 +101,8 @@ export async function startEdit(def: Workflow, savedId: string | null) {
   ed.dirty = savedId === null;
   ed.past = [];
   ed.future = [];
-  ed.selection = [];
+  ed.json = ed.jsonError = null;
+  wf.selection = [];
   ed.pins = {};
   ed.widening = false;
   ed.message = null;
@@ -111,15 +116,44 @@ export function stopEdit() {
   ed.def = null;
   ed.dirty = false;
   ed.issues = [];
-  ed.selection = [];
+  ed.json = ed.jsonError = null;
+  wf.selection = [];
   ed.palette = null;
   ed.past = [];
   ed.future = [];
 }
 
+/** Hay algo que se perdería al cerrar: cambios sin guardar o JSON sin aplicar. */
+export const pending = () => ed.dirty || ed.json !== null;
+
+/**
+ * Aplica el JSON escrito a mano, si lo hay. Todo cambio y el guardado pasan antes por acá, así
+ * nada lo pisa. `false` si no se puede leer: el texto queda y se muestra el motivo.
+ */
+export function flushJson(): boolean {
+  const text = ed.json;
+  if (text === null) return true;
+  ed.json = null;
+  const error = replaceFromJson(text);
+  if (error === null) return true;
+  ed.json = text;
+  ed.jsonError = error;
+  wf.view = 'json';
+  return false;
+}
+
+/** Quita de la selección lo que ya no está en la definición. */
+function pruneSelection() {
+  if (!ed.def) return;
+  const present = new Set([
+    ...ed.def.nodes.map((n) => n.id), ...ed.def.triggers.map((t) => `t:${t.id}`), ...notes(ed.def).map((n) => n.id),
+  ]);
+  if (wf.selection.some((id) => !present.has(id))) wf.selection = wf.selection.filter((id) => present.has(id));
+}
+
 /** Aplica un cambio guardando el estado anterior para deshacer. */
 export function mutate(change: (def: Workflow) => Workflow) {
-  if (!ed.def) return;
+  if (!ed.def || !flushJson()) return;
   ed.past = [...ed.past.slice(-(HISTORY_LIMIT - 1)), JSON.stringify(ed.def)];
   ed.future = [];
   ed.def = change(ed.def);
@@ -129,22 +163,26 @@ export function mutate(change: (def: Workflow) => Workflow) {
 }
 
 export function undo() {
+  if (!flushJson()) return;
   const last = ed.past.at(-1);
   if (last === undefined || !ed.def) return;
   ed.future = [JSON.stringify(ed.def), ...ed.future];
   ed.past = ed.past.slice(0, -1);
   ed.def = JSON.parse(last) as Workflow;
+  pruneSelection();
   ed.dirty = true;
   revision++;
   scheduleValidation();
 }
 
 export function redo() {
+  if (!flushJson()) return;
   const next = ed.future[0];
   if (next === undefined || !ed.def) return;
   ed.past = [...ed.past, JSON.stringify(ed.def)];
   ed.future = ed.future.slice(1);
   ed.def = JSON.parse(next) as Workflow;
+  pruneSelection();
   ed.dirty = true;
   revision++;
   scheduleValidation();
@@ -158,7 +196,7 @@ export function insert(spec: ComponentSpec, at: { x: number; y: number }, from: 
     created = spec.category === 'trigger' ? `t:${result.id}` : result.id;
     return from && spec.category !== 'trigger' ? connect(result.def, from, port, result.id) : result.def;
   });
-  ed.selection = [created];
+  wf.selection = [created];
   return created;
 }
 
@@ -171,18 +209,32 @@ export function unlink(from: string, port: string | null, to: string) {
 }
 
 export function removeSelection() {
-  if (!ed.selection.length) return;
-  const gone = [...ed.selection];
+  if (!wf.selection.length) return;
+  const gone = [...wf.selection];
   mutate((def) => removeItems(def, gone));
-  ed.selection = [];
+  pruneSelection();
 }
 
-export function move(id: string, x: number, y: number) {
-  mutate((def) => (id.startsWith('note:') ? patchNote(def, id.slice(5), { x, y }) : setPosition(def, id, Math.round(x), Math.round(y))));
+/** Guarda en un solo paso dónde quedó cada elemento movido (ids del lienzo); lo que no cambió no cuenta. */
+export function move(moves: { id: string; x: number; y: number }[]) {
+  if (!ed.def) return;
+  const placed = positions(ed.def);
+  const stickies = new Map(notes(ed.def).map((note) => [`note:${note.id}`, note]));
+  const changed = moves
+    .map(({ id, x, y }) => ({ id, x: Math.round(x), y: Math.round(y) }))
+    .filter(({ id, x, y }) => {
+      const at = id.startsWith('note:') ? stickies.get(id) : placed[id];
+      return !at || Math.round(at.x) !== x || Math.round(at.y) !== y;
+    });
+  if (!changed.length) return;
+  mutate((def) => changed.reduce(
+    (next, { id, x, y }) => (id.startsWith('note:') ? patchNote(next, id.slice(5), { x, y }) : setPosition(next, id, x, y)),
+    def,
+  ));
 }
 
 export function copySelection() {
-  if (ed.def && ed.selection.length) ed.clip = copyItems(ed.def, ed.selection);
+  if (flushJson() && ed.def && wf.selection.length) ed.clip = copyItems(ed.def, wf.selection);
 }
 
 export function pasteClipboard() {
@@ -194,7 +246,7 @@ export function pasteClipboard() {
     ids = result.ids;
     return result.def;
   });
-  ed.selection = ids;
+  wf.selection = ids;
 }
 
 export function addStickyNote(x: number, y: number) {
@@ -209,12 +261,12 @@ export function renameNode(id: string, note: string) {
 
 /** Agrupa los nodos elegidos en un workflow nuevo, que se guarda como borrador, y los reemplaza por una llamada. */
 export async function extractSelection(name: string): Promise<boolean> {
-  if (!ed.def) return false;
+  if (!flushJson() || !ed.def) return false;
   const subId = freeId({ ...ed.def, nodes: [], triggers: [] } as Workflow, name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'grupo');
   const taken = new Set(wf.list.map((item) => item.id));
   let finalId = subId;
   for (let i = 2; taken.has(finalId); i++) finalId = `${subId}_${i}`;
-  const result = extractToSub(ed.def, ed.selection, finalId, name, wf.catalog);
+  const result = extractToSub(ed.def, wf.selection, finalId, name, wf.catalog);
   if ('error' in result) {
     ed.message = result.error;
     return false;
@@ -226,7 +278,7 @@ export async function extractSelection(name: string): Promise<boolean> {
     return false;
   }
   mutate(() => result.parent);
-  ed.selection = [result.call];
+  wf.selection = [result.call];
   return true;
 }
 
@@ -235,13 +287,21 @@ export async function extractSelection(name: string): Promise<boolean> {
  * se edite mientras se guarda sigue pendiente. `false` si falló o ya se estaba guardando.
  */
 export async function save(confirm = false): Promise<boolean> {
+  if (ed.busy || !flushJson()) return false;
   const def = ed.def;
-  if (!def || ed.busy) return false;
+  if (!def) return false;
   const saved = revision;
   ed.busy = true;
   try {
     await api.manage({ action: 'save', definition: def as never, confirm_widening: confirm });
-    if (ed.def?.id === def.id) ed.savedId = def.id;
+    if (ed.def?.id === def.id) {
+      ed.savedId = def.id;
+      // Uno nuevo o duplicado pasa a ser el abierto: sus ensayos se ven en la traza.
+      if (wf.stack.at(-1) !== def.id) {
+        wf.stack = [def.id];
+        wf.runId = null;
+      }
+    }
     if (saved === revision) ed.dirty = false;
     ed.widening = false;
     ed.message = null;
@@ -259,8 +319,8 @@ export async function save(confirm = false): Promise<boolean> {
 /** Guarda y confirma que no quedó nada sin guardar, para poder dejar de editar sin perder cambios. */
 export async function saveAll(): Promise<boolean> {
   if (!(await save())) return false;
-  if (ed.dirty) ed.message = 'wf.stillEditing';
-  return !ed.dirty;
+  if (pending()) ed.message = 'wf.stillEditing';
+  return !pending();
 }
 
 /** Guarda y abre el workflow en modo lectura. */
@@ -290,6 +350,10 @@ export function unpin(nodeId: string) {
  */
 export async function rehearse(options: { until?: string; from?: string } = {}) {
   if (!ed.def) return;
+  if (ed.json !== null) {
+    if (!flushJson()) return;
+    await validateNow();
+  }
   if (ed.issues.length) {
     ed.message = 'wf.rehearse.invalid';
     return;
@@ -321,6 +385,8 @@ export function replaceFromJson(text: string): string | null {
     const value = JSON.parse(text) as Workflow;
     if (!value || typeof value !== 'object' || typeof value.id !== 'string' || !Array.isArray(value.nodes)) return 'wf.json.shape';
     mutate(() => value);
+    pruneSelection();
+    ed.jsonError = null;
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);

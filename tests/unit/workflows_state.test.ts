@@ -17,7 +17,7 @@ let replies: Record<string, (args: Args) => unknown> = {};
 };
 
 const { activate, open, refresh, wf } = await import('../../src/workflows/store.svelte.ts');
-const { ed, mutate, save, saveAndClose, startEdit, stopEdit } = await import('../../src/workflows/editor.svelte.ts');
+const { ed, flushJson, insert, move, mutate, pending, removeSelection, save, saveAndClose, startEdit, stopEdit, undo } = await import('../../src/workflows/editor.svelte.ts');
 
 const definition = (id: string) => ({ schema: 'boetos.workflow/v1', id, name: id, nodes: [], edges: [], triggers: [], ui: {} });
 const detail = (id: string) => ({ kind: 'detail', record: { id, definition: definition(id) }, issues: [], summary: {}, versions: [] });
@@ -87,4 +87,56 @@ test('lo editado durante un guardado sigue pendiente y no se pierde al cerrar', 
   assert.deepEqual([ed.on, ed.dirty, ed.def?.name], [true, true, 'dos']);
   await saveAndClose();
   assert.equal(ed.on, false);
+});
+
+const node = (id: string) => ({ id, type: 'data.set', params: {} });
+const editing = async (ids: string[]) => startEdit({
+  ...definition('a'), nodes: ids.map(node),
+  ui: { positions: Object.fromEntries(ids.map((id, i) => [id, { x: i * 100, y: 0 }])) },
+} as never, 'a');
+
+test('hay una sola selección: se borra lo que se ve elegido, también tras insertar', async () => {
+  await editing(['x']);
+  wf.selection = ['x'];
+  insert({ type: 'data.set', category: 'data', title: 'Fijar', params_schema: {} } as never, { x: 0, y: 0 });
+  const added = wf.selection[0];
+  assert.notEqual(added, 'x');
+  wf.selection = ['x'];
+  removeSelection();
+  assert.deepEqual(ed.def!.nodes.map((n) => n.id), [added]);
+  assert.deepEqual(wf.selection, []);
+});
+
+test('el JSON sin aplicar cuenta como pendiente, se aplica al guardar y si no se lee se explica', async () => {
+  await editing(['x']);
+  assert.equal(pending(), false);
+  ed.json = '{ roto';
+  assert.equal(pending(), true);
+  assert.equal(await save(), false);
+  assert.ok(ed.jsonError);
+  assert.equal(wf.view, 'json');
+  mutate((def) => ({ ...def, name: 'otro' }));
+  assert.equal(ed.def!.name, 'a');
+  ed.json = JSON.stringify({ ...ed.def, name: 'desde json' });
+  assert.equal(await save(), true);
+  assert.equal(ed.def!.name, 'desde json');
+  assert.equal(pending(), false);
+  assert.equal(flushJson(), true);
+});
+
+test('mover varios se deshace en un paso y no moverse no agrega historial', async () => {
+  await editing(['x', 'y']);
+  move([{ id: 'x', x: 0, y: 0 }, { id: 'y', x: 100, y: 0 }]);
+  assert.equal(ed.past.length, 0);
+  move([{ id: 'x', x: 5, y: 5 }, { id: 'y', x: 105, y: 5 }]);
+  assert.equal(ed.past.length, 1);
+  undo();
+  assert.deepEqual((ed.def!.ui as { positions: unknown }).positions, { x: { x: 0, y: 0 }, y: { x: 100, y: 0 } });
+});
+
+test('guardar un borrador nuevo lo deja abierto para ver sus ensayos', async () => {
+  wf.stack = ['b'];
+  await startEdit(definition('nuevo') as never, null);
+  assert.equal(await save(), true);
+  assert.deepEqual(wf.stack, ['nuevo']);
 });
