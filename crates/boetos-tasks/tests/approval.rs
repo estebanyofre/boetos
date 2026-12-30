@@ -162,6 +162,8 @@ async fn upgrading_leaves_everything_in_semi_automatic_and_keeps_the_mcp_permiss
          ALTER TABLE agent_run DROP COLUMN reasoning;
          ALTER TABLE conversation DROP COLUMN project_id;
          DROP TABLE reminder;
+         DROP TRIGGER conversation_activity_on_create; DROP TRIGGER conversation_activity_on_message;
+         DROP INDEX conversation_activity_idx; ALTER TABLE conversation DROP COLUMN last_activity;
          PRAGMA user_version=19;",
     )
     .unwrap();

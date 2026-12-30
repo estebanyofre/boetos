@@ -120,7 +120,7 @@ La app muestra los botones, pero **quien decide qué se puede es la PC** (`phone
 
 ## Proyectos
 
-Un chat vinculado a un proyecto hace que el agente lea su `AGENTS.md` y pueda listar, buscar, leer y editar archivos, y ejecutar comandos en esa carpeta de la PC ([ADR-0019](adr/0019-chats-de-proyecto.md)). Desde el teléfono ves los chats agrupados por proyecto, abrís uno nuevo y cambiás el proyecto de un chat. Si el proyecto elegido para un chat nuevo ya no existe, la PC avisa y no crea el chat. Al teléfono solo viaja el nombre del proyecto y su identificador, no la carpeta.
+Un chat vinculado a un proyecto hace que el agente lea su `AGENTS.md` y pueda listar, buscar, leer y editar archivos, y ejecutar comandos en esa carpeta de la PC ([ADR-0019](adr/0019-chats-de-proyecto.md)). Desde el teléfono ves los chats agrupados por proyecto, primero el grupo con actividad más reciente, abrís uno nuevo y cambiás el proyecto de un chat. Si el proyecto elegido para un chat nuevo ya no existe, la PC avisa y no crea el chat. Al teléfono solo viaja el nombre del proyecto y su identificador, no la carpeta.
 
 ## Tema
 

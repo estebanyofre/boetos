@@ -203,14 +203,14 @@ test('el dictado se suma a lo escrito', () => {
   assert.equal(dictated('che', ''), 'che');
 });
 
-test('la lista junta cada proyecto con sus chats y deja al final los que no tienen', () => {
+test('la lista junta cada proyecto con sus chats y pone primero el grupo con actividad más reciente', () => {
   const chat = (id: string, project = ''): Chat => ({ id, title: id, approval: 'semi_automatic', project });
   const groups = grouped({
     chats: [chat('a', 'p1'), chat('b'), chat('c', 'p2'), chat('d', 'p1')],
     projects: [{ id: 'p1', name: 'Uno' }, { id: 'p2', name: 'Dos' }],
     default_approval: 'semi_automatic',
   });
-  assert.deepEqual(groups.map((group) => [group.id, group.chats.map((item) => item.id)]), [['p1', ['a', 'd']], ['p2', ['c']], ['', ['b']]]);
+  assert.deepEqual(groups.map((group) => [group.id, group.chats.map((item) => item.id)]), [['p1', ['a', 'd']], ['', ['b']], ['p2', ['c']]]);
 });
 
 test('desde el teléfono se deciden las tarjetas de acciones y herramientas, sin claves ni siempre', () => {
