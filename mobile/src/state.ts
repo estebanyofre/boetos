@@ -66,6 +66,35 @@ export interface Room {
 export interface ChatSession {
   rooms: Record<string, Room>;
   selected: Room | null;
+  /** Las respuestas tardías de una sesión que se cerró no deben repoblar la vista. */
+  expired?: true;
+}
+
+export interface ParkedDrafts {
+  rooms: Record<string, Room>;
+  /** Clave en `rooms`, para volver a seleccionar el mismo objeto al restaurar. */
+  selectedKey: string | null;
+}
+
+/**
+ * Invalida la sesión abierta y descarta su historial, progreso y avisos. Devuelve una copia
+ * aparte con solo el chat seleccionado, la configuración, los borradores y sus envíos pendientes
+ * para restaurarlos después de autenticar. No escribe nada en disco.
+ */
+export function parkDrafts(session: ChatSession): ParkedDrafts {
+  session.expired = true;
+  const parked: ParkedDrafts = { rooms: {}, selectedKey: null };
+  for (const [key, room] of Object.entries(session.rooms)) {
+    room.conversation = open(room.conversation.chat);
+    room.earlier = room.waitingForText = false;
+    room.sendError = null;
+    const draft = { ...room, config: { ...room.config }, pending: { ...room.pending } };
+    parked.rooms[key] = draft;
+    if (room === session.selected) parked.selectedKey = key;
+    room.text = '';
+    room.pending = {};
+  }
+  return parked;
 }
 
 /** Selecciona un chat guardado o el borrador de chat nuevo del proyecto `of` (vacío: ninguno). */
@@ -91,14 +120,15 @@ interface SendTransport {
 /**
  * Envía el texto de `room` o unas `answers` sin depender del chat que esté seleccionado.
  * Retiene el texto hasta que la PC lo confirme y conserva el id al reintentar el mismo envío.
- * Devuelve la respuesta, o `undefined` si no había qué enviar o el chat estaba ocupado.
+ * Devuelve la respuesta, o `undefined` si no había qué enviar, el chat estaba ocupado o se
+ * cerró la sesión. En ese último caso no vuelve a cargar ni modificar la vista.
  * Si el transporte falla, deja el error en su chat y lo propaga para que la UI pueda avisar.
  */
 export async function sendMessage(
   session: ChatSession, room: Room, transport: SendTransport, answers?: string,
 ): Promise<Message | undefined> {
   const content = answers ?? room.text.trim();
-  if (!content || room.conversation.sending) return;
+  if (!content || room.conversation.sending || session.expired) return;
   const key = `text:${content}`;
   const fromComposer = answers === undefined;
   room.conversation = start(room.conversation);
@@ -115,6 +145,7 @@ export async function sendMessage(
     let chat = room.conversation.chat;
     if (chat === null) {
       const created = await transport.create({ ...room.config, title: titleOf(content) });
+      if (session.expired) return;
       chat = created.id;
       room.conversation = { ...room.conversation, chat };
       session.rooms[`chat:${chat}`] = room;
@@ -124,15 +155,17 @@ export async function sendMessage(
     }
     const requestId = room.pending[key] ??= crypto.randomUUID();
     const reply = await transport.send(chat, content, requestId, (event) => {
-      if (settled) return;
+      if (settled || session.expired) return;
       if (event.kind === 'accepted') confirm();
       room.conversation = progress(room.conversation, event);
       transport.updated?.();
     });
+    if (session.expired) return;
     confirm();
     room.conversation = done(room.conversation, reply);
     return reply;
   } catch (failure) {
+    if (session.expired) return;
     room.conversation = failed(room.conversation);
     room.sendError = failure;
     throw failure;
@@ -227,11 +260,44 @@ export function dictated(before: string, heard: string): string {
   return [before.trim(), heard.trim()].filter(Boolean).join(' ');
 }
 
-/** Si la app estuvo en segundo plano más de esto, pide huella o PIN otra vez. */
+/** Tiempo en segundo plano, en milisegundos, antes de pedir huella o PIN otra vez. */
 export const LOCK_AFTER_MS = 60_000;
 
-export function mustLock(hiddenAt: number | null, now: number): boolean {
-  return hiddenAt !== null && now - hiddenAt > LOCK_AFTER_MS;
+/**
+ * Arma un único plazo al pasar a segundo plano. `expire` se llama una sola vez, al vencer allí
+ * o en `show` si Android suspendió el temporizador. Volver antes o llamar a `cancel` lo anula.
+ */
+export function backgroundLock(expire: () => void) {
+  let deadline: number | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Borra el plazo y su temporizador, sin disparar el bloqueo. */
+  function cancel() {
+    clearTimeout(timer);
+    deadline = null;
+  }
+
+  /** Consume el plazo antes de ejecutar el bloqueo, incluso si se vuelve en ese instante. */
+  function finish() {
+    if (deadline === null) return;
+    cancel();
+    expire();
+  }
+
+  return {
+    /** Inicia el plazo solo al primer aviso de que la vista quedó oculta. */
+    hide() {
+      if (deadline !== null) return;
+      deadline = Date.now() + LOCK_AFTER_MS;
+      timer = setTimeout(finish, LOCK_AFTER_MS);
+    },
+    /** Comprueba el reloj aunque el temporizador todavía no haya podido ejecutarse. */
+    show() {
+      if (deadline !== null && Date.now() >= deadline) finish();
+      else cancel();
+    },
+    cancel,
+  };
 }
 
 /** Un recordatorio pendiente de la PC. */

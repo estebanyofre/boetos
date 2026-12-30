@@ -93,7 +93,7 @@ La respuesta corre en la PC en su propia tarea: **si el teléfono se desconecta,
 
 Volver a la lista o cambiar de chat no cancela un envío, ni siquiera si todavía está creando el chat. Si falla antes de que la PC confirme haber guardado el mensaje, la app avisa y deja el texto en su chat. Al tocar «Enviar» de nuevo sobre ese texto, reutiliza el id del envío: si se perdió la confirmación pero la PC ya lo guardó, no guarda otro mensaje ni vuelve a pedirle una respuesta al agente.
 
-Cada chat conserva su borrador en memoria, incluso un chat que todavía no se creó. Si la app se bloquea, después de autenticarte volvés al chat abierto con su borrador. Android puede cerrar el proceso en segundo plano: los borradores no se guardan en disco y en ese caso se pierden.
+Cada chat conserva su borrador en memoria, incluso un chat que todavía no se creó. Al bloquearse se retiran de la interfaz el historial y las respuestas parciales. Después de autenticarte volvés al chat abierto con su borrador y la app vuelve a leer el historial de la PC. Android puede cerrar el proceso en segundo plano: los borradores no se guardan en disco y en ese caso se pierden.
 
 ## Cuando el agente pide permiso
 
@@ -154,7 +154,8 @@ La voz usa los motores del teléfono: el audio no pasa por la PC. El reconocedor
 ## Seguridad y límites
 
 - Apagado de fábrica. Una llave sin vincular no puede pedir nada. Hasta 10 teléfonos.
-- La app pide huella o PIN al abrirla y después de un minuto en segundo plano.
+- Android oculta el contenido de Boetos en «apps recientes» desde que salís de la app. Desde Android 13 se desactiva solo la miniatura de «recientes»: todavía podés tomar capturas. En Android 11 y 12 se usa `FLAG_SECURE`, que también bloquea las capturas de pantalla de la app.
+- La app pide huella o PIN al abrirla. Al pasar a segundo plano arranca un plazo de un minuto: si volvés antes, la sesión sigue abierta; si vence, se cierra la conexión y se descarta la vista de los chats. Si Android suspendió la ejecución del temporizador, se comprueba el plazo al volver, antes de restaurar el chat. Solo se conservan aparte en memoria los borradores y lo necesario para volver al chat y reintentar envíos.
 - Las llaves autentican **aparatos, no personas**. Un teléfono vinculado y desbloqueado en manos ajenas puede leer tus chats, aprobar acciones y, en un chat de proyecto en «Automático», hacer que el agente escriba archivos y ejecute comandos. Si perdés el teléfono: **Ajustes › Celulares › Olvidar este celular**. Olvidarlo corta la conexión y además detiene las respuestas, comandos y ejecuciones que ese teléfono puso en marcha, incluido lo delegado. La misma pestaña lista los chats que conservan el nivel que les puso un teléfono y permite volverlos a Semiautomático. Una desconexión (sin señal, modo avión, app cerrada) no detiene nada, y **apagar el acceso desde el celular** tampoco: corta las conexiones y lo que estaba en marcha termina; para detenerlo, olvidá el teléfono.
 - Los relays públicos no garantizan servicio; alcanzan para uso personal.
 - Todavía no hay avisos en el teléfono. El APK publicado es de desarrollo, firmado con una llave de depuración, y no está en Google Play. Qué se probó a mano y qué no: [Estado](IMPLEMENTATION_STATUS.md).
