@@ -2319,7 +2319,8 @@ impl From<Result<String, String>> for ProposalResult {
     fn from(result: Result<String, String>) -> Self {
         let ok = result.is_ok();
         let text = result.unwrap_or_else(|why| why);
-        Self { ok, text }
+        let stopped = !ok && text == crate::orchestrator::COMMAND_STOPPED;
+        Self { ok, text, stopped }
     }
 }
 
@@ -2440,6 +2441,7 @@ pub(crate) async fn resolve_proposal(
         }
         return Ok(ProposalResult {
             ok: true,
+            stopped: false,
             text: "La persona rechazó la propuesta; no se hizo ningún cambio. No la repitas salvo que ella lo pida.".into(),
         });
     }
@@ -2489,9 +2491,14 @@ pub async fn setting_undo(
     Ok(match host.apply(&id, &before).await {
         Ok(()) => ProposalResult {
             ok: true,
+            stopped: false,
             text: format!("«{id}» volvió a {}.", settings_registry::display(&before)),
         },
-        Err(text) => ProposalResult { ok: false, text },
+        Err(text) => ProposalResult {
+            ok: false,
+            text,
+            stopped: false,
+        },
     })
 }
 
@@ -2548,6 +2555,14 @@ pub async fn mcp_grants(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_stopped_command_is_neither_success_nor_failure() {
+        let stopped = ProposalResult::from(Err(crate::orchestrator::COMMAND_STOPPED.to_owned()));
+        assert!(!stopped.ok && stopped.stopped);
+        let failed = ProposalResult::from(Err("no se pudo".to_owned()));
+        assert!(!failed.ok && !failed.stopped);
+    }
 
     #[test]
     fn a_card_is_decided_only_from_the_chat_that_showed_it() {

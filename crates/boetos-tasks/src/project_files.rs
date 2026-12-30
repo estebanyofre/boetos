@@ -460,6 +460,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn abandoning_a_command_also_kills_its_grandchildren() {
+        let dir = project();
+        // El nieto anota que arrancó y, si sobrevive, deja `tarde.txt`.
+        let command = if cfg!(windows) {
+            "Set-Content nieto.ps1 'Set-Content vivo.txt 1; Start-Sleep 4; Set-Content tarde.txt 1'; powershell -NoProfile -ExecutionPolicy Bypass -File nieto.ps1"
+        } else {
+            "sh -c 'echo 1 > vivo.txt; sleep 4; echo 1 > tarde.txt'; true"
+        };
+        let (started, late) = (dir.path().join("vivo.txt"), dir.path().join("tarde.txt"));
+        tokio::select! {
+            done = run_command(dir.path(), command, None) => panic!("terminó antes: {done:?}"),
+            () = async {
+                while !started.exists() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            } => {}
+        }
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert!(!late.exists(), "el nieto siguió corriendo");
+    }
+
+    #[tokio::test]
     async fn a_command_runs_in_the_folder_and_is_cut_when_late() {
         let dir = project();
         let done = run_command(dir.path(), "echo hola; exit 3", None)

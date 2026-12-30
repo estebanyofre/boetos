@@ -570,15 +570,17 @@ pub async fn workflow_output_cap(
         .is_none_or(|config| config.kind != ChatProviderKind::ChatGpt))
 }
 
-/// Cancela la respuesta en curso de ese chat, si la hay.
+/// Cancela la respuesta en curso de ese chat y los comandos que esté corriendo, si los hay.
 #[tauri::command]
 pub fn chat_cancel(
     window: WebviewWindow,
     service: State<'_, ChatService>,
+    orchestrator: State<'_, Orchestrator>,
     conversation_id: String,
 ) -> Reply<()> {
     panel(window.label())?;
     service.cancel(&conversation_id);
+    orchestrator.stop_commands(&conversation_id);
     Ok(())
 }
 

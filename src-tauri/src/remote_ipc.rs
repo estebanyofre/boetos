@@ -439,6 +439,7 @@ impl RemoteHost for Host {
         // El mismo mensaje que guarda el panel: sin comillas invertidas que cierren el bloque.
         let resolution = serde_json::json!({
             "proposal": card, "decision": decision, "ok": result.ok, "text": result.text,
+            "stopped": result.stopped,
         })
         .to_string()
         .replace('`', "\\u0060");
@@ -449,7 +450,8 @@ impl RemoteHost for Host {
                 &progress,
             )
             .await?;
-        if waiting {
+        // Detenido: la persona no quiere que siga.
+        if waiting || result.stopped {
             return Ok(message);
         }
         self.answer(&orchestrator, lease, &progress).await
@@ -457,6 +459,7 @@ impl RemoteHost for Host {
 
     async fn cancel(&self, chat: &str) -> Result<(), String> {
         self.app.state::<ChatService>().cancel(chat);
+        self.app.state::<Orchestrator>().stop_commands(chat);
         Ok(())
     }
 
