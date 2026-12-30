@@ -154,7 +154,7 @@ After choosing, **Save**. You can also pick the voice language (Spanish or Engli
 
 1. **Microphone button** (in the text field): starts dictating; tap it again to finish. What you dictate stays in the field so you can fix it before sending. With *write what I say as I speak* you see the text appear live.
 2. **Active listening** (headphones button): Boetos listens continuously and only opens a message when it hears your **wake phrase** (default "hola boetos"). When it does, a chime plays, the avatar reacts and it says "I'm listening to you". What you say next is the message. It stays on even if you close the panel: you can keep talking and Boetos answers aloud. It only turns off when you tap the button again or click the red badge on the avatar; if a problem prevents it from going on (microphone permission, key), it tells you. It does not listen while it is thinking or speaking, and anything that needs your approval is decided in the panel. *With a cloud engine, everything you say while it is on is sent to that engine: a local engine is recommended.*
-3. **Global push-to-talk**: hold `Ctrl+Shift+M` from any application, speak and release: the message is sent.
+3. **Global push-to-talk**: hold `Ctrl+Shift+M` from any application, speak and release: the message is sent. If you release before the microphone has opened, nothing is sent. A dictation where nobody is heard (shortcut or button) closes by itself after 12 seconds.
 
 ### Sending on silence and spoken replies
 

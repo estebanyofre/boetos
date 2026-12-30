@@ -329,7 +329,10 @@ impl ConversationService {
 /// Texto del asistente para un intento terminal; `None` si no hay nada que decir.
 fn attempt_text(attempt: &boetos_tasks::Attempt) -> Option<String> {
     match attempt.state {
-        AttemptState::Completed => attempt.result.as_ref().map(|result| result.summary.clone()),
+        AttemptState::Completed => attempt
+            .result
+            .as_ref()
+            .map(|result| boetos_tasks::neutralize_reserved_fences(&result.summary)),
         AttemptState::Failed => {
             let code = attempt
                 .error_code

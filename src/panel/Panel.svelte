@@ -479,7 +479,7 @@
     if (!conversations || !conversationId) return false;
     let result = { ok: false, text: t('proposal.failed') };
     try {
-      result = await invoke<{ ok: boolean; text: string }>('proposal_resolve', { id: block.id, decision, secrets, assign });
+      result = await invoke<{ ok: boolean; text: string }>('proposal_resolve', { conversationId, id: block.id, decision, secrets, assign });
     } catch (error) {
       if (error === 'missing_secret' || error === 'invalid') return false;
       if (error === 'expired') result = { ok: false, text: t('proposal.expired') };

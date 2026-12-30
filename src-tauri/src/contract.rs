@@ -71,7 +71,7 @@
 //! El canal `preview` recibe McpApproval. `mcp_respond({ token, approve })`
 //! consume la decisión; después de aprobar solo admite cancelar. La configuración
 //! de inicio se almacena en claro y debe estar libre de credenciales.
-//! Agente (solo panel): `proposal_resolve({ id, decision, secrets, assign })` → ProposalResult
+//! Agente (solo panel): `proposal_resolve({ conversationId, id, decision, secrets, assign })` → ProposalResult
 //! (decide una propuesta: ajuste sensible, servidor MCP o permiso de herramienta),
 //! `set_conversation_project({ conversationId, projectId })`  Conversation
 //! `set_conversation_approval({ conversationId, level })` → Conversation,

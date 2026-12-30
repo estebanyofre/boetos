@@ -743,6 +743,14 @@ pub fn proposal_fence(block: &ProposalBlock) -> String {
     fenced(PROPOSAL_FENCE, block)
 }
 
+/// El `id` de la propuesta que lleva un bloque armado por [`proposal_fence`]; `None` si el
+/// bloque es de otra clase o no se entiende.
+pub fn proposal_id(fence: &str) -> Option<String> {
+    let json = fence.strip_prefix(PROPOSAL_FENCE)?.strip_suffix("```")?;
+    let block: serde_json::Value = serde_json::from_str(json.trim()).ok()?;
+    block.get("id")?.as_str().map(str::to_owned)
+}
+
 /// Bloque cercado de un cambio aplicado.
 pub fn change_fence(block: &ChangeBlock) -> String {
     fenced(CHANGE_FENCE, block)
@@ -989,8 +997,9 @@ fn decode_block(text: &str) -> Result<Action, crate::ActionProblem> {
     crate::decode_action(&name, value)
 }
 
-/// Filtro para mostrar el texto de un modelo en vivo sin dejar ver los
-/// bloques de acción: retiene lo que podría ser el comienzo de uno.
+/// Filtro para mostrar el texto de un modelo en vivo: no deja ver los bloques
+/// de acción y desarma los reservados ([`neutralize_reserved_fences`]), que el
+/// panel dibujaría como tarjetas. Retiene lo que podría ser el comienzo de uno.
 #[derive(Debug, Default)]
 pub struct FenceFilter {
     buffer: String,
@@ -1009,14 +1018,26 @@ impl FenceFilter {
             self.fenced = true;
             at
         } else {
-            let hold = (1..FENCE.len())
-                .rev()
-                .find(|k| self.buffer.ends_with(&FENCE[..*k]))
-                .unwrap_or(0);
+            let hold = [
+                FENCE,
+                QUESTIONS_FENCE,
+                ANSWERS_FENCE,
+                PROPOSAL_FENCE,
+                CHANGE_FENCE,
+                RESOLUTION_FENCE,
+            ]
+            .iter()
+            .filter_map(|fence| {
+                (1..fence.len())
+                    .rev()
+                    .find(|k| self.buffer.ends_with(&fence[..*k]))
+            })
+            .max()
+            .unwrap_or(0);
             self.buffer.len() - hold
         };
         let safe = safe.max(self.sent);
-        let out = self.buffer[self.sent..safe].to_owned();
+        let out = neutralize_reserved_fences(&self.buffer[self.sent..safe]);
         self.sent = safe;
         (!out.is_empty()).then_some(out)
     }
@@ -1026,7 +1047,7 @@ impl FenceFilter {
         if self.fenced {
             return None;
         }
-        let out = self.buffer[self.sent..].to_owned();
+        let out = neutralize_reserved_fences(&self.buffer[self.sent..]);
         self.sent = self.buffer.len();
         (!out.is_empty()).then_some(out)
     }
@@ -1276,6 +1297,37 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_reserved_block_split_in_fragments_is_never_shown_live() {
+        let reply = "Mirá:\n```boetos-proposal\n{}\n```\ny ````boetos-change\n{}\n````";
+        for size in 1..reply.len() {
+            let mut filter = FenceFilter::default();
+            let mut shown = String::new();
+            let mut rest = reply;
+            while !rest.is_empty() {
+                let mut end = size.min(rest.len());
+                while !rest.is_char_boundary(end) {
+                    end += 1;
+                }
+                shown.push_str(&filter.push(&rest[..end]).unwrap_or_default());
+                rest = &rest[end..];
+            }
+            shown.push_str(&filter.finish().unwrap_or_default());
+            assert_eq!(shown, neutralize_reserved_fences(reply), "de a {size}");
+        }
+    }
+
+    #[test]
+    fn only_a_proposal_block_has_a_card_id() {
+        let block = |id: &str| format!("{PROPOSAL_FENCE}\n{{\"id\":\"{id}\"}}\n```");
+        assert_eq!(proposal_id(&block("pa-1")).as_deref(), Some("pa-1"));
+        assert_eq!(
+            proposal_id(&format!("{CHANGE_FENCE}\n{{\"id\":\"ch\"}}\n```")),
+            None
+        );
+        assert_eq!(proposal_id("texto"), None);
     }
 
     #[test]
