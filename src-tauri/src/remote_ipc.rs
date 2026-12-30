@@ -5,12 +5,13 @@
 //! aparatos vinculados, en `<datos>/remote.json`.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use async_trait::async_trait;
+use boetos_provider::CancellationToken;
 use boetos_remote::{
     ChatSummary, Device, DeviceStore, Network, Overview, PairingStatus, Progress, ProjectSummary,
     Reminder, RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
@@ -27,7 +28,7 @@ use crate::{
     chat_ipc::{ChatService, Lease},
     contract::{
         CONVERSATION_MESSAGE_EVENT, PANEL_LABEL, REMOTE_CHANGED_EVENT, RemoteAction,
-        RemoteDeviceView, RemotePairingView, RemoteView,
+        RemoteDeviceView, RemoteLevelView, RemotePairingView, RemoteView,
     },
     credential_ipc::DesktopCredentials,
     credentials::CredentialStore,
@@ -52,6 +53,59 @@ const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 struct Saved {
     enabled: bool,
     devices: Vec<Device>,
+    /// Chats a los que un teléfono les cambió el nivel; queda aunque se lo olvide.
+    #[serde(default)]
+    levels: Vec<PhoneLevel>,
+}
+
+/// El nivel que un teléfono le puso a un chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PhoneLevel {
+    chat: String,
+    level: String,
+    /// Nombre del aparato cuando lo hizo.
+    device: String,
+}
+
+/// Lo que puso en marcha cada teléfono, para poder detenerlo al olvidarlo.
+#[derive(Default)]
+struct Phones(Mutex<HashMap<String, CancellationToken>>);
+
+impl Phones {
+    /// El token del que cuelga todo lo de `device`. El de uno olvidado llega ya cancelado, así
+    /// que un pedido que venía en camino no arranca.
+    fn token(&self, device: &str, new: impl FnOnce() -> CancellationToken) -> CancellationToken {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.entry(device.to_owned()).or_insert_with(new).clone()
+    }
+
+    fn forget(&self, device: &str) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.entry(device.to_owned()).or_default().cancel();
+    }
+
+    fn pair(&self, device: &str) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.remove(device);
+    }
+}
+
+/// Deja anotado el nivel que `device` puso en `chat`; uno Semiautomático borra la anotación.
+fn note_level(store: &FileStore, device: &str, chat: &str, level: &str) {
+    let noted = store.update(|saved| {
+        saved.levels.retain(|entry| entry.chat != chat);
+        if level != ApprovalLevel::SemiAutomatic.as_str() {
+            let device = saved.devices.iter().find(|d| d.id == device);
+            saved.levels.push(PhoneLevel {
+                chat: chat.to_owned(),
+                level: level.to_owned(),
+                device: device.map(|d| d.name.clone()).unwrap_or_default(),
+            });
+        }
+    });
+    if let Err(error) = noted {
+        log_warn!("acceso remoto: no se anotó el nivel: {error}");
+    }
 }
 
 /// `remote.json`, con escritura atómica.
@@ -289,9 +343,17 @@ fn page(messages: Vec<Message>) -> (Vec<RemoteMessage>, bool) {
 struct Host {
     app: AppHandle,
     db: Arc<SqliteRepository>,
+    store: Arc<FileStore>,
+    phones: Phones,
 }
 
 impl Host {
+    /// El token de lo que pide `device` (ver [`Phones::token`]).
+    fn phone(&self, device: &str) -> CancellationToken {
+        let orchestrator = self.app.state::<Orchestrator>();
+        self.phones.token(device, || orchestrator.token())
+    }
+
     /// Pide la respuesta de un chat ya reservado, avisando los tramos.
     async fn answer(
         &self,
@@ -376,22 +438,37 @@ impl RemoteHost for Host {
 
     async fn create(
         &self,
+        device: &str,
         title: String,
         approval: String,
         project: String,
     ) -> Result<ChatSummary, String> {
         let title: String = title.trim().chars().take(TITLE_CHARS).collect();
         let created = self.db.create_conversation(&title).await.map_err(storage)?;
-        configure_chat(self.db.as_ref(), &created.id, Some(approval), Some(project)).await
+        let default = self.db.default_approval().await.map_err(storage)?;
+        let chat =
+            configure_chat(self.db.as_ref(), &created.id, Some(approval), Some(project)).await?;
+        if chat.approval != default.as_str() {
+            note_level(&self.store, device, &chat.id, &chat.approval);
+            self.changed();
+        }
+        Ok(chat)
     }
 
     async fn configure(
         &self,
+        device: &str,
         chat: &str,
         approval: Option<String>,
         project: Option<String>,
     ) -> Result<ChatSummary, String> {
-        configure_chat(self.db.as_ref(), chat, approval, project).await
+        let changes_level = approval.is_some();
+        let found = configure_chat(self.db.as_ref(), chat, approval, project).await?;
+        if changes_level {
+            note_level(&self.store, device, chat, &found.approval);
+            self.changed();
+        }
+        Ok(found)
     }
 
     async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String> {
@@ -401,6 +478,7 @@ impl RemoteHost for Host {
 
     async fn send(
         &self,
+        device: String,
         chat: String,
         text: String,
         progress: mpsc::UnboundedSender<Progress>,
@@ -408,13 +486,14 @@ impl RemoteHost for Host {
         let service = self.app.state::<ChatService>();
         let orchestrator = self.app.state::<Orchestrator>();
         // Primero la reserva: en un chat ocupado no se guarda nada.
-        let lease = service.claim(&orchestrator, &chat)?;
+        let lease = service.claim_under(&self.phone(&device), &chat)?;
         self.write(&chat, &text, &progress).await?;
         self.answer(&orchestrator, lease, &progress).await
     }
 
     async fn resolve(
         &self,
+        device: String,
         chat: String,
         card: String,
         decision: String,
@@ -422,7 +501,7 @@ impl RemoteHost for Host {
     ) -> Result<RemoteMessage, String> {
         let service = self.app.state::<ChatService>();
         let orchestrator = self.app.state::<Orchestrator>();
-        let lease = service.claim(&orchestrator, &chat)?;
+        let lease = service.claim_under(&self.phone(&device), &chat)?;
         let messages = self.db.messages(&chat).await.map_err(|_| "not_found")?;
         let waiting = phone_card(&messages, &card, &decision)?;
         let desktop = self.app.state::<Arc<DesktopHost>>();
@@ -434,6 +513,7 @@ impl RemoteHost for Host {
             decision.clone(),
             &BTreeMap::new(),
             false,
+            Some(lease.token()),
         )
         .await?;
         // El mismo mensaje que guarda el panel: sin comillas invertidas que cierren el bloque.
@@ -461,6 +541,15 @@ impl RemoteHost for Host {
         self.app.state::<ChatService>().cancel(chat);
         self.app.state::<Orchestrator>().stop_commands(chat);
         Ok(())
+    }
+
+    fn paired(&self, device: &str) {
+        self.phones.pair(device);
+    }
+
+    fn forgotten(&self, device: &str) {
+        self.phones.forget(device);
+        log_info!("acceso remoto: teléfono olvidado; se detiene lo que dejó en marcha");
     }
 
     fn changed(&self) {
@@ -491,13 +580,16 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     let redirected = std::env::var_os(crate::data_dir::ENV_VAR)
         .filter(|dir| !dir.is_empty())
         .map(|_| data.as_path());
+    let store = Arc::new(FileStore::open(data.join(FILE)));
     let service = RemoteService {
-        store: Arc::new(FileStore::open(data.join(FILE))),
+        store: Arc::clone(&store),
         credentials: app.state::<DesktopCredentials>().store(),
         reference: key_reference(redirected),
         host: Arc::new(Host {
             app: app.clone(),
             db,
+            store,
+            phones: Phones::default(),
         }),
         server: AsyncMutex::new(None),
     };
@@ -591,11 +683,25 @@ impl RemoteService {
             }
             RemoteAction::Forget { id } => match self.running().await {
                 Some(server) => server.forget(&id).map_err(|_| "storage")?,
-                None => self
-                    .store
-                    .update(|saved| saved.devices.retain(|device| device.id != id))
-                    .map_err(|_| "storage")?,
+                // Con el acceso apagado también se detiene lo que ese aparato dejó corriendo.
+                None => {
+                    self.store
+                        .update(|saved| saved.devices.retain(|device| device.id != id))
+                        .map_err(|_| "storage")?;
+                    self.host.forgotten(&id);
+                }
             },
+            RemoteAction::ResetLevel { chat } => {
+                self.host
+                    .db
+                    .set_conversation_approval(&chat, ApprovalLevel::SemiAutomatic)
+                    .await
+                    .map_err(|_| "not_found")?;
+                self.store
+                    .update(|saved| saved.levels.retain(|entry| entry.chat != chat))
+                    .map_err(|_| "storage")?;
+                self.host.changed();
+            }
         }
         self.view().await
     }
@@ -616,7 +722,14 @@ impl RemoteService {
             }
             Some(PairingStatus::Idle) | None => RemotePairingView::Idle,
         };
+        let chats = self
+            .host
+            .db
+            .list_conversations()
+            .await
+            .map_err(|_| "storage")?;
         Ok(RemoteView {
+            levels: phone_levels(saved.levels, &chats),
             enabled: saved.enabled,
             running: server.is_some(),
             pairing,
@@ -631,6 +744,22 @@ impl RemoteService {
                 .collect(),
         })
     }
+}
+
+/// Las anotaciones que siguen valiendo: el chat existe y conserva el nivel que puso el teléfono.
+fn phone_levels(noted: Vec<PhoneLevel>, chats: &[Conversation]) -> Vec<RemoteLevelView> {
+    noted
+        .into_iter()
+        .filter_map(|entry| {
+            let chat = chats.iter().find(|c| c.id == entry.chat)?;
+            (chat.approval.as_str() == entry.level).then(|| RemoteLevelView {
+                chat: entry.chat,
+                title: chat.title.clone(),
+                device: entry.device,
+                level: chat.approval,
+            })
+        })
+        .collect()
 }
 
 fn qr_svg(payload: &str) -> Reply<String> {
@@ -740,6 +869,51 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn forgetting_a_phone_cancels_what_hangs_from_it_and_what_is_still_coming() {
+        let phones = Phones::default();
+        let running = phones.token("a", CancellationToken::new).child_token();
+        let delegated = running.child_token();
+        let other = phones.token("b", CancellationToken::new);
+        phones.forget("a");
+        assert!(running.is_cancelled() && delegated.is_cancelled() && !other.is_cancelled());
+        assert!(phones.token("a", CancellationToken::new).is_cancelled());
+        phones.pair("a");
+        assert!(!phones.token("a", CancellationToken::new).is_cancelled());
+    }
+
+    #[test]
+    fn a_level_set_by_a_phone_is_listed_until_the_chat_changes() {
+        let dir = std::env::temp_dir().join(format!("boetos-levels-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = FileStore::open(dir.join(FILE));
+        store
+            .save(&[Device {
+                id: "a".into(),
+                name: "Teléfono".into(),
+                added_at: 0,
+            }])
+            .unwrap();
+        note_level(&store, "a", "c1", "automatic");
+        store.save(&[]).unwrap();
+        let chat = |approval| Conversation {
+            id: "c1".into(),
+            title: "Informe".into(),
+            created_at: String::new(),
+            pinned: false,
+            approval,
+            project_id: None,
+        };
+        // Se lee del disco: olvidar el aparato o reiniciar no lo borra.
+        let noted = FileStore::open(dir.join(FILE)).read().levels;
+        let listed = phone_levels(noted.clone(), &[chat(ApprovalLevel::Automatic)]);
+        assert_eq!((listed.len(), listed[0].device.as_str()), (1, "Teléfono"));
+        assert!(phone_levels(noted, &[chat(ApprovalLevel::Manual)]).is_empty());
+        note_level(&store, "a", "c1", "semi_automatic");
+        assert!(store.read().levels.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

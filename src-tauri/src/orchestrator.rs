@@ -2355,6 +2355,17 @@ impl Orchestrator {
         }
     }
 
+    /// [`resolve_held_under`](Self::resolve_held_under) sin dueño, como desde el panel.
+    #[cfg(test)]
+    pub async fn resolve_held(
+        &self,
+        id: &str,
+        decision: &str,
+        chat: &str,
+    ) -> Option<Result<Result<String, String>, &'static str>> {
+        self.resolve_held_under(id, decision, chat, None).await
+    }
+
     /// Aplica la decisión de la persona sobre la tarjeta de una acción. `None` si la tarjeta no
     /// es de acá. `decision` es `once`, `always` o `reject`; `chat`, la conversación desde la
     /// que se decide.
@@ -2362,11 +2373,13 @@ impl Orchestrator {
     /// # Errores
     /// `expired` si venció; `invalid` si la tarjeta no ofrecía «siempre» o no se mostró en ese
     /// chat (sigue pendiente); `storage` si no se pudo guardar el permiso (no se ejecuta).
-    pub async fn resolve_held(
+    /// Lo aprobado, y lo que delegue, se detiene al cancelar `owner`, si viene.
+    pub async fn resolve_held_under(
         &self,
         id: &str,
         decision: &str,
         chat: &str,
+        owner: Option<&CancellationToken>,
     ) -> Option<Result<Result<String, String>, &'static str>> {
         let held = {
             let mut all = self.0.held.lock().ok()?;
@@ -2407,11 +2420,16 @@ impl Orchestrator {
             self.changed();
         }
         // Lo aprobado depende de la ejecución que lo pidió, si sigue viva.
-        let cancel = held
-            .run_id
-            .as_deref()
-            .and_then(|run| self.live_token(run))
-            .unwrap_or_else(|| self.token());
+        // Si viene de un teléfono cuelga de él: olvidarlo lo detiene.
+        let cancel = owner.map_or_else(
+            || {
+                held.run_id
+                    .as_deref()
+                    .and_then(|run| self.live_token(run))
+                    .unwrap_or_else(|| self.token())
+            },
+            CancellationToken::child_token,
+        );
         let (result, _) = self
             .execute(
                 held.action,

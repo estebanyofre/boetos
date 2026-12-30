@@ -76,6 +76,13 @@ pub(crate) struct Lease<'a> {
     cancel: CancellationToken,
 }
 
+impl Lease<'_> {
+    /// El que detiene esta respuesta.
+    pub(crate) fn token(&self) -> &CancellationToken {
+        &self.cancel
+    }
+}
+
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
         if let Ok(mut active) = self.active.lock() {
@@ -618,7 +625,20 @@ impl ChatService {
         orchestrator: &Orchestrator,
         conversation_id: &str,
     ) -> Reply<Lease<'_>> {
-        let cancel = orchestrator.token();
+        self.claim_under(&orchestrator.token(), conversation_id)
+    }
+
+    /// Como [`claim`](Self::claim), pero la respuesta y todo lo que arranque cuelgan de
+    /// `owner`: cancelarlo los detiene aunque la reserva ya se haya soltado.
+    ///
+    /// # Errores
+    /// `busy` si ya se está respondiendo en ese chat.
+    pub(crate) fn claim_under(
+        &self,
+        owner: &CancellationToken,
+        conversation_id: &str,
+    ) -> Reply<Lease<'_>> {
+        let cancel = owner.child_token();
         let mut active = self.active.lock().map_err(|_| "unavailable")?;
         if active.contains_key(conversation_id) {
             return Err("busy");

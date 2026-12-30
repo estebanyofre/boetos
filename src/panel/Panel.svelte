@@ -16,7 +16,7 @@
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
-  import type { AppSettingsView } from '../shared/ipc.generated';
+  import { REMOTE_CHANGED_EVENT, type AppSettingsView } from '../shared/ipc.generated';
   import { watchLanguage } from '../shared/language';
   import { duration, ease } from '../shared/motion';
   import { playChime } from './chime';
@@ -294,7 +294,12 @@
           if (payload.speak && voice.view) void voice.speak(payload.speak);
         })
       : undefined;
+    // Un celular (o esta PC, al deshacerlo) cambió cuándo pide permiso un chat.
+    const stopRemote = native
+      ? listen(REMOTE_CHANGED_EVENT, () => void conversations?.refresh())
+      : undefined;
     return () => {
+      void stopRemote?.then((stop) => stop());
       void stopInbox?.then((stop) => stop());
       void stopTalk?.then((stop) => stop());
       closed = true;

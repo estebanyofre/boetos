@@ -81,18 +81,27 @@ export type ChatFragment = { text: string,
  */
 detail?: string, };
 export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
-export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, };
+export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, } | { "action": "reset_level", chat: string, };
 export type RemoteView = { enabled: boolean,
 /**
  * Encendido y con la red abierta.
  */
-running: boolean, pairing: RemotePairingView, devices: Array<RemoteDeviceView>, };
+running: boolean, pairing: RemotePairingView, devices: Array<RemoteDeviceView>,
+/**
+ * Chats que conservan el nivel que les puso un celular, también uno ya olvidado.
+ */
+levels: Array<RemoteLevelView>, };
 export type RemotePairingView = { "state": "idle" } | { "state": "offered", qr_svg: string, seconds_left: number, } | { "state": "confirm", name: string, code: string, };
 export type RemoteDeviceView = { id: string, name: string,
 /**
  * Segundos desde 1970.
  */
 added_at: number, };
+export type RemoteLevelView = { chat: string, title: string,
+/**
+ * Nombre del aparato cuando lo cambió; puede estar vacío.
+ */
+device: string, level: ApprovalLevel, };
 export type ThemeEffectView = {
 /**
  * `ring`, `burst`, `bubbles`, `glitch` o `fade`.

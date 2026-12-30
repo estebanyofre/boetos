@@ -338,7 +338,7 @@ window.__TAURI_INTERNALS__ = {
         return clone(message);
       }
       case 'remote_manage': {
-        const remote = (window.backend.remote ??= {enabled: false, running: false, pairing: {state: 'idle'}, devices: []});
+        const remote = (window.backend.remote ??= {enabled: false, running: false, pairing: {state: 'idle'}, devices: [], levels: []});
         const request = args.request;
         if (request.action === 'enable') {
           remote.enabled = remote.running = request.enabled;
@@ -352,6 +352,8 @@ window.__TAURI_INTERNALS__ = {
           remote.pairing = {state: 'idle'};
         } else if (request.action === 'forget') {
           remote.devices = remote.devices.filter((d) => d.id !== request.id);
+        } else if (request.action === 'reset_level') {
+          remote.levels = remote.levels.filter((l) => l.chat !== request.chat);
         }
         return clone(remote);
       }
@@ -2631,6 +2633,12 @@ with sync_playwright() as playwright:
     page.get_by_test_id("remote-forget").click()
     page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("remote-empty")).to_be_visible()
+    # Lo que un celular dejó en Automático se ve aunque ya esté olvidado, y se puede volver atrás.
+    page.evaluate("window.backend.remote.levels = [{chat: 'c1', title: 'Informe', device: 'Teléfono', level: 'automatic'}]; mockEvent('remote_changed', null)")
+    expect(page.get_by_test_id("remote-levels")).to_contain_text("Informe · Automático · Teléfono")
+    page.screenshot(path=shots / "devices-levels.png")
+    page.get_by_test_id("remote-reset-level").click()
+    expect(page.get_by_test_id("remote-levels")).to_have_count(0)
     box.uncheck()
     expect(box).not_to_be_checked()
 
