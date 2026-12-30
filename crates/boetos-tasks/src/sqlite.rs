@@ -64,6 +64,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0024_agent_result.sql"),
     include_str!("../migrations/0025_conversation_project.sql"),
     include_str!("../migrations/0026_reminder.sql"),
+    include_str!("../migrations/0027_conversation_activity.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -915,6 +916,71 @@ impl SqliteRepository {
             }
             insert_message(connection, &message_id, &chat, MessageRole::User, &text)
                 .map(|message| (message, true))
+        })
+        .await
+    }
+
+    /// Hasta `limit` chats por actividad descendente (los que no tienen mensajes, por creación).
+    /// `after` es el límite exclusivo (actividad, creación, id) de la página previa.
+    /// Devuelve el chat y su actividad; propaga fallos de almacenamiento.
+    pub async fn conversations_by_activity(
+        &self,
+        after: Option<(i64, String, String)>,
+        limit: usize,
+    ) -> Result<Vec<(Conversation, i64)>, RepositoryError> {
+        self.read(move |connection| {
+            let (activity, created, id) = after.unwrap_or((i64::MAX, String::new(), String::new()));
+            connection
+                .prepare_cached(
+                    "SELECT id, title, created_at, pinned, approval, project_id, last_activity
+                     FROM conversation
+                     WHERE (last_activity, created_at, id) < (?1, ?2, ?3)
+                     ORDER BY last_activity DESC, created_at DESC, id DESC LIMIT ?4",
+                )
+                .map_err(storage)?
+                .query_map(params![activity, created, id, limit], |row| {
+                    Ok((read_conversation(row)?, row.get(6)?))
+                })
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    /// Lee hasta `limit` mensajes de `chat`, desde el límite exclusivo indicado.
+    /// Con `after` devuelve los más próximos ascendentes; sin él, los últimos (descendentes)
+    /// antes de `before` o del final. `NotFound` si no existe el chat.
+    pub async fn message_page(
+        &self,
+        chat: &str,
+        before: Option<u32>,
+        after: Option<u32>,
+        limit: usize,
+    ) -> Result<Vec<Message>, RepositoryError> {
+        let chat = chat.to_owned();
+        self.read(move |connection| {
+            require_conversation(connection, &chat)?;
+            let (query, bound) = if let Some(after) = after {
+                (
+                    "SELECT id, conversation_id, ordinal, role, content FROM message
+                  WHERE conversation_id = ?1 AND ordinal > ?2 ORDER BY ordinal ASC LIMIT ?3",
+                    i64::from(after),
+                )
+            } else {
+                (
+                    "SELECT id, conversation_id, ordinal, role, content FROM message
+                  WHERE conversation_id = ?1 AND ordinal < ?2 ORDER BY ordinal DESC LIMIT ?3",
+                    before.map_or(i64::from(u32::MAX) + 1, i64::from),
+                )
+            };
+            connection
+                .prepare_cached(query)
+                .map_err(storage)?
+                .query_map(params![chat, bound, limit], read_message)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
         })
         .await
     }

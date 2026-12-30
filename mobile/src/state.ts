@@ -32,6 +32,21 @@ export interface Overview {
   chats: Chat[];
   projects: Project[];
   default_approval: Approval;
+  next: ChatCursor | null;
+  responding: string[];
+}
+
+/** Cursor exclusivo que entrega la PC; se devuelve sin modificarlo. */
+export interface ChatCursor {
+  activity: number;
+  created_at: string;
+  id: string;
+}
+
+export interface MessagePage {
+  messages: Message[];
+  more: boolean;
+  responding: boolean;
 }
 
 /** Lo que manda la PC mientras contesta. */
@@ -54,8 +69,13 @@ interface NewChat {
 export interface Room {
   conversation: Conversation;
   config: NewChat;
+  /** Título con el que se abrió; el chat puede no estar en las páginas cargadas de la lista. */
+  title?: string;
   text: string;
   earlier: boolean;
+  responding: boolean;
+  reading: boolean;
+  loaded: boolean;
   waitingForText: boolean;
   sendError: unknown;
   /** Id por texto que la PC aún no confirmó; se reutiliza al reintentar. */
@@ -86,7 +106,7 @@ export function parkDrafts(session: ChatSession): ParkedDrafts {
   const parked: ParkedDrafts = { rooms: {}, selectedKey: null };
   for (const [key, room] of Object.entries(session.rooms)) {
     room.conversation = open(room.conversation.chat);
-    room.earlier = room.waitingForText = false;
+    room.earlier = room.responding = room.reading = room.loaded = room.waitingForText = false;
     room.sendError = null;
     const draft = { ...room, config: { ...room.config }, pending: { ...room.pending } };
     parked.rooms[key] = draft;
@@ -103,9 +123,11 @@ export function selectRoom(session: ChatSession, chat: Chat | null, approval: Ap
   session.rooms[key] ??= {
     conversation: open(chat?.id ?? null),
     config: { approval: chat?.approval ?? approval, project: chat?.project ?? of },
-    text: '', earlier: false, waitingForText: false, sendError: null, pending: {},
+    text: '', earlier: false, responding: false, reading: false, loaded: false,
+    waitingForText: false, sendError: null, pending: {},
   };
   const room = session.rooms[key]!;
+  room.title = chat?.title ?? room.title;
   session.selected = room;
   return room;
 }
@@ -128,7 +150,7 @@ export async function sendMessage(
   session: ChatSession, room: Room, transport: SendTransport, answers?: string,
 ): Promise<Message | undefined> {
   const content = answers ?? room.text.trim();
-  if (!content || room.conversation.sending || session.expired) return;
+  if (!content || room.conversation.sending || room.responding || session.expired) return;
   const key = `text:${content}`;
   const fromComposer = answers === undefined;
   room.conversation = start(room.conversation);
@@ -188,10 +210,11 @@ export function titleOf(text: string): string {
   return Array.from(text.trim().split('\n', 1)[0]).slice(0, 60).join('');
 }
 
-/** Los chats por proyecto, cada proyecto en su lugar y al final los que no tienen ninguno. */
+/** Agrupa los chats y ordena los grupos por el primer chat en la lista de actividad. */
 export function grouped(overview: Overview): { id: string; name: string; chats: Chat[] }[] {
   const known = overview.projects.map((id) => id.id);
-  return [
+  const positions = new Map(overview.chats.map((chat, index) => [chat.id, index]));
+  const groups = [
     ...overview.projects.map((project) => ({
       id: project.id,
       name: project.name,
@@ -203,6 +226,30 @@ export function grouped(overview: Overview): { id: string; name: string; chats: 
       chats: overview.chats.filter((chat) => !known.includes(chat.project)),
     },
   ];
+  return groups.sort((a, b) =>
+    (positions.get(a.chats[0]?.id) ?? overview.chats.length) -
+    (positions.get(b.chats[0]?.id) ?? overview.chats.length));
+}
+
+/** Conserva el orden de actividad de la página nueva y evita duplicar chats entre páginas. */
+export function mergeChatPage(previous: Chat[], page: Chat[], first: boolean): Chat[] {
+  const ordered = first ? [...page, ...previous] : [...previous, ...page];
+  const seen = new Set<string>();
+  return ordered.filter((chat) => {
+    if (seen.has(chat.id)) return false;
+    seen.add(chat.id);
+    return true;
+  });
+}
+
+/** Aplica una página sin perder lo ya cargado, salvo si se avanza a un historial nuevo. */
+export function applyMessagePage(room: Room, page: MessagePage, direction: 'latest' | 'earlier' | 'newer') {
+  const current = direction === 'latest' ? [] : room.conversation.messages;
+  const messages = new Map([...current, ...page.messages].map((message) => [message.id, message]));
+  room.conversation = { ...room.conversation, messages: [...messages.values()].sort((a, b) => a.ordinal - b.ordinal) };
+  room.loaded = true;
+  room.responding = page.responding;
+  if (direction !== 'newer') room.earlier = page.more;
 }
 
 /** Tarjetas que se deciden desde el teléfono: acciones y llamadas a herramientas, sin claves. */

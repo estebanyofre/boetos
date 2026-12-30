@@ -12,15 +12,16 @@ use crate::{
     Network, Route,
     pairing::Offer,
     protocol::{
-        self, ALPN, ChatSummary, MAX_FRAME, Overview, Reminder, RemoteMessage, Request, Response,
-        ThemeSummary,
+        self, ALPN, ChatCursor, ChatSummary, MAX_FRAME, MessagePage, Overview, Reminder,
+        RemoteMessage, Request, Response, ThemeSummary,
     },
     server::Progress,
 };
 
-/// Cuánto se le da a una conexión ya abierta antes de darla por muerta. Una que se cortó sin
-/// aviso (la PC se reinició, el teléfono cambió de red) no se entera sola hasta mucho después.
+/// Máxima pausa sin bytes al leer sobre una conexión abierta.
 const STALE_LIMIT: Duration = Duration::from_secs(6);
+/// Tope para abrir la conexión, que por un relay puede tardar bastante más que una lectura.
+const CONNECT_LIMIT: Duration = Duration::from_secs(20);
 
 /// Fallos que la app distingue.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -97,11 +98,20 @@ impl Client {
 
     async fn request(&self, request: &Request) -> Result<(Connection, RecvStream), ClientError> {
         let connection = self.connection().await?;
-        let (mut send, recv) = connection.open_bi().await.map_err(|_| lost(&connection))?;
+        let recv = Self::on_connection(&connection, request).await?;
+        Ok((connection, recv))
+    }
+
+    /// Abre un flujo en `connection`, envía el pedido y devuelve su lector.
+    async fn on_connection(
+        connection: &Connection,
+        request: &Request,
+    ) -> Result<RecvStream, ClientError> {
+        let (mut send, recv) = connection.open_bi().await.map_err(|_| lost(connection))?;
         // Si la PC ya cerró, escribir falla: se averigua el motivo al leer.
         let _ = protocol::write(&mut send, request).await;
         let _ = send.finish();
-        Ok((connection, recv))
+        Ok(recv)
     }
 
     async fn response(
@@ -120,21 +130,46 @@ impl Client {
         Self::response(&connection, &mut recv).await
     }
 
-    /// Un pedido que se puede repetir: si falla sobre una conexión reutilizada, la suelta,
-    /// conecta de nuevo y lo repite una vez. No usar para vincular ni para enviar.
+    /// Un pedido que se puede repetir: mide inactividad y reintenta una vez tras un corte,
+    /// sin cerrar los flujos de respuesta de otros pedidos.
     async fn ask(&self, request: Request) -> Result<Response, ClientError> {
-        if !self.connected().await {
-            return self.ask_once(&request).await;
-        }
-        match tokio::time::timeout(STALE_LIMIT, self.ask_once(&request)).await {
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(ClientError::Unreachable)) | Err(_) => {
-                // Se suelta sin cerrar: una respuesta en curso sobre ella sigue si está viva.
-                self.connection.lock().await.take();
+        let connection = self.connect_read().await?;
+        match Self::read_request(&connection, &request).await {
+            Err(ClientError::Unreachable) => {
+                let mut slot = self.connection.lock().await;
+                if slot
+                    .as_ref()
+                    .is_some_and(|active| active.stable_id() == connection.stable_id())
+                {
+                    slot.take();
+                }
+                drop(slot);
                 self.endpoint.network_change().await;
-                self.ask_once(&request).await
+                Self::read_request(&self.connect_read().await?, &request).await
             }
-            Ok(Err(refused)) => Err(refused),
+            result => result,
+        }
+    }
+
+    /// La conexión abierta o una nueva, con [`CONNECT_LIMIT`] para establecerla.
+    async fn connect_read(&self) -> Result<Connection, ClientError> {
+        tokio::time::timeout(CONNECT_LIMIT, self.connection())
+            .await
+            .map_err(|_| ClientError::Unreachable)?
+    }
+
+    /// Envía una lectura con plazo inicial y recibe la trama mientras siga llegando.
+    async fn read_request(
+        connection: &Connection,
+        request: &Request,
+    ) -> Result<Response, ClientError> {
+        let mut recv = tokio::time::timeout(STALE_LIMIT, Self::on_connection(connection, request))
+            .await
+            .map_err(|_| ClientError::Unreachable)??;
+        match protocol::read_with_idle(&mut recv, STALE_LIMIT).await {
+            Ok(Response::Error { code }) => Err(ClientError::Refused(code)),
+            Ok(response) => Ok(response),
+            Err(()) => Err(lost(connection)),
         }
     }
 
@@ -169,9 +204,9 @@ impl Client {
         }
     }
 
-    /// Los chats, los proyectos y el nivel de los chats nuevos.
-    pub async fn chats(&self) -> Result<Overview, ClientError> {
-        match self.ask(Request::Chats).await? {
+    /// Una página de chats, desde el inicio o después del cursor que devolvió la PC.
+    pub async fn chats(&self, after: Option<ChatCursor>) -> Result<Overview, ClientError> {
+        match self.ask(Request::Chats { after }).await? {
             Response::Chats(overview) => Ok(overview),
             _ => Err(ClientError::Unreachable),
         }
@@ -198,7 +233,7 @@ impl Client {
     /// hace falta.
     async fn checked(&self, request: &Request) -> Result<(Connection, RecvStream), ClientError> {
         if self.connected().await {
-            self.chats().await?;
+            self.chats(None).await?;
         }
         self.request(request).await
     }
@@ -240,13 +275,21 @@ impl Client {
         }
     }
 
-    /// Los últimos mensajes de un chat y si hay anteriores.
-    pub async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), ClientError> {
+    /// Últimos mensajes de `chat`, o página antes/después del ordinal exclusivo. Los dos
+    /// límites a la vez no son válidos. Devuelve también si la PC está respondiendo.
+    pub async fn messages(
+        &self,
+        chat: &str,
+        before: Option<u32>,
+        after: Option<u32>,
+    ) -> Result<MessagePage, ClientError> {
         let request = Request::Messages {
             chat: chat.to_owned(),
+            before,
+            after,
         };
         match self.ask(request).await? {
-            Response::Messages { messages, earlier } => Ok((messages, earlier)),
+            Response::Messages(page) => Ok(page),
             _ => Err(ClientError::Unreachable),
         }
     }

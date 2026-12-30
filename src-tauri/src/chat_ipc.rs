@@ -299,6 +299,24 @@ impl Provider {
 }
 
 impl ChatService {
+    /// Devuelve los chats reservados por una respuesta, sin depender de quién la pidió.
+    pub(crate) fn responding(&self) -> Vec<String> {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// Indica si `conversation_id` conserva su reserva, incluso mientras se está deteniendo.
+    pub(crate) fn is_responding(&self, conversation_id: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(conversation_id)
+    }
+
     /// Configuración vigente más la clave; `not_configured` si falta el modelo.
     pub(crate) async fn provider(&self) -> Reply<Provider> {
         let config = self.config().await?.ok_or("not_configured")?;

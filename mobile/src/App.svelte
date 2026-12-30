@@ -11,7 +11,7 @@
   import Rich from './Rich.svelte';
   import { look, restoreTheme, syncTheme } from './theme.svelte.ts';
   import * as conversation from './state.ts';
-  import { APPROVALS, grouped, type Approval, type Chat, type ChatSession, type Message, type Overview, type ParkedDrafts, type Progress, type Room, type VoiceMode } from './state.ts';
+  import { APPROVALS, grouped, type Approval, type Chat, type ChatSession, type Message, type MessagePage, type Overview, type ParkedDrafts, type Progress, type Room, type VoiceMode } from './state.ts';
   import { errorText, language, t } from './texts.ts';
 
   let screen = $state<'locked' | 'unpaired' | 'scanning' | 'pairing' | 'chats' | 'chat'>('locked');
@@ -22,12 +22,17 @@
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let busy = $state(false);
   let code = $state('');
-  let overview = $state<Overview>({ chats: [], projects: [], default_approval: 'semi_automatic' });
+  const emptyOverview: Overview = { chats: [], projects: [], default_approval: 'semi_automatic', next: null, responding: [] };
+  let overview = $state<Overview>(emptyOverview);
+  let listReading = $state(false);
+  let listExtended = false;
+  let foreground = $state(!document.hidden);
   let session = $state<ChatSession>({ rooms: {}, selected: null });
   let backgroundSendError = $state('');
   const room = $derived(session.selected);
   const empty = conversation.open(null);
   const current = $derived(room?.conversation ?? empty);
+  const responding = $derived(current.sending || room?.responding === true);
   let log = $state<HTMLElement>();
   let field = $state<HTMLTextAreaElement>();
   let listening = $state(false);
@@ -86,7 +91,7 @@
       generation++;
       void stopVoice();
       void clearReminders();
-      overview = { chats: [], projects: [], default_approval: 'semi_automatic' };
+      overview = emptyOverview;
       clearSession();
       route = null;
       screen = 'unpaired';
@@ -201,7 +206,8 @@
     screen = 'locked';
     parked = conversation.parkDrafts(session);
     session = { rooms: {}, selected: null };
-    overview = { chats: [], projects: [], default_approval: 'semi_automatic' };
+    overview = emptyOverview;
+    listReading = listExtended = false;
     route = null;
     backgroundSendError = '';
     notice = code = error = '';
@@ -216,25 +222,43 @@
     screen = 'chats';
     if (document.hidden) background.hide();
     session.selected = null;
+    listReading = listExtended = false;
     error = '';
     await refreshChats(mine);
   }
 
   /** Actualiza lista, tema y recordatorios de la vista autenticada `mine`. */
   async function refreshChats(mine: number) {
+    await readChats(mine, 'initial');
+    if (mine !== generation) return;
+    void showRoute(mine);
+    void syncTheme();
+    void remind();
+  }
+
+  /** Carga otra página o refresca la primera; conserva las páginas pedidas al sondear. */
+  async function readChats(mine: number, mode: 'initial' | 'older' | 'poll') {
+    const after = mode === 'older' ? overview.next : null;
+    if (listReading || (mode === 'older' && !after)) return;
+    listReading = true;
     const before = overview.chats;
     try {
-      const list = await invoke<Overview>('chats');
+      const list = await invoke<Overview>('chats', { after });
       if (mine !== generation) return;
-      // Una creación iniciada antes de volver puede completarse mientras llega la lista.
-      const added = overview.chats.filter((chat) =>
-        !before.some((item) => item.id === chat.id) && !list.chats.some((item) => item.id === chat.id));
-      overview = { ...list, chats: [...added, ...list.chats] };
-      void showRoute(mine);
-      void syncTheme();
-      void remind();
+      const older = mode === 'older';
+      // Una creación iniciada antes de volver puede completarse mientras llega la página.
+      const previous = listExtended || older ? overview.chats : overview.chats.filter((chat) =>
+        !before.some((item) => item.id === chat.id));
+      overview = {
+        ...list,
+        chats: conversation.mergeChatPage(previous, list.chats, !older),
+        next: listExtended && !older ? overview.next : list.next,
+      };
+      if (older) listExtended = true;
     } catch (failure) {
-      if (mine === generation) fail(failure);
+      if (mine === generation && (mode !== 'poll' || failure === 'unlinked')) fail(failure);
+    } finally {
+      if (mine === generation) listReading = false;
     }
   }
 
@@ -247,16 +271,31 @@
     }
   }
 
-  /** Lee el historial de `target` si sigue en la vista `mine` y ningún envío lo cambió. Propaga errores IPC. */
-  async function load(target: Room, mine: number) {
+  /** Lee la parte pedida del historial; conserva el ancla al anteponer mensajes anteriores. */
+  async function load(target: Room, mine: number, direction: 'latest' | 'earlier' | 'newer' = 'latest') {
     const previous = target.conversation;
     const chat = previous.chat;
-    if (!chat || previous.sending) return;
-    const [messages, more] = await invoke<[Message[], boolean]>('messages', { chat });
-    if (mine !== generation || target.conversation !== previous) return;
-    target.conversation = conversation.open(chat, messages);
-    target.earlier = more;
-    await scrollDown();
+    if (!chat || previous.sending || target.reading) return;
+    target.reading = true;
+    try {
+      const before = direction === 'earlier' ? previous.messages[0]?.ordinal ?? null : null;
+      const after = direction === 'newer' ? previous.messages.at(-1)?.ordinal ?? 0 : null;
+      const page = await invoke<MessagePage>('messages', { chat, before, after });
+      if (mine !== generation || target.conversation !== previous) return;
+      const view = log;
+      const top = view?.scrollTop ?? 0;
+      const height = view?.scrollHeight ?? 0;
+      const atEnd = !view || height - top - view.clientHeight < 40;
+      conversation.applyMessagePage(target, page, direction);
+      if (direction === 'latest' || (direction === 'newer' && page.messages.length && atEnd)) {
+        await scrollDown();
+      } else if (direction === 'earlier' && view) {
+        await tick();
+        if (mine === generation && view === log) view.scrollTop = top + view.scrollHeight - height;
+      }
+    } finally {
+      target.reading = false;
+    }
   }
 
   /** Recarga el chat y muestra el error solo si sigue activa la vista que lo pidió. */
@@ -270,9 +309,29 @@
     screen = 'chat';
     error = notice = '';
     backgroundSendError = '';
+    listReading = false;
     const target = conversation.selectRoom(session, chat, overview.default_approval, of);
+    if (chat) target.responding = overview.responding.includes(chat.id);
     await reload(target, mine);
   }
+
+  /** Sondea solo la vista abierta y solo en primer plano, sin acumular pedidos simultáneos. */
+  async function poll() {
+    if (document.hidden) return;
+    const mine = generation;
+    if (screen === 'chats') await readChats(mine, 'poll');
+    else if (screen === 'chat' && room) {
+      await load(room, mine, room.loaded ? 'newer' : 'latest').catch((failure) => {
+        if (mine === generation && failure === 'unlinked') fail(failure);
+      });
+    }
+  }
+
+  $effect(() => {
+    if (!foreground || (screen !== 'chats' && screen !== 'chat')) return;
+    const timer = setInterval(() => void poll(), 3000);
+    return () => clearInterval(timer);
+  });
 
   /** Presenta la respuesta de este chat y aplica el modo de voz si sigue abierto y visible. */
   async function showReply(target: Room, reply: Message) {
@@ -289,7 +348,7 @@
   /** Envía el borrador de este chat o `answers`; navegar solo cambia dónde se muestra el resultado. */
   async function send(answers?: string) {
     const target = room;
-    if (!target || current.sending) return;
+    if (!target || responding) return;
     const owner = session;
     error = '';
     try {
@@ -314,6 +373,7 @@
       await showReply(target, reply);
     } catch (failure) {
       if (owner !== session) return;
+      if (failure === 'busy') target.responding = true;
       if (failure === 'unlinked' && screen !== 'locked') fail(failure);
       else if (screen === 'chat' && target === room) await load(target, generation).catch(() => {});
       else if (target !== room) backgroundSendError = t('sendFailedElsewhere', errorText(failure));
@@ -324,7 +384,7 @@
   async function decide(card: string, decision: 'once' | 'reject') {
     const target = room;
     const chat = current.chat;
-    if (!target || !chat || current.sending) return;
+    if (!target || !chat || responding) return;
     const owner = session;
     error = '';
     target.conversation = conversation.start(current);
@@ -419,7 +479,7 @@
     await invoke('forget');
     await clearReminders();
     generation++;
-    overview = { chats: [], projects: [], default_approval: 'semi_automatic' };
+    overview = emptyOverview;
     clearSession();
     screen = 'unpaired';
   }
@@ -449,6 +509,7 @@
 
   /** Arma el bloqueo al ocultar; al volver, autentica si venció o sincroniza la vista abierta. */
   async function visibility() {
+    foreground = !document.hidden;
     if (document.hidden) {
       if (screen === 'chat' || screen === 'chats') background.hide();
       void stopVoice();
@@ -464,11 +525,7 @@
       void syncTheme();
       void remind();
     }
-    if (screen === 'chat' && room) {
-      // Al volver solo importa enterarse de que la PC olvidó el teléfono; otro corte no se muestra.
-      const mine = generation;
-      await load(room, mine).catch((failure) => { if (mine === generation && failure === 'unlinked') fail(failure); });
-    }
+    await poll();
   }
 
   onMount(() => {
@@ -529,20 +586,26 @@
           {#each group.chats as chat (chat.id)}
             <button class="row" onclick={() => openChat(chat)}>
               <strong>{chat.title}</strong>
-              <small><Icon name="shield" size={12} />{t(`level.${chat.approval}`)}</small>
+              <small><Icon name="shield" size={12} />{t(`level.${chat.approval}`)}
+                {#if overview.responding.includes(chat.id)} · {t('responding')}{/if}</small>
             </button>
           {:else}
-            {#if group.id}<p class="muted empty">{t('noChatsIn')}</p>{:else if overview.chats.length === 0 && !error}<p class="muted empty">{t('noChats')}</p>{/if}
+            {#if group.id && !overview.next}<p class="muted empty">{t('noChatsIn')}</p>{:else if overview.chats.length === 0 && !error}<p class="muted empty">{t('noChats')}</p>{/if}
           {/each}
         </section>
       {/each}
+      {#if overview.next}
+        <button type="button" class="row" disabled={listReading} onclick={() => readChats(generation, 'older')}>
+          {t('moreChats')}
+        </button>
+      {/if}
       {#if overview.projects.length === 0}<p class="muted hint">{t('noProjects')}</p>{/if}
     </div>
     <Btn class="fab" icon="plus" label={t('newChat')} variant="solid" size={26} onclick={() => openChat(null)} />
   {:else if room}
     <header>
       <Btn icon="back" label={t('back')} onclick={showChats} />
-      <h1>{saved?.title ?? t('newChat')}</h1>
+      <h1>{saved?.title ?? room.title ?? t('newChat')}</h1>
       <Btn icon={voice === 'free' ? 'listen' : 'volume'} label={t(`voice.${voice}`)} variant={voice === 'off' ? 'plain' : 'solid'}
         aria-pressed={voice !== 'off'} onclick={cycleVoice} />
       {#if current.chat && !current.sending}
@@ -567,8 +630,11 @@
       </label>
     </div>
     <div class="scroll" bind:this={log} role="log">
-      {#if room.earlier}<p class="muted">{t('earlier')}</p>{/if}
-      {#if current.messages.length === 0 && !current.sending}
+      {#if room.earlier}
+        <button type="button" class="row" disabled={room.reading || current.sending}
+          onclick={() => room && load(room, generation, 'earlier').catch(fail)}>{t('earlier')}</button>
+      {/if}
+      {#if current.messages.length === 0 && !responding}
         <div class="center">
           <Mascot size={132} />
           {#if look.greeting}<p>{look.greeting}</p>{/if}
@@ -577,8 +643,8 @@
       {#each current.messages as message (message.id)}
         <div class="message {message.role}">
           <Rich content={message.content} {proposals} {questions}
-            onanswer={!current.sending ? (answers) => send(answers) : undefined}
-            ondecide={!current.sending ? decide : undefined} />
+            onanswer={!responding ? (answers) => send(answers) : undefined}
+            ondecide={!responding ? decide : undefined} />
           {#if message.role === 'assistant'}
             <span class="listen">
               <Btn icon={speaking === message.id ? 'stop' : 'volume'} label={speaking === message.id ? t('stop') : t('play')}
@@ -594,11 +660,12 @@
         </div>
       {/if}
     </div>
+    {#if room.responding && !current.sending}<p class="notice" role="status">{t('responding')}</p>{/if}
     {#if notice}<p class="notice" role="status">{notice}</p>{/if}
     <form class="composer" onsubmit={(event) => { event.preventDefault(); void send(); }}>
       <textarea bind:this={field} bind:value={room.text} name="message" rows="1" readonly={room.waitingForText}
         placeholder={t('placeholder')} aria-label={t('placeholder')}></textarea>
-      {#if current.sending}
+      {#if responding}
         <Btn type="button" icon="stop" label={t('stop')} variant="solid" size={22} disabled={!current.chat} onclick={stop} />
       {:else if room.text.trim()}
         <Btn type="submit" icon="send" label={t('send')} variant="solid" size={22} />
