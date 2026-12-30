@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, reminderChanges, LOCK_AFTER_MS, mustLock, open, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession } from '../src/state.ts';
+import { backgroundLock, dictated, grouped, phoneDecidable, speakable, titleOf, done, failed, reminderChanges, LOCK_AFTER_MS, open, parkDrafts, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession, type Progress } from '../src/state.ts';
 
 const message = (id: string, ordinal: number, role = 'user', chat = 'c1'): Message =>
   ({ id, ordinal, role, chat, content: id });
@@ -107,10 +107,79 @@ test('un fallo descarta lo parcial y conserva lo guardado', () => {
   assert.equal(state.messages.length, 1);
 });
 
-test('se bloquea solo tras un rato en segundo plano', () => {
-  assert.equal(mustLock(null, 10), false);
-  assert.equal(mustLock(0, LOCK_AFTER_MS), false);
-  assert.equal(mustLock(0, LOCK_AFTER_MS + 1), true);
+test('la sesión vence al minuto sin esperar a que vuelva a primer plano', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  const expired = t.mock.fn();
+  const lock = backgroundLock(expired);
+  lock.hide();
+  t.mock.timers.tick(LOCK_AFTER_MS - 1);
+  lock.hide();
+  assert.equal(expired.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  assert.equal(expired.mock.callCount(), 1);
+  lock.show();
+  assert.equal(expired.mock.callCount(), 1);
+});
+
+test('al volver temprano se cancela el plazo; si se suspendió el temporizador se comprueba al volver', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 });
+  const expired = t.mock.fn();
+  const lock = backgroundLock(expired);
+  lock.hide();
+  t.mock.timers.tick(LOCK_AFTER_MS - 1);
+  lock.show();
+  t.mock.timers.tick(1);
+  assert.equal(expired.mock.callCount(), 0);
+
+  lock.hide();
+  t.mock.timers.setTime(2 * LOCK_AFTER_MS);
+  assert.equal(expired.mock.callCount(), 0);
+  lock.show();
+  assert.equal(expired.mock.callCount(), 1);
+  t.mock.timers.tick(1);
+  assert.equal(expired.mock.callCount(), 1);
+});
+
+test('al bloquear solo quedan los borradores, el chat elegido y los ids pendientes', async () => {
+  const session: ChatSession = { rooms: {}, selected: null };
+  const previous = selectRoom(session, chat('c2'), 'manual');
+  previous.text = 'otro borrador';
+  const active = selectRoom(session, chat('c1'), 'manual');
+  active.conversation = open('c1', [message('historial', 1)]);
+  active.text = 'texto por confirmar';
+  const pending = Promise.withResolvers<Message>();
+  let update!: (event: Progress) => void;
+  let expectedId = '';
+  const sending = sendMessage(session, active, {
+    create: async () => assert.fail('el chat ya existe'),
+    send: (_chat, _text, requestId, progress) => {
+      expectedId = requestId;
+      update = progress;
+      return pending.promise;
+    },
+  });
+  update({ kind: 'text', text: 'respuesta parcial' });
+
+  const parked = parkDrafts(session);
+  assert.equal(parked.selectedKey, 'chat:c1');
+  const restored = { rooms: parked.rooms, selected: parked.rooms['chat:c1']! };
+  assert.equal(restored.selected.text, 'texto por confirmar');
+  assert.equal(parked.rooms['chat:c2']?.text, 'otro borrador');
+  assert.deepEqual(restored.selected.conversation, open('c1'));
+  assert.equal(active.text, '');
+  assert.deepEqual(active.conversation, open('c1'));
+
+  update({ kind: 'accepted', message: message('tarde', 2) });
+  pending.resolve(message('respuesta tardía', 3, 'assistant'));
+  await sending;
+  assert.deepEqual(active.conversation, open('c1'));
+  await sendMessage(restored, restored.selected, {
+    create: async () => assert.fail('el chat ya existe'),
+    send: async (_chat, _text, requestId) => {
+      assert.equal(requestId, expectedId);
+      return message('respuesta', 3, 'assistant');
+    },
+  });
 });
 
 test('un bloque del agente a medio llegar no se muestra', () => {

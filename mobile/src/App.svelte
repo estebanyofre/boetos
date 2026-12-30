@@ -11,7 +11,7 @@
   import Rich from './Rich.svelte';
   import { look, restoreTheme, syncTheme } from './theme.svelte.ts';
   import * as conversation from './state.ts';
-  import { APPROVALS, grouped, type Approval, type Chat, type ChatSession, type Message, type Overview, type Progress, type Room, type VoiceMode } from './state.ts';
+  import { APPROVALS, grouped, type Approval, type Chat, type ChatSession, type Message, type Overview, type ParkedDrafts, type Progress, type Room, type VoiceMode } from './state.ts';
   import { errorText, language, t } from './texts.ts';
 
   let screen = $state<'locked' | 'unpaired' | 'scanning' | 'pairing' | 'chats' | 'chat'>('locked');
@@ -43,7 +43,9 @@
   const project = $derived(saved?.project ?? room?.config.project ?? '');
   /** Cambia al bloquear o navegar: invalida efectos de pantalla, no los envíos. */
   let generation = 0;
-  let hiddenAt: number | null = null;
+  const background = conversation.backgroundLock(lock);
+  let parked: ParkedDrafts | null = null;
+  let locking: Promise<void> | null = null;
 
   function savedVoice(): VoiceMode {
     const saved = localStorage.getItem('voice') as VoiceMode | null;
@@ -68,7 +70,9 @@
 
   /** Descarta el chat seleccionado, los borradores y los avisos de la vinculación anterior. */
   function clearSession() {
+    session.expired = true;
     session = { rooms: {}, selected: null };
+    parked = null;
     backgroundSendError = '';
   }
 
@@ -155,15 +159,27 @@
 
   /** Autentica y restaura el último chat de esta sesión, si había uno abierto. */
   async function unlock() {
-    if (busy) return;
+    if (busy || document.hidden) return;
     busy = true;
     error = '';
     try {
+      if (locking) {
+        await locking.catch(() => invoke<void>('lock'));
+        locking = null;
+      }
+      if (document.hidden) return;
       const paired = await invoke<boolean>('unlock', { title: t('unlock') });
+      if (paired && parked) {
+        const { rooms, selectedKey } = parked;
+        session = { rooms, selected: null };
+        session.selected = selectedKey === null ? null : session.rooms[selectedKey] ?? null;
+        parked = null;
+      }
       if (paired && room) {
         const target = room;
         const mine = ++generation;
         screen = 'chat';
+        if (document.hidden) background.hide();
         await Promise.all([refreshChats(mine), reload(target, mine)]);
       } else if (paired) await showChats();
       else {
@@ -172,18 +188,25 @@
       }
     } catch (failure) {
       error = errorText(failure);
+    } finally {
+      busy = false;
     }
-    busy = false;
   }
 
-  /** Oculta los chats y cierra la conexión; conserva en memoria el chat y su borrador. */
-  async function lock() {
+  /** Al vencer el plazo, retira la sesión de la vista y cierra la conexión; reserva los borradores. */
+  function lock() {
+    if (screen !== 'chat' && screen !== 'chats') return;
     generation++;
     void stopVoice();
     screen = 'locked';
+    parked = conversation.parkDrafts(session);
+    session = { rooms: {}, selected: null };
     overview = { chats: [], projects: [], default_approval: 'semi_automatic' };
+    route = null;
+    backgroundSendError = '';
     notice = code = error = '';
-    await invoke('lock');
+    locking = invoke<void>('lock');
+    void locking.catch((failure) => { error = errorText(failure); });
   }
 
   /** Vuelve a la lista sin cancelar un envío ya pedido. */
@@ -191,6 +214,7 @@
     const mine = ++generation;
     void stopVoice();
     screen = 'chats';
+    if (document.hidden) background.hide();
     session.selected = null;
     error = '';
     await refreshChats(mine);
@@ -301,18 +325,22 @@
     const target = room;
     const chat = current.chat;
     if (!target || !chat || current.sending) return;
+    const owner = session;
     error = '';
     target.conversation = conversation.start(current);
     const channel = new Channel<Progress>();
     channel.onmessage = (event) => {
+      if (owner !== session) return;
       target.conversation = conversation.progress(target.conversation, event);
       if (screen === 'chat' && target === room) void scrollDown();
     };
     try {
       const reply = await invoke<Message>('resolve', { chat, card, decision, progress: channel });
+      if (owner !== session) return;
       target.conversation = conversation.done(target.conversation, reply);
       await showReply(target, reply);
     } catch (failure) {
+      if (owner !== session) return;
       target.conversation = conversation.failed(target.conversation);
       if (screen !== 'chat' || target !== room) return;
       fail(failure);
@@ -334,12 +362,14 @@
       return;
     }
     const chat = current.chat;
+    const owner = session;
     const mine = generation;
     error = '';
     try {
       const updated = await invoke<Chat>('configure_chat', {
         chat, approval: change.approval ?? null, project: change.project === undefined ? null : change.project,
       });
+      if (owner !== session) return;
       target.config = { approval: updated.approval, project: updated.project };
       overview = { ...overview, chats: overview.chats.map((item) => item.id === updated.id ? updated : item) };
     } catch (failure) {
@@ -417,18 +447,15 @@
     return () => void back.then((listener) => listener.unregister());
   });
 
-  /** Al volver de segundo plano bloquea si venció la sesión; si no, sincroniza la vista abierta. */
+  /** Arma el bloqueo al ocultar; al volver, autentica si venció o sincroniza la vista abierta. */
   async function visibility() {
-    if (document.visibilityState === 'hidden') {
-      hiddenAt = Date.now();
+    if (document.hidden) {
+      if (screen === 'chat' || screen === 'chats') background.hide();
       void stopVoice();
       return;
     }
-    const lockNow = conversation.mustLock(hiddenAt, Date.now());
-    hiddenAt = null;
-    if (screen === 'locked') return;
-    if (lockNow) {
-      await lock();
+    background.show();
+    if (screen === 'locked') {
       await unlock();
       return;
     }
@@ -448,6 +475,7 @@
     document.documentElement.lang = language;
     restoreTheme();
     void unlock();
+    return background.cancel;
   });
 </script>
 
