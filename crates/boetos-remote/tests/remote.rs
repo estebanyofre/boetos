@@ -31,6 +31,8 @@ struct Host {
     /// Si está puesto, la respuesta espera este aviso después de aceptar el mensaje.
     hold: Option<Arc<Notify>>,
     finished: Arc<Notify>,
+    /// Aparatos que la PC mandó detener.
+    forgotten: Mutex<Vec<String>>,
     /// Rutas avisadas: (aparato, ruta).
     routes: Mutex<Vec<(String, Route)>>,
 }
@@ -72,6 +74,7 @@ impl RemoteHost for Host {
 
     async fn create(
         &self,
+        _device: &str,
         title: String,
         approval: String,
         project: String,
@@ -86,6 +89,7 @@ impl RemoteHost for Host {
 
     async fn configure(
         &self,
+        _device: &str,
         chat: &str,
         approval: Option<String>,
         project: Option<String>,
@@ -110,6 +114,7 @@ impl RemoteHost for Host {
 
     async fn send(
         &self,
+        _device: String,
         chat: String,
         text: String,
         progress: mpsc::UnboundedSender<Progress>,
@@ -128,6 +133,7 @@ impl RemoteHost for Host {
 
     async fn resolve(
         &self,
+        _device: String,
         chat: String,
         card: String,
         decision: String,
@@ -150,6 +156,12 @@ impl RemoteHost for Host {
     }
 
     fn changed(&self) {}
+
+    fn paired(&self, _device: &str) {}
+
+    fn forgotten(&self, device: &str) {
+        self.forgotten.lock().unwrap().push(device.into());
+    }
 
     fn route(&self, device: &str, route: Route) {
         self.routes.lock().unwrap().push((device.into(), route));
@@ -358,6 +370,42 @@ async fn forgetting_a_phone_cuts_its_access() {
         ClientError::Unlinked
     );
     phone.close().await;
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_forgetting_stops_what_a_phone_left_running() {
+    let hold = Arc::new(Notify::new());
+    let host = Arc::new(Host {
+        hold: Some(hold.clone()),
+        ..Host::default()
+    });
+    let server = server(host.clone(), Arc::new(Store::default())).await;
+    let (phone, _, _) = paired(&server).await;
+    let id = server.devices()[0].id.clone();
+    let (accepted, mut started) = mpsc::unbounded_channel();
+    let phone = Arc::new(phone);
+    let sending = tokio::spawn({
+        let phone = Arc::clone(&phone);
+        async move {
+            let _ = phone
+                .send("c1", "tarea larga", move |_| {
+                    let _ = accepted.send(());
+                })
+                .await;
+        }
+    });
+    started.recv().await.unwrap();
+
+    // Cortar la conexión con la respuesta en curso no detiene nada.
+    phone.close().await;
+    sending.await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(host.forgotten.lock().unwrap().is_empty());
+
+    server.forget(&id).unwrap();
+    assert_eq!(*host.forgotten.lock().unwrap(), [id]);
+    hold.notify_one();
     server.shutdown().await;
 }
 

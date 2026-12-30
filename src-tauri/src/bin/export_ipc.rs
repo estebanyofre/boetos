@@ -62,6 +62,7 @@ fn main() -> io::Result<()> {
         contract::RemoteView::decl(&config),
         contract::RemotePairingView::decl(&config),
         contract::RemoteDeviceView::decl(&config),
+        contract::RemoteLevelView::decl(&config),
         contract::ThemeEffectView::decl(&config),
         contract::ThemePaletteView::decl(&config),
         contract::ThemeEllipseView::decl(&config),

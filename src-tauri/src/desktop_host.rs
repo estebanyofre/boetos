@@ -2400,10 +2400,12 @@ pub async fn proposal_resolve(
 ) -> Reply<ProposalResult> {
     panel(&window)?;
     let chat = &conversation_id;
-    resolve_proposal(&host, &engine, chat, id, decision, &secrets, assign).await
+    resolve_proposal(&host, &engine, chat, id, decision, &secrets, assign, None).await
 }
 
 /// La decisión sobre una tarjeta, venga del panel o del celular (ver [`proposal_resolve`]).
+/// Lo aprobado cuelga de `owner`, si viene: cancelarlo lo detiene.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn resolve_proposal(
     host: &DesktopHost,
     engine: &Orchestrator,
@@ -2412,11 +2414,12 @@ pub(crate) async fn resolve_proposal(
     decision: String,
     secrets: &BTreeMap<String, String>,
     assign: bool,
+    owner: Option<&CancellationToken>,
 ) -> Reply<ProposalResult> {
     if !["apply", "once", "always", "reject"].contains(&decision.as_str()) {
         return Err("invalid");
     }
-    if let Some(result) = engine.resolve_held(&id, &decision, chat).await {
+    if let Some(result) = engine.resolve_held_under(&id, &decision, chat, owner).await {
         return result.map(ProposalResult::from);
     }
     let offered = host

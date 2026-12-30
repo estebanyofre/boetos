@@ -804,6 +804,10 @@ pub enum RemoteAction {
     Forget {
         id: String,
     },
+    /// Vuelve a Semiautomático un chat cuyo nivel cambió un celular.
+    ResetLevel {
+        chat: String,
+    },
 }
 
 /// Estado del acceso desde el celular.
@@ -814,6 +818,18 @@ pub struct RemoteView {
     pub running: bool,
     pub pairing: RemotePairingView,
     pub devices: Vec<RemoteDeviceView>,
+    /// Chats que conservan el nivel que les puso un celular, también uno ya olvidado.
+    pub levels: Vec<RemoteLevelView>,
+}
+
+/// Un chat cuyo nivel cambió un celular.
+#[derive(Debug, Serialize, TS)]
+pub struct RemoteLevelView {
+    pub chat: String,
+    pub title: String,
+    /// Nombre del aparato cuando lo cambió; puede estar vacío.
+    pub device: String,
+    pub level: ApprovalLevel,
 }
 
 /// En qué está la vinculación.

@@ -115,6 +115,18 @@
     {:else}
       <p class="help" data-testid="remote-empty">{t('devices.empty')}</p>
     {/if}
+    {#if view.levels.length}
+      <p class="help">{t('devices.levels')}</p>
+      <ul class="list" data-testid="remote-levels">
+        {#each view.levels as entry (entry.chat)}
+          <li>
+            <span><strong>{entry.title || t('devices.untitled')}</strong> · {t(`approval.${entry.level}`)} · {entry.device || t('devices.unnamed')}</span>
+            <Btn icon="shield" label={t('devices.resetLevel')} variant="outline" disabled={busy} data-testid="remote-reset-level"
+              onclick={() => act({ action: 'reset_level', chat: entry.chat })} />
+          </li>
+        {/each}
+      </ul>
+    {/if}
   {/if}
   {#if error}<p role="alert" data-testid="remote-error">{error}</p>{/if}
 </section>
