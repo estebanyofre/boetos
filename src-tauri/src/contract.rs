@@ -1302,6 +1302,10 @@ pub struct TriggerView {
     pub next_run_at: Option<u64>,
     #[ts(type = "number | null")]
     pub last_run_at: Option<u64>,
+    /// Hora Unix y motivo del último schedule omitido, si hubo uno.
+    #[ts(type = "number | null")]
+    pub last_skip_at: Option<u64>,
+    pub last_skip_reason: Option<String>,
 }
 
 /// Resultado de revisar una expresión cron: si sirve y cuándo dispararía.

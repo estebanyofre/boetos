@@ -165,6 +165,16 @@ async fn upgrading_leaves_everything_in_semi_automatic_and_keeps_the_mcp_permiss
          DROP TRIGGER conversation_activity_on_create; DROP TRIGGER conversation_activity_on_message;
          DROP INDEX conversation_activity_idx; ALTER TABLE conversation DROP COLUMN last_activity;
          ALTER TABLE agent_run DROP COLUMN root_source;
+         ALTER TABLE agent_trigger DROP COLUMN pending_at;
+         ALTER TABLE agent_trigger DROP COLUMN pending_until;
+         ALTER TABLE agent_trigger DROP COLUMN pending_reason;
+         ALTER TABLE agent_trigger DROP COLUMN last_skip_at;
+         ALTER TABLE agent_trigger DROP COLUMN last_skip_reason;
+         ALTER TABLE workflow_trigger_state DROP COLUMN pending_at;
+         ALTER TABLE workflow_trigger_state DROP COLUMN pending_until;
+         ALTER TABLE workflow_trigger_state DROP COLUMN pending_reason;
+         ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_at;
+         ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_reason;
          PRAGMA user_version=19;",
     )
     .unwrap();

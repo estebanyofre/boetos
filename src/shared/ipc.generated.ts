@@ -212,7 +212,11 @@ cron: string | null,
 /**
  * Con qué nivel de aprobación corre.
  */
-approval: ApprovalLevel, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
+approval: ApprovalLevel, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null,
+/**
+ * Hora Unix y motivo del último schedule omitido, si hubo uno.
+ */
+last_skip_at: number | null, last_skip_reason: string | null, };
 export type CronPreview = {
 /**
  * Se pudo leer (5 o 6 campos válidos).

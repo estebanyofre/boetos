@@ -6,6 +6,7 @@ use crate::{
     Agent, AgentDraft, AgentRole, ApprovalLevel, MAX_GOAL_CHARS, Origin, Run, RunAuthority,
     RunSource, RunState, RunStep, SkillContext, StepKind, Trigger, TriggerDraft, TriggerKind,
 };
+use boetos_workflows::engine::scheduler::schedule_deadline;
 
 /// Próximo disparo de un cron después de `after`; `None` si no se puede leer o no hay ninguno.
 fn next_run(cron: Option<&str>, after: u64) -> Option<u64> {
@@ -21,7 +22,8 @@ const RUN_SELECT: &str = "SELECT r.id,r.agent_id,a.name,r.parent_run_id,r.source
     r.provider,r.model,r.input_tokens,r.output_tokens,r.tokens_estimated,\
     r.profile_id,r.reasoning,r.root_source FROM agent_run r JOIN agent a ON a.id=r.agent_id";
 const TRIGGER_SELECT: &str = "SELECT t.id,t.kind,t.name,t.agent_id,a.name,t.prompt,t.cron,t.event,\
-    t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at,t.approval FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
+    t.enabled,t.approved,t.origin,t.next_run_at,t.last_run_at,t.approval,\
+    t.pending_at,t.pending_until,t.pending_reason,t.last_skip_at,t.last_skip_reason FROM agent_trigger t JOIN agent a ON a.id=t.agent_id";
 
 fn agent_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Agent> {
     Ok(Agent {
@@ -83,6 +85,11 @@ fn trigger_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Trigger> {
         next_run_at: r.get(11)?,
         last_run_at: r.get(12)?,
         approval: read_level(r, 13)?,
+        pending_at: r.get(14)?,
+        pending_until: r.get(15)?,
+        pending_reason: r.get(16)?,
+        last_skip_at: r.get(17)?,
+        last_skip_reason: r.get(18)?,
     })
 }
 
@@ -602,10 +609,13 @@ impl SqliteRepository {
     ) -> Result<(), RepositoryError> {
         self.write(move |db| {
             let cron: Option<String> = db
-                .query_row("SELECT cron FROM agent_trigger WHERE id=?", [&id], |r| r.get(0))
+                .query_row("SELECT cron FROM agent_trigger WHERE id=?", [&id], |r| {
+                    r.get(0)
+                })
                 .map_err(|_| RepositoryError::NotFound)?;
             db.execute(
-                "UPDATE agent_trigger SET enabled=?,approved=approved OR ?,next_run_at=? WHERE id=?",
+                "UPDATE agent_trigger SET enabled=?,approved=approved OR ?,next_run_at=?,
+                 pending_at=NULL,pending_until=NULL,pending_reason=NULL WHERE id=?",
                 params![enabled, approve, next_run(cron.as_deref(), now), id],
             )
             .map_err(storage)?;
@@ -651,28 +661,115 @@ impl SqliteRepository {
         .await
     }
 
-    /// Reclama los schedules vencidos (activos, aprobados, `next_run_at <= now`)
-    /// y adelanta cada uno a su próximo instante de cron en la misma transacción, de modo
-    /// que dos ticks no disparan el mismo schedule dos veces.
-    pub async fn claim_due_schedules(&self, now: u64) -> Result<Vec<Trigger>, RepositoryError> {
+    /// Registra como pendientes los schedules activos y aprobados observados hasta `now`.
+    /// `opened_at` es el arranque actual (segundos Unix): se saltean fechas anteriores que
+    /// todavía no se habían observado. Devuelve también los pendientes de arranques anteriores.
+    pub async fn due_schedules(
+        &self,
+        now: u64,
+        opened_at: u64,
+    ) -> Result<Vec<Trigger>, RepositoryError> {
         self.write(move |db| {
-            let due: Vec<Trigger> = db
+            let candidates: Vec<Trigger> = db
                 .prepare(&format!(
-                    "{TRIGGER_SELECT} WHERE t.kind='schedule' AND t.enabled=1 AND t.approved=1 AND t.next_run_at<=?"
+                    "{TRIGGER_SELECT} WHERE t.kind='schedule' AND t.enabled=1 AND t.approved=1
+                     AND (t.pending_at IS NOT NULL OR t.next_run_at<=?)
+                     ORDER BY COALESCE(t.pending_at,t.next_run_at),t.id"
                 ))
                 .map_err(storage)?
                 .query_map([now], trigger_row)
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)?;
-            for t in &due {
-                db.execute(
-                    "UPDATE agent_trigger SET last_run_at=?,next_run_at=? WHERE id=?",
-                    params![now, next_run(t.cron.as_deref(), now), t.id],
-                )
-                .map_err(storage)?;
+            let mut due = Vec::new();
+            for mut trigger in candidates {
+                let previous = trigger.next_run_at;
+                if previous.is_some_and(|at| at < opened_at) {
+                    trigger.next_run_at =
+                        next_run(trigger.cron.as_deref(), opened_at.saturating_sub(1));
+                }
+                if trigger.pending_at.is_none()
+                    && let Some(at) = trigger.next_run_at.filter(|at| *at <= now)
+                {
+                    trigger.pending_at = Some(at);
+                    trigger.pending_until = Some(schedule_deadline(at, next_run(trigger.cron.as_deref(), at)));
+                    trigger.next_run_at = next_run(trigger.cron.as_deref(), now);
+                }
+                if trigger.next_run_at != previous {
+                    db.execute(
+                        "UPDATE agent_trigger SET pending_at=?,pending_until=?,next_run_at=? WHERE id=?",
+                        params![trigger.pending_at, trigger.pending_until, trigger.next_run_at, trigger.id],
+                    )
+                    .map_err(storage)?;
+                }
+                if trigger.pending_at.is_some() {
+                    due.push(trigger);
+                }
             }
             Ok(due)
+        })
+        .await
+    }
+
+    /// Admite el vencimiento `at` de `id` a `now` (segundos Unix), registrando la ejecución
+    /// y consumiendo el pendiente en una transacción. `None` si ya cambió, `Busy` si no hay cupo.
+    pub async fn admit_schedule(
+        &self,
+        id: String,
+        at: u64,
+        now: u64,
+        limit: u32,
+    ) -> Result<Option<Run>, RepositoryError> {
+        self.write(move |db| {
+            let live: u32 = db
+                .query_row(
+                    "SELECT COUNT(*) FROM agent_run WHERE state IN ('queued','running')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(storage)?;
+            if live >= limit {
+                return Err(RepositoryError::Busy);
+            }
+            let run_id = uuid::Uuid::new_v4().to_string();
+            let inserted = db.execute(
+                "INSERT INTO agent_run(id,agent_id,source,root_source,goal,state,created_at,approval)
+                 SELECT ?1,agent_id,'schedule','schedule',prompt,'queued',?2,approval
+                 FROM agent_trigger WHERE id=?3 AND pending_at=?4 AND pending_until>?2 AND enabled=1 AND approved=1",
+                params![run_id, now, id, at],
+            ).map_err(storage)?;
+            if inserted == 0 {
+                return Ok(None);
+            }
+            db.execute(
+                "UPDATE agent_trigger SET pending_at=NULL,pending_until=NULL,pending_reason=NULL,last_run_at=? WHERE id=?",
+                params![now, id],
+            ).map_err(storage)?;
+            db.query_row(&format!("{RUN_SELECT} WHERE r.id=?"), [&run_id], run_row)
+                .map(Some)
+                .map_err(storage)
+        }).await
+    }
+
+    /// Anota el motivo del bloqueo del vencimiento `at` (segundos Unix). Si `expired`,
+    /// registra la omisión definitiva y libera el pendiente. Devuelve si aún coincidía.
+    pub async fn block_schedule(
+        &self,
+        id: String,
+        at: u64,
+        reason: String,
+        expired: bool,
+    ) -> Result<bool, RepositoryError> {
+        self.write(move |db| {
+            let statement = if expired {
+                "UPDATE agent_trigger SET last_skip_at=pending_at,last_skip_reason=?3,
+                  pending_at=NULL,pending_until=NULL,pending_reason=NULL WHERE id=?1 AND pending_at=?2"
+            } else {
+                "UPDATE agent_trigger SET pending_reason=?3 WHERE id=?1 AND pending_at=?2"
+            };
+            db.execute(statement, params![id, at, reason])
+                .map(|changed| changed > 0)
+                .map_err(storage)
         })
         .await
     }

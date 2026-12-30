@@ -151,8 +151,17 @@ pub enum EngineError {
     InvalidInputs(String),
     #[error("la app se está cerrando")]
     Closing,
+    #[error("un límite del workflow impide admitir el vencimiento")]
+    Deferred,
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// Identidad del pendiente que tiene que confirmarse al registrar el run.
+struct ScheduledStart<'a> {
+    store: &'a dyn scheduler::SchedulerStore,
+    trigger_id: &'a str,
+    at: u64,
 }
 
 struct Queued {
@@ -479,7 +488,7 @@ impl Engine {
     pub async fn run_until_blocked(&self, request: StartRequest) -> Result<RunRecord, EngineError> {
         let mut events = self.subscribe();
         let lost = || EngineError::Store(StoreError::Storage("el run se perdió".into()));
-        let (outcome, done) = self.start_inner(request, true, None, None).await?;
+        let (outcome, done) = self.start_inner(request, true, None, None, None).await?;
         let run_id = match outcome {
             StartOutcome::Ignored { run } => return Ok(*run),
             StartOutcome::Started { run_id } | StartOutcome::Queued { run_id } => run_id,
@@ -521,7 +530,7 @@ impl Engine {
     /// Ver [`EngineError`]. Una ejecución en seco no consume la concurrencia ni
     /// los topes diarios y puede hacerse sobre un borrador.
     pub async fn start(&self, request: StartRequest) -> Result<StartOutcome, EngineError> {
-        Ok(self.start_inner(request, false, None, None).await?.0)
+        Ok(self.start_inner(request, false, None, None, None).await?.0)
     }
 
     /// Como [`Engine::start`], pero espera a que el run termine y lo devuelve.
@@ -559,6 +568,38 @@ impl Engine {
         .await
     }
 
+    /// Admite el vencimiento Unix `at` del `trigger_id` para esta versión activa.
+    /// Devuelve el canal del run ya registrado. `Deferred` si lo bloqueó un límite;
+    /// un error de almacenamiento deja pendiente el vencimiento para otro tick.
+    pub(crate) async fn start_scheduled(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        store: &dyn scheduler::SchedulerStore,
+        trigger_id: &str,
+        at: u64,
+    ) -> Result<oneshot::Receiver<RunRecord>, EngineError> {
+        let (_, done) = self
+            .start_inner(
+                StartRequest {
+                    workflow_id: workflow_id.into(),
+                    trigger,
+                    ..Default::default()
+                },
+                true,
+                Some(version),
+                None,
+                Some(ScheduledStart {
+                    store,
+                    trigger_id,
+                    at,
+                }),
+            )
+            .await?;
+        done.ok_or_else(|| EngineError::Store(StoreError::Storage("sin canal de resultado".into())))
+    }
+
     /// Como [`Engine::run_automatic`], pero el run recibe además las
     /// `inputs` dadas (el cuerpo validado de un webhook).
     pub(crate) async fn run_automatic_with_inputs(
@@ -588,7 +629,7 @@ impl Engine {
         probe: Option<exec::Probe>,
     ) -> Result<RunRecord, EngineError> {
         let (outcome, done) = self
-            .start_inner(request, true, active_version, probe)
+            .start_inner(request, true, active_version, probe, None)
             .await?;
         match (outcome, done) {
             (StartOutcome::Ignored { run }, _) => Ok(*run),
@@ -676,12 +717,14 @@ impl Engine {
         }
     }
 
+    /// Admite un request sobre sus cupos; `scheduled`, si existe, se confirma junto al run.
     async fn start_inner(
         &self,
         request: StartRequest,
         want_result: bool,
         active_version: Option<u32>,
         probe: Option<exec::Probe>,
+        scheduled: Option<ScheduledStart<'_>>,
     ) -> Result<(StartOutcome, Option<oneshot::Receiver<RunRecord>>), EngineError> {
         let inner = &self.inner;
         let mut prepared = self.prepare(request, active_version).await?;
@@ -720,6 +763,9 @@ impl Engine {
         if usage.runs >= inner.limits.max_runs_per_day
             || usage.tokens >= inner.limits.max_tokens_per_day
         {
+            if scheduled.is_some() {
+                return Err(EngineError::Deferred);
+            }
             let reason = if usage.runs >= inner.limits.max_runs_per_day {
                 format!("tope diario de {} runs", inner.limits.max_runs_per_day)
             } else {
@@ -757,7 +803,7 @@ impl Engine {
 
         match decision {
             Decision::Run => {
-                inner.runs.create_run(&prepared.run).await?;
+                self.record_start(&prepared.run, scheduled).await?;
                 if concurrency.mode == ConcurrencyMode::Restart {
                     for (_, active) in &slot.active {
                         active.cancel();
@@ -769,13 +815,39 @@ impl Engine {
             }
             Decision::Queue => {
                 prepared.run.state = RunState::Queued;
-                inner.runs.create_run(&prepared.run).await?;
+                self.record_start(&prepared.run, scheduled).await?;
                 inner.emit(&workflow_id, &run_id);
                 slot.queue.push_back(Queued { prepared, done });
                 Ok((StartOutcome::Queued { run_id }, receiver))
             }
+            Decision::Ignore(_) if scheduled.is_some() => Err(EngineError::Deferred),
             Decision::Ignore(reason) => self.ignore(prepared, reason, done, receiver).await,
         }
+    }
+
+    /// Registra el run antes de ejecutarlo. Un vencimiento ya consumido devuelve `NotApproved`.
+    async fn record_start(
+        &self,
+        run: &RunRecord,
+        scheduled: Option<ScheduledStart<'_>>,
+    ) -> Result<(), EngineError> {
+        if let Some(pending) = scheduled {
+            if !pending
+                .store
+                .admit_trigger(
+                    self.inner.runs.as_ref(),
+                    run,
+                    pending.trigger_id,
+                    pending.at,
+                )
+                .await?
+            {
+                return Err(EngineError::NotApproved);
+            }
+        } else {
+            self.inner.runs.create_run(run).await?;
+        }
+        Ok(())
     }
 
     /// Registra (si el workflow pide avisos) un disparo que no entró.

@@ -6,7 +6,8 @@
 
 use boetos_workflows::{
     StoreError,
-    engine::scheduler::{SchedulerConfig, SchedulerStore, TriggerState},
+    engine::scheduler::{PollState, SchedulerConfig, SchedulerStore, TriggerState},
+    engine::{RunRecord, RunStore},
 };
 
 use super::*;
@@ -26,7 +27,11 @@ fn corrupt(what: &str, value: &str) -> rusqlite::Error {
     )
 }
 
-const STATE_COLUMNS: &str = "version,next_fire_at,last_measurement_at,measurements,last_error,poll";
+const STATE_COLUMNS: &str = "version,next_fire_at,last_measurement_at,measurements,last_error,poll,\
+    pending_at,pending_until,pending_reason,last_skip_at,last_skip_reason";
+const PENDING: &str = "workflow_id=?1 AND trigger_id=?2 AND version=?3 AND pending_at=?4
+    AND EXISTS(SELECT 1 FROM workflow WHERE id=?1 AND current_version=?3 AND status='active')
+    AND NOT EXISTS(SELECT 1 FROM workflow_scheduler WHERE id=1 AND paused=1)";
 
 /// Lee un cursor de una fila; las columnas del cursor empiezan en `offset`.
 fn state_of(row: &Row<'_>, offset: usize) -> rusqlite::Result<TriggerState> {
@@ -39,6 +44,11 @@ fn state_of(row: &Row<'_>, offset: usize) -> rusqlite::Result<TriggerState> {
         last_error: row.get(4 + offset)?,
         poll: serde_json::from_str(&poll)
             .map_err(|error| corrupt("estado de sondeo", &error.to_string()))?,
+        pending_at: row.get(6 + offset)?,
+        pending_until: row.get(7 + offset)?,
+        pending_reason: row.get(8 + offset)?,
+        last_skip_at: row.get(9 + offset)?,
+        last_skip_reason: row.get(10 + offset)?,
     })
 }
 
@@ -77,12 +87,17 @@ impl SchedulerStore for SqliteRepository {
         let state = state.clone();
         self.write(move |db| {
             let poll = serde_json::to_string(&state.poll).map_err(storage)?;
-            db.execute(
+            let changed = db.execute(
                 "INSERT INTO workflow_trigger_state(workflow_id,trigger_id,version,next_fire_at,\
-                 last_measurement_at,measurements,last_error,poll) VALUES(?,?,?,?,?,?,?,?) \
-                 ON CONFLICT(workflow_id,trigger_id) DO UPDATE SET version=excluded.version,\
-                 next_fire_at=excluded.next_fire_at,last_measurement_at=excluded.last_measurement_at,\
-                 measurements=excluded.measurements,last_error=excluded.last_error,poll=excluded.poll",
+                  last_measurement_at,measurements,last_error,poll,pending_at,pending_until,pending_reason,last_skip_at,last_skip_reason)
+                  SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13
+                  WHERE ?9 IS NULL OR EXISTS(SELECT 1 FROM workflow WHERE id=?1 AND current_version=?3 AND status='active')
+                  ON CONFLICT(workflow_id,trigger_id) DO UPDATE SET version=excluded.version,\
+                  next_fire_at=excluded.next_fire_at,last_measurement_at=excluded.last_measurement_at,\
+                  measurements=excluded.measurements,last_error=excluded.last_error,poll=excluded.poll,
+                  pending_at=excluded.pending_at,pending_until=excluded.pending_until,pending_reason=excluded.pending_reason,
+                  last_skip_at=excluded.last_skip_at,last_skip_reason=excluded.last_skip_reason
+                  WHERE workflow_trigger_state.version<=excluded.version",
                 params![
                     workflow,
                     trigger,
@@ -91,25 +106,84 @@ impl SchedulerStore for SqliteRepository {
                     state.last_measurement_at,
                     state.measurements,
                     state.last_error,
-                    poll
+                    poll,
+                    state.pending_at,
+                    state.pending_until,
+                    state.pending_reason,
+                    state.last_skip_at,
+                    state.last_skip_reason
                 ],
             )
-            .map_err(storage)
-            .map(|_| ())
+            .map_err(storage)?;
+            if changed == 0 {
+                return Err(RepositoryError::NotFound);
+            }
+            Ok(())
         })
         .await
         .map_err(store_error)
+    }
+
+    async fn admit_trigger(
+        &self,
+        _runs: &dyn RunStore,
+        run: &RunRecord,
+        trigger: &str,
+        at: u64,
+    ) -> Result<bool, StoreError> {
+        let run = run.clone();
+        let trigger = trigger.to_owned();
+        self.write(move |db| {
+            let changed = db.execute(
+                &format!("UPDATE workflow_trigger_state SET pending_at=NULL,pending_until=NULL,pending_reason=NULL WHERE {PENDING}"),
+                params![run.workflow_id, trigger, run.version, at],
+            ).map_err(storage)?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            super::workflow_runs::write_run(db, &run, true)?;
+            Ok(true)
+        }).await.map_err(store_error)
+    }
+
+    async fn block_trigger(
+        &self,
+        workflow: &str,
+        trigger: &str,
+        version: u32,
+        at: u64,
+        reason: &str,
+        expired: bool,
+    ) -> Result<bool, StoreError> {
+        let (workflow, trigger, reason) =
+            (workflow.to_owned(), trigger.to_owned(), reason.to_owned());
+        self.write(move |db| {
+            let assignments = if expired {
+                "last_skip_at=pending_at,last_skip_reason=?5,pending_at=NULL,pending_until=NULL,pending_reason=NULL"
+            } else {
+                "pending_reason=?5"
+            };
+            db.execute(
+                &format!("UPDATE workflow_trigger_state SET {assignments} WHERE {PENDING}"),
+                params![workflow, trigger, version, at, reason],
+            ).map(|changed| changed != 0).map_err(storage)
+        }).await.map_err(store_error)
     }
 
     async fn reset_triggers(&self, workflow: &str) -> Result<(), StoreError> {
         let workflow = workflow.to_owned();
         self.write(move |db| {
             db.execute(
-                "DELETE FROM workflow_trigger_state WHERE workflow_id=?",
-                [workflow],
-            )
-            .map_err(storage)
-            .map(|_| ())
+                "DELETE FROM workflow_trigger_state WHERE workflow_id=? AND last_skip_at IS NULL",
+                [&workflow],
+            ).map_err(storage)?;
+            let poll = serde_json::to_string(&PollState::default()).map_err(storage)?;
+            db.execute(
+                "UPDATE workflow_trigger_state SET next_fire_at=NULL,last_measurement_at=NULL,measurements=0,
+                 last_error=NULL,poll=?,pending_at=NULL,pending_until=NULL,pending_reason=NULL WHERE workflow_id=?",
+                params![poll, workflow],
+            ).map_err(storage)?;
+            Ok(())
         })
         .await
         .map_err(store_error)

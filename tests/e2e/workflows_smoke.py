@@ -175,7 +175,11 @@ BACKEND = {
     "catalog": CATALOG,
     "config": {"paused": False, "runs_per_hour": 60, "simultaneous": 4},
     "triggers": [{"workflow_id": "correo_nuevo", "trigger_id": "sondeo", "kind": "trigger.poll", "next_fire_at": 1766090000,
-                  "last_measurement_at": 1766000000, "measurements": 3, "pending_since": None, "last_error": "sin red"}],
+                  "last_measurement_at": 1766000000, "measurements": 3, "pending_since": None, "last_error": "sin red",
+                  "last_skip_at": None, "last_skip_reason": None},
+                 {"workflow_id": "correo_nuevo", "trigger_id": "cron", "kind": "schedule", "next_fire_at": 1766090000,
+                  "last_measurement_at": None, "measurements": 0, "pending_since": None, "last_error": None,
+                  "last_skip_at": 1766000000, "last_skip_reason": "hour_limit"}],
     "list": [summary(CORREO, "active"), summary(LIMPIEZA, "draft", "agent")],
     "defs": {"correo_nuevo": CORREO, "limpieza": LIMPIEZA},
     "runs": {"correo_nuevo": [RUN]},
@@ -209,6 +213,10 @@ with sync_playwright() as playwright:
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Terminó")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Próxima")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("cada 10m si cambia")
+    missed = rows.get_by_test_id("wf:row:correo_nuevo").get_by_test_id("schedule-miss")
+    expect(missed).to_contain_text("Última omisión")
+    expect(missed).to_contain_text("se alcanzó el tope horario")
+    rows.get_by_test_id("wf:row:correo_nuevo").screenshot(path=shots / "workflow-schedule-miss.png")
     expect(rows.get_by_test_id("wf:row:limpieza")).to_contain_text("Del agente")
     # El tema del personaje llega a la ventana como variables CSS.
     page.wait_for_function("getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === '#0b1a24'")

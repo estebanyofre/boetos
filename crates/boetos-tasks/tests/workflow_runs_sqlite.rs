@@ -1,7 +1,10 @@
 use boetos_tasks::SqliteRepository;
 use boetos_workflows::{
-    SaveWorkflow, Workflow, WorkflowOrigin, WorkflowStore,
-    engine::{RunRecord, RunState, RunStore, StepRecord, StepState},
+    SaveWorkflow, Workflow, WorkflowOrigin, WorkflowStatus, WorkflowStore,
+    engine::{
+        RunRecord, RunState, RunStore, StepRecord, StepState,
+        scheduler::{PollState, SchedulerStore, TriggerState},
+    },
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -53,6 +56,71 @@ fn run(id: &str, workflow: &str, state: RunState, started_at: u64) -> RunRecord 
         tokens: 0,
         resumed_from: None,
     }
+}
+
+/// La inserción y el consumo del pendiente se revierten juntos con cualquier error.
+#[tokio::test]
+async fn scheduled_workflow_admission_survives_a_failed_insert_and_a_restart() {
+    let (_dir, repo, path) = open_with(&["wf"]).await;
+    repo.set_status("wf", WorkflowStatus::Approved, 2)
+        .await
+        .unwrap();
+    repo.set_status("wf", WorkflowStatus::Active, 3)
+        .await
+        .unwrap();
+    repo.save_trigger(
+        "wf",
+        "t",
+        &TriggerState {
+            version: 1,
+            next_fire_at: Some(180),
+            last_measurement_at: None,
+            measurements: 0,
+            last_error: None,
+            poll: PollState::default(),
+            pending_at: Some(120),
+            pending_until: Some(180),
+            pending_reason: None,
+            last_skip_at: None,
+            last_skip_reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    {
+        let sql = Connection::open(&path).unwrap();
+        sql.execute_batch(
+            "CREATE TRIGGER abort_run BEFORE INSERT ON workflow_run
+            BEGIN SELECT RAISE(ABORT,'prueba'); END;",
+        )
+        .unwrap();
+        assert!(
+            repo.admit_trigger(&repo, &run("fallo", "wf", RunState::Running, 120), "t", 120)
+                .await
+                .is_err()
+        );
+        sql.execute_batch("DROP TRIGGER abort_run;").unwrap();
+    }
+    drop(repo);
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    let pending = repo.load_trigger("wf", "t").await.unwrap().unwrap();
+    assert_eq!(pending.pending_at, Some(120));
+    let one = run("uno", "wf", RunState::Running, 130);
+    let two = run("dos", "wf", RunState::Running, 131);
+    let (one, two) = tokio::join!(
+        repo.admit_trigger(&repo, &one, "t", 120),
+        repo.admit_trigger(&repo, &two, "t", 120)
+    );
+    assert_ne!(one.unwrap(), two.unwrap());
+    assert_eq!(repo.list_runs("wf", 10).await.unwrap().len(), 1);
+    assert_eq!(
+        repo.load_trigger("wf", "t")
+            .await
+            .unwrap()
+            .unwrap()
+            .pending_at,
+        None
+    );
 }
 
 fn step(run_id: &str, seq: u32, path: &str) -> StepRecord {
