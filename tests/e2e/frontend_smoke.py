@@ -566,6 +566,21 @@ window.__TAURI_INTERNALS__ = {
         return {...(window.backend.limits = args.limits)};
       case 'preview_retention':
         return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3, reminders: 1} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0, reminders: 0};
+      case 'get_shortcuts':
+        return clone(window.backend.shortcuts ??= [
+          {action: 'panel', accelerator: 'CommandOrControl+Shift+Space', source: 'default', registered: true},
+          {action: 'move', accelerator: 'CommandOrControl+Shift+Alt+Space', source: 'env', registered: true},
+          {action: 'talk', accelerator: 'CommandOrControl+Shift+M', source: 'default', registered: true}]);
+      case 'set_shortcut': {
+        if (window.backend.shortcutFail) throw window.backend.shortcutFail;
+        const item = window.backend.shortcuts.find((s) => s.action === args.action);
+        item.accelerator = args.accelerator ?? 'CommandOrControl+Shift+Space';
+        item.source = args.accelerator === undefined ? 'default' : 'custom';
+        item.registered = item.accelerator !== '';
+        return clone(window.backend.shortcuts);
+      }
+      case 'capture_shortcut':
+        return null;
       case 'get_autostart':
         return !!window.backend.autostart;
       case 'set_autostart':
@@ -924,6 +939,61 @@ def settings_tab(page, tab):
         gear.click()
         expect(gear).to_have_attribute("aria-pressed", "true")
     page.get_by_test_id(f"settings-tab-{tab}").click()
+
+
+def shortcut_settings(page, shots):
+    """Captura un atajo, explica un conflicto, lo quita, lo restaura y avisa de uno sin registrar."""
+    row = page.get_by_test_id("shortcut-panel")
+    keys = row.get_by_role("button").first
+    expect(keys).to_contain_text("Espacio")
+    expect(page.get_by_test_id("shortcut-move").get_by_role("button").first).to_be_disabled()
+    expect(page.get_by_test_id("shortcut-move")).to_contain_text("variable de entorno")
+
+    # Escape sale sin cambiar nada y sin cerrar el panel; Tab también sale de la captura.
+    sent = len([i for i in page.evaluate("invocations") if i["command"] == "set_shortcut"])
+    keys.click()
+    expect(keys).to_contain_text("Apretá la combinación")
+    keys.press("Escape")
+    expect(keys).to_contain_text("Espacio")
+    keys.click()
+    keys.press("Tab")
+    expect(keys).not_to_be_focused()
+    expect(keys).to_contain_text("Espacio")
+    assert len([i for i in page.evaluate("invocations") if i["command"] == "set_shortcut"]) == sent
+    captured = [i["args"]["active"] for i in page.evaluate("invocations") if i["command"] == "capture_shortcut"]
+    assert captured == [True, False, True, False], captured
+
+    page.evaluate("window.backend.shortcutFail = 'busy'")
+    keys.click()
+    keys.press("Control+Alt+KeyB")
+    expect(row.get_by_test_id("shortcut-error")).to_contain_text("ya usa esa combinación")
+    expect(keys).to_contain_text("Espacio")
+    page.screenshot(path=shots / "shortcuts-busy.png")
+
+    page.evaluate("window.backend.shortcutFail = null")
+    keys.click()
+    keys.press("Control+Alt+KeyB")
+    expect(keys).to_have_text("Ctrl+Alt+B")
+    expect(row.get_by_test_id("shortcut-error")).to_have_count(0)
+    assert args_of(page, "set_shortcut", sent + 1) == {"action": "panel", "accelerator": "Control+Alt+KeyB"}
+    row.get_by_role("button", name="Quitar el atajo «Abrir el panel»").click()
+    expect(keys).to_have_text("Sin asignar")
+    row.get_by_role("button", name="Volver al atajo de fábrica de «Abrir el panel»").click()
+    expect(keys).to_contain_text("Espacio")
+
+    # Uno que el sistema no dio se ve en Ajustes y, fuera de ellos, en el panel.
+    page.evaluate("window.backend.shortcuts[2].registered = false")
+    settings_tab(page, "devices")
+    settings_tab(page, "system")
+    expect(page.get_by_test_id("shortcut-unregistered-talk")).to_be_visible()
+    chat_view(page)
+    expect(page.get_by_test_id("panel:shortcut-warning")).to_be_visible()
+    page.get_by_test_id("panel:shortcut-warning").get_by_role("button").click()
+    expect(page.get_by_test_id("shortcut-unregistered-talk")).to_be_visible()
+    page.evaluate("window.backend.shortcuts[2].registered = true")
+    settings_tab(page, "devices")
+    settings_tab(page, "system")
+    expect(page.get_by_test_id("shortcut-unregistered-talk")).to_have_count(0)
 
 
 def chat_view(page):
@@ -2846,6 +2916,7 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "system-tab.png")
     box.uncheck()
     expect(box).not_to_be_checked()
+    shortcut_settings(page, shots)
     limits_and_retention(page, shots)
     # Tamaño del panel: tamaños predefinidos y asas en los bordes.
     page.get_by_test_id("panel-size-large").click()

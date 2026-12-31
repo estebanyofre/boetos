@@ -334,7 +334,9 @@ In Settings > Phones you can let your own phone chat with Boetos. It is off by d
 | Move the avatar to the center | `Ctrl+Shift+Alt+Space` | `⌘+Shift+Alt+Space` |
 | Push-to-talk (hold) | `Ctrl+Shift+M` | `⌘+Shift+M` |
 
-They can be changed with `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BOETOS_TALK_SHORTCUT`. Other variables: `BOETOS_LOG=error|warn|info|debug` (log level), `BOETOS_TRAY_ONLY=1` (start with the avatar hidden), `BOETOS_LAZY_PANEL=1` (create the panel on first use) and `BOETOS_DATA_DIR=<path>` (store data in another folder).
+Change them in **Settings > General > Keyboard shortcuts**: select a shortcut and press the new combination, with Ctrl, Alt or ⌘/Windows, or a function key (Escape cancels). The change applies at once and is kept; **Remove** leaves it unset and **Default** restores the original. If the combination is taken or another action already uses it, you are told and the previous one stays. If one could not be turned on at startup, the panel says so.
+
+The `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BOETOS_TALK_SHORTCUT` variables override what you chose in Settings, which says so. Other variables: `BOETOS_LOG=error|warn|info|debug` (log level), `BOETOS_TRAY_ONLY=1` (start with the avatar hidden), `BOETOS_LAZY_PANEL=1` (create the panel on first use) and `BOETOS_DATA_DIR=<path>` (store data in another folder).
 
 ## 18. Troubleshooting
 
@@ -347,6 +349,6 @@ They can be changed with `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BO
 | Microphone does not work | Grant the system microphone permission; try another recognition engine |
 | Active listening does not react | Speak close to the microphone, check the wake phrase and prefer a local engine |
 | A schedule "did nothing" | Check the cron and next firings; the result arrives as a new chat and a notification (the log uses **UTC** time) |
-| A shortcut does not respond | Another application may be using that combination: change it with the environment variable |
+| A shortcut does not respond | Another application may be using that combination: pick another one in Settings > General |
 | A second copy will not start | Expected: Boetos is single-instance |
 | Something fails and you want to report it | Attach the log: `%LOCALAPPDATA%\app.boetos.desktop\logs\boetos.log` |

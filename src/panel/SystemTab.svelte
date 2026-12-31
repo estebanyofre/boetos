@@ -5,6 +5,7 @@
   import type { LanguageSetting } from '../shared/ipc.generated';
   import { loadSfx, playPoseSound, saveSfx } from '../shared/avatar/sfx';
   import LimitsSection from './LimitsSection.svelte';
+  import ShortcutSettings from './ShortcutSettings.svelte';
   import { setPanelSize, sizePresets, type SizePreset } from './window-size';
 
   let enabled = $state(false);
@@ -80,6 +81,7 @@
     {t('system.autostart')}
   </label>
   <p class="help">{t('system.autostartHelp')}</p>
+  <ShortcutSettings />
   <LimitsSection />
   <h3 class="size-title">{t('system.sounds')}</h3>
   <label class="check-label" for="sfx-on">
