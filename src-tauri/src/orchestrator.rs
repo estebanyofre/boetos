@@ -15,6 +15,8 @@ mod triggers;
 
 mod actions;
 
+use crate::host_text::clip;
+
 use crate::clock::unix_now;
 
 use actions::source_label;
@@ -400,14 +402,6 @@ fn action_name(action: &Action) -> String {
         .ok()
         .and_then(|v| v["action"].as_str().map(str::to_owned))
         .unwrap_or_default()
-}
-
-fn clip(text: &str, max: usize) -> String {
-    let mut out: String = text.chars().take(max).collect();
-    if text.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 /// Registra el motor, marca como fallidas las ejecuciones que quedaron vivas

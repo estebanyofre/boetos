@@ -4,6 +4,8 @@
 //! Los datos (comandos, direcciones, argumentos, textos del servidor o del agente) van tal cual;
 //! solo se traduce lo que escribe Boetos. Lo que se le responde al modelo no sale de acá.
 
+use crate::host_text::clip;
+
 use boetos_tasks::{Action, McpSandbox, McpServerDefinition, ProposalRow};
 use boetos_workflows::{Risk, WorkflowSummaryText};
 use serde_json::Value;
@@ -33,14 +35,6 @@ pub(crate) fn row(label: impl Into<String>, value: impl Into<String>) -> Proposa
         label: label.into(),
         value: value.into(),
     }
-}
-
-fn clip(text: &str, max: usize) -> String {
-    let mut out: String = text.chars().take(max).collect();
-    if text.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 /// Filas que comparten varias tarjetas.

@@ -13,6 +13,8 @@ mod mcp;
 
 mod workflows;
 
+use crate::host_text::clip;
+
 use crate::clock::unix_now;
 
 use mcp::typed_secrets;
@@ -151,14 +153,6 @@ pub struct DesktopHost {
     pending: Mutex<HashMap<String, Entry>>,
     /// `id del cambio → (id del ajuste, valor anterior)`.
     undo: Mutex<Vec<(String, String, Value)>>,
-}
-
-fn clip(text: &str, max: usize) -> String {
-    let mut out: String = text.chars().take(max).collect();
-    if text.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 /// Botones de una tarjeta que se puede permitir una vez o, si `can_remember`, siempre.
