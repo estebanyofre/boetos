@@ -59,6 +59,8 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'get_active_theme':
         return window.mockTheme ?? null;
+      case 'get_language':
+        return window.mockLanguage ?? 'es';
       case 'get_shell_snapshot':
         return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
       case 'workflow_waiting':
@@ -1250,6 +1252,8 @@ with sync_playwright() as playwright:
     for choice in panel.get_by_label("Animación").locator("option").all():
         panel.get_by_label("Animación").select_option(choice.get_attribute("value"))
         expect(panel.locator(".exhibit-robot svg")).to_have_attribute("data-pose", choice.get_attribute("value"))
+    panel.get_by_label("Animación").select_option("listening")
+    expect(panel.get_by_text("Micrófono abierto (dictado o escucha activa)", exact=True)).to_be_visible()
     panel.get_by_label("Animación").select_option("analyzing")
     panel.get_by_label("Fondo").select_option("light")
     panel.get_by_label("Escala").select_option("2")
@@ -1272,6 +1276,9 @@ with sync_playwright() as playwright:
     avatar_native = context.new_page()
     avatar_native.on("pageerror", lambda error: page_errors.append(str(error)))
     avatar_native.goto(f"{origin}/avatar.html", wait_until="networkidle")
+    expect(avatar_native).to_have_title("Avatar de Boetos")
+    avatar_native.evaluate("window.mockLanguage = 'en'; mockEvent('language_changed', null)")
+    expect(avatar_native).to_have_title("Boetos avatar")
     avatar_native.wait_for_function("hitMasks.length > 0")
     masks = {}
     for size in (64, 128, 192, 256):
@@ -2719,7 +2726,9 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("tab", name="Avatar")).to_be_visible()
     settings_tab(page, "avatar")
     expect(page.get_by_role("button", name="Play")).to_be_visible()
-    expect(page.get_by_label("Animation", exact=True)).to_be_visible()
+    page.get_by_label("Animation", exact=True).select_option("listening")
+    expect(page.get_by_text("Microphone on (dictation or active listening)", exact=True)).to_be_visible()
+    expect(page.locator(".exhibit-robot [role=img]")).to_have_accessible_name("Listening")
     # Guardar la revisión conserva el idioma vigente.
     settings_tab(page, "review")
     page.get_by_role("button", name="Save settings").click()

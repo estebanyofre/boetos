@@ -150,6 +150,106 @@ enum Needs {
     Project,
 }
 
+/// Dónde se atiende una acción y qué contexto necesita para ejecutarse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionRoute {
+    /// La atiende el orquestador.
+    Orchestrator,
+    /// La atiende el orquestador en la carpeta del proyecto de un chat.
+    ProjectFolder,
+    /// La atiende el anfitrión; puede ejecutarse sin chat ni ejecución registrada.
+    Host,
+    /// La atiende el anfitrión y requiere un chat.
+    HostInChat,
+    /// La atiende el anfitrión dentro de un chat o una ejecución registrada.
+    HostWithCard,
+    /// El anfitrión decide la aprobación y puede actuar sin chat: herramientas MCP.
+    HostApproval,
+    /// El anfitrión decide la aprobación y requiere un lugar donde dejar la tarjeta.
+    HostApprovalWithCard,
+}
+
+impl ActionRoute {
+    /// Si la acción debe pasar por el puerto del anfitrión.
+    pub fn is_host(self) -> bool {
+        !matches!(self, Self::Orchestrator | Self::ProjectFolder)
+    }
+
+    /// Si la acción solo puede ejecutarse en el chat de la persona.
+    pub fn needs_chat(self) -> bool {
+        matches!(self, Self::ProjectFolder | Self::HostInChat)
+    }
+
+    /// Si sin chat solo se permite en una ejecución registrada, que puede dejar tarjetas.
+    pub fn needs_card(self) -> bool {
+        matches!(self, Self::HostWithCard | Self::HostApprovalWithCard)
+    }
+
+    /// Si el anfitrión decide la aprobación con datos que el orquestador no conoce.
+    pub fn host_decides(self) -> bool {
+        matches!(self, Self::HostApproval | Self::HostApprovalWithCard)
+    }
+}
+
+/// Clasifica toda acción decodificada. Sin un brazo para una variante nueva no compila.
+pub fn action_route(action: &Action) -> ActionRoute {
+    match action {
+        Action::ListFiles { .. }
+        | Action::SearchFiles { .. }
+        | Action::ReadFile { .. }
+        | Action::WriteFile { .. }
+        | Action::EditFile { .. }
+        | Action::RunCommand { .. } => ActionRoute::ProjectFolder,
+        Action::OpenSettings { .. }
+        | Action::DryRunWorkflow { .. }
+        | Action::RunWorkflow { .. }
+        | Action::PauseWorkflow { .. } => ActionRoute::HostInChat,
+        Action::GetSettings { .. } | Action::ListMcpServers | Action::ListMcpTools { .. } => {
+            ActionRoute::Host
+        }
+        Action::ListMcpSkills { .. }
+        | Action::FindComponents { .. }
+        | Action::DescribeComponent { .. }
+        | Action::ValidateWorkflow { .. }
+        | Action::ListWorkflows
+        | Action::WorkflowRuns { .. } => ActionRoute::HostWithCard,
+        Action::CallMcpTool { .. } => ActionRoute::HostApproval,
+        Action::ChangeSetting { .. }
+        | Action::AddMcpServer { .. }
+        | Action::RemoveMcpServer { .. }
+        | Action::SignInMcpServer { .. }
+        | Action::LoadMcpSkill { .. }
+        | Action::SetMcpTool { .. }
+        | Action::ProposeWorkflow { .. } => ActionRoute::HostApprovalWithCard,
+        // AskUser se atiende antes de la aprobación, con su bloque de preguntas propio.
+        Action::AskUser { .. }
+        | Action::LoadActions { .. }
+        | Action::Delegate { .. }
+        | Action::ListAgents
+        | Action::ListRuns
+        | Action::RunStatus { .. }
+        | Action::WaitRun { .. }
+        | Action::CancelRun { .. }
+        | Action::CreateAgent { .. }
+        | Action::Schedule { .. }
+        | Action::Hook { .. }
+        | Action::ListProjects
+        | Action::ProjectStatus { .. }
+        | Action::SaveSkill { .. }
+        | Action::Remember { .. }
+        | Action::Recall { .. }
+        | Action::Forget { .. }
+        | Action::Notify { .. }
+        | Action::Remind { .. }
+        | Action::ListReminders
+        | Action::CancelReminder { .. }
+        | Action::NewChat { .. }
+        | Action::Speak { .. }
+        | Action::LinkMemories { .. }
+        | Action::MemorySource { .. } => ActionRoute::Orchestrator,
+    }
+}
+
 /// Forma de un parámetro.
 #[derive(Clone, Copy)]
 enum Kind {
@@ -1518,6 +1618,51 @@ mod tests {
             }
             for name in tool.parameters["required"].as_array().unwrap() {
                 assert!(properties.contains_key(name.as_str().unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn every_catalog_action_routes_to_its_executor_and_has_the_required_context() {
+        for spec in ACTIONS {
+            let args = serde_json::from_str(spec.example).unwrap();
+            let action = decode_action(spec.name, args).unwrap();
+            let route = action_route(&action);
+            assert_eq!(
+                route.is_host(),
+                matches!(
+                    spec.group,
+                    ActionGroup::Settings | ActionGroup::Mcp | ActionGroup::Workflows
+                ),
+                "{}",
+                spec.name
+            );
+            assert_eq!(
+                route == ActionRoute::ProjectFolder,
+                spec.needs == Needs::Project,
+                "{}",
+                spec.name
+            );
+            if route.is_host() {
+                assert_eq!(
+                    route.needs_chat(),
+                    spec.needs == Needs::Chat,
+                    "{}",
+                    spec.name
+                );
+                if spec.needs == Needs::Card {
+                    assert!(route.needs_card(), "{}", spec.name);
+                }
+                if matches!(action, Action::CallMcpTool { .. }) {
+                    assert!(route.host_decides() && !route.needs_card());
+                } else if route.host_decides() {
+                    assert_eq!(
+                        spec.needs == Needs::Card,
+                        route.needs_card(),
+                        "{}",
+                        spec.name
+                    );
+                }
             }
         }
     }

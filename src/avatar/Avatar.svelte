@@ -9,6 +9,8 @@
   import { invoke } from '@tauri-apps/api/core';
   import { playEffectSound, playPoseSound } from '../shared/avatar/sfx';
   import { spring } from '../shared/motion';
+  import { t } from '../shared/i18n.svelte';
+  import { watchLanguage } from '../shared/language';
   import {
     beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchWake, watchShell, requestStopListening, type Point,
   } from '../shared/visual-host';
@@ -159,6 +161,7 @@
     });
     const stopScale = watchAvatarScale(() => syncMask());
     const stopTheme = watchTheme();
+    const stopLanguage = watchLanguage();
     const stopSilhouette = $effect.root(() => {
       // Con otro personaje cambia la zona clicable: la máscara nativa se recalcula.
       $effect(() => { void silhouette; void micBadge; syncMask(); });
@@ -201,6 +204,7 @@
       resize.disconnect();
       void stopScale.then((stop) => stop());
       stopTheme();
+      stopLanguage();
       stopSilhouette();
       stopMotion();
       stopListening();
@@ -216,6 +220,8 @@
     };
   });
 </script>
+
+<svelte:head><title>{t('avatar.title')}</title></svelte:head>
 
 <div class="surface" bind:this={surface}>
   <div class="body" data-fx={fx || undefined} data-kind={presence.kind} data-testid="avatar-body"
@@ -237,15 +243,15 @@
     onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
   {#if mic}
     <!-- Va encima de la superficie del puntero: su clic no abre el panel ni agarra al avatar. -->
-    <button type="button" class="mic-badge" data-testid="avatar-mic" aria-label="Micrófono activo: apagar"
-      title="Apagar el micrófono" style:--mic-margin="{MIC_MARGIN}px" bind:this={micBadge} onclick={requestStopListening}>
+    <button type="button" class="mic-badge" data-testid="avatar-mic" aria-label={t('avatar.mic.active')}
+      title={t('avatar.mic.stop')} style:--mic-margin="{MIC_MARGIN}px" bind:this={micBadge} onclick={requestStopListening}>
       <svg viewBox="0 0 24 24" width="62%" height="62%" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="9" y="3" width="6" height="11" rx="3" fill="#fff"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
       </svg>
     </button>
   {/if}
   {#if !native}
-    <a class="browser-keyboard" href="./panel.html" target="boetos-panel">Abrir conversación con Boetos</a>
+    <a class="browser-keyboard" href="./panel.html" target="boetos-panel">{t('avatar.openChat')}</a>
   {/if}
 </div>
 

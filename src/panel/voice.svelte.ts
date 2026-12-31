@@ -38,7 +38,7 @@ export async function toBase64(blob: Blob): Promise<string> {
 export class VoiceController {
   view = $state<VoiceConfigView>();
   speaking = $state(false);
-  /** Mensaje que se est� leyendo en voz alta (para marcar su bot�n), si lo hay. */
+  /** Mensaje que se está leyendo en voz alta (para marcar su botón), si lo hay. */
   speakingId = $state<string>();
   /** Código de error estable (`mic_denied`, `auth_required`…) o vacío. */
   error = $state('');

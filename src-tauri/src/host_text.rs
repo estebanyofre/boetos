@@ -1,9 +1,17 @@
 //! Textos que dibuja el sistema operativo (menús, bandeja y avisos), en el idioma de Ajustes.
 //!
-//! La interfaz tiene sus propias tablas en `src/shared/locales`; acá vive solo lo que no pasa
-//! por una ventana.
+//! La interfaz tiene sus propias tablas en `src/shared/locales`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Limita el texto a `max` caracteres Unicode, con un «…» adicional si tuvo que recortarlo.
+pub(crate) fn clip(text: &str, max: usize) -> String {
+    let mut out: String = text.chars().take(max).collect();
+    if text.chars().count() > max {
+        out.push('…');
+    }
+    out
+}
 
 /// Idioma vigente. Es del proceso, como los menús: lo fija [`set_language`].
 static ENGLISH: AtomicBool = AtomicBool::new(false);

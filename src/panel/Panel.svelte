@@ -382,7 +382,7 @@
   const liveRuns = $derived(
     (orchestra.view?.runs ?? []).filter((run) => run.state === 'queued' || run.state === 'running').length);
 
-  /** Actividad: el mismo bot�n entra y sale de la vista de subagentes y tareas. */
+  /** Actividad: el mismo botón entra y sale de la vista de subagentes y tareas. */
   function toggleActivity() {
     historyOpen = false;
     void navigate(currentView === 'activity' ? 'chat' : 'activity');
