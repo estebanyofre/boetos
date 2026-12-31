@@ -171,6 +171,7 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::create_conversation,
             conversation_ipc::append_message,
             conversation_ipc::get_chat_image,
+            set_capture_exclusion,
             crate::chat_ipc::chat_vision,
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
@@ -837,6 +838,28 @@ async fn on_main<T: Send + 'static>(
         .recv()
         .await
         .ok_or_else(|| "El host cerró la ventana".to_owned())?
+}
+
+/// Saca las ventanas de Boetos de las capturas de pantalla mientras dura una, y las repone.
+///
+/// # Errores
+/// `denied` fuera del panel; `unavailable` si el sistema no deja excluirlas: no se captura.
+#[tauri::command]
+fn set_capture_exclusion(
+    window: WebviewWindow,
+    app: AppHandle,
+    active: bool,
+) -> Result<(), &'static str> {
+    if window.label() != PANEL_LABEL {
+        return Err("denied");
+    }
+    let mut done = Ok(());
+    for other in app.webview_windows().values() {
+        if other.set_content_protected(active).is_err() {
+            done = Err("unavailable");
+        }
+    }
+    done
 }
 
 #[tauri::command]

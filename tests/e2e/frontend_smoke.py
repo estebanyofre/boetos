@@ -572,6 +572,8 @@ window.__TAURI_INTERNALS__ = {
         return {...(window.backend.limits = args.limits)};
       case 'preview_retention':
         return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3, reminders: 1} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0, reminders: 0};
+      case 'set_capture_exclusion':
+        return null;
       case 'chat_vision':
         return window.backend.vision ?? 'yes';
       case 'get_chat_image':
@@ -1091,6 +1093,33 @@ def image_attachments(browser, shots):
     assert len(args_of(page, "append_message", 0)["images"]) == 1
     page.get_by_role("button", name="Adjuntar de nuevo").click()
     expect(strip.locator("img")).to_have_count(1)
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    # La captura usa el selector del sistema: acá la fuente es un lienzo.
+    page.evaluate("""() => {
+        const canvas = Object.assign(document.createElement('canvas'), {width: 400, height: 200});
+        const paint = () => { canvas.getContext('2d').fillRect(0, 0, 400, 200); requestAnimationFrame(paint); };
+        paint();
+        window.screenStream = () => canvas.captureStream();
+        navigator.mediaDevices.getDisplayMedia = async () => window.screenStream();
+    }""")
+    page.get_by_test_id("panel:capture-screen").click()
+    dialog = page.get_by_test_id("panel:capture")
+    shot = dialog.get_by_test_id("panel:capture-shot")
+    expect(dialog).to_be_visible()
+    box = shot.bounding_box()
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.up()
+    expect(dialog.get_by_test_id("panel:capture-area")).to_be_visible()
+    page.screenshot(path=shots / "capture.png")
+    dialog.get_by_test_id("panel:capture-attach").click()
+    expect(dialog).to_have_count(0)
+    expect(strip.locator("img")).to_have_count(1)
+    assert strip.locator("img").evaluate("(img) => [img.naturalWidth, img.naturalHeight]") == [200, 100]
+    calls = [i["args"]["active"] for i in page.evaluate("invocations") if i["command"] == "set_capture_exclusion"]
+    assert calls == [True, False], calls
     page.context.close()
 
 

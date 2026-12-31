@@ -22,6 +22,9 @@ instrucciones.
 - Antes de enviar se avisa si el modelo no admite imágenes (Ollama lo declara; en las APIs
   oficiales se decide por la familia del modelo) o si no se sabe.
 - Se borran con el chat y, con retención, al vencer. No se registran en el log.
+- **La captura usa el selector del sistema del propio WebView** (`getDisplayMedia`): la persona
+  elige pantalla o ventana y puede recortar en un diálogo que muestra lo que se va a adjuntar.
+  Mientras dura, las ventanas de Boetos quedan fuera de las capturas.
 
 ## Alternativas
 
@@ -29,6 +32,8 @@ instrucciones.
 - **Tabla de referencias:** obliga a una migración y a cambiar el mensaje en todo el código; el
   bloque alcanza porque las imágenes nunca se consultan por separado del mensaje.
 - **Reenviar todo el historial de imágenes:** cuesta más en cada respuesta.
+- **Windows Graphics Capture con selector propio:** es código nativo solo de Windows para lo que
+  el WebView ya ofrece con la misma API del sistema.
 
 ## Consecuencias
 

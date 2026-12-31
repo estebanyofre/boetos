@@ -12,6 +12,8 @@
   import AnswerCard from './AnswerCard.svelte';
   import AttachmentStrip from './AttachmentStrip.svelte';
   import { Attachments } from './attachments.svelte';
+  import CaptureDialog from './CaptureDialog.svelte';
+  import { captureScreen } from './screen-capture';
   import MessageImages from './MessageImages.svelte';
   import ApprovalSelect from './ApprovalSelect.svelte';
   import ProjectSelect from './ProjectSelect.svelte';
@@ -82,6 +84,19 @@
       attachedIn = selected;
     });
   });
+
+  /** La captura recién tomada, hasta que se adjunta o se descarta. */
+  let captured = $state('');
+  let capturing = false;
+
+  async function lookAtScreen() {
+    if (capturing) return;
+    capturing = true;
+    attachments.error = '';
+    try { captured = (await captureScreen()) ?? ''; }
+    catch { attachments.error = 'capture'; }
+    finally { capturing = false; }
+  }
 
   /** Pegar o soltar imágenes las adjunta; el texto sigue su camino. */
   function attachFrom(event: Event, data: DataTransfer | null) {
@@ -779,6 +794,9 @@
               data-testid="panel:command-stop" onclick={stopCommand}><Icon name="stop" size={14} /></button>
           </p>
         {/if}
+        {#if captured}
+          <CaptureDialog url={captured} onclose={() => (captured = '')} onattach={(image) => void attachments.add([image])} />
+        {/if}
         <AttachmentStrip {attachments} />
         <form class="composer" onsubmit={sendMessage}>
           <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
@@ -790,6 +808,8 @@
               onchange={(event) => { void attachments.add([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ''; }} />
             <button type="button" class="icon-btn" data-testid="panel:attach" title={t('images.attach')} aria-label={t('images.attach')}
               onclick={() => picker?.click()}><Icon name="image" /></button>
+            <button type="button" class="icon-btn" data-testid="panel:capture-screen" title={t('capture.button')} aria-label={t('capture.button')}
+              onclick={lookAtScreen}><Icon name="screen" /></button>
             {#if listenPrefs.wakePhrase.trim() || listener.handsFree}
               <button type="button" class="icon-btn" class:listening={listener.handsFree} data-testid="panel:chat-listen"
                 title={listener.handsFree ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}

@@ -63,6 +63,7 @@
     "allow-set-autostart",
     "allow-get-chat-image",
     "allow-chat-vision",
+    "allow-set-capture-exclusion",
     "allow-get-file-changes",
     "allow-get-file-change-diff",
     "allow-restore-file-changes",

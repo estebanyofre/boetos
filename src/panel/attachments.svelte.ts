@@ -10,7 +10,7 @@ const MAX_DATA_CHARS = 5_000_000;
 /** Una imagen lista para enviar: `url` para verla, `data` en base64 para el host. */
 export type Attachment = { url: string; data: string };
 export type Vision = 'yes' | 'no' | 'unknown';
-export type AttachError = 'unreadable' | 'tooMany' | 'tooLarge';
+export type AttachError = 'unreadable' | 'tooMany' | 'tooLarge' | 'capture';
 
 /**
  * Vuelve a codificar una imagen: aplica su orientación, la achica si hace falta y descarta los

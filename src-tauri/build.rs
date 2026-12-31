@@ -57,6 +57,7 @@ fn main() {
         "set_autostart",
         "get_chat_image",
         "chat_vision",
+        "set_capture_exclusion",
         "get_file_changes",
         "get_file_change_diff",
         "restore_file_changes",
