@@ -1,5 +1,6 @@
 //! Lectura y cambios de ajustes solicitados por el agente.
 
+use super::mcp::authority;
 use super::*;
 
 /// Pestañas de Ajustes que el agente puede pedir abrir.
