@@ -430,6 +430,9 @@ export type CredentialStatus = { saved: boolean, };
 export type CredentialIpcError = "invalid_reference" | "invalid_secret" | "secret_too_long" | "unavailable";
 export type OutputModeSetting = "json_schema" | "json_text";
 export type LanguageSetting = "es" | "en";
+export type ShortcutAction = "panel" | "move" | "talk";
+export type ShortcutSource = "default" | "custom" | "env";
+export type ShortcutView = { action: ShortcutAction, accelerator: string, source: ShortcutSource, registered: boolean, };
 export type AppSettings = {
 /**
  * Identificador estable `[a-z0-9_-]`; también es la referencia de credencial.

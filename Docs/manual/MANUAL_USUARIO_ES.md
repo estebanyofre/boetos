@@ -334,7 +334,9 @@ En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. 
 | Mover el avatar al centro | `Ctrl+Mayús+Alt+Espacio` | `⌘+Mayús+Alt+Espacio` |
 | Push-to-talk (mantener) | `Ctrl+Mayús+M` | `⌘+Mayús+M` |
 
-Se pueden cambiar con `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_TALK_SHORTCUT`. Otras variables: `BOETOS_LOG=error|warn|info|debug` (nivel del registro), `BOETOS_TRAY_ONLY=1` (arrancar con el avatar oculto), `BOETOS_LAZY_PANEL=1` (crear el panel al primer uso) y `BOETOS_DATA_DIR=<ruta>` (guardar los datos en otra carpeta).
+Se cambian en **Ajustes > General > Atajos de teclado**: tocá el atajo y apretá la combinación nueva, con Ctrl, Alt o ⌘/Windows, o una tecla de función (Escape cancela). El cambio rige al instante y se conserva; **Quitar** lo deja sin asignar y **De fábrica** vuelve al original. Si la combinación está ocupada o ya la usa otra acción, se avisa y sigue la anterior. Si al arrancar alguno no se pudo activar, el panel lo avisa.
+
+Las variables `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_TALK_SHORTCUT` mandan sobre lo elegido en Ajustes, que lo indica. Otras variables: `BOETOS_LOG=error|warn|info|debug` (nivel del registro), `BOETOS_TRAY_ONLY=1` (arrancar con el avatar oculto), `BOETOS_LAZY_PANEL=1` (crear el panel al primer uso) y `BOETOS_DATA_DIR=<ruta>` (guardar los datos en otra carpeta).
 
 ## 18. Solución de problemas
 
@@ -347,6 +349,6 @@ Se pueden cambiar con `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_
 | El micrófono no funciona | Concedé el permiso de micrófono al sistema; probá otro motor de reconocimiento |
 | La escucha activa no reacciona | Hablá cerca del micrófono, revisá la frase de activación y preferí un motor local |
 | Un schedule «no hizo nada» | Revisá el cron y los próximos disparos; el resultado llega como chat nuevo y notificación (el registro usa hora **UTC**) |
-| Un atajo no responde | Otra aplicación puede estar usando esa combinación: cambiala con la variable de entorno |
+| Un atajo no responde | Otra aplicación puede estar usando esa combinación: elegí otra en Ajustes > General |
 | No arranca la segunda copia | Es normal: Boetos es de instancia única |
 | Algo falla y querés reportarlo | Adjuntá el registro: `%LOCALAPPDATA%\app.boetos.desktop\logs\boetos.log` |

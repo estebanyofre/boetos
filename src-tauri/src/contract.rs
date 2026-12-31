@@ -37,6 +37,10 @@
 //! `chat_reply({ conversationId, fragments })` y `chat_repeat({ conversationId, previousId,
 //! confirmEffects, fragments })` → Message guardado, completo o parcial. `chat_repeat` reutiliza
 //! la pregunta. Si hubo posibles efectos exige confirmación y responde sin herramientas.
+//! Atajos (solo panel): `get_shortcuts()` → ShortcutView[],
+//! `set_shortcut({ action, accelerator? })` → ShortcutView[] (sin `accelerator` vuelve al de
+//! fábrica; vacío lo deja sin asignar; errores `env`, `invalid`, `duplicate`, `busy`,
+//! `storage`, `forbidden`) y `capture_shortcut({ active })` → void.
 //! Valoraciones (solo panel): `save_feedback({ taskId, attemptId, rating, reason? })` →
 //! Feedback, `get_feedback({ taskId })` → Feedback[] (una por intento; guardar de nuevo
 //! reemplaza). Errores: FeedbackIpcError. Los tipos Feedback/FeedbackRating/NewFeedback
@@ -357,6 +361,34 @@ pub enum OutputModeSetting {
 pub enum LanguageSetting {
     Es,
     En,
+}
+
+/// Acción con atajo global.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutAction {
+    Panel,
+    Move,
+    Talk,
+}
+
+/// De dónde sale el atajo que rige: fábrica, la persona o una variable de entorno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutSource {
+    Default,
+    Custom,
+    Env,
+}
+
+/// Un atajo como lo ve Ajustes. `accelerator` vacío es «sin asignar»; `registered` dice si el
+/// sistema lo dio (uno sin asignar no está registrado).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ShortcutView {
+    pub action: ShortcutAction,
+    pub accelerator: String,
+    pub source: ShortcutSource,
+    pub registered: bool,
 }
 
 /// Ajustes no secretos del proveedor y del idioma de salida. La clave de API

@@ -31,6 +31,7 @@
   import Activity from './Activity.svelte';
   import { orchestra, startOrchestra } from './orchestra.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import { loadShortcuts, unregistered } from './shortcuts.svelte';
   import { confirmAction } from './confirm.svelte';
   import ResizeGrips from './ResizeGrips.svelte';
   import ReviewPane from './ReviewPane.svelte';
@@ -240,6 +241,8 @@
       void restorePanelSize();
       void syncUiFromHost();
       void watchAgent((tab) => openSettingsTab(tab as SettingsTab)).then((stop) => { if (closed) stop(); else stopAgent = stop; });
+      // Sin la lectura no hay aviso; Ajustes la vuelve a pedir y ahí sí muestra el fallo.
+      void loadShortcuts().catch(() => {});
       stopSize = watchPanelSize();
     }
     let current: TaskSync | undefined;
@@ -623,6 +626,11 @@
   </header>
 
   {#if hostError}<p class="host-error" role="alert">{hostError}</p>{/if}
+  {#if unregistered() && currentView !== 'settings'}
+    <p class="host-error" role="alert" data-testid="panel:shortcut-warning">{t('shortcut.warning')}
+      <button type="button" class="secondary" onclick={() => openSettingsTab('system')}>{t('shortcut.open')}</button>
+    </p>
+  {/if}
 
   {#if historyOpen && conversations}
     <ConversationHistory {conversations} onopen={pickConversation} />

@@ -35,6 +35,7 @@ mod review_ipc;
 mod settings;
 mod settings_registry;
 mod shell;
+mod shortcuts;
 mod skill_ipc;
 mod splash;
 mod task_ipc;

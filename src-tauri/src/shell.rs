@@ -16,14 +16,13 @@ use tauri::{
     menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
 };
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
     autostart_ipc, chat_ipc, chatgpt_ipc,
     contract::{
         AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
         DemoState, GestureVelocity, HitRegion, PANEL_LABEL, PUSH_TO_TALK_EVENT, SCHEMA_VERSION,
-        ShellSnapshot, WINDOW_VISIBILITY_EVENT, WindowVisibility,
+        ShellSnapshot, ShortcutAction, WINDOW_VISIBILITY_EVENT, WindowVisibility,
     },
     conversation_ipc,
     credential_ipc::{self, DesktopCredentials},
@@ -62,10 +61,6 @@ pub(crate) fn with_audio_policy<'a, R: tauri::Runtime, M: Manager<R>>(
         builder
     }
 }
-const PANEL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
-const MOVE_SHORTCUT: &str = "CommandOrControl+Shift+Alt+Space";
-/// Mantener apretado para dictar (push-to-talk); al soltar, el mensaje se envía.
-const TALK_SHORTCUT: &str = "CommandOrControl+Shift+M";
 /// Destinos del submenú «Mover avatar», en orden; el texto lo da [`label`].
 pub const PLACES: [&str; 6] = [
     "top-left",
@@ -201,6 +196,9 @@ pub fn run() -> tauri::Result<()> {
             crate::remote_ipc::remote_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
+            crate::shortcuts::get_shortcuts,
+            crate::shortcuts::set_shortcut,
+            crate::shortcuts::capture_shortcut,
             theme_ipc::get_active_theme,
             theme_ipc::theme_manage,
             memory_ipc::memory_manage,
@@ -448,42 +446,30 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         build_panel(app.handle())?;
     }
 
-    let panel_shortcut =
-        env::var("BOETOS_PANEL_SHORTCUT").unwrap_or_else(|_| PANEL_SHORTCUT.into());
-    let move_shortcut = env::var("BOETOS_MOVE_SHORTCUT").unwrap_or_else(|_| MOVE_SHORTCUT.into());
-    report(
-        app.global_shortcut()
-            .on_shortcut(panel_shortcut.as_str(), |app, _, event| {
-                if event.state() == ShortcutState::Pressed {
-                    report(open_panel(app));
-                }
-            }),
-    );
-    let talk_shortcut = env::var("BOETOS_TALK_SHORTCUT").unwrap_or_else(|_| TALK_SHORTCUT.into());
-    // Push-to-talk: el panel (aunque esté oculto) empieza a dictar al apretar y envía al soltar.
-    report(
-        app.global_shortcut()
-            .on_shortcut(talk_shortcut.as_str(), |app, _, event| {
-                let pressed = event.state() == ShortcutState::Pressed;
-                report(app.emit_to(
-                    PANEL_LABEL,
-                    PUSH_TO_TALK_EVENT,
-                    serde_json::json!({ "pressed": pressed }),
-                ));
-            }),
-    );
-    report(
-        app.global_shortcut()
-            .on_shortcut(move_shortcut.as_str(), |app, _, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let app_handle = app.clone();
-                    report(app.run_on_main_thread(move || {
-                        report(move_avatar(&app_handle, Destination::Center))
-                    }));
-                }
-            }),
-    );
+    crate::shortcuts::setup(app.handle())?;
     Ok(())
+}
+
+/// Lo que hace cada atajo global al apretarlo y, para dictar, al soltarlo.
+pub(crate) fn shortcut(app: &AppHandle, action: ShortcutAction, pressed: bool) {
+    match action {
+        ShortcutAction::Panel if pressed => report(open_panel(app)),
+        // Push-to-talk: el panel (aunque esté oculto) empieza a dictar al apretar y envía al soltar.
+        ShortcutAction::Talk => report(app.emit_to(
+            PANEL_LABEL,
+            PUSH_TO_TALK_EVENT,
+            serde_json::json!({ "pressed": pressed }),
+        )),
+        ShortcutAction::Move if pressed => {
+            let app_handle = app.clone();
+            report(
+                app.run_on_main_thread(move || {
+                    report(move_avatar(&app_handle, Destination::Center))
+                }),
+            );
+        }
+        _ => {}
+    }
 }
 
 fn env_flag(name: &str) -> bool {
@@ -550,6 +536,10 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             report(hide_panel_window(&window));
         }
         WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+            // Sin foco no hay quién capture: los atajos vuelven aunque el panel no avise.
+            if matches!(event, WindowEvent::Focused(false)) {
+                crate::shortcuts::resume(window.app_handle());
+            }
             report(
                 panel_is_visible(&window)
                     .and_then(|visible| set_panel_visibility(&window, visible)),
