@@ -465,6 +465,9 @@ impl Orchestrator {
             Action::AskUser { .. } => {
                 "No hay nadie a quien preguntar en esta ejecución: seguí con supuestos razonables y decilos en tu resultado.".into()
             }
+            Action::RequestScreen { .. } => {
+                "No hay nadie que pueda mostrarte la pantalla en esta ejecución.".into()
+            }
             Action::Recall { query, category } => {
                 let category = category.as_deref().and_then(MemoryCategory::parse);
                 match db.memories(category, query, 15, unix_now()).await {

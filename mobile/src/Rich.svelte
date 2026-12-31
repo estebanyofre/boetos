@@ -7,7 +7,7 @@
   import Markdown from '../../src/shared/Markdown.svelte';
   import type { ProposalStatus } from '../../src/shared/proposals';
   import {
-    answersMessage, buildAnswers, isAnswered, splitBlocks,
+    answersMessage, buildAnswers, isAnswered, splitBlocks, splitImages,
     type BlockStatus, type Pick, type QuestionBlock,
   } from '../../src/shared/questions';
   import { splitToolNotes } from '../../src/shared/tool-notes';
@@ -25,6 +25,7 @@
   } = $props();
 
   let picks = $state<Record<string, Pick>>({});
+  const sent = $derived(splitImages(content));
 
   function toggle(question: string, option: string, multiple: boolean) {
     const pick = (picks[question] ??= { ids: [], other: '' });
@@ -37,7 +38,8 @@
   }
 </script>
 
-{#each splitBlocks(content) as segment, index (index)}
+{#if sent.images.length}<p class="muted">{t('imagesAttached')} ({sent.images.length})</p>{/if}
+{#each splitBlocks(sent.text) as segment, index (index)}
   {#if typeof segment === 'string'}
     {#each splitToolNotes(segment) as part, i (i)}
       {#if part.kind === 'tool'}<p class="tool">⚙ {part.label}</p>{:else}<Markdown source={part.text} />{/if}
@@ -94,6 +96,8 @@
       <strong>{segment.block.title}</strong>
       <p class="row-line">{segment.block.from} → {segment.block.to}</p>
     </div>
+  {:else if segment.kind === 'capture'}
+    <div class="card"><strong>{segment.reason}</strong><p class="muted">{t('captureOnComputer')}</p></div>
   {:else if segment.kind === 'files'}
     <div class="card">
       {#each segment.block.files as file (file.path)}<p class="row-line">{file.path}{file.folder ? '/' : ''}</p>{/each}

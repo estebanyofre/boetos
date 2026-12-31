@@ -103,6 +103,10 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 - **Errores**: aparecen dentro del panel, nunca como ventanas emergentes.
 - **Tareas largas**: si el pedido es una tarea, la ves avanzar en la actividad y Boetos te avisa cuando termina. Podés cancelarla desde la bandeja o desde la actividad: se detiene también lo que haya encargado a otros agentes. Salir de Boetos detiene todo; un workflow que esperaba tu respuesta la sigue esperando al volver a abrir.
 
+**Imágenes.** Pegá, arrastrá o elegí hasta 4 imágenes: las ves antes de enviarlas y podés quitarlas. Se envían sin metadatos (tampoco la ubicación). Si el modelo elegido no admite imágenes, se avisa. El modelo recibe solo las del último mensaje: para que vuelva a mirar una anterior, tocá **Adjuntar de nuevo**. Se borran con el chat.
+
+**Mirá mi pantalla.** El botón de la pantalla abre el selector del sistema: elegís un monitor o una ventana, recortás si querés y ves exactamente lo que se va a adjuntar. Nada se envía hasta que mandás el mensaje, y las ventanas de Boetos no salen en la captura. Si Boetos necesita ver algo, te lo pide con un botón en el chat: no puede capturar por su cuenta, tampoco en Automático. Desde el teléfono también podés adjuntar fotos al mensaje.
+
 ### Cuando Boetos te pregunta
 
 Si le falta un dato para seguir, te muestra **de una a seis preguntas**, una por paso. Elegís una opción (o varias, si lo permite) o escribís la tuya en **Otra respuesta**. Podés usar el teclado: `1`–`9` elige, `Enter` sigue y `Alt+←/→` va y viene.

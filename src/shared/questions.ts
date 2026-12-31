@@ -36,9 +36,10 @@ export type BlockSegment =
   | { kind: 'proposal'; block: ProposalBlock }
   | { kind: 'change'; block: ChangeBlock }
   | { kind: 'files'; block: FilesBlock }
-  | { kind: 'resolution'; resolution: Resolution };
+  | { kind: 'resolution'; resolution: Resolution }
+  | { kind: 'capture'; reason: string };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -69,6 +70,10 @@ function parse(kind: string, json: string): BlockSegment | undefined {
           })),
         },
       };
+    }
+    if (kind === 'capture') {
+      const reason = (value as { reason?: unknown } | null)?.reason;
+      if (isText(reason)) return { kind: 'capture', reason };
     }
     if (kind === 'answers' && isAnswerBlock(value)) return { kind: 'answers', answers: value };
     if (kind === 'proposal') {
@@ -118,6 +123,28 @@ export function splitBlocks(content: string): (string | BlockSegment)[] {
   return out;
 }
 
+/** Imagen adjunta a un mensaje de la persona. */
+export type ImageRef = { id: string; mime: string };
+
+/**
+ * El texto de un mensaje sin su bloque de imágenes, y las que nombra. Como en el host
+ * (`chat_images.rs`), solo cuenta un bloque que cierra el mensaje.
+ */
+export function splitImages(content: string): { text: string; images: ImageRef[] } {
+  const match = /```boetos-images\n(.*)\n```\s*$/.exec(content);
+  if (match) {
+    try {
+      const images = (JSON.parse(match[1]) as { images?: ImageRef[] }).images;
+      if (Array.isArray(images) && images.every((image) => isText(image?.id) && isText(image.mime))) {
+        return { text: content.slice(0, match.index).trimEnd(), images };
+      }
+    } catch {
+      /* un bloque ilegible se deja como texto */
+    }
+  }
+  return { text: content, images: [] };
+}
+
 /** Primer bloque de preguntas de un mensaje, si lo tiene. */
 export function questionsOf(content: string): QuestionBlock | undefined {
   for (const segment of splitBlocks(content)) if (typeof segment !== 'string' && segment.kind === 'questions') return segment.block;
@@ -146,12 +173,15 @@ export function answersOf(content: string): AnswerBlock | undefined {
  * (las preguntas) o por una lista corta (las respuestas), sin JSON.
  */
 export function blocksAsText(content: string): string {
+  const { text, images } = splitImages(content);
+  if (images.length) return [blocksAsText(text), `[img × ${images.length}]`].filter(Boolean).join('\n');
   return splitBlocks(content).map((segment) => {
     if (typeof segment === 'string') return segment;
     if (segment.kind === 'questions') return segment.block.questions.map((q) => q.question).join('\n');
     if (segment.kind === 'proposal') return segment.block.title;
     if (segment.kind === 'change') return [segment.block.title, segment.block.to].join(': ');
     if (segment.kind === 'resolution') return segment.resolution.text;
+    if (segment.kind === 'capture') return segment.reason;
     if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
     return segment.answers.answers.map((a) => [...a.selected, a.other].filter(Boolean).join(', ')).join('\n');
   }).join('\n');

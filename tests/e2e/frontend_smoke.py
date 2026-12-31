@@ -3,6 +3,7 @@
 Uso, desde la raíz del repo:  python -I tests/e2e/frontend_smoke.py
 Sirve `dist/` en un puerto efímero; no usa red ni el host nativo (IPC simulado).
 """
+import base64
 import json
 import os
 import re
@@ -359,6 +360,11 @@ window.__TAURI_INTERNALS__ = {
         const list = window.backend.messages[args.conversationId] ?? (window.backend.messages[args.conversationId] = []);
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
           ordinal: list.length + 1, role: 'user', content: args.content};
+        if (args.images) {
+          const images = args.images.map((data, i) => ({id: 'img' + i, mime: 'image/png'}));
+          window.backend.sentImages = args.images;
+          message.content = [args.content, '```boetos-images\\n' + JSON.stringify({images}) + '\\n```'].filter(Boolean).join('\\n\\n');
+        }
         list.push(message);
         return clone(message);
       }
@@ -566,6 +572,12 @@ window.__TAURI_INTERNALS__ = {
         return {...(window.backend.limits = args.limits)};
       case 'preview_retention':
         return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3, reminders: 1} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0, reminders: 0};
+      case 'set_capture_exclusion':
+        return null;
+      case 'chat_vision':
+        return window.backend.vision ?? 'yes';
+      case 'get_chat_image':
+        return 'data:image/png;base64,' + window.backend.sentImages[Number(args.id.slice(3))];
       case 'get_file_changes':
         if (args.setId !== 'fc-1') throw 'not_found';
         return clone(window.backend.fileSet ??= {id: 'fc-1', state: 'applied', command: true, files: [
@@ -1042,6 +1054,81 @@ def file_changes(browser, shots):
     card.get_by_test_id("files:keep").click()
     expect(card.get_by_test_id("files:undone")).to_be_visible()
     assert args_of(page, "restore_file_changes", 3) == {"setId": "fc-1", "redo": False, "mode": "keep"}
+    page.context.close()
+
+
+def image_attachments(browser, shots):
+    """Elige y pega una imagen, la ve, la quita, avisa si el modelo no las admite y la envía."""
+    conversations = [{"id": "c1", "title": "Fotos", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}]
+    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages={"c1": [{"id": "pide", "conversation_id": "c1", "ordinal": 1,
+        "role": "assistant", "content": '```boetos-capture\n{"reason":"Leer el error"}\n```'}]}, view=None)
+    strip = page.get_by_test_id("panel:attachments")
+    paste = """async () => {
+        const canvas = Object.assign(document.createElement('canvas'), {width: 3000, height: 20});
+        canvas.getContext('2d').fillRect(0, 0, 10, 10);
+        const blob = await new Promise((done) => canvas.toBlob(done));
+        const data = new DataTransfer();
+        data.items.add(new File([blob], 'captura.png', {type: 'image/png'}));
+        document.querySelector('#chat-input').dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+    }"""
+    page.evaluate(paste)
+    expect(strip.locator("img")).to_have_count(1)
+    assert strip.locator("img").evaluate("(img) => img.naturalWidth") == 2048
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+    expect(strip).to_have_count(0)
+
+    page.evaluate("window.backend.vision = 'no'")
+    page.evaluate(paste)
+    expect(page.get_by_test_id("panel:vision")).to_contain_text("no admite imágenes")
+    expect(page.get_by_test_id("panel:chat-send")).to_be_disabled()
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    page.evaluate("window.backend.vision = 'yes'")
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+    page.get_by_test_id("panel:attach-input").set_input_files({"name": "foto.png", "mimeType": "image/png", "buffer": png})
+    expect(strip.locator("img")).to_have_count(1)
+    page.screenshot(path=shots / "attachments.png")
+    page.get_by_test_id("panel:chat-send").click()
+    expect(strip).to_have_count(0)
+    expect(page.get_by_test_id("panel:message-image")).to_have_count(1)
+    assert len(args_of(page, "append_message", 0)["images"]) == 1
+    page.get_by_role("button", name="Adjuntar de nuevo").click()
+    expect(strip.locator("img")).to_have_count(1)
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    # La captura usa el selector del sistema: acá la fuente es un lienzo.
+    page.evaluate("""() => {
+        const canvas = Object.assign(document.createElement('canvas'), {width: 400, height: 200});
+        const paint = () => { canvas.getContext('2d').fillRect(0, 0, 400, 200); requestAnimationFrame(paint); };
+        paint();
+        window.screenStream = () => canvas.captureStream();
+        navigator.mediaDevices.getDisplayMedia = async () => window.screenStream();
+    }""")
+    page.get_by_test_id("panel:capture-screen").click()
+    dialog = page.get_by_test_id("panel:capture")
+    shot = dialog.get_by_test_id("panel:capture-shot")
+    expect(dialog).to_be_visible()
+    box = shot.bounding_box()
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.up()
+    expect(dialog.get_by_test_id("panel:capture-area")).to_be_visible()
+    page.screenshot(path=shots / "capture.png")
+    dialog.get_by_test_id("panel:capture-attach").click()
+    expect(dialog).to_have_count(0)
+    expect(strip.locator("img")).to_have_count(1)
+    assert strip.locator("img").evaluate("(img) => [img.naturalWidth, img.naturalHeight]") == [200, 100]
+    calls = [i["args"]["active"] for i in page.evaluate("invocations") if i["command"] == "set_capture_exclusion"]
+    assert calls == [True, False], calls
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    # El pedido del agente no captura nada hasta que la persona toca el botón.
+    request = page.get_by_test_id("panel:capture-request")
+    expect(request).to_contain_text("Leer el error")
+    expect(page.get_by_test_id("panel:capture")).to_have_count(0)
+    request.get_by_role("button", name="Mirá mi pantalla").click()
+    expect(page.get_by_test_id("panel:capture")).to_be_visible()
     page.context.close()
 
 
@@ -3384,6 +3471,7 @@ with sync_playwright() as playwright:
     assert not rejected, sorted(set(rejected))
     assert not page_errors, page_errors
     file_changes(browser, shots)
+    image_attachments(browser, shots)
     browser.close()
 
 print("ok; capturas en", shots)

@@ -302,12 +302,14 @@ impl Client {
         chat: &str,
         text: &str,
         request_id: &str,
+        images: Vec<String>,
         progress: impl FnMut(Progress),
     ) -> Result<RemoteMessage, ClientError> {
         let request = Request::Send {
             chat: chat.to_owned(),
             text: text.to_owned(),
             request_id: request_id.to_owned(),
+            images,
         };
         self.follow(request, progress).await
     }

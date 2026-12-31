@@ -21,7 +21,7 @@ export function conversationMessageMarkdown(content: string): string {
         const body = content.slice(open.end, index).trim();
         const canonical = `\`\`\`${open.language}\n${body}\n\`\`\``;
         const segments = splitBlocks(canonical);
-        const wholeBlock = segments.length === 1 && typeof segments[0] !== 'string';
+        const wholeBlock = open.language === 'boetos-images' || (segments.length === 1 && typeof segments[0] !== 'string');
         result.push(content.slice(from, open.index), wholeBlock ? `\n${blocksAsText(canonical)}\n\n` : '');
         from = index + match[0].length;
       }

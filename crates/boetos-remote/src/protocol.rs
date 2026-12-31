@@ -17,6 +17,10 @@ pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_PAIR_FRAME: usize = 4 * 1024;
 /// Tope del texto que el celular puede escribir, igual que el del panel.
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// Imágenes por envío del celular (ADR-0028).
+pub const MAX_SEND_IMAGES: usize = 4;
+/// Tope del base64 de todas las de un envío: con el texto, entra en una trama.
+pub const MAX_SEND_IMAGE_CHARS: usize = 3 * 1024 * 1024;
 
 /// Lo único que un celular puede pedir. Claves, ajustes y servidores MCP no tienen pedido a
 /// propósito. `approval` es `manual`, `semi_automatic` o `automatic`; un proyecto vacío es
@@ -59,6 +63,9 @@ pub(crate) enum Request {
         text: String,
         /// UUID de este envío; el teléfono conserva el mismo al reintentar.
         request_id: String,
+        /// PNG o JPEG en base64.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
     },
     /// Decidir una tarjeta; `decision` es `once` o `reject`.
     Resolve {

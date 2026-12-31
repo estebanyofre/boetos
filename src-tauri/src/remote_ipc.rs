@@ -11,6 +11,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boetos_provider::CancellationToken;
 use boetos_remote::{
     ChatCursor, ChatSummary, Device, DeviceStore, MAX_FRAME, MessagePage, Network, Overview,
@@ -21,6 +22,7 @@ use boetos_tasks::{
     ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, MessageStatus,
     RepositoryError, SqliteRepository,
 };
+use boetos_tasks::{ChatImages, ImageError, ImageRef, with_images};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -578,23 +580,44 @@ impl RemoteHost for Host {
         chat: String,
         text: String,
         request_id: String,
+        images: Vec<String>,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
         let request_id = uuid::Uuid::parse_str(&request_id).map_err(|_| "invalid_input")?;
         let service = self.app.state::<ChatService>();
         let orchestrator = self.app.state::<Orchestrator>();
+        if !images.is_empty() && service.vision().await? == Some(false) {
+            return Err("no_vision".into());
+        }
         // Primero la reserva: en un chat ocupado no se guarda nada.
         let lease = service.claim_under(&self.phone(&device), &chat)?;
+        let store = orchestrator.chat_images();
+        let saved = match (&store, images.is_empty()) {
+            (_, true) => Vec::new(),
+            (None, false) => return Err("storage".into()),
+            (Some(store), false) => save_images(Arc::clone(store), &chat, images).await?,
+        };
+        let text = if saved.is_empty() {
+            text
+        } else {
+            with_images(&text, saved.clone())
+        };
         let key = Sha256::digest(format!("{device}:{request_id}").as_bytes());
-        let (message, inserted) = self
+        let message = self
             .db
             .append_phone_message(&chat, format!("phone:{}", hex(&key)), &text)
-            .await
-            .map_err(|error| match error {
-                RepositoryError::NotFound => "not_found",
-                RepositoryError::RequestConflict => "invalid_input",
-                _ => "storage",
-            })?;
+            .await;
+        // Lo guardado para un envío que no crea mensaje no queda en disco.
+        if let Some(store) = &store
+            && !matches!(message, Ok((_, true)))
+        {
+            store.discard(&chat, &saved);
+        }
+        let (message, inserted) = message.map_err(|error| match error {
+            RepositoryError::NotFound => "not_found",
+            RepositoryError::RequestConflict => "invalid_input",
+            _ => "storage",
+        })?;
         let message = self.accept(message, inserted, &progress);
         if !inserted {
             return Ok(message);
@@ -896,6 +919,27 @@ pub async fn remote_manage(
         return Err("denied");
     }
     service.manage(request).await
+}
+
+/// Guarda las imágenes que manda el teléfono, con la misma limpieza que las del panel.
+async fn save_images(
+    store: Arc<ChatImages>,
+    chat: &str,
+    images: Vec<String>,
+) -> Result<Vec<ImageRef>, String> {
+    let decoded = images
+        .iter()
+        .map(|data| STANDARD.decode(data))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "invalid_input")?;
+    let chat = chat.to_owned();
+    tokio::task::spawn_blocking(move || store.save(&chat, &decoded))
+        .await
+        .map_err(|_| "storage")?
+        .map_err(|error| match error {
+            ImageError::Storage => "storage".to_owned(),
+            _ => "invalid_input".to_owned(),
+        })
 }
 
 #[cfg(test)]

@@ -446,9 +446,9 @@ export class ConversationSync {
   }
 
   /** Mensaje de usuario; crea la conversación si no hay ninguna elegida. Devuelve `false` si falló. */
-  async send(content: string): Promise<boolean> {
+  async send(content: string, images: string[] = [], untitled = ''): Promise<boolean> {
     const text = content.trim();
-    if (!text || this.sending) return false;
+    if ((!text && !images.length) || this.sending) return false;
     let conversationId = this.selected;
     if (new TextEncoder().encode(text).length > MAX_CONTENT_BYTES) {
       this.#fail(conversationId, 'message_too_long');
@@ -462,9 +462,9 @@ export class ConversationSync {
     this.#fail(conversationId);
     this.#fail(undefined);
     try {
-      if (!conversationId) conversationId = (await this.create(text.slice(0, TITLE_FROM_MESSAGE)))?.id;
+      if (!conversationId) conversationId = (await this.create(text.slice(0, TITLE_FROM_MESSAGE) || untitled))?.id;
       if (!conversationId) return false;
-      this.#receive(await this.#api.append(conversationId, text));
+      this.#receive(await this.#api.append(conversationId, text, images));
       void this.#reply(conversationId);
       return true;
     } catch (failure) {

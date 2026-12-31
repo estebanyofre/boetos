@@ -513,3 +513,6 @@ erDiagram
 
 Las copias para deshacer cambios en archivos no son tablas: viven en `<datos>\undo\`
 (`objects/`, `sets/`, `pending/`; [ADR-0027](adr/0027-deshacer-cambios-del-agente-en-archivos.md)).
+
+Las imágenes adjuntas tampoco: son archivos en `<datos>\images\<conversación>\` que el mensaje
+nombra en su contenido ([ADR-0028](adr/0028-imagenes-en-el-chat.md)).

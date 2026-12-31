@@ -172,6 +172,7 @@ impl RemoteHost for Host {
         chat: String,
         text: String,
         request_id: String,
+        _images: Vec<String>,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
         assert_eq!(request_id, REQUEST_ID);
@@ -466,7 +467,7 @@ async fn a_paired_phone_reads_and_writes() {
     );
     let mut seen = Vec::new();
     let reply = phone
-        .send("c1", "buen día", REQUEST_ID, |progress| {
+        .send("c1", "buen día", REQUEST_ID, Vec::new(), |progress| {
             seen.push(match progress {
                 Progress::Accepted(message) => message.content,
                 Progress::Text(text) => text,
@@ -480,7 +481,25 @@ async fn a_paired_phone_reads_and_writes() {
     for text in [" ", &"x".repeat(boetos_remote::MAX_TEXT_BYTES + 1)] {
         assert_eq!(
             phone
-                .send("c1", text, REQUEST_ID, |_| {})
+                .send("c1", text, REQUEST_ID, Vec::new(), |_| {})
+                .await
+                .unwrap_err(),
+            ClientError::Refused("invalid_input".into())
+        );
+    }
+    // Solo imágenes se admite; más de cuatro, o demasiado grandes, no llegan a la PC.
+    let image = || "QUJD".to_owned();
+    phone
+        .send("c1", "", REQUEST_ID, vec![image()], |_| {})
+        .await
+        .unwrap();
+    for images in [
+        vec![image(); boetos_remote::MAX_SEND_IMAGES + 1],
+        vec!["A".repeat(boetos_remote::MAX_SEND_IMAGE_CHARS + 1)],
+    ] {
+        assert_eq!(
+            phone
+                .send("c1", "", REQUEST_ID, images, |_| {})
                 .await
                 .unwrap_err(),
             ClientError::Refused("invalid_input".into())
@@ -589,7 +608,7 @@ async fn forgetting_a_phone_cuts_its_access() {
     }
     assert_eq!(
         phone
-            .send("c1", "hola", REQUEST_ID, |_| {})
+            .send("c1", "hola", REQUEST_ID, Vec::new(), |_| {})
             .await
             .unwrap_err(),
         ClientError::Unlinked
@@ -614,7 +633,7 @@ async fn only_forgetting_stops_what_a_phone_left_running() {
         let phone = Arc::clone(&phone);
         async move {
             let _ = phone
-                .send("c1", "tarea larga", REQUEST_ID, move |_| {
+                .send("c1", "tarea larga", REQUEST_ID, Vec::new(), move |_| {
                     let _ = accepted.send(());
                 })
                 .await;
@@ -673,7 +692,9 @@ async fn the_reply_finishes_even_if_the_phone_leaves() {
         let (phone, accepted) = (phone.clone(), accepted.clone());
         async move {
             phone
-                .send("c1", "sigue", REQUEST_ID, |_| accepted.notify_one())
+                .send("c1", "sigue", REQUEST_ID, Vec::new(), |_| {
+                    accepted.notify_one()
+                })
                 .await
         }
     });

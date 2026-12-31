@@ -639,6 +639,7 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         Action::MemorySource { .. } => {
             say!(en; "Ver el origen de un recuerdo", "View where a memory came from")
         }
+        Action::RequestScreen { .. } => say!(en; "Pedir ver la pantalla", "Ask to see your screen"),
         Action::AskUser { questions } => match questions.len() {
             1 => say!(en; "Preguntar a la persona", "Ask you a question"),
             n => say!(en; "Hacer {} preguntas a la persona", "Ask you {} questions", n),

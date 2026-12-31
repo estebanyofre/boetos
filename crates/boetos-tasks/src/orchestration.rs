@@ -514,6 +514,9 @@ pub enum Action {
     /// Le hace a la persona un bloque de preguntas con opciones y termina la vuelta;
     /// las respuestas llegan juntas en el próximo mensaje. Solo dentro de un chat.
     AskUser { questions: Vec<AskedQuestion> },
+    /// Pide ver la pantalla y termina la vuelta: el anfitrión no captura nada, deja una tarjeta
+    /// y la persona decide con su botón, también en Automático. Solo dentro de un chat.
+    RequestScreen { reason: String },
     /// Lee ajustes de la app (todos si `ids` está vacío) con sus valores permitidos.
     GetSettings {
         #[serde(default)]
@@ -692,6 +695,8 @@ pub const MAX_QUESTION_OPTIONS: usize = 6;
 pub const QUESTIONS_FENCE: &str = "```boetos-questions";
 /// Apertura del bloque con las respuestas que el panel guarda en el mensaje de la persona.
 pub const ANSWERS_FENCE: &str = "```boetos-answers";
+/// Apertura del bloque con un pedido de captura de pantalla.
+pub const CAPTURE_FENCE: &str = "```boetos-capture";
 /// Id de la opción de texto libre, siempre la última de cada pregunta.
 pub const FREE_OPTION_ID: &str = "other";
 /// Apertura del bloque de una propuesta que espera la decisión de la persona.
@@ -915,15 +920,26 @@ pub fn questions_fence(block: &QuestionBlock) -> String {
     format!("{QUESTIONS_FENCE}\n{json}\n```")
 }
 
+/// El bloque de un pedido de captura, como se guarda en el mensaje del asistente.
+pub fn capture_fence(reason: &str) -> String {
+    let reason: String = reason.chars().take(300).collect();
+    let json = serde_json::json!({ "reason": reason })
+        .to_string()
+        .replace('`', "\\u0060");
+    format!("{CAPTURE_FENCE}\n{json}\n```")
+}
+
 /// Desarma los bloques reservados (preguntas y respuestas) que el modelo haya
 /// escrito por su cuenta, para que solo el anfitrión pueda crearlos: el panel
 /// los mostraría como formularios. Quedan como código común (```` ```text ````).
 pub fn neutralize_reserved_fences(text: &str) -> String {
     text.replace(QUESTIONS_FENCE, "```text")
         .replace(ANSWERS_FENCE, "```text")
+        .replace(CAPTURE_FENCE, "```text")
         .replace(PROPOSAL_FENCE, "```text")
         .replace(CHANGE_FENCE, "```text")
         .replace(crate::FILES_FENCE, "```text")
+        .replace(crate::IMAGES_FENCE, "```text")
         .replace(RESOLUTION_FENCE, "```text")
 }
 
@@ -1033,6 +1049,7 @@ impl FenceFilter {
                 FENCE,
                 QUESTIONS_FENCE,
                 ANSWERS_FENCE,
+                CAPTURE_FENCE,
                 PROPOSAL_FENCE,
                 CHANGE_FENCE,
                 RESOLUTION_FENCE,
