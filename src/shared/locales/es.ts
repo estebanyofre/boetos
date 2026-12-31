@@ -99,6 +99,7 @@ export const es = {
   'error.unavailable': 'El almacén de credenciales del sistema no está disponible.',
 
   'history.title': 'Historial',
+  'history.older': 'Cargar tareas anteriores',
   'history.empty': 'Todavía no hay tareas.',
   'history.attempts': '{n} intentos',
   'attempts.aria': 'Intentos anteriores',

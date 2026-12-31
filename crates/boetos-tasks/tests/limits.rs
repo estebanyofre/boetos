@@ -280,7 +280,8 @@ async fn runs_from_before_the_usage_columns_keep_working() {
     drop(db);
     raw(&dir)
         .execute_batch(
-            "DROP TABLE message_usage; DROP TABLE run_limit;
+            "DROP TABLE workflow_llm_charge; DROP INDEX task_by_creation;
+             DROP TABLE message_usage; DROP TABLE run_limit;
              DROP INDEX agent_run_recent; DROP INDEX agent_run_parent;
              DROP INDEX tool_call_started; DROP INDEX workflow_run_started;
              ALTER TABLE agent_run DROP COLUMN provider; ALTER TABLE agent_run DROP COLUMN model;

@@ -159,6 +159,7 @@ erDiagram
     WORKFLOW ||--o{ WORKFLOW_VERSION : workflow_id
     WORKFLOW ||--o{ WORKFLOW_RUN : workflow_id
     WORKFLOW_RUN ||--o{ WORKFLOW_STEP : run_id
+    WORKFLOW_RUN ||--o{ WORKFLOW_LLM_CHARGE : run_id
     WORKFLOW ||--o{ WORKFLOW_STATE : workflow_id
     WORKFLOW ||--o{ WORKFLOW_TRIGGER_STATE : workflow_id
 
@@ -395,6 +396,14 @@ erDiagram
       TEXT idempotency_key
       INTEGER started_at
     }
+    WORKFLOW_LLM_CHARGE {
+      TEXT id PK
+      TEXT run_id FK
+      TEXT workflow_id
+      INTEGER admitted_at
+      INTEGER tokens
+      INTEGER settled
+    }
     WORKFLOW_STATE {
       TEXT workflow_id PK, FK
       TEXT key PK
@@ -470,5 +479,6 @@ erDiagram
 | `workflow_version.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_run.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_step.run_id` → `workflow_run` | `CASCADE` |
+| `workflow_llm_charge.run_id` → `workflow_run` | `CASCADE` |
 | `workflow_state.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_trigger_state.workflow_id` → `workflow` | `CASCADE` |

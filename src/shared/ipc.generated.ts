@@ -297,11 +297,12 @@ export type WorkflowAction = { "action": "list" } | { "action": "get", id: strin
 grant_mcp?: boolean, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "templates" } | { "action": "search", query: string, category: string | null, } | { "action": "validate", definition: Workflow, };
 export type WorkflowSummaryView = { triggers: Array<string>, reads: Array<string>, writes: Array<string>, sends: Array<string>, risk: Risk, cost: string, permissions: Array<string>, };
 export type WorkflowProposalView = { definition: Workflow, summary: WorkflowSummaryView, };
+export type WorkflowLatestRun = { state: RunState, started_at: number, };
 export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>,
 /**
  * Disparadores de la versión vigente, por id de workflow, para la lista.
  */
-triggers: { [key in string]: Array<TriggerDef> }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>,
+triggers: { [key in string]: Array<TriggerDef> }, last_runs: { [key in string]: WorkflowLatestRun }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>,
 /**
  * Cambio que propuso el agente y espera en una tarjeta del chat; todavía no se guardó.
  */
@@ -420,7 +421,8 @@ export type Task = { id: string, objective: string, created_at: string,
  * Ascending attempt number. The last attempt determines the task state.
  */
 attempts: Array<Attempt>, };
-export type ActivitySnapshot = { schema_version: number, cursor: number, tasks: Array<Task>, };
+export type TaskHistoryCursor = { created_at: string, id: string, };
+export type ActivitySnapshot = { schema_version: number, cursor: number, tasks: Array<Task>, history_before?: TaskHistoryCursor, };
 export type ActivityEvent = { seq: number, schema_version: number, task_id: string, attempt_id: string, event_type: EventType, state: AttemptState, stage: Stage | null, message_key: string, message_args: JsonValue, created_at: string, };
 export type StreamChunk = { task_id: string, attempt_id: string, text: string, };
 export type TaskIpcError = "request_conflict" | "busy" | "shutting_down" | "not_found" | "invalid_input" | "retry_input_mismatch" | "storage";

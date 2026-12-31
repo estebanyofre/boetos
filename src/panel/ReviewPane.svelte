@@ -167,6 +167,10 @@
         </li>
       {/each}
     </ul>
+    {#if sync?.historyBefore}
+      <Btn icon="history" label={t('history.older')} disabled={sync.historyPending}
+        onclick={() => void sync?.loadHistory()} />
+    {/if}
   {/if}
 
   {#if shown && attempt}

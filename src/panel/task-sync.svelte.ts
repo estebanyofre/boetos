@@ -3,11 +3,15 @@ import type { Attempt } from '../shared/task-ipc/Attempt';
 import type { AttemptState } from '../shared/task-ipc/AttemptState';
 import type { StreamChunk } from '../shared/task-ipc/StreamChunk';
 import type { Task } from '../shared/task-ipc/Task';
+import type { TaskHistoryCursor } from '../shared/task-ipc/TaskHistoryCursor';
 import type { StartTaskInput } from '../shared/task-ipc/StartTaskInput';
 import { TASK_SCHEMA_VERSION, errorCode, type TaskApi } from './task-api';
 
 export const isTerminal = (state: AttemptState) => !['queued', 'running', 'cancelling'].includes(state);
 export const lastAttempt = (task: Task): Attempt | undefined => task.attempts[task.attempts.length - 1];
+
+/** Orders tasks oldest first with the same tie-breaker as the repository. */
+const byCreation = (a: Task, b: Task) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
 
 /**
  * Proyecta el estado persistido del host. Protocolo: oyentes primero, snapshot después;
@@ -22,9 +26,12 @@ export class TaskSync {
   /** Último mensaje localizable (message_key + message_args) de cada intento. */
   messages = $state<Record<string, { key: string; args: unknown }>>({});
   pending = $state(false);
+  historyBefore = $state<TaskHistoryCursor>();
+  historyPending = $state(false);
 
   #api: TaskApi;
   #cursor = 0;
+  #snapshotTurn = 0;
   #loading = false;
   #again = false;
   #queue: ActivityEvent[] = [];
@@ -68,15 +75,38 @@ export class TaskSync {
     else void this.#load().catch(() => { this.error = 'sync'; });
   }
 
+  /** Extends the visible history by one page unless a newer event made the response stale. */
+  async loadHistory() {
+    const before = this.historyBefore;
+    if (!before || this.historyPending || this.#loading || this.#closed) return;
+    const turn = this.#snapshotTurn;
+    this.historyPending = true;
+    try {
+      const page = await this.#api.getActivity(before);
+      if (page.schema_version !== TASK_SCHEMA_VERSION) throw new Error('schema');
+      if (this.#closed || turn !== this.#snapshotTurn || page.cursor < this.#cursor) return;
+      const known = new Set(this.tasks.map((task) => task.id));
+      this.tasks = [...this.tasks, ...page.tasks.filter((task) => !known.has(task.id))].sort(byCreation);
+      this.historyBefore = page.history_before;
+      this.error = undefined;
+    } catch {
+      this.error = 'sync';
+    } finally {
+      this.historyPending = false;
+    }
+  }
+
   async #load() {
     this.#loading = true;
+    this.#snapshotTurn++;
     try {
       do {
         this.#again = false;
         const snapshot = await this.#api.getActivity();
         if (this.#closed) return;
         if (snapshot.schema_version !== TASK_SCHEMA_VERSION) throw new Error('schema');
-        this.tasks = [...snapshot.tasks].sort((a, b) => a.created_at.localeCompare(b.created_at));
+        this.tasks = [...snapshot.tasks].sort(byCreation);
+        this.historyBefore = snapshot.history_before;
         this.#cursor = snapshot.cursor;
         this.#purgeTerminalDrafts();
         this.ready = true;
@@ -139,7 +169,7 @@ export class TaskSync {
         if (isTerminal(attempt.state)) this.#dropDraft(attempt.id);
       }
       const rest = this.tasks.filter((task) => task.id !== taskId);
-      this.tasks = [...rest, fresh].sort((a, b) => a.created_at.localeCompare(b.created_at));
+      this.tasks = [...rest, fresh].sort(byCreation);
     } catch {
       this.resync();
     }

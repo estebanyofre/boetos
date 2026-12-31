@@ -691,13 +691,11 @@ impl ChatService {
         let cancel = lease.cancel.clone();
         let history = self
             .db
-            .messages(&conversation_id)
+            .recent_messages(&conversation_id, HISTORY_LIMIT)
             .await
             .map_err(|_| "not_found")?;
-        let skip = history.len().saturating_sub(HISTORY_LIMIT);
         let messages: Vec<ChatMessage> = history
-            .iter()
-            .skip(skip)
+            .into_iter()
             .filter_map(|m| {
                 let role = match m.role {
                     MessageRole::User => ChatRole::User,
@@ -706,7 +704,7 @@ impl ChatService {
                 };
                 Some(ChatMessage {
                     role,
-                    content: m.content.clone(),
+                    content: m.content,
                 })
             })
             .collect();

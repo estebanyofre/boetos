@@ -262,11 +262,31 @@ pub struct ActivityEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TaskHistoryCursor {
+    pub created_at: String,
+    pub id: String,
+}
+
+impl From<&Task> for TaskHistoryCursor {
+    /// Stable exclusive boundary even when the boundary task is later deleted.
+    fn from(task: &Task) -> Self {
+        Self {
+            created_at: task.created_at.clone(),
+            id: task.id.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ActivitySnapshot {
     pub schema_version: u16,
     #[ts(type = "number")]
     pub cursor: i64,
     pub tasks: Vec<Task>,
+    // Exclusive boundary for the next page, if older tasks exist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub history_before: Option<TaskHistoryCursor>,
 }
 
 #[derive(Clone, Debug)]

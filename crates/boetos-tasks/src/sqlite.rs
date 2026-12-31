@@ -68,6 +68,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0028_agent_run_root_source.sql"),
     include_str!("../migrations/0029_schedule_admission.sql"),
     include_str!("../migrations/0030_reminder_state.sql"),
+    include_str!("../migrations/0031_activity_and_workflow_budget.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -75,7 +76,7 @@ const ATTEMPTS_SQL: &str = "
            r.output_schema_version, r.summary, r.result_json, r.references_json,
            r.validation_json, r.omissions_json,
            a.provider_id, a.model, a.prompt_version, a.params_json,
-           a.input_tokens, a.output_tokens, a.first_token_ms, a.duration_ms
+           a.input_tokens, a.output_tokens, a.first_token_ms, a.duration_ms, a.task_id
     FROM attempt a LEFT JOIN task_result r ON r.attempt_id = a.id";
 
 type Write = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
@@ -1093,6 +1094,18 @@ impl ConversationRepository for SqliteRepository {
         .await
     }
 
+    async fn recent_messages(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Message>, RepositoryError> {
+        let mut messages = self
+            .message_page(conversation_id, None, None, limit.min(u32::MAX as usize))
+            .await?;
+        messages.reverse();
+        Ok(messages)
+    }
+
     /// Agrega el mensaje con un id nuevo; propaga `NotFound` si no existe el chat.
     async fn append_message(
         &self,
@@ -1330,7 +1343,25 @@ impl ActivityReader for SqliteRepository {
     }
 
     async fn snapshot(&self) -> Result<ActivitySnapshot, RepositoryError> {
-        self.read(|connection| {
+        self.activity_page(None).await
+    }
+
+    async fn task_history_before(
+        &self,
+        before: crate::TaskHistoryCursor,
+    ) -> Result<ActivitySnapshot, RepositoryError> {
+        self.activity_page(Some(before)).await
+    }
+}
+
+impl SqliteRepository {
+    /// Within one read transaction, reads a bounded page and all its attempts in bulk.
+    /// Only the initial page includes older live tasks.
+    async fn activity_page(
+        &self,
+        before: Option<crate::TaskHistoryCursor>,
+    ) -> Result<ActivitySnapshot, RepositoryError> {
+        self.read(move |connection| {
             let cursor = connection
                 .prepare_cached("SELECT seq FROM sqlite_sequence WHERE name = 'task_event'")
                 .map_err(storage)?
@@ -1338,22 +1369,77 @@ impl ActivityReader for SqliteRepository {
                 .optional()
                 .map_err(storage)?
                 .unwrap_or(0);
+            let (selection, values) = match before.as_ref() {
+                Some(bound) => (
+                    "WHERE (created_at, id) < (?2, ?3)",
+                    vec![&bound.created_at, &bound.id],
+                ),
+                None => ("", Vec::new()),
+            };
+            let query = format!(
+                "SELECT id, objective, created_at FROM task {selection}
+                 ORDER BY created_at DESC, id DESC LIMIT ?1"
+            );
+            let limit = crate::TASK_HISTORY_PAGE_SIZE + 1;
+            let bindings = std::iter::once(&limit as &dyn rusqlite::ToSql).chain(
+                values
+                    .into_iter()
+                    .map(|value| value as &dyn rusqlite::ToSql),
+            );
             let mut tasks: Vec<Task> = connection
-                .prepare_cached(
-                    "SELECT id, objective, created_at FROM task ORDER BY created_at DESC, id DESC",
-                )
+                .prepare_cached(&query)
                 .map_err(storage)?
-                .query_map([], task_header)
+                .query_map(rusqlite::params_from_iter(bindings), task_header)
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)?;
+            let history_before = if tasks.len() == limit {
+                tasks.pop();
+                tasks.last().map(crate::TaskHistoryCursor::from)
+            } else {
+                None
+            };
+            if before.is_none() {
+                // Drive the join from the partial live-attempt index. An ordinary
+                // JOIN can scan every task in date order to avoid sorting.
+                let mut statement = connection
+                    .prepare_cached(
+                        "SELECT t.id, t.objective, t.created_at FROM attempt a
+                     CROSS JOIN task t ON t.id = a.task_id
+                     WHERE a.state IN ('queued','running','cancelling')
+                     ORDER BY t.created_at DESC, t.id DESC",
+                    )
+                    .map_err(storage)?;
+                for active in statement.query_map([], task_header).map_err(storage)? {
+                    let active = active.map_err(storage)?;
+                    if !tasks.iter().any(|task| task.id == active.id) {
+                        tasks.push(active);
+                    }
+                }
+            }
+            let ids = serde_json::to_string(&tasks.iter().map(|task| &task.id).collect::<Vec<_>>())
+                .map_err(storage)?;
+            let mut by_task = std::collections::HashMap::<String, Vec<Attempt>>::new();
+            let query = format!(
+                "{ATTEMPTS_SQL} WHERE a.task_id IN (SELECT value FROM json_each(?))
+                 ORDER BY a.task_id, a.attempt_no"
+            );
+            let mut statement = connection.prepare_cached(&query).map_err(storage)?;
+            for row in statement
+                .query_map([ids], |row| Ok((row.get(21)?, read_attempt(row)?)))
+                .map_err(storage)?
+            {
+                let (id, attempt) = row.map_err(storage)?;
+                by_task.entry(id).or_default().push(attempt);
+            }
             for task in &mut tasks {
-                read_attempts(connection, task)?;
+                task.attempts = by_task.remove(&task.id).unwrap_or_default();
             }
             Ok(ActivitySnapshot {
                 schema_version: SCHEMA_VERSION,
                 cursor,
                 tasks,
+                history_before,
             })
         })
         .await

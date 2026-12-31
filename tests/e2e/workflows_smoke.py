@@ -102,6 +102,7 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|listen': listeners[args.event] = args.handler; return args.handler;
       case 'plugin:event|unlisten': return null;
       case 'plugin:window|is_maximized': return false;
+      case 'plugin:window|is_visible': return true;
       case 'get_active_theme': return theme;
       case 'get_language': return b.language ?? 'es';
       case 'client_log': return null;
@@ -122,7 +123,11 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
         const r = args.request;
-        if (r.action === 'list') return {kind: 'list', workflows: clone(b.list), triggers: Object.fromEntries(b.list.map((w) => [w.id, b.defs[w.id]?.triggers ?? []]))};
+        if (r.action === 'list') return {kind: 'list', workflows: clone(b.list),
+          triggers: Object.fromEntries(b.list.map((w) => [w.id, b.defs[w.id]?.triggers ?? []])),
+          last_runs: Object.fromEntries(Object.entries(b.runs)
+            .filter(([, runs]) => runs.length)
+            .map(([id, [run]]) => [id, {state: run.state, started_at: run.started_at}]))};
         if (r.action === 'catalog') return {kind: 'catalog', components: b.catalog};
         if (r.action === 'validate') return {kind: 'issues', issues: issuesFor(r.definition)};
         if (r.action === 'describe') {
@@ -215,6 +220,7 @@ with sync_playwright() as playwright:
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Aviso de correo nuevo")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Activo")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Terminó")
+    assert not calls(page, "workflow_runs"), "la lista contiene el último run sin pedir historiales"
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Próxima")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("cada 10m si cambia")
     missed = rows.get_by_test_id("wf:row:correo_nuevo").get_by_test_id("schedule-miss")
@@ -233,6 +239,21 @@ with sync_playwright() as playwright:
     # Abrir un workflow: lienzo con los nodos, disparador y permisos siempre visibles.
     page.get_by_test_id("wf:row:correo_nuevo").click()
     expect(page.get_by_test_id("wf:canvas")).to_be_visible()
+    expect(page.get_by_test_id("wf:node:contar")).to_be_visible()
+    page.wait_for_function("invocations.some(i => i.command === 'workflow_runs')")
+    history_reads = len(calls(page, "workflow_runs"))
+    page.evaluate("""() => {
+      mockEvent('workflow_changed', null);
+      mockEvent('workflows_visibility', false);
+      mockEvent('workflow_changed', null);
+    }""")
+    page.wait_for_timeout(350)
+    assert len(calls(page, "workflow_runs")) == history_reads, "la ventana oculta no pide el historial"
+    page.evaluate("mockEvent('workflows_visibility', true)")
+    page.wait_for_function(
+        "(n) => invocations.filter(i => i.command === 'workflow_runs').length === n + 1",
+        arg=history_reads,
+    )
     for node in ("t:sondeo", "contar", "hay", "avisar", "sub"):
         expect(page.get_by_test_id(f"wf:node:{node.split(':')[-1]}")).to_be_visible()
     expect(page.get_by_test_id("wf:perms")).to_contain_text("avisos de escritorio")

@@ -9,7 +9,7 @@
 //! Panel de tareas: `start_task({ requestId, input })` → StartedTask,
 //! `retry_task({ taskId, input })` → StartedTask,
 //! `cancel_task({ taskId })` → AttemptState, `get_task({ taskId })` → Task | null,
-//! `get_activity()` → ActivitySnapshot, `subscribe_stream({ stream })` → number,
+//! `get_activity({ before? })` → ActivitySnapshot, `subscribe_stream({ stream })` → number,
 //! `unsubscribe_stream({ subscriptionId })` → void.
 //! Suscribirse a `task_activity` (ActivityEvent) y `task_activity_resync` (void)
 //! antes del snapshot. Al detectar un salto de secuencia, pedir otro snapshot.
@@ -1078,6 +1078,14 @@ pub struct WorkflowProposalView {
     pub summary: WorkflowSummaryView,
 }
 
+/// Datos que necesita la fila del editor para mostrar el último run.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowLatestRun {
+    pub state: boetos_workflows::engine::RunState,
+    #[ts(type = "number")]
+    pub started_at: u64,
+}
+
 /// Resultado de una operación del editor; los cambios devuelven la lista vigente.
 #[derive(serde::Serialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1086,6 +1094,7 @@ pub enum WorkflowView {
         workflows: Vec<boetos_workflows::WorkflowSummary>,
         /// Disparadores de la versión vigente, por id de workflow, para la lista.
         triggers: std::collections::BTreeMap<String, Vec<boetos_workflows::TriggerDef>>,
+        last_runs: std::collections::BTreeMap<String, WorkflowLatestRun>,
     },
     Definition {
         record: Box<boetos_workflows::WorkflowRecord>,

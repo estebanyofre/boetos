@@ -5,7 +5,7 @@
 
 use boetos_workflows::{
     StoreError,
-    engine::{RunRecord, RunState, RunStore, StepRecord, StepState, Usage},
+    engine::{RunRecord, RunState, RunStore, StepRecord, StepState, TokenRequest, Usage},
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -31,6 +31,22 @@ fn json_of(text: &str) -> rusqlite::Result<Value> {
 const RUN_COLUMNS: &str = "id,workflow_id,version,hash,trigger_kind,state,dry_run,inputs,trigger,\
 output,error,started_at,ended_at,duration_ms,tokens,resumed_from";
 
+/// Reads admissions and call charges in the same transaction. For old runs,
+/// the portion without individual charges still belongs to their start time.
+fn workflow_usage(db: &Connection, workflow_id: &str, since: u64) -> rusqlite::Result<Usage> {
+    db.prepare_cached(
+        "SELECT COUNT(*), COALESCE(SUM(r.tokens - COALESCE((
+            SELECT SUM(c.tokens) FROM workflow_llm_charge c WHERE c.run_id = r.id
+         ), 0)), 0) + COALESCE((
+            SELECT SUM(tokens) FROM workflow_llm_charge WHERE workflow_id = ?1 AND admitted_at >= ?2
+         ), 0)
+         FROM workflow_run r
+         WHERE r.workflow_id = ?1 AND r.dry_run = 0 AND r.state <> 'ignored' AND r.started_at >= ?2",
+    )?.query_row(params![workflow_id, since], |row| {
+        Ok(Usage { runs: row.get(0)?, tokens: row.get(1)? })
+    })
+}
+
 fn run_of(row: &Row<'_>) -> rusqlite::Result<RunRecord> {
     let state: String = row.get(5)?;
     let inputs: String = row.get(7)?;
@@ -54,6 +70,33 @@ fn run_of(row: &Row<'_>) -> rusqlite::Result<RunRecord> {
         tokens: row.get(14)?,
         resumed_from: row.get(15)?,
     })
+}
+
+impl SqliteRepository {
+    /// Returns only the state and start time of each workflow's newest run,
+    /// with the same tie-breaker as `list_runs`. Workflows without runs are omitted.
+    pub async fn latest_run_states(&self) -> Result<BTreeMap<String, (RunState, u64)>, StoreError> {
+        self.read(|db| {
+            db.prepare_cached(
+                "SELECT workflow_id, state, started_at FROM workflow_run WHERE rowid IN (
+                    SELECT (SELECT rowid FROM workflow_run WHERE workflow_id = w.id
+                            ORDER BY started_at DESC, rowid DESC LIMIT 1) FROM workflow w
+                 )",
+            )
+            .map_err(storage)?
+            .query_map([], |row| {
+                let state: String = row.get(1)?;
+                let state =
+                    RunState::parse(&state).ok_or_else(|| corrupt("estado de run", &state))?;
+                Ok((row.get(0)?, (state, row.get(2)?)))
+            })
+            .map_err(storage)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(storage)
+        })
+        .await
+        .map_err(store_error)
+    }
 }
 
 fn step_of(row: &Row<'_>) -> rusqlite::Result<StepRecord> {
@@ -121,7 +164,9 @@ pub(super) fn write_run(
     } else {
         db.execute(
             "UPDATE workflow_run SET state=?,output=?,error=?,started_at=?,ended_at=?,\
-             duration_ms=?,tokens=? WHERE id=?",
+             duration_ms=?,tokens=CASE WHEN EXISTS (
+                 SELECT 1 FROM workflow_llm_charge WHERE run_id=workflow_run.id
+             ) THEN tokens ELSE ? END WHERE id=?",
             params![
                 state,
                 output,
@@ -232,22 +277,64 @@ impl RunStore for SqliteRepository {
         .map_err(store_error)
     }
 
-    async fn set_tokens(&self, run_id: &str, tokens: u64) -> Result<(), StoreError> {
-        let run_id = run_id.to_owned();
-        let changed = self
-            .write(move |db| {
-                db.execute(
-                    "UPDATE workflow_run SET tokens=? WHERE id=?",
-                    params![tokens, run_id],
+    async fn reserve_tokens(
+        &self,
+        request: TokenRequest,
+    ) -> Result<Result<u32, String>, StoreError> {
+        self.write(move |db| {
+            let (workflow_id, run_tokens): (String, u64) = db
+                .prepare_cached(
+                    "SELECT workflow_id, tokens FROM workflow_run
+                     WHERE id = ? AND dry_run = 0 AND state IN ('queued','running','waiting_for_human')",
+                ).map_err(storage)?
+                .query_row([&request.run_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(storage)?;
+            let daily = workflow_usage(db, &workflow_id, request.since()).map_err(storage)?;
+            let cap = match request.output_for(run_tokens, daily.tokens) {
+                Ok(cap) => cap,
+                Err(denial) => return Ok(Err(denial)),
+            };
+            let tokens = request.input + u64::from(cap);
+            db.prepare_cached(
+                "INSERT INTO workflow_llm_charge(id, run_id, workflow_id, admitted_at, tokens)
+                 VALUES (?, ?, ?, ?, ?)",
+            ).map_err(storage)?
+                .execute(params![request.key, request.run_id, workflow_id, request.at, tokens])
+                .map_err(storage)?;
+            db.prepare_cached("UPDATE workflow_run SET tokens = ? WHERE id = ?")
+                .map_err(storage)?
+                .execute(params![run_tokens + tokens, request.run_id]).map_err(storage)?;
+            Ok(Ok(cap))
+        }).await.map_err(store_error)
+    }
+
+    async fn settle_tokens(&self, key: &str, confirmed: u64) -> Result<(), StoreError> {
+        let key = key.to_owned();
+        self.write(move |db| {
+            let (run_id, tokens, settled): (String, u64, bool) = db
+                .prepare_cached(
+                    "SELECT run_id, tokens, settled FROM workflow_llm_charge WHERE id = ?",
                 )
-                .map_err(storage)
-            })
-            .await
-            .map_err(store_error)?;
-        if changed == 0 {
-            return Err(StoreError::NotFound);
-        }
-        Ok(())
+                .map_err(storage)?
+                .query_row([&key], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .map_err(storage)?;
+            if settled {
+                return Ok(());
+            }
+            db.prepare_cached(
+                "UPDATE workflow_llm_charge SET tokens = ?, settled = 1 WHERE id = ?",
+            )
+            .map_err(storage)?
+            .execute(params![confirmed, key])
+            .map_err(storage)?;
+            db.prepare_cached("UPDATE workflow_run SET tokens = tokens - ? + ? WHERE id = ?")
+                .map_err(storage)?
+                .execute(params![tokens, confirmed, run_id])
+                .map_err(storage)?;
+            Ok(())
+        })
+        .await
+        .map_err(store_error)
     }
 
     async fn steps(&self, run_id: &str) -> Result<Vec<StepRecord>, StoreError> {
@@ -350,21 +437,8 @@ impl RunStore for SqliteRepository {
 
     async fn usage_since(&self, workflow_id: &str, since: u64) -> Result<Usage, StoreError> {
         let workflow_id = workflow_id.to_owned();
-        self.read(move |db| {
-            db.query_row(
-                "SELECT COUNT(*),COALESCE(SUM(tokens),0) FROM workflow_run \
-                 WHERE workflow_id=? AND dry_run=0 AND state<>'ignored' AND started_at>=?",
-                params![workflow_id, since],
-                |row| {
-                    Ok(Usage {
-                        runs: row.get(0)?,
-                        tokens: row.get(1)?,
-                    })
-                },
-            )
-            .map_err(storage)
-        })
-        .await
-        .map_err(store_error)
+        self.read(move |db| workflow_usage(db, &workflow_id, since).map_err(storage))
+            .await
+            .map_err(store_error)
     }
 }

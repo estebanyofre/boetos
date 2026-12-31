@@ -216,6 +216,12 @@ async fn runs_list_newest_first_and_respect_the_limit() {
         .map(|r| r.id)
         .collect();
     assert_eq!(ids, ["r2", "r3"]);
+    RunStore::create_run(&repo, &run("same-second", "wf", RunState::Failed, 30))
+        .await
+        .unwrap();
+    let latest = repo.latest_run_states().await.unwrap();
+    assert_eq!(latest["wf"], (RunState::Failed, 30));
+    assert_eq!(latest["otro"], (RunState::Completed, 99));
 }
 
 #[tokio::test]
@@ -269,6 +275,51 @@ async fn usage_counts_real_runs_only_inside_the_window() {
     }
     let usage = repo.usage_since("wf", 50).await.unwrap();
     assert_eq!((usage.runs, usage.tokens), (1, 10));
+}
+
+#[tokio::test]
+async fn reservations_survive_reopen_and_meter_the_time_of_the_call() {
+    use boetos_workflows::engine::TokenRequest;
+
+    let (_dir, repo, path) = open_with(&["wf"]).await;
+    let mut paused = run("long", "wf", RunState::WaitingForHuman, 1);
+    paused.tokens = 3;
+    RunStore::create_run(&repo, &paused).await.unwrap();
+    let next = run("next", "wf", RunState::Running, 100_000);
+    RunStore::create_run(&repo, &next).await.unwrap();
+    let request = TokenRequest {
+        key: "first".into(),
+        run_id: paused.id.clone(),
+        at: 100_000,
+        input: 5,
+        max_output: 30,
+        min_output: 1,
+        run_limit: 50,
+        daily_limit: 50,
+    };
+    assert_eq!(
+        repo.reserve_tokens(request.clone()).await.unwrap().unwrap(),
+        30
+    );
+    assert_eq!(repo.usage_since("wf", 10_000).await.unwrap().tokens, 35);
+    drop(repo);
+
+    let repo = SqliteRepository::open(path).await.unwrap();
+    let another = TokenRequest {
+        key: "second".into(),
+        run_id: next.id.clone(),
+        ..request
+    };
+    assert_eq!(repo.reserve_tokens(another).await.unwrap().unwrap(), 10);
+    assert_eq!(repo.usage_since("wf", 10_000).await.unwrap().tokens, 50);
+    assert_eq!(repo.usage_since("wf", 100_001).await.unwrap().tokens, 0);
+    paused.state = RunState::Cancelled;
+    repo.update_run(&paused).await.unwrap();
+    assert_eq!(repo.get_run(&paused.id).await.unwrap().unwrap().tokens, 38);
+    repo.settle_tokens("second", 7).await.unwrap();
+    repo.settle_tokens("second", 7).await.unwrap();
+    assert_eq!(repo.usage_since("wf", 10_000).await.unwrap().tokens, 42);
+    assert_eq!(repo.get_run(&next.id).await.unwrap().unwrap().tokens, 7);
 }
 
 #[tokio::test]

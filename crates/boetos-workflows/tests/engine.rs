@@ -13,11 +13,12 @@ use boetos_workflows::{
     Catalog, Engine, EngineError, EngineLimits, SaveWorkflow, StartOutcome, StartRequest,
     WorkflowOrigin, WorkflowStatus, WorkflowStore,
     engine::{
-        HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, MemoryRunStore, NodeHost,
-        RunRecord, RunState, RunStore, StepState,
+        HttpReply, HttpRequest, LlmFailure, LlmReply, LlmRequest, McpReply, MemoryRunStore,
+        NodeHost, RunRecord, RunState, RunStore, StepState,
     },
 };
 use serde_json::{Value, json};
+use tokio::sync::{Semaphore, mpsc};
 
 #[derive(Default)]
 struct FakeHost {
@@ -25,12 +26,22 @@ struct FakeHost {
     /// Título → cuántas veces más debe fallar.
     failures: Mutex<std::collections::HashMap<String, u32>>,
     llm_tokens: Mutex<u64>,
+    llm_gate: Mutex<Option<Arc<ModelGate>>>,
+    /// Vía sin tope de salida, respuesta sin datos de consumo y salida que informa.
+    llm_uncapped: Mutex<bool>,
+    llm_silent: Mutex<bool>,
+    llm_output: Mutex<Option<u64>>,
     /// Lo que respondió el servidor MCP de prueba, en orden de llamada.
     mcp_calls: Mutex<Vec<(String, String, bool)>>,
     mcp_text: Mutex<String>,
     http_calls: Mutex<Vec<String>>,
     /// Lo copiado y lo abierto, en orden.
     desktop: Mutex<Vec<String>>,
+}
+
+struct ModelGate {
+    entered: mpsc::UnboundedSender<(String, u32)>,
+    release: Semaphore,
 }
 
 impl FakeHost {
@@ -45,6 +56,17 @@ impl FakeHost {
 
     fn fail_times(&self, title: &str, times: u32) {
         self.failures.lock().unwrap().insert(title.into(), times);
+    }
+
+    /// Makes model calls wait until the test explicitly lets them finish.
+    fn gate_model(&self) -> (Arc<ModelGate>, mpsc::UnboundedReceiver<(String, u32)>) {
+        let (entered, calls) = mpsc::unbounded_channel();
+        let gate = Arc::new(ModelGate {
+            entered,
+            release: Semaphore::new(0),
+        });
+        *self.llm_gate.lock().unwrap() = Some(Arc::clone(&gate));
+        (gate, calls)
     }
 }
 
@@ -76,11 +98,38 @@ impl NodeHost for FakeHost {
         Ok(())
     }
 
-    async fn llm(&self, _key: &str, _request: LlmRequest) -> Result<LlmReply, String> {
+    fn llm_input_bound(&self, _request: &LlmRequest) -> u64 {
+        *self.llm_tokens.lock().unwrap()
+    }
+
+    async fn llm_caps_output(&self) -> bool {
+        !*self.llm_uncapped.lock().unwrap()
+    }
+
+    async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, LlmFailure> {
+        let gate = self.llm_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.entered
+                .send((request.prompt.clone(), request.max_tokens.unwrap()))
+                .unwrap();
+            gate.release.acquire().await.unwrap().forget();
+        }
+        match request.prompt.as_str() {
+            "not sent" => return Err(LlmFailure::NotSent("bad configuration".into())),
+            "network error" => return Err(LlmFailure::UnknownUsage("lost response".into())),
+            _ => {}
+        }
         Ok(LlmReply {
             text: "hola".into(),
-            input_tokens: *self.llm_tokens.lock().unwrap(),
-            output_tokens: 0,
+            usage: (!*self.llm_silent.lock().unwrap()).then(|| {
+                (
+                    *self.llm_tokens.lock().unwrap(),
+                    self.llm_output
+                        .lock()
+                        .unwrap()
+                        .unwrap_or(u64::from(request.max_tokens.unwrap().min(1))),
+                )
+            }),
         })
     }
 
@@ -762,13 +811,243 @@ async fn the_llm_budget_is_enforced_and_tokens_are_counted() {
     let run = h.run(&id).await;
     assert_eq!(run.state, RunState::Failed, "{:?}", run.error);
     assert!(run.error.unwrap().contains("presupuesto"));
-    assert_eq!(run.tokens, 120);
+    assert_eq!(run.tokens, 61);
     let steps = h.runs.steps(&run.id).await.unwrap();
     assert!(
         steps
             .iter()
             .all(|s| s.untrusted || s.state != StepState::Completed)
     );
+}
+
+/// One model node, with explicit output cap and parallel admission for repeated runs.
+fn model_workflow(id: &str, prompt: &str, limit: u64, timeout: &str) -> Value {
+    json!({
+        "id": id,
+        "concurrency": {"mode": "parallel", "max": 4},
+        "permissions": {"llm": {"max_tokens_per_run": limit}},
+        "nodes": [{"id": "model", "type": "llm.call", "timeout": timeout,
+                   "params": {"prompt": prompt, "max_tokens": 100}}]
+    })
+}
+
+/// Times out on regressions instead of leaving a test waiting indefinitely.
+async fn model_call(calls: &mut mpsc::UnboundedReceiver<(String, u32)>) -> (String, u32) {
+    tokio::time::timeout(Duration::from_secs(5), calls.recv())
+        .await
+        .expect("the next model call was blocked")
+        .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn different_workflows_reach_the_model_before_either_finishes() {
+    let h = Harness::new();
+    let (gate, mut calls) = h.host.gate_model();
+    let a = h.add(model_workflow("uno", "uno", 50, "10s"), true).await;
+    let b = h.add(model_workflow("dos", "dos", 50, "10s"), true).await;
+    let verify = async {
+        let first = model_call(&mut calls).await;
+        let second = model_call(&mut calls).await;
+        assert_ne!(first.0, second.0);
+        assert_eq!([first.1, second.1], [50, 50]);
+        gate.release.add_permits(2);
+    };
+    let (a, b, ()) = tokio::join!(h.run(&a), h.run(&b), verify);
+    assert_eq!([a.state, b.state], [RunState::Completed; 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_a_model_slot_does_not_use_the_node_timeout() {
+    let h = Harness::with_limits(EngineLimits {
+        max_parallel_llm: 1,
+        ..EngineLimits::default()
+    });
+    let (gate, mut calls) = h.host.gate_model();
+    let first = h.add(model_workflow("uno", "uno", 50, "10s"), true).await;
+    let next = h.add(model_workflow("dos", "dos", 50, "1s"), true).await;
+    let (first_result, next_result) = tokio::join!(h.run(&first), async {
+        assert_eq!(model_call(&mut calls).await.0, "uno");
+        let (run, ()) = tokio::join!(h.run(&next), async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(calls.try_recv().is_err());
+            gate.release.add_permits(1);
+            assert_eq!(model_call(&mut calls).await.0, "dos");
+            gate.release.add_permits(1);
+        });
+        run
+    });
+    assert_eq!(
+        [first_result.state, next_result.state],
+        [RunState::Completed; 2]
+    );
+}
+
+/// Dos ramas `llm.call` del mismo run, con `limit` tokens y, si se indica, `max_tokens` cada una.
+async fn branches(h: &Harness, limit: u64, max_tokens: Option<u32>) -> String {
+    let mut params = json!({"prompt": "branch"});
+    if let Some(max) = max_tokens {
+        params["max_tokens"] = json!(max);
+    }
+    h.add(json!({
+        "permissions": {"llm": {"max_tokens_per_run": limit}},
+        "nodes": [
+            {"id": "list", "type": "const", "params": {"value": [1, 2]}},
+            {"id": "loop", "type": "flow.for_each", "params": {"items": "nodes.list.output", "concurrency": 2}},
+            {"id": "model", "type": "llm.call", "params": params}
+        ],
+        "edges": [{"from": "list", "to": "loop"}, {"from": "loop", "to": "model", "port": "each"}]
+    }), true).await
+}
+
+/// Corre las dos ramas y devuelve el tope de cada llamada; `together` exige que ambas estén en
+/// vuelo a la vez, y si no, que la segunda espere a la primera.
+async fn branch_caps(h: &Harness, id: &str, together: bool) -> (RunRecord, [u32; 2]) {
+    let (gate, mut calls) = h.host.gate_model();
+    tokio::join!(h.run(id), async {
+        let first = model_call(&mut calls).await.1;
+        if !together {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(calls.try_recv().is_err(), "la segunda no esperó");
+            gate.release.add_permits(1);
+        }
+        let second = model_call(&mut calls).await.1;
+        gate.release.add_permits(2);
+        [first, second]
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn branches_that_fit_the_run_budget_call_the_model_together() {
+    let h = Harness::new();
+    *h.host.llm_tokens.lock().unwrap() = 5;
+    let id = branches(&h, 100, Some(30)).await;
+    let (run, caps) = branch_caps(&h, &id, true).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!((caps, run.tokens), ([30, 30], 12));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_branch_that_does_not_fit_waits_instead_of_failing_or_being_cut() {
+    for max_tokens in [Some(30), None] {
+        let h = Harness::new();
+        *h.host.llm_tokens.lock().unwrap() = 5;
+        let id = branches(&h, 50, max_tokens).await;
+        let (run, caps) = branch_caps(&h, &id, false).await;
+        assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+        // La segunda parte de lo que la primera no usó.
+        assert_eq!(caps, max_tokens.map_or([45, 39], |max| [max, max]));
+        assert_eq!(run.tokens, 12);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_an_output_cap_a_call_runs_alone_and_is_charged_what_it_used() {
+    let h = Harness::new();
+    *h.host.llm_tokens.lock().unwrap() = 5;
+    *h.host.llm_uncapped.lock().unwrap() = true;
+    let id = branches(&h, 100, Some(10)).await;
+    let (run, caps) = branch_caps(&h, &id, false).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!((caps, run.tokens), ([95, 89], 12));
+
+    // Si se pasa, el run falla y queda anotado todo lo que consumió.
+    *h.host.llm_gate.lock().unwrap() = None;
+    *h.host.llm_output.lock().unwrap() = Some(500);
+    let id = h.add(model_workflow("mucho", "x", 50, "10s"), true).await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Failed);
+    assert_eq!(run.tokens, 505);
+}
+
+#[tokio::test]
+async fn a_reply_without_usage_is_estimated_instead_of_taking_the_whole_budget() {
+    let h = Harness::new();
+    *h.host.llm_tokens.lock().unwrap() = 5;
+    *h.host.llm_silent.lock().unwrap() = true;
+    let id = h
+        .add(
+            json!({
+                "permissions": {"llm": {"max_tokens_per_run": 100}},
+                "nodes": [
+                    {"id": "a", "type": "llm.call", "params": {"prompt": "uno"}},
+                    {"id": "b", "type": "llm.call", "params": {"prompt": "dos"}}
+                ],
+                "edges": [{"from": "a", "to": "b"}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(run.tokens, 18);
+}
+
+#[tokio::test(start_paused = true)]
+async fn daily_budget_reserves_concurrent_calls_and_refunds_only_confirmed_unused_tokens() {
+    let h = Harness::with_limits(EngineLimits {
+        max_tokens_per_day: 60,
+        ..EngineLimits::default()
+    });
+    *h.host.llm_tokens.lock().unwrap() = 5;
+    let (gate, mut calls) = h.host.gate_model();
+    let mut def = model_workflow("prueba", "{{ inputs.prompt }}", 50, "10s");
+    def["inputs"] =
+        json!({"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]});
+    def["nodes"][0]["params"]["max_tokens"] = json!(25);
+    let id = h.add(def, true).await;
+    let run = |prompt: &str| {
+        h.engine.run_to_end(StartRequest {
+            workflow_id: id.clone(),
+            inputs: json!({"prompt": prompt}),
+            ..Default::default()
+        })
+    };
+    let (refused, failed, ()) = tokio::join!(run("not sent"), run("network error"), async {
+        assert_eq!(model_call(&mut calls).await.1, 25);
+        assert_eq!(model_call(&mut calls).await.1, 25);
+        assert_eq!(h.runs.usage_since(&id, 0).await.unwrap().tokens, 60);
+        // Sin saldo mientras las otras estén en vuelo: espera, y se puede cancelar sin costo.
+        let waiting = tokio_util::sync::CancellationToken::new();
+        let (queued, ()) = tokio::join!(
+            h.engine.run_to_end(StartRequest {
+                workflow_id: id.clone(),
+                inputs: json!({"prompt": "must not reach model"}),
+                cancel: waiting.clone(),
+                ..Default::default()
+            }),
+            async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                assert!(calls.try_recv().is_err());
+                waiting.cancel();
+            }
+        );
+        assert_eq!(queued.unwrap().tokens, 0);
+        gate.release.add_permits(2);
+    });
+    assert_eq!(refused.unwrap().tokens, 0, "no enviado: se devuelve todo");
+    assert_eq!(failed.unwrap().tokens, 30, "error remoto: queda cobrado");
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let (cancelled, ()) = tokio::join!(
+        h.engine.run_to_end(StartRequest {
+            workflow_id: id.clone(),
+            inputs: json!({"prompt": "cancelled"}),
+            cancel: cancel.clone(),
+            ..Default::default()
+        }),
+        async {
+            assert_eq!(model_call(&mut calls).await, ("cancelled".into(), 25));
+            cancel.cancel();
+        }
+    );
+    let cancelled = cancelled.unwrap();
+    assert_eq!(
+        (cancelled.state, cancelled.tokens),
+        (RunState::Cancelled, 30)
+    );
+    assert_eq!(h.runs.usage_since(&id, 0).await.unwrap().tokens, 60);
+    assert_eq!(run("cannot enter").await.unwrap().state, RunState::Ignored);
+    assert!(calls.try_recv().is_err());
 }
 
 #[tokio::test]

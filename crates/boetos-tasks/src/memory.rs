@@ -7,7 +7,8 @@ use crate::{
     CatalogRepository, Conversation, ConversationDeletion, ConversationRepository, DeleteTasks,
     EventType, Feedback, FeedbackRepository, Message, MessageRole, ModelOption, NewFeedback,
     Preferences, PreferencesPatch, PreferencesRepository, Profile, ProfileRepository, Registration,
-    RepositoryError, SCHEMA_VERSION, StartTaskInput, StartedTask, Task, TaskRepository, Transition,
+    RepositoryError, SCHEMA_VERSION, StartTaskInput, StartedTask, TASK_HISTORY_PAGE_SIZE, Task,
+    TaskHistoryCursor, TaskRepository, Transition,
     catalog::CatalogStore,
     conversation::validate_title,
     domain::utc_now,
@@ -548,6 +549,20 @@ impl ConversationRepository for MemoryRepository {
             .unwrap_or_default())
     }
 
+    async fn recent_messages(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Message>, RepositoryError> {
+        let data = self.data.lock().map_err(storage)?;
+        data.require_conversation(conversation_id)?;
+        let messages = data
+            .messages
+            .get(conversation_id)
+            .map_or(&[][..], Vec::as_slice);
+        Ok(messages[messages.len().saturating_sub(limit)..].to_vec())
+    }
+
     async fn append_message(
         &self,
         conversation_id: &str,
@@ -720,17 +735,51 @@ impl ActivityReader for MemoryRepository {
     }
 
     async fn snapshot(&self) -> Result<ActivitySnapshot, RepositoryError> {
+        self.activity_page(None)
+    }
+
+    async fn task_history_before(
+        &self,
+        before: TaskHistoryCursor,
+    ) -> Result<ActivitySnapshot, RepositoryError> {
+        self.activity_page(Some(before))
+    }
+}
+
+impl MemoryRepository {
+    /// Projects one page using the same order, boundary and event cursor as SQLite.
+    fn activity_page(
+        &self,
+        before: Option<TaskHistoryCursor>,
+    ) -> Result<ActivitySnapshot, RepositoryError> {
         let data = self.data.lock().map_err(storage)?;
         let mut tasks: Vec<_> = data
             .tasks
             .values()
-            .map(|record| record.task.clone())
+            .map(|record| &record.task)
+            .filter(|task| {
+                before.as_ref().is_none_or(|bound| {
+                    (&task.created_at, &task.id) < (&bound.created_at, &bound.id)
+                })
+            })
             .collect();
         tasks.sort_unstable_by(|a, b| (&b.created_at, &b.id).cmp(&(&a.created_at, &a.id)));
+        let (recent, older) = tasks.split_at(tasks.len().min(TASK_HISTORY_PAGE_SIZE));
+        let history_before = (!older.is_empty())
+            .then(|| TaskHistoryCursor::from(recent[TASK_HISTORY_PAGE_SIZE - 1]));
+        let mut visible: Vec<_> = recent.to_vec();
+        if before.is_none() {
+            visible.extend(older.iter().copied().filter(|task| {
+                task.attempts
+                    .last()
+                    .is_some_and(|attempt| !attempt.state.is_terminal())
+            }));
+        }
         Ok(ActivitySnapshot {
             schema_version: SCHEMA_VERSION,
             cursor: data.cursor,
-            tasks,
+            tasks: visible.into_iter().cloned().collect(),
+            history_before,
         })
     }
 }

@@ -12,7 +12,7 @@ use std::{
 use boetos_tasks::{
     AttemptMetadata, AttemptState, ConversationRepository, MemoryRepository, MessageRole,
     PreferencesPatch, PreferencesRepository, SqliteRepository, Stage, StartTaskInput, TaskResult,
-    TaskStore, Transition,
+    TASK_HISTORY_PAGE_SIZE, TaskStore, Transition,
 };
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use tokio::runtime::{Builder, Runtime};
@@ -123,7 +123,10 @@ fn snapshots(criterion: &mut Criterion, runtime: &Runtime, stores: &[(&str, &dyn
                         .unwrap();
                 }
                 // Open the read connection before timing steady-state snapshots.
-                assert_eq!(store.snapshot().await.unwrap().tasks.len(), count);
+                assert_eq!(
+                    store.snapshot().await.unwrap().tasks.len(),
+                    count.min(TASK_HISTORY_PAGE_SIZE)
+                );
             });
             group.bench_function(BenchmarkId::new(backend, count), |bench| {
                 bench.iter(|| runtime.block_on(store.snapshot()).unwrap());

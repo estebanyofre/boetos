@@ -85,6 +85,13 @@ pub trait ConversationRepository: Send + Sync {
     ) -> Result<Conversation, RepositoryError>;
     /// Messages by ascending ordinal; `NotFound` if the conversation does not exist.
     async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError>;
+    /// Reads at most `limit` latest messages of the chat in ascending ordinal order.
+    /// Zero returns an empty list; a nonexistent conversation returns `NotFound`.
+    async fn recent_messages(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Message>, RepositoryError>;
     /// Assigns the next ordinal atomically.
     async fn append_message(
         &self,
