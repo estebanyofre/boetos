@@ -41,6 +41,10 @@
 //! `set_shortcut({ action, accelerator? })` → ShortcutView[] (sin `accelerator` vuelve al de
 //! fábrica; vacío lo deja sin asignar; errores `env`, `invalid`, `duplicate`, `busy`,
 //! `storage`, `forbidden`) y `capture_shortcut({ active })` → void.
+//! Archivos cambiados por el agente (solo panel): `get_file_changes({ setId })` → FileSetView,
+//! `get_file_change_diff({ setId, path })` → string | null y
+//! `restore_file_changes({ setId, redo, mode })` → FileRestoreView (errores `not_found`,
+//! `storage`, `busy`, `unavailable`, `forbidden`).
 //! Valoraciones (solo panel): `save_feedback({ taskId, attemptId, rating, reason? })` →
 //! Feedback, `get_feedback({ taskId })` → Feedback[] (una por intento; guardar de nuevo
 //! reemplaza). Errores: FeedbackIpcError. Los tipos Feedback/FeedbackRating/NewFeedback
@@ -361,6 +365,60 @@ pub enum OutputModeSetting {
 pub enum LanguageSetting {
     Es,
     En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FileChangeKind {
+    Created,
+    Modified,
+    Deleted,
+}
+
+/// Un archivo o carpeta que el agente cambió. `unsaved`: no hay copia para recuperarlo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct FileChangeView {
+    pub path: String,
+    pub change: FileChangeKind,
+    pub folder: bool,
+    pub unsaved: bool,
+}
+
+/// `undoing` y `redoing`: se cortó a mitad y se puede completar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FileSetState {
+    Applied,
+    Undoing,
+    Undone,
+    Redoing,
+}
+
+/// Los cambios de una respuesta. `command`: hubo comandos, con posibles efectos fuera de la
+/// carpeta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct FileSetView {
+    pub id: String,
+    pub state: FileSetState,
+    pub command: bool,
+    pub files: Vec<FileChangeView>,
+}
+
+/// Qué hacer con lo que la persona cambió después del agente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FileConflictMode {
+    Ask,
+    Keep,
+    Overwrite,
+}
+
+/// Con `ask` y `conflicts` no vacío no se cambió nada. `failed`: lo que no se pudo restaurar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct FileRestoreView {
+    pub set: FileSetView,
+    pub conflicts: Vec<String>,
+    pub failed: Vec<String>,
 }
 
 /// Acción con atajo global.

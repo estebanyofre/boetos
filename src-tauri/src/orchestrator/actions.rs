@@ -18,6 +18,9 @@ pub(super) fn source_label(action: &Action) -> Option<String> {
     }
 }
 
+const NO_COPY: &str =
+    "No se pudo guardar la copia para deshacer: no se hizo nada. Avisale a la persona.";
+
 impl Orchestrator {
     /// Busca un proyecto por nombre, sin distinguir mayúsculas.
     async fn find_project(&self, name: &str) -> Option<Project> {
@@ -73,7 +76,8 @@ impl Orchestrator {
         db.projects().await.ok()?.into_iter().find(|p| p.id == id)
     }
 
-    /// Lee, escribe o ejecuta en la carpeta del proyecto del chat.
+    /// Lee, escribe o ejecuta en la carpeta del proyecto del chat. Antes de cambiar algo deja
+    /// una copia para deshacerlo; si no puede, no actúa.
     async fn in_folder(
         &self,
         action: Action,
@@ -85,35 +89,78 @@ impl Orchestrator {
             .await
             .ok_or("Este chat no pertenece a ningún proyecto.")?;
         let root = std::path::PathBuf::from(project.path);
+        let chat = conversation.unwrap_or_default().to_owned();
+        let copies = self.file_copies();
         if let Action::RunCommand {
             command,
             timeout_secs,
         } = action
         {
             let stop = cancel.child_token();
-            let _running = self.running(conversation.unwrap_or_default(), stop.clone());
+            let _running = self.running(&chat, stop.clone());
+            let ticket = match &copies {
+                Some(copies) => {
+                    let (copies, chat, root) = (Arc::clone(copies), chat.clone(), root.clone());
+                    let ticket =
+                        tokio::task::spawn_blocking(move || copies.begin_tree(&chat, &root))
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .ok_or(NO_COPY)?;
+                    Some(ticket)
+                }
+                None => None,
+            };
             // Soltar el futuro de `run_command` termina todo el árbol de procesos.
-            return tokio::select! {
+            let done = tokio::select! {
                 biased;
                 () = stop.cancelled() => Err(COMMAND_STOPPED.into()),
                 done = run_command(&root, &command, timeout_secs) => done,
             };
+            let uncopied = match copies.zip(ticket) {
+                Some((copies, ticket)) => {
+                    tokio::task::spawn_blocking(move || copies.finish(ticket))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .unwrap_or(0)
+                }
+                None => 0,
+            };
+            return done.map(|text| match uncopied {
+                0 => text,
+                many => format!(
+                    "{text}\nAviso: {many} archivo(s) que cambió el comando no tenían copia y no se pueden deshacer. Decíselo a la persona."
+                ),
+            });
         }
         let reads = Arc::clone(&self.0.reads);
-        let chat = conversation.unwrap_or_default().to_owned();
-        tokio::task::spawn_blocking(move || match action {
-            Action::ListFiles { path } => list_files(&root, &path),
-            Action::SearchFiles { query, path } => search_files(&root, &query, &path),
-            Action::ReadFile { path, from_line } => {
-                read_file(&reads, &chat, &root, &path, from_line.unwrap_or(1))
+        tokio::task::spawn_blocking(move || {
+            let ticket = match (&copies, &action) {
+                (Some(copies), Action::WriteFile { path, .. } | Action::EditFile { path, .. }) => {
+                    copies.begin_file(&chat, &root, path).map_err(|_| NO_COPY)?
+                }
+                _ => None,
+            };
+            let done = match action {
+                Action::ListFiles { path } => list_files(&root, &path),
+                Action::SearchFiles { query, path } => search_files(&root, &query, &path),
+                Action::ReadFile { path, from_line } => {
+                    read_file(&reads, &chat, &root, &path, from_line.unwrap_or(1))
+                }
+                Action::WriteFile { path, content } => {
+                    write_file(&reads, &chat, &root, &path, &content)
+                }
+                Action::EditFile { path, old, new } => {
+                    edit_file(&reads, &chat, &root, &path, &old, &new)
+                }
+                _ => Err("No es una acción de archivos.".into()),
+            };
+            // Si no se pudo anotar, el diario queda y se completa al cerrar la respuesta.
+            if let Some((copies, ticket)) = copies.zip(ticket) {
+                let _ = copies.finish(ticket);
             }
-            Action::WriteFile { path, content } => {
-                write_file(&reads, &chat, &root, &path, &content)
-            }
-            Action::EditFile { path, old, new } => {
-                edit_file(&reads, &chat, &root, &path, &old, &new)
-            }
-            _ => Err("No es una acción de archivos.".into()),
+            done
         })
         .await
         .map_err(|_| "No se pudo trabajar en la carpeta.".to_owned())?

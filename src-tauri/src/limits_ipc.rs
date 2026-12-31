@@ -56,6 +56,14 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) {
             if unix_now() >= last + DAY {
                 last = unix_now();
                 purge_expired(&app).await;
+                let copies = app
+                    .try_state::<crate::orchestrator::Orchestrator>()
+                    .and_then(|engine| engine.file_copies());
+                if let Some(copies) = copies {
+                    shell::report(
+                        tokio::task::spawn_blocking(move || copies.sweep(unix_now())).await,
+                    );
+                }
             }
             tokio::time::sleep(CHECK_EVERY).await;
         }

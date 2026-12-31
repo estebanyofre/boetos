@@ -651,6 +651,25 @@ pub(crate) fn asker_row(en: bool, agent: &str) -> ProposalRow {
     row(say!(en; "Lo pide", "Requested by"), agent)
 }
 
+/// Qué se va a poder deshacer de un comando; `uncovered` son los archivos que no se copian.
+pub(crate) fn undo_row(en: bool, uncovered: usize) -> ProposalRow {
+    let mut value = say!(
+        en;
+        "solo los archivos de la carpeta; no la red, bases de datos ni carpetas generadas",
+        "only files in the folder; not network, databases or generated folders"
+    )
+    .to_owned();
+    if uncovered > 0 {
+        value.push_str(&say!(
+            en;
+            ". Sin copia: {} archivo(s) demasiado grandes",
+            ". No copy: {} file(s), too large",
+            uncovered
+        ));
+    }
+    row(say!(en; "Se puede deshacer", "Can be undone"), &value)
+}
+
 /// Si escribir crea el archivo o reemplaza uno, y cuántas líneas tenía ese.
 pub(crate) fn write_row(en: bool, replaced: Option<usize>) -> ProposalRow {
     let value = match replaced {

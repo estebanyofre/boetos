@@ -923,6 +923,7 @@ pub fn neutralize_reserved_fences(text: &str) -> String {
         .replace(ANSWERS_FENCE, "```text")
         .replace(PROPOSAL_FENCE, "```text")
         .replace(CHANGE_FENCE, "```text")
+        .replace(crate::FILES_FENCE, "```text")
         .replace(RESOLUTION_FENCE, "```text")
 }
 

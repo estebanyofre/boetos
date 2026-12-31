@@ -10,8 +10,8 @@
  */
 
 import {
-  asChange, asProposal, asResolution,
-  type ChangeBlock, type ProposalBlock, type ProposalStatus, type Resolution,
+  asChange, asFiles, asProposal, asResolution,
+  type ChangeBlock, type FilesBlock, type ProposalBlock, type ProposalStatus, type Resolution,
 } from './proposals';
 
 /** Opción de una pregunta. La última es siempre la de texto libre (`free`), con `label` vacío. */
@@ -35,9 +35,10 @@ export type BlockSegment =
   | { kind: 'answers'; answers: AnswerBlock }
   | { kind: 'proposal'; block: ProposalBlock }
   | { kind: 'change'; block: ChangeBlock }
+  | { kind: 'files'; block: FilesBlock }
   | { kind: 'resolution'; resolution: Resolution };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|resolution)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -77,6 +78,10 @@ function parse(kind: string, json: string): BlockSegment | undefined {
     if (kind === 'change') {
       const block = asChange(value);
       if (block) return { kind: 'change', block };
+    }
+    if (kind === 'files') {
+      const block = asFiles(value);
+      if (block) return { kind: 'files', block };
     }
     if (kind === 'resolution') {
       const resolution = asResolution(value);
@@ -147,6 +152,7 @@ export function blocksAsText(content: string): string {
     if (segment.kind === 'proposal') return segment.block.title;
     if (segment.kind === 'change') return [segment.block.title, segment.block.to].join(': ');
     if (segment.kind === 'resolution') return segment.resolution.text;
+    if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
     return segment.answers.answers.map((a) => [...a.selected, a.other].filter(Boolean).join(', ')).join('\n');
   }).join('\n');
 }

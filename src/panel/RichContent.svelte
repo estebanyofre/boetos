@@ -2,10 +2,11 @@
   import Icon from '../shared/Icon.svelte';
   import Markdown from '../shared/Markdown.svelte';
   import { splitBlocks, type AnswerBlock, type BlockStatus, type QuestionBlock } from '../shared/questions';
-  import type { ChangeBlock, ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
+  import type { ChangeBlock, FilesBlock, ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import ProposalCard from './ProposalCard.svelte';
   import WorkflowProposalCard from './WorkflowProposalCard.svelte';
   import ChangeCard from './ChangeCard.svelte';
+  import FilesCard from './FilesCard.svelte';
   import { splitToolNotes, type Segment } from '../shared/tool-notes';
   import QuestionFlow from './QuestionFlow.svelte';
 
@@ -26,9 +27,9 @@
     onundo?: (changeId: string) => Promise<boolean> | boolean;
   } = $props();
 
-  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock };
+  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock };
   const segments = $derived(splitBlocks(source).flatMap((part): Part[] =>
-    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' || part.kind === 'proposal' || part.kind === 'change' ? [part] : []));
+    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' || part.kind === 'proposal' || part.kind === 'change' || part.kind === 'files' ? [part] : []));
 </script>
 
 {#each segments as segment, index (index)}
@@ -45,6 +46,8 @@
   {:else if segment.kind === 'proposal'}
     <ProposalCard block={segment.block} status={proposalOf?.(segment.block.id)}
       onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />
+  {:else if segment.kind === 'files'}
+    <FilesCard block={segment.block} />
   {:else if segment.kind === 'change'}
     <ChangeCard block={segment.block} onundo={running ? undefined : onundo} />
   {:else}

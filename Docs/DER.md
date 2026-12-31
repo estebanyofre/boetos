@@ -508,3 +508,8 @@ erDiagram
 | `workflow_llm_charge.run_id` → `workflow_run` | `CASCADE` |
 | `workflow_state.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_trigger_state.workflow_id` → `workflow` | `CASCADE` |
+
+## Fuera de la base
+
+Las copias para deshacer cambios en archivos no son tablas: viven en `<datos>\undo\`
+(`objects/`, `sets/`, `pending/`; [ADR-0027](adr/0027-deshacer-cambios-del-agente-en-archivos.md)).

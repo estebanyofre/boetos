@@ -71,6 +71,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Acción | Pedido del modelo, como función nativa o en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
 | Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Fuera de sus chats, Boetos solo la mira. |
 | Chat de proyecto | Conversación vinculada a un proyecto: el agente recibe su `AGENTS.md` y puede leer, editar y ejecutar en esa carpeta según el nivel del chat ([ADR-0019](Docs/adr/0019-chats-de-proyecto.md)). |
+| Cambios de una respuesta | Los archivos que el agente creó, modificó o borró en una respuesta, con su copia anterior. Solo la persona los deshace o rehace ([ADR-0027](Docs/adr/0027-deshacer-cambios-del-agente-en-archivos.md)). |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
 | Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
 | Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. No confundir con el resultado de una ejecución de agente, que es texto del modelo sin validar. |

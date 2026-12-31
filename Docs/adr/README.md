@@ -30,5 +30,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0024](0024-actividad-y-paginas-para-el-telefono.md) | El teléfono ve quién está respondiendo y lee por páginas | Propuesta |
 | [0025](0025-ver-y-cancelar-recordatorios.md) | Ver y cancelar recordatorios desde el panel y el teléfono | Propuesta |
 | [0026](0026-reservas-durables-de-tokens-de-workflows.md) | Reservas durables de tokens para llamadas de workflows | Propuesta | TK #203 |
+| [0027](0027-deshacer-cambios-del-agente-en-archivos.md) | Deshacer los cambios del agente en archivos con copias propias | Propuesta | TK #209 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

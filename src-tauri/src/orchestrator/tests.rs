@@ -1270,6 +1270,50 @@ async fn a_project_chat_writes_in_its_folder_only_with_the_level_allowing_it() {
     );
 }
 
+#[tokio::test]
+async fn what_the_agent_writes_in_a_project_can_be_undone() {
+    let base = scripted(WRITE_FILE, "Hecho.").await;
+    let (engine, db, dir) = engine_logging(base, Arc::default()).await;
+    let folder = dir.0.join("proyecto");
+    std::fs::create_dir_all(&folder).unwrap();
+    engine.set_file_copies(
+        boetos_tasks::FileCopies::open(dir.0.join("undo"), Default::default()).unwrap(),
+    );
+    let project = db
+        .create_project(
+            "Prueba".into(),
+            folder.to_string_lossy().into_owned(),
+            unix_now(),
+        )
+        .await
+        .unwrap();
+    let chat = chat_at(&db, ApprovalLevel::Automatic).await;
+    db.set_conversation_project(&chat, Some(project.id))
+        .await
+        .unwrap();
+
+    say(&engine, &chat).await;
+    let blocks = engine.announce_changes(&chat).await;
+    assert_eq!(blocks.len(), 1);
+    assert!(
+        blocks[0].starts_with(boetos_tasks::FILES_FENCE),
+        "{blocks:?}"
+    );
+    let block: serde_json::Value = serde_json::from_str(blocks[0].lines().nth(1).unwrap()).unwrap();
+    assert_eq!(block["files"][0]["path"], "hola.txt");
+
+    let copies = engine.file_copies().unwrap();
+    let done = copies
+        .restore(
+            block["id"].as_str().unwrap(),
+            false,
+            boetos_tasks::OnConflict::Ask,
+        )
+        .unwrap();
+    assert!(done.conflicts.is_empty() && done.failed.is_empty());
+    assert!(!folder.join("hola.txt").exists());
+}
+
 #[cfg(windows)]
 const SLOW_COMMAND: &str = "```boetos-action\n{\"action\":\"run_command\",\"command\":\"Set-Content empezo.txt 1; Start-Sleep 60\"}\n```";
 #[cfg(not(windows))]
