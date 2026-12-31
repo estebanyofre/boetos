@@ -315,6 +315,29 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'list_conversations':
         return clone(window.backend.conversations);
+      case 'rename_conversation': {
+        const found = window.backend.conversations.find((chat) => chat.id === args.conversationId);
+        if (!found) throw 'not_found';
+        const title = args.title.trim();
+        if (!title || [...title].length > 200) throw 'invalid_input';
+        found.title = title;
+        return clone(found);
+      }
+      case 'search_conversations': {
+        const normalize = (text) => text.normalize('NFD').replace(/\\p{M}/gu, '').toLowerCase();
+        const query = normalize(args.query);
+        const found = window.backend.conversations.flatMap((chat) => {
+          const origin = {conversation_id: chat.id, title: chat.title};
+          const messages = window.backend.messages[chat.id] ?? [];
+          const matches = messages.filter((message) => normalize(message.content).includes(query))
+            .map((message) => ({...origin, message_id: message.id, ordinal: message.ordinal}));
+          if (normalize(chat.title).includes(query)) matches.push({...origin, message_id: null, ordinal: null});
+          return matches;
+        });
+        return found.slice(args.offset, args.offset + args.limit);
+      }
+      case 'save_conversation_markdown':
+        return true;
       case 'get_feedback':
         return [];
       case 'set_language':
@@ -1041,6 +1064,68 @@ with sync_playwright() as playwright:
     if os.environ.get("SHOTS_ONLY"):
         print("capturas en", shots)
         sys.exit(0)
+
+    # --- Historial: 1.000 chats, renombrado, búsqueda, copia exacta y exportación (TK #200) ------
+    archive = [{"id": f"archive-{n}", "title": f"Chat {n}", "created_at": "2026-12-17T10:00:00Z"}
+               for n in range(1000)]
+    original = "**Reunión**\n\n```js\n  const answer = 42;\n```\n\n```mermaid\nflowchart TD\nA --> B\n```"
+    archived_messages = {"archive-26": [
+        {"id": f"archive-message-{n}", "conversation_id": "archive-26", "ordinal": n,
+         "role": "assistant", "content": original if n == 1 else f"Mensaje {n}",
+         "created_at": "2026-12-17T10:05:00Z"}
+        for n in range(1, 151)
+    ]}
+    archive_page = native_panel(browser, snapshot_of(0), conversations=archive, messages=archived_messages, view=None)
+    archive_page.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
+        writeText: async (text) => { window.testClipboard = text; }
+    }})""")
+    archive_page.get_by_test_id("panel:history-toggle").press("Enter")
+    history = archive_page.get_by_test_id("panel:conversation-list")
+    expect(history.locator("li")).to_have_count(25)
+    archive_page.get_by_role("button", name="Página siguiente").press("Enter")
+    expect(history.locator("li").first).to_contain_text("Chat 25")
+    archive_page.get_by_role("button", name="Renombrar Chat 26", exact=True).press("Enter")
+    name = archive_page.get_by_role("textbox", name="Nombre de la conversación")
+    expect(name).to_be_focused()
+    name.fill("  ")
+    name.press("Enter")
+    expect(archive_page.get_by_role("alert")).to_contain_text("Escribí un nombre")
+    assert count(archive_page, "rename_conversation") == 0
+    name.fill("Notas de enero")
+    name.press("Enter")
+    expect(history).to_contain_text("Notas de enero")
+    archive_page.get_by_role("button", name="Exportar Notas de enero a Markdown").press("Enter")
+    expect(archive_page.get_by_text("Conversación exportada.")).to_be_visible()
+    export = args_of(archive_page, "save_conversation_markdown")["markdown"]
+    assert original in export and "Mensaje 150" in export
+    search = archive_page.get_by_role("searchbox", name="Buscar en título y mensajes")
+    search.fill("reunion")
+    search.press("Enter")
+    results = archive_page.get_by_test_id("panel:search-results")
+    results.get_by_role("button", name="Notas de enero Coincidencia en el mensaje 1").press("Enter")
+    match = archive_page.locator("#chat-message-archive-message-1")
+    expect(match).to_be_focused()
+    expect(archive_page.get_by_test_id("panel:message-list").locator(":scope > li")).to_have_count(30)
+    match.get_by_role("button", name="Copiar bloque de código").first.press("Enter")
+    expect(match.get_by_text("Copiado", exact=True)).to_be_visible()
+    assert archive_page.evaluate("window.testClipboard") == "  const answer = 42;"
+    match.get_by_role("button", name="Copiar mensaje 1", exact=True).press("Enter")
+    archive_page.wait_for_function("(text) => window.testClipboard === text", arg=original)
+    archive_page.get_by_test_id("panel:history-toggle").press("Enter")
+    archive_page.get_by_role("button", name="Página siguiente").press("Enter")
+    history.locator("li", has_text="Notas de enero").get_by_test_id("panel:conversation-delete").press("Enter")
+    archive_page.get_by_test_id("confirm-yes").press("Enter")
+    expect(history).not_to_contain_text("Notas de enero")
+    search.fill("reunion")
+    search.press("Enter")
+    expect(archive_page.get_by_text("No se encontraron coincidencias.")).to_be_visible()
+    archive_page.evaluate("window.backend.language = 'en'; window.mockEvent('language_changed', null)")
+    expect(archive_page.get_by_role("searchbox", name="Search titles and messages")).to_be_focused()
+    expect(archive_page.get_by_text("No matches found.")).to_be_visible()
+    archive_page.get_by_role("searchbox").fill("")
+    archive_page.get_by_role("searchbox").press("Enter")
+    expect(archive_page.get_by_role("button", name="Rename Chat 0")).to_be_visible()
+    archive_page.close()
 
     # --- Pausas de workflows: tarjeta en el panel y pose del avatar ---------------------------------
     page = native_panel(browser, snapshot_of(1), conversations=convs, messages=thread, view=None)

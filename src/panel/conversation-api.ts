@@ -1,10 +1,16 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { CONVERSATION_MESSAGE_EVENT, type ApprovalLevel, type ChatFragment, type Conversation, type Message } from '../shared/ipc.generated';
+import { CONVERSATION_MESSAGE_EVENT, type ApprovalLevel, type ChatFragment, type Conversation, type ConversationMatch, type Message } from '../shared/ipc.generated';
 
 /** Frontera de conversaciones. La implementación nativa llama a Tauri; la demo vive en task-demo.ts. */
 export interface ConversationApi {
   list(): Promise<Conversation[]>;
+  /** Guarda el título y devuelve el chat actualizado. */
+  rename(conversationId: string, title: string): Promise<Conversation>;
+  /** Busca una página de coincidencias literales; los resultados de mensaje incluyen su id. */
+  search(query: string, offset: number, limit: number): Promise<ConversationMatch[]>;
+  /** Guarda el Markdown en el destino que elija la persona; `false` si cancela. */
+  saveMarkdown(markdown: string, dialogTitle: string): Promise<boolean>;
   messages(conversationId: string): Promise<Message[]>;
   create(title: string): Promise<Conversation>;
   append(conversationId: string, content: string): Promise<Message>;
@@ -27,6 +33,9 @@ const target = { target: { kind: 'WebviewWindow', label: 'panel' } } as const;
 
 export const nativeConversationApi: ConversationApi = {
   list: () => invoke('list_conversations'),
+  rename: (conversationId, title) => invoke('rename_conversation', { conversationId, title }),
+  search: (query, offset, limit) => invoke('search_conversations', { query, offset, limit }),
+  saveMarkdown: (markdown, dialogTitle) => invoke('save_conversation_markdown', { markdown, dialogTitle }),
   messages: (conversationId) => invoke('get_messages', { conversationId }),
   create: (title) => invoke('create_conversation', { title }),
   append: (conversationId, content) => invoke('append_message', { conversationId, content }),

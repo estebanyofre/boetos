@@ -90,7 +90,9 @@ At the top you have: *New conversation*, *Conversation history*, *Agent activity
 
 Type in the bottom field and send with Enter or the send button. Boetos streams its reply (you can watch it write).
 
-- **History**: the clock icon. Each conversation keeps its messages. You can **pin** important ones (they stay on top) and delete them.
+- **History**: the clock icon. You can **pin** important conversations, **rename** them with the pencil button, or delete them. When there are more than 25, use the arrows to change pages.
+- **Find a chat**: type words into the history search and press Enter. “reunion” finds “reunión” in titles and messages. Opening a message result takes you straight to that message.
+- **Copy and export**: the button below a message copies it as Markdown; the button on a code block copies only its code. To save a full chat, choose **Export to Markdown** on its history row and confirm where to save it. The file includes authors and known dates. It leaves out saved keys and internal card data. If you typed sensitive information into the chat, review the file before sharing it.
 - **Several chats at once**: while one is replying you can open another and write there. In History, the one still working says “Thinking…” and the one that finished, “New reply”; a dot on the icon lets you know.
 - **Reading further up**: if you scroll up while Boetos writes, the view stays where you are. The ↓ arrow takes you to the latest.
 - **Listen to a reply**: under each reply there is a play ▶ button; it reads it aloud again (with the selected voice engine).

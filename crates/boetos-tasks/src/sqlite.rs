@@ -19,7 +19,7 @@ use crate::{
     Registration, RepositoryError, SCHEMA_VERSION, StartTaskInput, StartedTask, Task,
     TaskRepository, TaskResult, Transition,
     catalog::{CatalogError, validate_item},
-    conversation::validate_title,
+    conversation::{ConversationMatch, validate_title},
     domain::utc_now,
     profiles::{ProfileError, ensure_assignable_profile, validate},
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
@@ -69,6 +69,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0029_schedule_admission.sql"),
     include_str!("../migrations/0030_reminder_state.sql"),
     include_str!("../migrations/0031_activity_and_workflow_budget.sql"),
+    include_str!("../migrations/0032_conversation_search.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -726,6 +727,7 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
         ordinal: row.get(2)?,
         role: from_enum_text(row.get(3)?, 3)?,
         content: row.get(4)?,
+        created_at: row.get(5)?,
     })
 }
 
@@ -843,14 +845,14 @@ fn insert_message(
     // Single writer plus the UNIQUE(conversation_id, ordinal) key keeps ordinals gapless.
     connection
         .prepare_cached(
-            "INSERT INTO message (id, conversation_id, ordinal, role, content)
-             SELECT ?, ?, COALESCE(MAX(ordinal), 0) + 1, ?, ?
+            "INSERT INTO message (id, conversation_id, ordinal, role, content, created_at)
+             SELECT ?, ?, COALESCE(MAX(ordinal), 0) + 1, ?, ?, ?
              FROM message WHERE conversation_id = ?
-             RETURNING id, conversation_id, ordinal, role, content",
+             RETURNING id, conversation_id, ordinal, role, content, created_at",
         )
         .map_err(storage)?
         .query_row(
-            params![message_id, chat, enum_text(role)?, content, chat],
+            params![message_id, chat, enum_text(role)?, content, utc_now(), chat],
             read_message,
         )
         .map_err(storage)
@@ -903,7 +905,7 @@ impl SqliteRepository {
             require_conversation(connection, &chat)?;
             let existing = connection
                 .prepare_cached(
-                    "SELECT id, conversation_id, ordinal, role, content FROM message WHERE id = ?",
+                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message WHERE id = ?",
                 )
                 .map_err(storage)?
                 .query_row([&message_id], read_message)
@@ -967,13 +969,13 @@ impl SqliteRepository {
             require_conversation(connection, &chat)?;
             let (query, bound) = if let Some(after) = after {
                 (
-                    "SELECT id, conversation_id, ordinal, role, content FROM message
+                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message
                   WHERE conversation_id = ?1 AND ordinal > ?2 ORDER BY ordinal ASC LIMIT ?3",
                     i64::from(after),
                 )
             } else {
                 (
-                    "SELECT id, conversation_id, ordinal, role, content FROM message
+                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message
                   WHERE conversation_id = ?1 AND ordinal < ?2 ORDER BY ordinal DESC LIMIT ?3",
                     before.map_or(i64::from(u32::MAX) + 1, i64::from),
                 )
@@ -982,6 +984,60 @@ impl SqliteRepository {
                 .prepare_cached(query)
                 .map_err(storage)?
                 .query_map(params![chat, bound, limit], read_message)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)
+        })
+        .await
+    }
+
+    /// Busca todos los términos literales en el título o en un mismo mensaje visible.
+    /// `offset` omite coincidencias y `limit` devuelve hasta 101, en orden estable.
+    /// Una consulta vacía no coincide; más de 500 caracteres da `InvalidInput`.
+    pub async fn search_conversations(
+        &self,
+        query: &str,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ConversationMatch>, RepositoryError> {
+        let query = query.trim();
+        if query.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        if query.chars().count() > 500 || query.contains('\0') {
+            return Err(RepositoryError::InvalidInput);
+        }
+        // Parámetros SQL evitan inyección SQL; el entrecomillado evita además la sintaxis MATCH.
+        let query = query
+            .split_whitespace()
+            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        self.read(move |connection| {
+            connection
+                .prepare_cached(
+                    "SELECT c.id, c.title, NULL AS message_id, NULL AS ordinal, c.pinned, c.created_at
+                       FROM conversation_fts JOIN conversation_search_key k ON k.rowid = conversation_fts.rowid
+                       JOIN conversation c ON c.id = k.conversation_id
+                       WHERE conversation_fts MATCH ?1
+                     UNION ALL
+                     SELECT c.id, c.title, m.id, m.ordinal, c.pinned, c.created_at
+                       FROM message_fts JOIN message_search_key k ON k.rowid = message_fts.rowid
+                       JOIN message m ON m.id = k.message_id
+                       JOIN conversation c ON c.id = m.conversation_id
+                       WHERE message_fts MATCH ?1
+                     ORDER BY pinned DESC, created_at DESC, 1 DESC, ordinal DESC
+                     LIMIT ?2 OFFSET ?3",
+                )
+                .map_err(storage)?
+                .query_map(params![query, limit.min(101), offset], |row| {
+                    Ok(ConversationMatch {
+                        conversation_id: row.get(0)?,
+                        title: row.get(1)?,
+                        message_id: row.get(2)?,
+                        ordinal: row.get(3)?,
+                    })
+                })
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)
@@ -1019,6 +1075,25 @@ impl ConversationRepository for SqliteRepository {
                 .map_err(storage)?
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)
+        })
+        .await
+    }
+
+    /// Valida y guarda el título; la misma transacción mantiene el índice de búsqueda.
+    async fn rename_conversation(
+        &self,
+        conversation_id: &str,
+        title: &str,
+    ) -> Result<Conversation, RepositoryError> {
+        let id = conversation_id.to_owned();
+        let title = validate_title(title)?;
+        self.write(move |connection| {
+            connection
+                .prepare_cached("UPDATE conversation SET title = ? WHERE id = ?")
+                .map_err(storage)?
+                .execute(params![title, id])
+                .map_err(storage)?;
+            conversation(connection, &id)
         })
         .await
     }
@@ -1082,7 +1157,7 @@ impl ConversationRepository for SqliteRepository {
             require_conversation(connection, &id)?;
             connection
                 .prepare_cached(
-                    "SELECT id, conversation_id, ordinal, role, content FROM message
+                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message
                      WHERE conversation_id = ? ORDER BY ordinal",
                 )
                 .map_err(storage)?

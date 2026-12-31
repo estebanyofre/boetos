@@ -3,6 +3,144 @@ use boetos_tasks::{
     RepositoryError, SqliteRepository, StartTaskInput, TaskStore, Transition,
 };
 
+/// Crea un índice aislado con acentos en título y cuerpo y un mensaje interno.
+async fn indexed_chat() -> (tempfile::TempDir, SqliteRepository, String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = SqliteRepository::open(dir.path().join("tasks.sqlite"))
+        .await
+        .unwrap();
+    let chat = db
+        .create_conversation("Revisión estratégica")
+        .await
+        .unwrap();
+    let message = db
+        .append_message(&chat.id, MessageRole::User, "Reunión en Córdoba")
+        .await
+        .unwrap();
+    db.append_message(&chat.id, MessageRole::System, "ocultísimo")
+        .await
+        .unwrap();
+    (dir, db, chat.id, message.id)
+}
+
+#[tokio::test]
+async fn fts_matches_title_and_message_case_and_accents() {
+    let (_dir, db, chat, message) = indexed_chat().await;
+    let titles = db.search_conversations("REVISION", 0, 10).await.unwrap();
+    assert_eq!(titles.len(), 1);
+    assert_eq!(titles[0].conversation_id, chat);
+    assert_eq!(titles[0].message_id, None);
+    let hits = db
+        .search_conversations("reunion CORDOBA", 0, 10)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].conversation_id, chat);
+    assert_eq!(hits[0].message_id.as_deref(), Some(message.as_str()));
+    assert_eq!(hits[0].ordinal, Some(1));
+    assert!(
+        db.search_conversations("ocultisimo", 0, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn fts_does_not_execute_quotes_or_query_operators() {
+    let (_dir, db, _, _) = indexed_chat().await;
+    assert_eq!(
+        db.search_conversations("\"REUNIÓN\"", 0, 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    for query in [
+        "reunión OR revisión",
+        "NEAR(reunión, revisión)",
+        "title:revisión",
+        "reun*",
+        "\"",
+        " \n\t",
+    ] {
+        assert!(
+            db.search_conversations(query, 0, 10)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{query:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn renaming_replaces_only_title_hits_and_deleting_purges_both_indexes() {
+    let (dir, db, id, _) = indexed_chat().await;
+    assert!(matches!(
+        db.rename_conversation(&id, " \t ").await,
+        Err(RepositoryError::InvalidInput)
+    ));
+    assert_eq!(
+        db.rename_conversation(&id, "  Café  ").await.unwrap().title,
+        "Café"
+    );
+    assert!(
+        db.search_conversations("revision", 0, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        db.search_conversations("cafe", 0, 10).await.unwrap().len(),
+        1
+    );
+    assert_eq!(
+        db.search_conversations("reunion", 0, 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    db.delete_conversation(&id, DeleteTasks::Detach)
+        .await
+        .unwrap();
+    let raw = rusqlite::Connection::open(dir.path().join("tasks.sqlite")).unwrap();
+    for sql in [
+        "SELECT count(*) FROM conversation_fts WHERE conversation_fts MATCH 'cafe'",
+        "SELECT count(*) FROM message_fts WHERE message_fts MATCH 'reunion'",
+    ] {
+        assert_eq!(
+            raw.query_row(sql, [], |row| row.get::<_, u32>(0)).unwrap(),
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn fts_links_keep_pointing_to_the_right_message_after_vacuum() {
+    let (dir, db, id, _) = indexed_chat().await;
+    let next = db.create_conversation("Segundo").await.unwrap();
+    let message = db
+        .append_message(&next.id, MessageRole::Assistant, "Jirafa")
+        .await
+        .unwrap();
+    db.delete_conversation(&id, DeleteTasks::Detach)
+        .await
+        .unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    drop(db);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("VACUUM")
+        .unwrap();
+    let db = SqliteRepository::open(&path).await.unwrap();
+    let hits = db.search_conversations("jirafa", 0, 10).await.unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].conversation_id, next.id);
+    assert_eq!(hits[0].message_id.as_deref(), Some(message.id.as_str()));
+}
+
 #[tokio::test]
 async fn memory_matches_conversation_contract() {
     contract(&MemoryRepository::default()).await;

@@ -27,7 +27,11 @@
 //! `get_messages({ conversationId })` → Message[], `create_conversation({ title })` →
 //! Conversation, `append_message({ conversationId, content })` → Message (rol `user`),
 //! `delete_conversation({ conversationId, deleteTasks })` → void,
-//! `attach_task({ conversationId, taskId })` → void. Errores: ConversationIpcError.
+//! `attach_task({ conversationId, taskId })` → void,
+//! `rename_conversation({ conversationId, title })` → Conversation,
+//! `search_conversations({ query, offset, limit })` → ConversationMatch[],
+//! `save_conversation_markdown({ markdown, dialogTitle })` → bool (`false` si cancela).
+//! Errores: ConversationIpcError.
 //! Al terminar una tarea adherida, el host agrega un mensaje `assistant` (resultado o error
 //! clasificado) y emite `conversation_message` (Message) al panel.
 //! Valoraciones (solo panel): `save_feedback({ taskId, attemptId, rating, reason? })` →

@@ -279,6 +279,9 @@ async fn runs_from_before_the_usage_columns_keep_working() {
     let id = run(&db, None, None, 10, Some(20)).await;
     drop(db);
     raw(&dir)
+        .execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
+        .unwrap();
+    raw(&dir)
         .execute_batch(
             "DROP TABLE workflow_llm_charge; DROP INDEX task_by_creation;
              DROP TABLE message_usage; DROP TABLE run_limit;

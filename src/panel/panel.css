@@ -133,10 +133,9 @@ h1:focus { outline: none; }
 /* Historial de conversaciones: emerge bajo el botón, sobre el chat. */
 .history-panel {
   position: absolute; top: 44px; right: 8px; z-index: 5; width: min(340px, calc(100% - 16px)); max-height: 60%;
-  overflow-y: auto; scrollbar-width: none; padding: 6px; background: var(--bar);
+  display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--bar);
   border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55);
 }
-.history-panel::-webkit-scrollbar { display: none; }
 /* `minmax(0, …)`: un título largo se corta en vez de empujar los botones fuera de la ventana. */
 .conv-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .conv-list li { display: flex; align-items: center; gap: 2px; }
