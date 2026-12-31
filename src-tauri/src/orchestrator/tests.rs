@@ -1,3 +1,4 @@
+use super::triggers::AUTOMATIC_PER_HOUR;
 use super::*;
 use boetos_tasks::{AGENT_PROFILE_ID, CatalogRepository as _};
 use boetos_tasks::{AgentDraft, RunLimits};
