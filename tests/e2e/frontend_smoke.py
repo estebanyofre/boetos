@@ -856,9 +856,21 @@ window.__TAURI_INTERNALS__ = {
           .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
         return clone(window.backend.grants);
       case 'ui_settings_get':
-        return {};
-      case 'ui_settings_set':
-        return {};
+        return clone(window.backend.uiSettings ?? {});
+      case 'ui_settings_set': {
+        const patch = args.patch;
+        const url = patch['web.search_url'];
+        const settings = window.backend.uiSettings ??= {};
+        if (typeof url !== 'string') return clone(settings);
+        if (window.backend.webSaveFailure) throw 'storage';
+        if (url) {
+          const parsed = new URL(url);
+          if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username
+              || parsed.password || parsed.search || parsed.hash) throw 'invalid';
+        }
+        settings['web.search_url'] = url;
+        return clone(settings);
+      }
       case 'list_catalog':
         return clone(window.backend.profiles.items);
       case 'effective_catalog_items': {
@@ -1019,6 +1031,54 @@ def shortcut_settings(page, shots):
     settings_tab(page, "devices")
     settings_tab(page, "system")
     expect(page.get_by_test_id("shortcut-unregistered-talk")).to_have_count(0)
+
+
+def web_settings_and_sources(browser):
+    """Persiste o apaga la instancia y muestra la consulta y las fuentes del anfitrión."""
+    address = "http://127.0.0.1:8888/searxng"
+    source = "https://fake.invalid/noticia"
+    proposal = {"id": "pa-web", "kind": "action", "title": "Buscar en SearXNG",
+                "rows": [{"label": "Búsqueda", "value": "mar & viento"},
+                         {"label": "Instancia SearXNG", "value": address}],
+                "buttons": ["once", "reject"], "warning": "", "secrets": []}
+    content = ("```boetos-proposal\n" + json.dumps(proposal) + "\n```\n\n"
+               "```boetos-sources\n" + json.dumps([source]) + "\n```")
+    conversations = [{"id": "c1", "title": "Web", "approval": "manual",
+                      "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}]
+    messages = {"c1": [{"id": "m1", "conversation_id": "c1", "role": "assistant", "ordinal": 1,
+                        "content": content, "created_at": "2026-12-30T10:00:00Z"}]}
+    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages=messages, view=None)
+    card = page.get_by_test_id("proposal:card")
+    expect(card).to_contain_text("mar & viento")
+    expect(card).to_contain_text(address)
+    expect(page.get_by_test_id("proposal:always")).to_have_count(0)
+    sources = page.get_by_test_id("web-sources")
+    expect(sources).to_contain_text("Páginas leídas")
+    expect(sources.get_by_role("listitem")).to_have_text(source)
+    expect(sources.get_by_role("link")).to_have_count(0)
+
+    settings_tab(page, "web")
+    current = page.get_by_test_id("web-service-current")
+    expect(current).to_have_text("Búsqueda apagada.")
+    field = page.get_by_label("Dirección de tu instancia SearXNG (HTTP o HTTPS)")
+    field.fill(address)
+    page.get_by_role("button", name="Guardar y activar").click()
+    expect(current).to_contain_text(address)
+    settings_tab(page, "system")
+    settings_tab(page, "web")
+    expect(field).to_have_value(address)
+    field.fill("http://127.0.0.1:8889")
+    field.press("Enter")
+    expect(current).to_contain_text("8889")
+    page.evaluate("window.backend.webSaveFailure = true")
+    page.get_by_role("button", name="Apagar búsqueda").click()
+    expect(page.locator("#web-service-status")).to_contain_text("Sigue vigente el ajuste anterior.")
+    expect(current).to_contain_text("8889")
+    page.evaluate("window.backend.webSaveFailure = false")
+    page.get_by_role("button", name="Apagar búsqueda").click()
+    expect(current).to_have_text("Búsqueda apagada.")
+    expect(field).to_have_value("")
+    page.context.close()
 
 
 def file_changes(browser, shots):
@@ -3472,6 +3532,7 @@ with sync_playwright() as playwright:
     assert not page_errors, page_errors
     file_changes(browser, shots)
     image_attachments(browser, shots)
+    web_settings_and_sources(browser)
     browser.close()
 
 print("ok; capturas en", shots)

@@ -72,6 +72,12 @@ texts! {
     SignInAgain: "Hay que iniciar sesión otra vez", "You need to sign in again";
     SignInAgainHow: "La sesión de un servidor MCP venció y un workflow no pudo usarlo. Pedile a Boetos en el chat que vuelva a iniciar sesión en:", "An MCP server session expired and a workflow could not use it. Ask Boetos in the chat to sign in again to:";
     AgentNeedsPermission: "Un agente necesita tu permiso", "An agent needs your permission";
+    WebPageRead: "Se leyó la página.", "The page was read.";
+    WebNoResults: "No hubo resultados.", "No results were found.";
+    WebResults: "Se recibieron resultados de búsqueda.", "Search results were received.";
+    WebRejected: "Rechazaste la operación web. No se hizo el pedido.", "You declined the web request. Nothing was sent.";
+    WebSearchChanged: "Cambió o se apagó el servicio de búsqueda; no se envió la consulta.", "Search was turned off or its service changed. The query was not sent.";
+    WebFailed: "No se pudo completar la operación web.", "The web request could not be completed.";
 }
 
 impl Text {

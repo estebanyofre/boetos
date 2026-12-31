@@ -216,6 +216,8 @@ pub fn refusal(id: &str) -> Option<&'static str> {
         Some(
             "Las claves y credenciales las carga la persona; no podés leerlas ni cambiarlas. Usá open_settings para llevarla a la pestaña correspondiente.",
         )
+    } else if lower.starts_with("web.") {
+        Some("La búsqueda web solo la configura la persona en Ajustes → Web.")
     } else if has(&["autonom", "approval", "aproba"]) {
         Some("El nivel de aprobación solo lo cambia la persona.")
     } else if has(&[

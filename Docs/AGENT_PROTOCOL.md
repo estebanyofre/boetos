@@ -84,6 +84,28 @@ Cuándo se pide permiso está en la [tabla única de aprobaciones](SECURITY_MODE
 
 Un ajuste inofensivo que se aplica deja un bloque `boetos-change` con «Deshacer». Un bloque de propuesta, cambio o resolución escrito por el modelo se neutraliza. Los valores secretos viajan solo de la tarjeta al host y van al almacén del SO; no aparecen en el mensaje de resolución.
 
+## Buscar y leer la web
+
+`read_page` (`url`) se ofrece en cualquier chat, también desde el teléfono. `web_search`
+(`query`) se ofrece si la persona configuró SearXNG en Ajustes › Web. Son acciones de lectura:
+en Manual la tarjeta muestra la URL inicial o la consulta exacta y su instancia; permite
+aprobar una vez o rechazar. Si la instancia cambió mientras esperaba, la consulta caduca.
+No se ofrecen en ejecuciones sin chat ni en nodos de workflows.
+
+Se pide una operación web por vuelta del modelo. Por respuesta se admite una búsqueda
+(hasta seis candidatos) y hasta cuatro intentos de lectura. Cada pedido tiene 5 s en total
+(DNS, redirecciones y cuerpo; 25 s acumulados de red por respuesta) y 512 KiB de respuesta;
+se entregan hasta 6.000 caracteres
+de texto por página. No se descargan imágenes ni se ejecuta código de la página. Si la red
+falla, el sitio no ofrece texto o no hay resultados, el agente lo informa.
+
+Los datos web llegan como JSON marcado como externo. En la misma tanda de acciones web
+no se ejecutan otras acciones. Una vez iniciada la consulta, la respuesta solo puede
+seguir leyendo candidatos del buscador o direcciones que escribió la persona. El
+anfitrión arma al final el bloque `boetos-sources` con las URL finales efectivamente
+leídas; el panel y el teléfono muestran esas direcciones. El modelo no puede escribir
+ese bloque válido ni usar un candidato de búsqueda como fuente comprobada.
+
 ## Ajustes y MCP por pedido
 
 El agente del chat puede leer y cambiar ajustes y usar servidores MCP ([ADR-0007](adr/0007-agente-ajustes-y-mcp.md)). A un subagente o a una automatización no se le ofrecen `open_settings`, `dry_run_workflow`, `run_workflow` ni `pause_workflow`, y lo que cambia la app deja siempre una tarjeta ([ADR-0015](adr/0015-cambios-sin-la-persona-delante.md)). Un paso de un workflow solo tiene `get_settings`, `list_mcp_servers`, `list_mcp_tools` y `call_mcp_tool`.

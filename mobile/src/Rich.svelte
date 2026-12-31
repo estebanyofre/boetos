@@ -5,6 +5,7 @@
    */
   import Btn from '../../src/shared/Btn.svelte';
   import Markdown from '../../src/shared/Markdown.svelte';
+  import WebSources from '../../src/shared/WebSources.svelte';
   import type { ProposalStatus } from '../../src/shared/proposals';
   import {
     answersMessage, buildAnswers, isAnswered, splitBlocks, splitImages,
@@ -14,10 +15,12 @@
   import { phoneDecidable } from './state.ts';
   import { t } from './texts.ts';
 
-  let { content, proposals, questions, onanswer, ondecide }: {
+  let { content, proposals, questions, showSources = false, onanswer, ondecide }: {
     content: string;
     proposals: Map<string, ProposalStatus>;
     questions: Map<string, BlockStatus>;
+    /** Solo los mensajes y borradores del anfitrión muestran fuentes verificadas. */
+    showSources?: boolean;
     /** Ausente si no se puede contestar desde acá. */
     onanswer?: (message: string) => void;
     /** Ausente si no se puede decidir desde acá. */
@@ -78,7 +81,7 @@
     {const decidable = $derived(status?.status !== 'resolved' && !!ondecide && phoneDecidable(segment.block))}
     <div class="card">
       <strong>{segment.block.title}</strong>
-      {#each segment.block.rows as row, r (r)}<p class="row-line"><span class="muted">{row.label}:</span> {row.value}</p>{/each}
+      {#each segment.block.rows as row, r (r)}<p class="row-line"><span class="muted">{row.label}:</span> <span class="proposal-value">{row.value}</span></p>{/each}
       {#if segment.block.warning}<p class="error">{segment.block.warning}</p>{/if}
       {#if decidable}
         <div class="decide">
@@ -98,6 +101,8 @@
     </div>
   {:else if segment.kind === 'capture'}
     <div class="card"><strong>{segment.reason}</strong><p class="muted">{t('captureOnComputer')}</p></div>
+  {:else if segment.kind === 'sources'}
+    {#if showSources}<WebSources urls={segment.urls} title={t('web.sources')} />{/if}
   {:else if segment.kind === 'files'}
     <div class="card">
       {#each segment.block.files as file (file.path)}<p class="row-line">{file.path}{file.folder ? '/' : ''}</p>{/each}
@@ -112,3 +117,7 @@
     {/each}
   {/if}
 {/each}
+
+<style>
+  .proposal-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

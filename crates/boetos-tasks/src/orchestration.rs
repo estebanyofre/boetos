@@ -387,6 +387,10 @@ pub enum Action {
         #[serde(default)]
         path: String,
     },
+    /// Lee el texto de una página web pública en un chat.
+    ReadPage { url: String },
+    /// Busca candidatos en el servicio que configuró la persona.
+    WebSearch { query: String },
     /// Lee un archivo del proyecto del chat.
     ReadFile {
         path: String,
@@ -705,6 +709,8 @@ pub const PROPOSAL_FENCE: &str = "```boetos-proposal";
 pub const CHANGE_FENCE: &str = "```boetos-change";
 /// Apertura del bloque con la decisión que el panel guarda en el mensaje de la persona.
 pub const RESOLUTION_FENCE: &str = "```boetos-resolution";
+/// Bloque de fuentes web verificadas por el anfitrión.
+pub const SOURCES_FENCE: &str = "```boetos-sources";
 
 /// Una línea «etiqueta: valor» de una propuesta.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -751,6 +757,11 @@ fn fenced<T: Serialize>(fence: &str, value: &T) -> String {
         .unwrap_or_else(|_| "{}".into())
         .replace('`', "\\u0060");
     format!("{fence}\n{json}\n```")
+}
+
+/// Escribe las direcciones finales leídas por el anfitrión en un bloque visible.
+pub fn sources_fence(addresses: &[String]) -> String {
+    fenced(SOURCES_FENCE, &addresses)
 }
 
 /// Bloque cercado de una propuesta, listo para guardar en el mensaje del asistente.
@@ -941,6 +952,7 @@ pub fn neutralize_reserved_fences(text: &str) -> String {
         .replace(crate::FILES_FENCE, "```text")
         .replace(crate::IMAGES_FENCE, "```text")
         .replace(RESOLUTION_FENCE, "```text")
+        .replace(SOURCES_FENCE, "```text")
 }
 
 /// Relación pedida junto con [`Action::Remember`].
@@ -1053,6 +1065,7 @@ impl FenceFilter {
                 PROPOSAL_FENCE,
                 CHANGE_FENCE,
                 RESOLUTION_FENCE,
+                SOURCES_FENCE,
             ]
             .iter()
             .filter_map(|fence| {

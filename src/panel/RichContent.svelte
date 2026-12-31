@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../shared/Icon.svelte';
   import Markdown from '../shared/Markdown.svelte';
+  import WebSources from '../shared/WebSources.svelte';
   import { splitBlocks, type AnswerBlock, type BlockStatus, type QuestionBlock } from '../shared/questions';
   import type { ChangeBlock, FilesBlock, ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import ProposalCard from './ProposalCard.svelte';
@@ -30,9 +31,9 @@
     oncapture?: () => void;
   } = $props();
 
-  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock } | { kind: 'capture'; reason: string };
+  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock } | { kind: 'capture'; reason: string } | { kind: 'sources'; urls: string[] };
   const segments = $derived(splitBlocks(source).flatMap((part): Part[] =>
-    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' || part.kind === 'proposal' || part.kind === 'change' || part.kind === 'files' || part.kind === 'capture' ? [part] : []));
+    typeof part === 'string' ? splitToolNotes(part) : part.kind !== 'answers' && part.kind !== 'resolution' ? [part] : []));
 </script>
 
 {#each segments as segment, index (index)}
@@ -58,6 +59,8 @@
     <FilesCard block={segment.block} />
   {:else if segment.kind === 'change'}
     <ChangeCard block={segment.block} onundo={running ? undefined : onundo} />
+  {:else if segment.kind === 'sources'}
+    <WebSources urls={segment.urls} title={t('web.sources')} />
   {:else}
     <div class="md"><Markdown source={segment.text} copyCode={!running}/></div>
   {/if}

@@ -158,6 +158,7 @@ impl Orchestrator {
                         chat: None,
                         grant: grant.filter(|_| can_remember),
                         at: Instant::now(),
+                        web: None,
                     };
                     match self.hold(held) {
                         Some(fence) => {
@@ -361,6 +362,16 @@ impl Orchestrator {
     pub(super) fn hold(&self, held: Held) -> Option<String> {
         let en = english();
         let mut rows = cards::action_rows(en, &held.action);
+        if let Some(service) = held.web.as_ref().and_then(|web| web.service.as_ref()) {
+            rows.push(cards::row(
+                if en {
+                    "SearXNG instance"
+                } else {
+                    "Instancia SearXNG"
+                },
+                service,
+            ));
+        }
         if let (Action::WriteFile { path, .. }, Some(root)) = (&held.action, &held.root) {
             let replaced = replaced_lines(std::path::Path::new(root), path);
             rows.insert(0, cards::write_row(en, replaced));
@@ -513,7 +524,7 @@ impl Orchestrator {
         if held.at.elapsed() >= CARD_TTL {
             return Some(Err("expired"));
         }
-        if decision == "reject" {
+        if decision == "reject" && held.web.is_none() {
             return Some(Ok(Ok(format!(
                 "La persona rechazó «{}»: no se hizo nada. No lo vuelvas a pedir salvo que ella lo diga.",
                 action_label(false, &held.action)
@@ -547,6 +558,11 @@ impl Orchestrator {
             },
             CancellationToken::child_token,
         );
+        if let Some(web) = held.web {
+            return Some(Ok(self
+                .resolve_web(id, chat, decision, &held.action, web, &cancel)
+                .await));
+        }
         let tracked = match self.0.db.begin_chat_card(chat, id).await {
             Ok(tracked) => tracked,
             Err(_) => return Some(Err("storage")),
