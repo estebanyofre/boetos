@@ -91,6 +91,14 @@ test('exporta todo el historial con autor y fecha, sin bloques internos, claves 
   assert.equal(await sync.exportMarkdown(sync.items[0]), false);
 });
 
+test('un mensaje con imágenes se copia con su cantidad y sin el bloque interno', () => {
+  const block = '```boetos-images\n{"images":[{"id":"a1","mime":"image/png"}]}\n```';
+  const copied = conversationMessageMarkdown(`mirá\n\n${block}`);
+  assert.match(copied, /^mirá[\s\S]*\[img × 1\]/);
+  assert.doesNotMatch(copied, /boetos|a1/);
+  assert.match(conversationMessageMarkdown(block), /\[img × 1\]/);
+});
+
 test('copiar el mensaje conserva el Markdown ordinario y omite una tarjeta truncada', () => {
   const markdown = '**Código**\r\n\r\n````text\r\n```boetos-change\r\n````\r\n';
   assert.equal(conversationMessageMarkdown(markdown), markdown);
