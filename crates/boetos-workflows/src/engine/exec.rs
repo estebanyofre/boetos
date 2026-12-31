@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Inner,
     human::{self, RunClock},
+    llm,
     nodes::{self, Done, Env},
     now_secs,
     store::{RunState, StepRecord, StepState},
@@ -1188,12 +1189,8 @@ impl<'a> Walker<'a> {
             }
             let execute = async {
                 if spec.type_id == "llm.call" {
-                    // Waiting for a slot still counts against the run's deadline,
-                    // but the node's own timeout starts only after admission.
-                    let Ok(permit) = Arc::clone(&self.inner.llm_slots).acquire_owned().await else {
-                        return Ok(Err("no se pudo obtener un cupo del modelo".into()));
-                    };
-                    timeout(node_timeout, nodes::llm_node(&env, &params, &key, permit)).await
+                    // Su plazo empieza al tener cupo y saldo; la espera cuenta para el del run.
+                    llm::call(&env, &params, &key, node_timeout).await
                 } else {
                     timeout(
                         node_timeout,

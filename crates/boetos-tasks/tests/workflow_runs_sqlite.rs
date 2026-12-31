@@ -293,6 +293,7 @@ async fn reservations_survive_reopen_and_meter_the_time_of_the_call() {
         at: 100_000,
         input: 5,
         max_output: 30,
+        min_output: 1,
         run_limit: 50,
         daily_limit: 50,
     };

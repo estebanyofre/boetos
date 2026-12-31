@@ -195,6 +195,8 @@ pub struct TokenRequest {
     pub at: u64,
     pub input: u64,
     pub max_output: u32,
+    /// Con menos salida disponible que esto no se admite (uno como mínimo).
+    pub min_output: u32,
     pub run_limit: u64,
     pub daily_limit: u64,
 }
@@ -221,7 +223,7 @@ impl TokenRequest {
         let output = (run_left.min(daily_left) - self.input).min(u64::from(self.max_output));
         u32::try_from(output)
             .ok()
-            .filter(|&cap| cap > 0)
+            .filter(|&cap| cap >= self.min_output.max(1))
             .ok_or_else(|| "el tope de salida debe ser mayor que cero".into())
     }
 }
@@ -242,7 +244,8 @@ pub trait RunStore: Send + Sync {
         &self,
         request: TokenRequest,
     ) -> Result<Result<u32, String>, StoreError>;
-    /// Replaces a reservation with confirmed tokens (zero if never sent). Unknown
+    /// Replaces a reservation with confirmed tokens (zero if never sent; more than reserved
+    /// only when the provider could not be capped). Unknown
     /// consumption needs no settlement: the full reservation already counts.
     async fn settle_tokens(&self, key: &str, confirmed: u64) -> Result<(), StoreError>;
     /// En orden de registro.
@@ -421,9 +424,7 @@ impl RunStore for MemoryRunStore {
         if charge.settled {
             return Ok(());
         }
-        let refund = charge.tokens.checked_sub(confirmed).ok_or_else(|| {
-            StoreError::Storage("el proveedor excedió la reserva de tokens".into())
-        })?;
+        let reserved = charge.tokens;
         let run_id = charge.run_id.clone();
         charge.tokens = confirmed;
         charge.settled = true;
@@ -432,7 +433,7 @@ impl RunStore for MemoryRunStore {
             .iter_mut()
             .find(|run| run.id == run_id)
             .ok_or(StoreError::NotFound)?;
-        run.tokens -= refund;
+        run.tokens = run.tokens.saturating_sub(reserved) + confirmed;
         Ok(())
     }
 

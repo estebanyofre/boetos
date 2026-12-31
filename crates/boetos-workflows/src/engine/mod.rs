@@ -20,6 +20,7 @@ mod exec;
 mod files;
 pub mod host;
 mod human;
+mod llm;
 mod nodes;
 pub mod scheduler;
 pub mod store;
@@ -38,7 +39,7 @@ use std::{
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, Semaphore, broadcast, mpsc, oneshot},
+    sync::{Mutex, broadcast, mpsc, oneshot},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
@@ -236,7 +237,7 @@ pub(crate) struct Inner {
     pub(crate) limits: EngineLimits,
     pub(crate) expr: Expressions,
     slots: Mutex<HashMap<String, Slot>>,
-    llm_slots: Arc<Semaphore>,
+    pub(crate) llm: Arc<llm::LlmState>,
     /// Serializa leer y escribir el estado en `flow.throttle` y `data.dedupe`.
     pub(crate) state_gate: Mutex<()>,
     /// Eventos de la app, para los nodos `flow.wait_for_event` en espera.
@@ -347,9 +348,7 @@ impl Engine {
     ) -> Self {
         let (events, _) = broadcast::channel(256);
         let (finished, finished_rx) = mpsc::unbounded_channel();
-        let llm_slots = Arc::new(Semaphore::new(
-            limits.max_parallel_llm.clamp(1, Semaphore::MAX_PERMITS),
-        ));
+        let llm = Arc::new(llm::LlmState::new(limits.max_parallel_llm));
         Self {
             inner: Arc::new(Inner {
                 workflows,
@@ -359,7 +358,7 @@ impl Engine {
                 limits,
                 expr: Expressions::new(),
                 slots: Mutex::new(HashMap::new()),
-                llm_slots,
+                llm,
                 state_gate: Mutex::new(()),
                 app_events: broadcast::channel(64).0,
                 pending: std::sync::Mutex::default(),

@@ -321,18 +321,15 @@ impl RunStore for SqliteRepository {
             if settled {
                 return Ok(());
             }
-            let refund = tokens
-                .checked_sub(confirmed)
-                .ok_or_else(|| storage("el proveedor excedió la reserva de tokens"))?;
             db.prepare_cached(
                 "UPDATE workflow_llm_charge SET tokens = ?, settled = 1 WHERE id = ?",
             )
             .map_err(storage)?
             .execute(params![confirmed, key])
             .map_err(storage)?;
-            db.prepare_cached("UPDATE workflow_run SET tokens = tokens - ? WHERE id = ?")
+            db.prepare_cached("UPDATE workflow_run SET tokens = tokens - ? + ? WHERE id = ?")
                 .map_err(storage)?
-                .execute(params![refund, run_id])
+                .execute(params![tokens, confirmed, run_id])
                 .map_err(storage)?;
             Ok(())
         })

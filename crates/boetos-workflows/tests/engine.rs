@@ -27,6 +27,10 @@ struct FakeHost {
     failures: Mutex<std::collections::HashMap<String, u32>>,
     llm_tokens: Mutex<u64>,
     llm_gate: Mutex<Option<Arc<ModelGate>>>,
+    /// Vía sin tope de salida, respuesta sin datos de consumo y salida que informa.
+    llm_uncapped: Mutex<bool>,
+    llm_silent: Mutex<bool>,
+    llm_output: Mutex<Option<u64>>,
     /// Lo que respondió el servidor MCP de prueba, en orden de llamada.
     mcp_calls: Mutex<Vec<(String, String, bool)>>,
     mcp_text: Mutex<String>,
@@ -98,6 +102,10 @@ impl NodeHost for FakeHost {
         *self.llm_tokens.lock().unwrap()
     }
 
+    async fn llm_caps_output(&self) -> bool {
+        !*self.llm_uncapped.lock().unwrap()
+    }
+
     async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, LlmFailure> {
         let gate = self.llm_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
@@ -113,10 +121,15 @@ impl NodeHost for FakeHost {
         }
         Ok(LlmReply {
             text: "hola".into(),
-            usage: Some((
-                *self.llm_tokens.lock().unwrap(),
-                u64::from(request.max_tokens.unwrap().min(1)),
-            )),
+            usage: (!*self.llm_silent.lock().unwrap()).then(|| {
+                (
+                    *self.llm_tokens.lock().unwrap(),
+                    self.llm_output
+                        .lock()
+                        .unwrap()
+                        .unwrap_or(u64::from(request.max_tokens.unwrap().min(1))),
+                )
+            }),
         })
     }
 
@@ -869,32 +882,104 @@ async fn waiting_for_a_model_slot_does_not_use_the_node_timeout() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn concurrent_branches_share_one_run_budget_including_input() {
-    let h = Harness::new();
-    *h.host.llm_tokens.lock().unwrap() = 5;
-    let (gate, mut calls) = h.host.gate_model();
-    let id = h.add(json!({
-        "permissions": {"llm": {"max_tokens_per_run": 50}},
+/// Dos ramas `llm.call` del mismo run, con `limit` tokens y, si se indica, `max_tokens` cada una.
+async fn branches(h: &Harness, limit: u64, max_tokens: Option<u32>) -> String {
+    let mut params = json!({"prompt": "branch"});
+    if let Some(max) = max_tokens {
+        params["max_tokens"] = json!(max);
+    }
+    h.add(json!({
+        "permissions": {"llm": {"max_tokens_per_run": limit}},
         "nodes": [
             {"id": "list", "type": "const", "params": {"value": [1, 2]}},
             {"id": "loop", "type": "flow.for_each", "params": {"items": "nodes.list.output", "concurrency": 2}},
-            {"id": "model", "type": "llm.call", "params": {"prompt": "branch", "max_tokens": 30}}
+            {"id": "model", "type": "llm.call", "params": params}
         ],
         "edges": [{"from": "list", "to": "loop"}, {"from": "loop", "to": "model", "port": "each"}]
-    }), true).await;
-    let (run, ()) = tokio::join!(h.run(&id), async {
-        let mut caps = [
-            model_call(&mut calls).await.1,
-            model_call(&mut calls).await.1,
-        ];
-        caps.sort_unstable();
-        assert_eq!(caps, [10, 30]);
-        assert_eq!(h.runs.list_runs(&id, 1).await.unwrap()[0].tokens, 50);
+    }), true).await
+}
+
+/// Corre las dos ramas y devuelve el tope de cada llamada; `together` exige que ambas estén en
+/// vuelo a la vez, y si no, que la segunda espere a la primera.
+async fn branch_caps(h: &Harness, id: &str, together: bool) -> (RunRecord, [u32; 2]) {
+    let (gate, mut calls) = h.host.gate_model();
+    tokio::join!(h.run(id), async {
+        let first = model_call(&mut calls).await.1;
+        if !together {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(calls.try_recv().is_err(), "la segunda no esperó");
+            gate.release.add_permits(1);
+        }
+        let second = model_call(&mut calls).await.1;
         gate.release.add_permits(2);
-    });
+        [first, second]
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn branches_that_fit_the_run_budget_call_the_model_together() {
+    let h = Harness::new();
+    *h.host.llm_tokens.lock().unwrap() = 5;
+    let id = branches(&h, 100, Some(30)).await;
+    let (run, caps) = branch_caps(&h, &id, true).await;
     assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
-    assert_eq!(run.tokens, 12);
+    assert_eq!((caps, run.tokens), ([30, 30], 12));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_branch_that_does_not_fit_waits_instead_of_failing_or_being_cut() {
+    for max_tokens in [Some(30), None] {
+        let h = Harness::new();
+        *h.host.llm_tokens.lock().unwrap() = 5;
+        let id = branches(&h, 50, max_tokens).await;
+        let (run, caps) = branch_caps(&h, &id, false).await;
+        assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+        // La segunda parte de lo que la primera no usó.
+        assert_eq!(caps, max_tokens.map_or([45, 39], |max| [max, max]));
+        assert_eq!(run.tokens, 12);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_an_output_cap_a_call_runs_alone_and_is_charged_what_it_used() {
+    let h = Harness::new();
+    *h.host.llm_tokens.lock().unwrap() = 5;
+    *h.host.llm_uncapped.lock().unwrap() = true;
+    let id = branches(&h, 100, Some(10)).await;
+    let (run, caps) = branch_caps(&h, &id, false).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!((caps, run.tokens), ([95, 89], 12));
+
+    // Si se pasa, el run falla y queda anotado todo lo que consumió.
+    *h.host.llm_gate.lock().unwrap() = None;
+    *h.host.llm_output.lock().unwrap() = Some(500);
+    let id = h.add(model_workflow("mucho", "x", 50, "10s"), true).await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Failed);
+    assert_eq!(run.tokens, 505);
+}
+
+#[tokio::test]
+async fn a_reply_without_usage_is_estimated_instead_of_taking_the_whole_budget() {
+    let h = Harness::new();
+    *h.host.llm_tokens.lock().unwrap() = 5;
+    *h.host.llm_silent.lock().unwrap() = true;
+    let id = h
+        .add(
+            json!({
+                "permissions": {"llm": {"max_tokens_per_run": 100}},
+                "nodes": [
+                    {"id": "a", "type": "llm.call", "params": {"prompt": "uno"}},
+                    {"id": "b", "type": "llm.call", "params": {"prompt": "dos"}}
+                ],
+                "edges": [{"from": "a", "to": "b"}]
+            }),
+            true,
+        )
+        .await;
+    let run = h.run(&id).await;
+    assert_eq!(run.state, RunState::Completed, "{:?}", run.error);
+    assert_eq!(run.tokens, 18);
 }
 
 #[tokio::test(start_paused = true)]
@@ -921,9 +1006,22 @@ async fn daily_budget_reserves_concurrent_calls_and_refunds_only_confirmed_unuse
         assert_eq!(model_call(&mut calls).await.1, 25);
         assert_eq!(model_call(&mut calls).await.1, 25);
         assert_eq!(h.runs.usage_since(&id, 0).await.unwrap().tokens, 60);
-        let denied = run("must not reach model").await.unwrap();
-        assert!(denied.error.unwrap().contains("tope diario"));
-        assert!(calls.try_recv().is_err());
+        // Sin saldo mientras las otras estén en vuelo: espera, y se puede cancelar sin costo.
+        let waiting = tokio_util::sync::CancellationToken::new();
+        let (queued, ()) = tokio::join!(
+            h.engine.run_to_end(StartRequest {
+                workflow_id: id.clone(),
+                inputs: json!({"prompt": "must not reach model"}),
+                cancel: waiting.clone(),
+                ..Default::default()
+            }),
+            async {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                assert!(calls.try_recv().is_err());
+                waiting.cancel();
+            }
+        );
+        assert_eq!(queued.unwrap().tokens, 0);
         gate.release.add_permits(2);
     });
     assert_eq!(refused.unwrap().tokens, 0, "no enviado: se devuelve todo");

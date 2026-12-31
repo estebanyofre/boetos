@@ -70,8 +70,11 @@ Una sola instancia, creada al abrirla por primera vez desde el panel, la bandeja
 (`EngineLimits::max_parallel_llm`). El cupo no consume el plazo del nodo, pero
 sí el del run. Cada llamada reserva entrada y salida antes de enviar; los
 topes del run y de las últimas 24 horas del workflow incluyen lo reservado
-por otras llamadas. Si no se conoce el consumo tras un envío, se cobra la
-reserva completa. Véanse el [ADR de reservas](adr/0026-reservas-durables-de-tokens-de-workflows.md)
+por otras llamadas; una que no entra completa mientras otra del mismo workflow
+tiene saldo apartado espera a que termine. Con la sesión de ChatGPT, que no admite
+tope de salida, cada llamada aparta todo el saldo, corre sola y puede pasarse en lo
+que dure su respuesta. Si el proveedor contesta sin datos de consumo se estima por
+bytes; si falla tras el envío, se cobra la reserva completa. Véanse el [ADR de reservas](adr/0026-reservas-durables-de-tokens-de-workflows.md)
 y las [mediciones de rendimiento](PERFORMANCE.md#tk-203-tareas-chat-y-workflows).
 
 - `flow.join` con `mode: any` espera a que terminen todas las ramas.

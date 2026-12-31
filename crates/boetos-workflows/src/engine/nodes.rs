@@ -4,18 +4,15 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
-    sync::Arc,
 };
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
 use super::{
     exec::{Ctx, RunShared},
     files,
-    host::{HttpRequest, LlmFailure, LlmRequest, check_domain},
-    store::TokenRequest,
+    host::{HttpRequest, check_domain},
     util,
 };
 use crate::{engine::Inner, model::Workflow};
@@ -55,11 +52,11 @@ impl Done {
     }
 }
 
-fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
 }
 
-fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(super) fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
     text(params, key).ok_or_else(|| format!("falta el parámetro de texto `{key}`"))
 }
 
@@ -449,123 +446,6 @@ fn regex_node(params: &Value) -> Result<Done, String> {
     Ok(Done::of(output))
 }
 
-/// Runs `llm.call` with its acquired slot. The owner of the reservation survives
-/// a dropped node future so a cancellation cannot lose track of a committed charge.
-/// Returns the model result or a node error suitable for the run trace.
-pub(super) async fn llm_node(
-    env: &Env<'_>,
-    params: &Value,
-    key: &str,
-    permit: OwnedSemaphorePermit,
-) -> Result<Done, String> {
-    let schema = params.get("output_schema").cloned();
-    let mut request = LlmRequest {
-        prompt: need(params, "prompt")?.to_owned(),
-        system: text(params, "system").map(str::to_owned),
-        model: text(params, "model").map(str::to_owned),
-        max_tokens: None,
-        output_schema: schema.clone(),
-    };
-    let runs = Arc::clone(&env.inner.runs);
-    let host = Arc::clone(&env.inner.host);
-    let input = host.llm_input_bound(&request);
-    let key = key.to_owned();
-    let reservation = TokenRequest {
-        key: uuid::Uuid::new_v4().to_string(),
-        run_id: env.shared.run_id.clone(),
-        at: super::now_secs(),
-        input,
-        max_output: params
-            .get("max_tokens")
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(u32::MAX),
-        run_limit: env
-            .def
-            .permissions
-            .llm
-            .max_tokens_per_run
-            .min(env.shared.token_budget),
-        daily_limit: env.inner.limits.max_tokens_per_day,
-    };
-    let (mut send, receive) = oneshot::channel();
-    tokio::spawn(async move {
-        let _permit = permit;
-        if send.is_closed() {
-            return;
-        }
-        let reservation_key = reservation.key.clone();
-        let result = async {
-            let cap = runs.reserve_tokens(reservation).await
-                .map_err(|_| "no se pudo reservar el presupuesto de tokens")??;
-            request.max_tokens = Some(cap);
-            let mut dispatched = false;
-            let reply = tokio::select! {
-                biased;
-                () = send.closed() => {
-                    let message = "se canceló la llamada al modelo".into();
-                    Err(if dispatched { LlmFailure::UnknownUsage(message) } else { LlmFailure::NotSent(message) })
-                }
-                reply = async {
-                    dispatched = true;
-                    host.llm(&key, request).await
-                } => reply,
-            };
-            let reply = match reply {
-                Ok(reply) => reply,
-                Err(LlmFailure::UnknownUsage(message)) => return Err(message),
-                Err(LlmFailure::NotSent(message)) => {
-                    runs.settle_tokens(&reservation_key, 0).await
-                        .map_err(|_| "no se pudo devolver la reserva de tokens")?;
-                    return Err(message);
-                }
-            };
-            let charged = input + u64::from(cap);
-            let tokens = if let Some((actual_input, actual_output)) = reply.usage {
-                let actual = actual_input.saturating_add(actual_output);
-                if actual > charged || actual_output > u64::from(cap) {
-                    return Err("la respuesta del modelo superó el presupuesto reservado".into());
-                }
-                runs.settle_tokens(&reservation_key, actual).await
-                    .map_err(|_| "no se pudo guardar el consumo de tokens")?;
-                actual
-            } else {
-                charged
-            };
-            Ok((reply, tokens))
-        }.await;
-        let _ = send.send(result);
-    });
-    let (reply, tokens) = receive
-        .await
-        .map_err(|_| "se interrumpió la llamada al modelo")??;
-    let output = match schema {
-        Some(schema) => {
-            let value = parse_model_json(&reply.text)?;
-            let validator = jsonschema::validator_for(&schema)
-                .map_err(|error| format!("`output_schema` no es válido: {error}"))?;
-            let errors: Vec<String> = validator
-                .iter_errors(&value)
-                .map(|error| error.to_string())
-                .collect();
-            if !errors.is_empty() {
-                return Err(format!(
-                    "la respuesta del modelo no cumple el esquema: {}",
-                    errors.join("; ")
-                ));
-            }
-            value
-        }
-        None => json!({"text": reply.text}),
-    };
-    Ok(Done {
-        output,
-        tokens,
-        untrusted: true,
-        note: None,
-    })
-}
-
 /// Recorta un texto para un mensaje de error.
 fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -748,7 +628,7 @@ async fn rss_node(env: &Env<'_>, params: &Value, key: &str) -> Result<Done, Stri
 }
 
 /// El JSON de una respuesta, aunque venga dentro de un bloque ```json.
-fn parse_model_json(raw: &str) -> Result<Value, String> {
+pub(super) fn parse_model_json(raw: &str) -> Result<Value, String> {
     let trimmed = raw.trim();
     let unfenced = trimmed
         .strip_prefix("```json")

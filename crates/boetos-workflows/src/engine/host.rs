@@ -25,7 +25,7 @@ pub struct LlmRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LlmReply {
     pub text: String,
-    /// Confirmed input and output counts. Missing counts keep the full reservation.
+    /// Confirmed input and output counts; if missing, the engine estimates them by bytes.
     pub usage: Option<(u64, u64)>,
 }
 
@@ -160,8 +160,13 @@ pub trait NodeHost: Send + Sync {
             .saturating_add(schema_bytes as u64)
             .saturating_add(128)
     }
+    /// `false` si la vía configurada no admite tope de salida: esa llamada aparta todo el saldo,
+    /// corre sola dentro de su presupuesto y puede pasarse en lo que dure su respuesta.
+    async fn llm_caps_output(&self) -> bool {
+        true
+    }
     /// Consulta al modelo. El contenido sale hacia el proveedor configurado.
-    /// The host must respect the input bound and set the provider output cap.
+    /// The host must respect the input bound and, if it can, set the provider output cap.
     async fn llm(&self, key: &str, request: LlmRequest) -> Result<LlmReply, LlmFailure>;
 
     /// Llama a la herramienta `tool` del servidor MCP `server` (ambos fijos en

@@ -23,22 +23,31 @@ Para el consumo de versiones anteriores se conserva la fecha del run.
 
 La reserva contempla entrada y salida: el host aporta una cota de entrada y
 manda al proveedor el máximo de salida que cabe en el saldo. Las respuestas
-con uso confirmado devuelven lo que sobró; un pedido rechazado localmente lo
-devuelve todo. Si pudo llegar al proveedor pero no se conoce el uso, se cobra
-la reserva completa. Esto incluye una caída del proceso: no hay una reserva
-efímera que se pierda al reiniciar.
+con uso confirmado devuelven lo que sobró y las que no lo informan se estiman
+por bytes; un pedido rechazado localmente lo devuelve todo. Si pudo llegar al
+proveedor y falló, se cobra la reserva completa. Esto incluye una caída del
+proceso: no hay una reserva efímera que se pierda al reiniciar.
+
+Mientras otra llamada del mismo workflow tiene saldo apartado, una nueva solo se
+admite si entra con toda la salida que pide; si no, espera a que la otra
+devuelva lo que no usó. Sin `max_tokens` pide todo el saldo, así que esas se
+atienden de a una, como antes. Entre workflows distintos no hay espera.
+
+La sesión de ChatGPT no admite un máximo de salida. Se la trata como una llamada
+sin `max_tokens` y se cobra lo que informe, aunque pase la reserva: el run falla
+y el consumo queda anotado.
 
 ## Consecuencias
 
 - Se descartan las reservas solo en memoria: perderlas al cerrar permitiría
   volver a gastar tokens de pedidos sin respuesta.
-- Los límites dependen de que el proveedor respete el máximo de salida y de
-  que su tokenización de entrada esté cubierta por la cota del host. Para las
-  API de texto se reservan los bytes más un margen para la plantilla de chat.
-  Una respuesta que excede la reserva se rechaza; el cliente no puede deshacer
-  el consumo externo ni dar garantías sobre un servidor compatible que ignore
-  el límite. La sesión de ChatGPT no admite un máximo de salida y no puede
-  ejecutar `llm.call`; las demás rutas de chat no cambian.
+- Los límites dependen de que el proveedor respete el máximo de salida y de que
+  su tokenización de entrada esté cubierta por la cota del host. Para las API de
+  texto se reservan los bytes más un margen para la plantilla de chat. Una
+  respuesta que excede la reserva se rechaza; el cliente no puede deshacer el
+  consumo externo.
+- **Con ChatGPT el presupuesto no es estricto:** puede pasarse en la salida de
+  una llamada, igual que antes de este cambio. Se decidió así para que `llm.call`
+  siga funcionando con esa cuenta.
 - Un fallo de red puede consumir todo el cupo reservado, aunque el proveedor
-  haya usado menos. Si mientras tanto otro nodo no cabe, recibe un error de
-  presupuesto; que haya un permiso del semáforo libre no le concede más tokens.
+  haya usado menos.

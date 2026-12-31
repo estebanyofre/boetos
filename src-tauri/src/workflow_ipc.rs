@@ -141,7 +141,15 @@ impl NodeHost for DesktopWorkflowHost {
             .ok_or_else(|| "no se pudo guardar el chat".into())
     }
 
-    /// Sends only calls for which the configured API accepts a completion cap.
+    /// La sesión de ChatGPT no admite tope de salida.
+    async fn llm_caps_output(&self) -> bool {
+        self.0
+            .state::<ChatService>()
+            .provider()
+            .await
+            .map_or(true, |provider| provider.kind != ProviderKind::ChatGpt)
+    }
+
     /// A missing provider or cap fails before sending; transport errors have unknown usage.
     async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, LlmFailure> {
         let provider = self
@@ -150,11 +158,6 @@ impl NodeHost for DesktopWorkflowHost {
             .provider()
             .await
             .map_err(|error| LlmFailure::NotSent(error.into()))?;
-        if provider.kind == ProviderKind::ChatGpt {
-            return Err(LlmFailure::NotSent(
-                "la sesión de ChatGPT no admite un tope de salida para llm.call".into(),
-            ));
-        }
         let mut messages = Vec::new();
         if let Some(content) = request.system {
             messages.push(ChatMessage {
