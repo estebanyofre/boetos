@@ -48,7 +48,8 @@ src/
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
   src/native/                       # Adaptadores por SO (windows.rs, macos.rs)
   src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
-  src/orchestrator.rs               # Motor de los agentes: vueltas, acciones, topes y disparadores
+  src/orchestrator.rs               # Motor de los agentes: vueltas, ejecuciones y topes
+  src/orchestrator/                 # Aprobaciones, disparadores, ejecución de acciones y pruebas del motor
   src/agent_host.rs, desktop_host.rs, settings_registry.rs, ui_settings.rs  # Ajustes y MCP por pedido del agente: puerto, propuestas y registro de ajustes (ADR-0007)
   src/remote_ipc.rs                 # Acceso desde el celular: encenderlo, vincular y atender los pedidos sobre chats
   src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel

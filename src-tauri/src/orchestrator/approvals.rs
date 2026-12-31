@@ -1,7 +1,7 @@
 //! Nivel del chat, permisos y tarjetas de aprobación de acciones.
 
-use super::triggers::BAD_TRIGGER;
 use super::*;
+use super::{actions::BAD_CATEGORY, triggers::BAD_TRIGGER};
 
 const CARD_SHOWN: &str = "Le mostré una tarjeta a la persona; todavía no se hizo. Su decisión llega en un bloque boetos-resolution.";
 
