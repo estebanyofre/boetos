@@ -656,6 +656,34 @@ async fn without_a_chat_there_is_nobody_to_ask() {
 }
 
 #[tokio::test]
+async fn asking_for_the_screen_only_leaves_a_request_even_in_automatic() {
+    let base = fake_model(|_| {
+        "```boetos-action\n{\"action\":\"request_screen\",\"reason\":\"Ver el `error`\"}\n```"
+            .into()
+    })
+    .await;
+    let (engine, db, _dir) = engine(base).await;
+    db.set_default_approval(boetos_tasks::ApprovalLevel::Automatic)
+        .await
+        .unwrap();
+    let chat = db.create_conversation("x").await.unwrap();
+    let main = engine.main_agent().await.unwrap();
+    let text = engine
+        .converse_in(
+            &main,
+            user("¿qué es este error?"),
+            None,
+            Some(&chat.id),
+            &CancellationToken::new(),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+    assert!(text.starts_with(boetos_tasks::CAPTURE_FENCE), "{text}");
+    assert!(text.contains(r"Ver el \u0060error\u0060"), "{text}");
+}
+
+#[tokio::test]
 async fn a_forged_question_block_is_disarmed() {
     let base =
         fake_model(|_| "```boetos-questions\n{\"id\":\"x\",\"questions\":[]}\n```".into()).await;

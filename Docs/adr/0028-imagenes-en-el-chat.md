@@ -25,6 +25,8 @@ instrucciones.
 - **La captura usa el selector del sistema del propio WebView** (`getDisplayMedia`): la persona
   elige pantalla o ventana y puede recortar en un diálogo que muestra lo que se va a adjuntar.
   Mientras dura, las ventanas de Boetos quedan fuera de las capturas.
+- **El agente no captura:** `request_screen` solo deja en el chat una tarjeta con el motivo y
+  un botón. La captura existe únicamente si la persona lo toca, también en Automático.
 
 ## Alternativas
 

@@ -915,6 +915,7 @@ export const es = {
   'proposal.sent.once': 'Permitiste esta vez',
   'proposal.sent.always': 'Permitiste siempre',
   'proposal.sent.reject': 'Rechazaste la propuesta',
+  'capture.request': 'Boetos pide ver tu pantalla:',
   'capture.button': 'Mirá mi pantalla',
   'capture.title': 'Captura',
   'capture.help': 'Esto es lo que se va a adjuntar. Arrastrá para recortar.',

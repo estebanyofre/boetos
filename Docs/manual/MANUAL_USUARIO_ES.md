@@ -105,7 +105,7 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 
 **Imágenes.** Pegá, arrastrá o elegí hasta 4 imágenes: las ves antes de enviarlas y podés quitarlas. Se envían sin metadatos (tampoco la ubicación). Si el modelo elegido no admite imágenes, se avisa. El modelo recibe solo las del último mensaje: para que vuelva a mirar una anterior, tocá **Adjuntar de nuevo**. Se borran con el chat.
 
-**Mirá mi pantalla.** El botón de la pantalla abre el selector del sistema: elegís un monitor o una ventana, recortás si querés y ves exactamente lo que se va a adjuntar. Nada se envía hasta que mandás el mensaje, y las ventanas de Boetos no salen en la captura.
+**Mirá mi pantalla.** El botón de la pantalla abre el selector del sistema: elegís un monitor o una ventana, recortás si querés y ves exactamente lo que se va a adjuntar. Nada se envía hasta que mandás el mensaje, y las ventanas de Boetos no salen en la captura. Si Boetos necesita ver algo, te lo pide con un botón en el chat: no puede capturar por su cuenta, tampoco en Automático.
 
 ### Cuando Boetos te pregunta
 

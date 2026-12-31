@@ -917,6 +917,7 @@ export const en: Record<MessageKey, string> = {
   'proposal.sent.once': 'You allowed it this time',
   'proposal.sent.always': 'You always allowed it',
   'proposal.sent.reject': 'You rejected the proposal',
+  'capture.request': 'Boetos asks to see your screen:',
   'capture.button': 'Look at my screen',
   'capture.title': 'Screenshot',
   'capture.help': 'This is what will be attached. Drag to crop.',

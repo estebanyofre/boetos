@@ -47,11 +47,11 @@ use boetos_tasks::{
     MessageRole, ModelOption, ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project,
     ProposalBlock, Reads, ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState,
     SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect,
-    action_help, action_route, action_tools, approval_for, capability_profile, decode_action,
-    edit_file, git_status, groups_for, lesson, list_files, neutralize_reserved_fences,
-    normalize_questions, parse_reply, predefined_profiles, project_instructions, proposal_fence,
-    proposal_id, questions_fence, read_file, recent_files, replaced_lines, run_command,
-    search_files, write_file,
+    action_help, action_route, action_tools, approval_for, capability_profile, capture_fence,
+    decode_action, edit_file, git_status, groups_for, lesson, list_files,
+    neutralize_reserved_fences, normalize_questions, parse_reply, predefined_profiles,
+    project_instructions, proposal_fence, proposal_id, questions_fence, read_file, recent_files,
+    replaced_lines, run_command, search_files, write_file,
 };
 use boetos_tasks::{ChatImages, CopyLimits, FileCopies};
 use boetos_tasks::{
@@ -1738,6 +1738,19 @@ impl Orchestrator {
                     };
                     self.record(run_id, StepKind::Result, &outcome).await;
                     results.push(clip(&outcome, MAX_RESULT_CHARS));
+                    continue;
+                }
+                if let (Action::RequestScreen { reason }, Some(_)) = (&action, conversation) {
+                    let outcome = if asked.is_some() {
+                        "Solo se atiende un pedido a la persona por respuesta."
+                    } else {
+                        let fence = capture_fence(reason);
+                        sink(&format!("\n\n{fence}\n"));
+                        asked = Some(fence);
+                        "Pedido mostrado; esperá el próximo mensaje de la persona."
+                    };
+                    self.record(run_id, StepKind::Result, outcome).await;
+                    results.push(outcome.into());
                     continue;
                 }
                 // La etiqueta lleva texto del modelo (títulos, nombres): no puede abrir bloques.

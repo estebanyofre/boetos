@@ -705,7 +705,8 @@
                     <div class="content md"><RichContent source={message?.content ?? conversations?.draft ?? ''} running={!message} statusOf={(id) => blockStatus.get(id)}
                       onanswer={incomplete || conversations?.replying ? undefined : sendAnswers}
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
-                      onundo={native ? undoChange : undefined}/></div>
+                      onundo={native ? undoChange : undefined}
+                      oncapture={native ? lookAtScreen : undefined}/></div>
                   {:else if resolutionOf(message.content)}
                     <ResolutionCard resolution={resolutionOf(message.content)!} />
                   {:else if answersOf(message.content)}

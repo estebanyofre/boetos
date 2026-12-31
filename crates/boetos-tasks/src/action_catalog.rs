@@ -221,8 +221,9 @@ pub fn action_route(action: &Action) -> ActionRoute {
         | Action::LoadMcpSkill { .. }
         | Action::SetMcpTool { .. }
         | Action::ProposeWorkflow { .. } => ActionRoute::HostApprovalWithCard,
-        // AskUser se atiende antes de la aprobación, con su bloque de preguntas propio.
+        // AskUser y RequestScreen se atienden antes de la aprobación, con su bloque propio.
         Action::AskUser { .. }
+        | Action::RequestScreen { .. }
         | Action::LoadActions { .. }
         | Action::Delegate { .. }
         | Action::ListAgents
@@ -361,6 +362,19 @@ static ACTIONS: &[Spec] = &[
             "De 1 a 6 preguntas, con 2 a 6 opciones cada una. No agregues «Otra»: el sistema suma siempre una respuesta libre.",
         )],
         example: r#"{"questions":[{"header":"Cuenta","question":"¿Qué cuenta de correo reviso?","options":[{"label":"Personal"},{"label":"Trabajo"}]}]}"#,
+    },
+    Spec {
+        name: "request_screen",
+        group: ActionGroup::Core,
+        needs: Needs::Chat,
+        effect: Effect::None,
+        help: "Pide ver la pantalla de la persona, cuando lo que pregunta está en ella. No captura nada: le muestra un botón y, si quiere, te manda la imagen en su próximo mensaje. Va sola y al final: tu respuesta termina ahí.",
+        params: &[req(
+            "reason",
+            Kind::Text,
+            "Qué necesitás ver y para qué, en una frase.",
+        )],
+        example: r#"{"reason":"Para leer el error completo que mencionás."}"#,
     },
     Spec {
         name: "remember",
@@ -1756,6 +1770,7 @@ mod tests {
         for name in [
             "load_actions",
             "ask_user",
+            "request_screen",
             "find_components",
             "dry_run_workflow",
         ] {

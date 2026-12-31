@@ -105,7 +105,7 @@ Type in the bottom field and send with Enter or the send button. Boetos streams 
 
 **Images.** Paste, drop or pick up to 4 images: you see them before sending and can remove them. They are sent without metadata (location included). You are warned if the chosen model does not accept images. The model only receives the ones in your last message: to have it look at an earlier one, select **Attach again**. They are deleted with the chat.
 
-**Look at my screen.** The screen button opens the system picker: choose a monitor or a window, crop if you like and see exactly what will be attached. Nothing is sent until you send the message, and Boetos windows are left out of the capture.
+**Look at my screen.** The screen button opens the system picker: choose a monitor or a window, crop if you like and see exactly what will be attached. Nothing is sent until you send the message, and Boetos windows are left out of the capture. When Boetos needs to see something, it asks with a button in the chat: it cannot capture on its own, not even in Automatic.
 
 ### When Boetos asks you questions
 

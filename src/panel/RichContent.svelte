@@ -9,6 +9,7 @@
   import FilesCard from './FilesCard.svelte';
   import { splitToolNotes, type Segment } from '../shared/tool-notes';
   import QuestionFlow from './QuestionFlow.svelte';
+  import { t } from '../shared/i18n.svelte';
 
   /**
    * Mensaje del agente: su texto en Markdown, aparte las herramientas que usó y, si preguntó,
@@ -16,7 +17,7 @@
    * descartó; `onanswer` envía las respuestas (devuelve `true` si salieron); `running` marca
    * el borrador en vivo: sus preguntas esperan a que termine, sus tarjetas ya se pueden decidir.
    */
-  let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo }: {
+  let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo, oncapture }: {
     source: string;
     running?: boolean;
     statusOf?: (blockId: string) => BlockStatus | undefined;
@@ -25,11 +26,13 @@
     proposalOf?: (id: string) => ProposalStatus | undefined;
     onresolve?: (block: ProposalBlock, decision: ProposalButton, secrets: Record<string, string>, assign: boolean) => Promise<boolean> | boolean;
     onundo?: (changeId: string) => Promise<boolean> | boolean;
+    /** El agente pide ver la pantalla: solo se captura si la persona toca el botón. */
+    oncapture?: () => void;
   } = $props();
 
-  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock };
+  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock } | { kind: 'capture'; reason: string };
   const segments = $derived(splitBlocks(source).flatMap((part): Part[] =>
-    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' || part.kind === 'proposal' || part.kind === 'change' || part.kind === 'files' ? [part] : []));
+    typeof part === 'string' ? splitToolNotes(part) : part.kind === 'questions' || part.kind === 'proposal' || part.kind === 'change' || part.kind === 'files' || part.kind === 'capture' ? [part] : []));
 </script>
 
 {#each segments as segment, index (index)}
@@ -46,6 +49,11 @@
   {:else if segment.kind === 'proposal'}
     <ProposalCard block={segment.block} status={proposalOf?.(segment.block.id)}
       onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />
+  {:else if segment.kind === 'capture'}
+    <div class="capture-request" data-testid="panel:capture-request">
+      <p><strong>{t('capture.request')}</strong> {segment.reason}</p>
+      <button type="button" class="reply-version" disabled={running || !oncapture} onclick={oncapture}>{t('capture.button')}</button>
+    </div>
   {:else if segment.kind === 'files'}
     <FilesCard block={segment.block} />
   {:else if segment.kind === 'change'}
@@ -56,6 +64,8 @@
 {/each}
 
 <style>
+  .capture-request { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+  .capture-request p { margin: 0 0 6px; }
   .tool-note { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 4px 0; padding: 3px 10px 3px 8px; color: var(--muted); font-size: .78rem; line-height: 1.3; background: rgba(120, 220, 230, .08); border: 1px solid rgba(120, 220, 230, .22); border-radius: 999px; user-select: none; }
   .tool-note span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool-note :global(svg) { flex: none; color: var(--aqua); }

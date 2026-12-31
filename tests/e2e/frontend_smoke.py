@@ -1060,7 +1060,8 @@ def file_changes(browser, shots):
 def image_attachments(browser, shots):
     """Elige y pega una imagen, la ve, la quita, avisa si el modelo no las admite y la envía."""
     conversations = [{"id": "c1", "title": "Fotos", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}]
-    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages={"c1": []}, view=None)
+    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages={"c1": [{"id": "pide", "conversation_id": "c1", "ordinal": 1,
+        "role": "assistant", "content": '```boetos-capture\n{"reason":"Leer el error"}\n```'}]}, view=None)
     strip = page.get_by_test_id("panel:attachments")
     paste = """async () => {
         const canvas = Object.assign(document.createElement('canvas'), {width: 3000, height: 20});
@@ -1120,6 +1121,14 @@ def image_attachments(browser, shots):
     assert strip.locator("img").evaluate("(img) => [img.naturalWidth, img.naturalHeight]") == [200, 100]
     calls = [i["args"]["active"] for i in page.evaluate("invocations") if i["command"] == "set_capture_exclusion"]
     assert calls == [True, False], calls
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    # El pedido del agente no captura nada hasta que la persona toca el botón.
+    request = page.get_by_test_id("panel:capture-request")
+    expect(request).to_contain_text("Leer el error")
+    expect(page.get_by_test_id("panel:capture")).to_have_count(0)
+    request.get_by_role("button", name="Mirá mi pantalla").click()
+    expect(page.get_by_test_id("panel:capture")).to_be_visible()
     page.context.close()
 
 
