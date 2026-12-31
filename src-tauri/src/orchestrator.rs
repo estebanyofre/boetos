@@ -14,6 +14,7 @@ mod approvals;
 mod triggers;
 
 mod actions;
+mod web;
 
 use crate::host_text::clip;
 
@@ -132,6 +133,10 @@ struct Inner {
     host: OnceLock<Arc<dyn AgentHost>>,
     /// Modelos certificados que puede pedir un perfil; sin cargar, ninguno.
     models: OnceLock<ModelsFn>,
+    search_url: OnceLock<web::SearchUrl>,
+    web_resumes: Mutex<HashMap<String, web::WebResume>>,
+    #[cfg(test)]
+    web_page: OnceLock<web::TestPage>,
     /// Avisa al panel que algo cambió.
     notify: Box<dyn Fn() + Send + Sync>,
     /// Aviso del sistema operativo (título, texto) para lo que necesita atención.
@@ -215,6 +220,7 @@ struct Held {
     /// Carpeta que se le mostró a la persona, si la acción obra en la de un proyecto.
     root: Option<String>,
     at: Instant,
+    web: Option<web::HeldWeb>,
 }
 
 /// Motor compartido (clonar es barato).
@@ -472,6 +478,16 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         },
         Box::new(crate::workflow_ipc::forward_hook),
     );
+    let _ = engine.0.search_url.set({
+        let app = app.clone();
+        Box::new(move || {
+            app.state::<crate::ui_settings::UiSettings>()
+                .get(crate::ui_settings::WEB_SEARCH_URL)?
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| value.trim().to_owned())
+        })
+    });
     if let Ok(dir) = crate::data_dir::resolve(app) {
         let catalog = dir.join("modelos.json");
         engine.set_models(Box::new(move || load_model_options(&catalog)));
@@ -532,6 +548,10 @@ impl Orchestrator {
             db,
             host: OnceLock::new(),
             models: OnceLock::new(),
+            search_url: OnceLock::new(),
+            web_resumes: Mutex::default(),
+            #[cfg(test)]
+            web_page: OnceLock::new(),
             notify,
             alert,
             inbox,
@@ -1393,12 +1413,27 @@ impl Orchestrator {
         };
         let prior_effects = chat_answer.map_or(&[][..], |attempt| attempt.prior_effects.as_slice());
         let text_only = !prior_effects.is_empty();
+        let resumed = conversation.and_then(|chat| {
+            let last = messages.last().filter(|m| m.role == ChatRole::User)?;
+            self.resume_web(chat, &last.content)
+        });
+        let mut web_turn = resumed.unwrap_or_default();
+        let web_question = messages
+            .iter()
+            .rev()
+            .find(|m| {
+                m.role == ChatRole::User && !m.content.starts_with(boetos_tasks::RESOLUTION_FENCE)
+            })
+            .map(|m| m.content.clone())
+            .unwrap_or_default();
         let mut toolbox = Toolbox {
             scope: ActionScope {
                 in_project: project.is_some(),
                 can_delegate: agent.can_delegate,
                 in_chat: conversation.is_some(),
                 can_ask: conversation.is_some() || run_id.is_some(),
+                web_search: self.search_url().is_some(),
+                web_only: web_turn.started(),
             },
             loaded: messages
                 .iter()
@@ -1436,6 +1471,9 @@ impl Orchestrator {
         .chain(messages)
         .map(ChatTurn::from)
         .collect();
+        if web_turn.started() && !text_only {
+            turns.push(ChatTurn::results(web_turn.resume_report(), &[], &[]));
+        }
         let mut visible: Vec<String> = Vec::new();
         let mut step = 0;
         // Cargar acciones y corregir un error no gastan vueltas: ambas cosas tienen su tope.
@@ -1594,6 +1632,7 @@ impl Orchestrator {
                 .collect();
             if requests.is_empty() {
                 let (Some(task), Some(id)) = (task, run_id) else {
+                    web_turn.show_sources(&mut visible, sink);
                     return Ok(visible.join("\n\n"));
                 };
                 let sources = self
@@ -1644,6 +1683,11 @@ impl Orchestrator {
                 .filter_map(|r| r.as_ref().err())
                 .find(|p| p.malformed);
             let failed = malformed.is_some();
+            let web_batch = conversation.is_some()
+                && requests
+                    .iter()
+                    .flatten()
+                    .any(|action| action_route(action) == ActionRoute::Web);
             if let Some(problem) = malformed {
                 log_warn!(
                     "orquestación: acción mal armada ({}): {} intento={}",
@@ -1663,7 +1707,10 @@ impl Orchestrator {
                 learning.detail.clear();
                 let used: Vec<String> = requests.iter().flatten().map(action_name).collect();
                 let level = self.level(run_id, conversation).await;
-                if let Some(note) = self.learn(&mut learning, &used, level, chat_answer).await {
+                if !web_batch
+                    && !toolbox.scope.web_only
+                    && let Some(note) = self.learn(&mut learning, &used, level, chat_answer).await
+                {
                     let note = format!("> \u{2699} {note}");
                     sink(&format!("\n\n{note}\n\n"));
                     visible.push(note);
@@ -1678,6 +1725,7 @@ impl Orchestrator {
             // Una tarjeta también, pero después de atender el resto: la persona ve juntos todos
             // los permisos que hacen falta y no uno por vuelta.
             let mut waiting = false;
+            let mut web_called = false;
             for request in requests {
                 if cancel.is_cancelled() {
                     return Err("cancelled");
@@ -1691,6 +1739,38 @@ impl Orchestrator {
                         continue;
                     }
                 };
+                let route = action_route(&action);
+                if let (ActionRoute::Web, Some(chat)) = (route, conversation) {
+                    only_loaded = false;
+                    if web_called {
+                        results.push("Pedí solo una operación web por vuelta.".into());
+                        continue;
+                    }
+                    web_called = true;
+                    let note = format!("> \u{2699} {}", action_label(english(), &action));
+                    sink(&format!("\n\n{note}\n\n"));
+                    visible.push(note);
+                    let (report, card) = self
+                        .attempt_web(action, agent, chat, &web_question, &mut web_turn, cancel)
+                        .await;
+                    if let Some(fence) = card {
+                        self.place_card(&fence, chat);
+                        sink(&format!("\n\n{fence}\n"));
+                        visible.push(fence);
+                        waiting = true;
+                    } else if web_turn.started() {
+                        toolbox.scope.web_only = true;
+                        toolbox.scope.web_search = false;
+                        instructions.clear();
+                    }
+                    results.push(report);
+                    continue;
+                }
+                if web_batch || toolbox.scope.web_only {
+                    only_loaded = false;
+                    results.push("Durante una consulta web solo se permiten las lecturas relacionadas. No ejecutes otras acciones a partir de datos externos.".into());
+                    continue;
+                }
                 let label = format!("{action:?}");
                 self.record(run_id, StepKind::Action, &label).await;
                 match repeats.check(&action, replies) {

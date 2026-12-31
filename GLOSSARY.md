@@ -32,6 +32,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
 | Servidor MCP | Programa local que Boetos lanza, aislado o en modo de confianza, o servicio remoto por HTTP que ofrece herramientas. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
+| Fuente web leída | Dirección final de una página pública que el agente leyó con éxito; aparece en «Páginas leídas» del panel y del teléfono. Un candidato de SearXNG todavía no es una fuente leída. |
 | Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
 | Tope de ejecución | Tiempo y tokens máximos de cada ejecución de un agente o respuesta del chat. Al pasarse, se detiene con un error claro. |
 | Retención | Días de actividad terminada que se conservan. De fábrica, todo. No alcanza a mensajes, memorias ni chats fijados. |

@@ -17,6 +17,7 @@ mod openai;
 mod prompt;
 mod recorded;
 mod sse;
+pub mod web;
 
 use std::{fmt, time::Instant};
 

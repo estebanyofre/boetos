@@ -37,9 +37,10 @@ export type BlockSegment =
   | { kind: 'change'; block: ChangeBlock }
   | { kind: 'files'; block: FilesBlock }
   | { kind: 'resolution'; resolution: Resolution }
-  | { kind: 'capture'; reason: string };
+  | { kind: 'capture'; reason: string }
+  | { kind: 'sources'; urls: string[] };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -74,6 +75,10 @@ function parse(kind: string, json: string): BlockSegment | undefined {
     if (kind === 'capture') {
       const reason = (value as { reason?: unknown } | null)?.reason;
       if (isText(reason)) return { kind: 'capture', reason };
+    }
+    if (kind === 'sources' && Array.isArray(value) && value.length > 0 && value.length <= 4
+        && value.every((url) => isText(url) && /^https?:\/\/\S+$/.test(url))) {
+      return { kind: 'sources', urls: value };
     }
     if (kind === 'answers' && isAnswerBlock(value)) return { kind: 'answers', answers: value };
     if (kind === 'proposal') {
@@ -170,11 +175,12 @@ export function answersOf(content: string): AnswerBlock | undefined {
 
 /**
  * Texto para leer en voz alta o resumir: cambia cada bloque por sus preguntas en prosa
- * (las preguntas) o por una lista corta (las respuestas), sin JSON.
+ * (las preguntas) o por una lista corta (las respuestas), sin JSON. `includeSources`
+ * conserva las direcciones para copiar o exportar, no para la voz.
  */
-export function blocksAsText(content: string): string {
+export function blocksAsText(content: string, includeSources = false): string {
   const { text, images } = splitImages(content);
-  if (images.length) return [blocksAsText(text), `[img × ${images.length}]`].filter(Boolean).join('\n');
+  if (images.length) return [blocksAsText(text, includeSources), `[img × ${images.length}]`].filter(Boolean).join('\n');
   return splitBlocks(content).map((segment) => {
     if (typeof segment === 'string') return segment;
     if (segment.kind === 'questions') return segment.block.questions.map((q) => q.question).join('\n');
@@ -183,6 +189,7 @@ export function blocksAsText(content: string): string {
     if (segment.kind === 'resolution') return segment.resolution.text;
     if (segment.kind === 'capture') return segment.reason;
     if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
+    if (segment.kind === 'sources') return includeSources ? segment.urls.map((url) => `- ${url}`).join('\n') : '';
     return segment.answers.answers.map((a) => [...a.selected, a.other].filter(Boolean).join(', ')).join('\n');
   }).join('\n');
 }

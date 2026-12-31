@@ -1,11 +1,22 @@
 // Estado del chat del panel (TK #96): cada respuesta, borrador y error es de su conversación.
-import { resolutionOf } from '../../src/shared/questions.ts';
+import { blocksAsText, resolutionOf, splitBlocks } from '../../src/shared/questions.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversationApi } from '../../src/panel/conversation-api.ts';
 import { ConversationSync, PAGE, STEP } from '../../src/panel/conversations.svelte.ts';
 import type { Conversation, Message } from '../../src/shared/ipc.generated.ts';
 import { conversationMessageMarkdown } from '../../src/panel/conversation-markdown.ts';
+
+test('las citas web usan solo bloques de fuentes válidos y se copian sin leerlas en voz alta', () => {
+  const url = 'https://fake.invalid/leida';
+  const fence = '```boetos-sources\n' + JSON.stringify([url]) + '\n```';
+  const content = 'Listo.\n\n' + fence;
+  assert.deepEqual(splitBlocks(fence), [{ kind: 'sources', urls: [url] }]);
+  assert.equal(blocksAsText(content).trim(), 'Listo.');
+  assert.match(conversationMessageMarkdown(content), /- https:\/\/fake\.invalid\/leida/);
+  const invalid = fence.replace(url, 'file:///tmp/no');
+  assert.deepEqual(splitBlocks(invalid), [invalid]);
+});
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 

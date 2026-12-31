@@ -105,6 +105,16 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 
 **Imágenes.** Pegá, arrastrá o elegí hasta 4 imágenes: las ves antes de enviarlas y podés quitarlas. Se envían sin metadatos (tampoco la ubicación). Si el modelo elegido no admite imágenes, se avisa. El modelo recibe solo las del último mensaje: para que vuelva a mirar una anterior, tocá **Adjuntar de nuevo**. Se borran con el chat.
 
+**La web.** Pegá una dirección HTTP o HTTPS pública y pedile que lea la página: no hace
+falta instalar nada. Las direcciones locales o privadas están bloqueadas. Para buscar
+por palabras, habilitá JSON en tu instancia **SearXNG** e ingresá su dirección en
+**Ajustes › Web**. Ahí ves qué instancia recibe las consultas y podés cambiarla o apagar
+la búsqueda. La consulta se comparte con esa instancia y los motores que configuraste
+en ella. En **Manual** ves la consulta exacta y la instancia antes de aprobar; con los
+otros niveles se trata como lectura. **Páginas leídas**, en el panel y el teléfono,
+muestra las direcciones que Boetos abrió y pudo leer. Si no hay resultados, falla la
+red o no se puede leer la página, Boetos te avisa.
+
 **Mirá mi pantalla.** El botón de la pantalla abre el selector del sistema: elegís un monitor o una ventana, recortás si querés y ves exactamente lo que se va a adjuntar. Nada se envía hasta que mandás el mensaje, y las ventanas de Boetos no salen en la captura. Si Boetos necesita ver algo, te lo pide con un botón en el chat: no puede capturar por su cuenta, tampoco en Automático. Desde el teléfono también podés adjuntar fotos al mensaje.
 
 ### Cuando Boetos te pregunta

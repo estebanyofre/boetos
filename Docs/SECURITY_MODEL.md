@@ -1,6 +1,6 @@
 # Seguridad y privacidad
 
-En el MVP, el host Rust media toda operación sensible. En la revisión, el modelo recibe únicamente el diff revisado por el usuario y devuelve texto estructurado; no dispone de herramientas, ejecución de comandos, acceso al repositorio ni escritura en disco, y su salida se valida en Rust antes de confirmarse ([Calidad](QUALITY_AND_EVALS.md)). En la conversación, el agente principal recibe además el historial, las skills aprobadas y los resultados de sus acciones; sus efectos sobre archivos, red o procesos pasan por servidores MCP y workflows ([estado de cada integración](#estado-de-las-integraciones)).
+En el MVP, el host Rust media toda operación sensible. En la revisión, el modelo recibe únicamente el diff revisado por el usuario y devuelve texto estructurado; no dispone de herramientas, ejecución de comandos, acceso al repositorio ni escritura en disco, y su salida se valida en Rust antes de confirmarse ([Calidad](QUALITY_AND_EVALS.md)). En la conversación, el agente principal recibe además el historial, las skills aprobadas y los resultados de sus acciones; sus efectos sobre archivos, red o procesos pasan por acciones de chat, servidores MCP y workflows ([estado de cada integración](#estado-de-las-integraciones)).
 
 | Riesgo | Control de diseño |
 |---|---|
@@ -39,7 +39,7 @@ Esta es la única tabla de aprobaciones; los demás documentos enlazan acá. La 
 | Qué hace la acción | Manual | Semiautomático (de fábrica) | Automático |
 |---|---|---|---|
 | Nada sobre datos ni servicios (buscar un componente, cargar acciones, preguntarle a la persona) | Libre | Libre | Libre |
-| Leer (memoria, proyectos, ajustes, herramienta MCP declarada de solo lectura) | Pregunta cada vez | Libre | Libre |
+| Leer (memoria, proyectos, ajustes, búsqueda/lectura web, herramienta MCP declarada de solo lectura) | Pregunta cada vez | Libre | Libre |
 | Cambiar, avisar o gastar | Pregunta cada vez | Pregunta: esta vez, siempre o rechazar | Libre |
 | Enviar o invitar a terceros con una herramienta MCP ([ADR-0017](adr/0017-conectores-por-mcp-y-envio-con-aprobacion.md); se reconoce por el nombre) | Pregunta cada vez | Pregunta cada vez, sin «siempre» | **Pregunta cada vez, sin «siempre»**; un workflow no puede |
 | Agregar, quitar o cambiar servidores y herramientas MCP; cambiar la dirección del proveedor | Pregunta cada vez | Pregunta cada vez, sin «siempre» | Libre |
@@ -84,6 +84,27 @@ Un intento con efectos se registra antes de delegar al host. Un reintento puede 
 **Workflows propuestos por el agente (TK #56).** Cualquier agente puede buscar componentes, validar y proponer; ensayar, correr y pausar piden un chat con la persona, y un paso de un workflow no puede nada de esto. Si el nivel exige aprobación ([tabla](#aprobaciones)), la tarjeta muestra un resumen generado desde la definición (disparadores, lecturas, escrituras, envíos, riesgo, costo y permisos declarados) y nunca redactado por el modelo. Ensayar una definición no guardada la deja como borrador del agente (sin aprobar ni activar). El texto del modelo nunca aprueba: la decisión llega por `proposal_resolve` desde el panel.
 
 **Archivos, red y MCP en workflows (TK #59).** Las rutas de `file.*` se canonicalizan antes de compararlas con `permissions.fs` (sin `..`, sin enlaces que escapen; leer vale en carpetas de lectura o escritura, escribir solo en las de escritura; tope de 1 MiB; `file.delete` es destructivo y no borra carpetas con contenido). `http.request` y `rss.read` exigen el dominio de cada URL en `permissions.net` (exacto o `*.dominio`), sin credenciales en la URL; las redirecciones se siguen a mano y cada destino se vuelve a comprobar, y ninguna cabecera propia viaja a otro origen (esquema, host y puerto); una redirección de `https` a `http` se rechaza. Plazo de 60 s como máximo, 1 MiB de respuesta, sin proxy del sistema. `mcp.call` y `mcp.query` fijan servidor y herramienta en la definición (una expresión se rechaza al validar), exigen el par `servidor:herramienta` en `permissions.mcp` y pasan por la misma `ToolGateway` del agente: la herramienta debe estar habilitada y permitida para ese workflow al activarlo, o con «siempre» del agente (si el descriptor cambió, deja de valer). `mcp.query` además solo acepta herramientas que el servidor declara de solo lectura (una pista, no una garantía: por eso es lo único permitido como sonda). Todo lo que vuelve de la red, de MCP o de `file.read` se marca como no confiable. El webhook local (TK #62) escucha solo en `127.0.0.1:47821` y exige el token del workflow (en el almacén del SO; se genera y se reemplaza desde la ventana, que lo muestra una sola vez; sin token generado responde 401 y el cuerpo se valida contra los `inputs`). La carpeta vigilada solo mira rutas declaradas en `permissions.fs`. El permiso de un workflow con MCP (TK #67 y #94) se da al activarlo y vale solo para él: no le da «siempre» al agente. Las pausas `human.*` (TK #66) solo se responden desde la ventana de workflows o la tarjeta del panel (`workflow_answer`; el avatar solo sabe si hay alguna): el agente no puede contestarlas, y vencidas siguen por `expired`, nunca por el puerto de aprobación.
+
+## Búsqueda y lectura de la web
+
+Solo la persona puede cambiar o apagar la búsqueda. SearXNG está apagado hasta que
+indique su instancia: puede elegir una dirección de su red local. La instancia y los
+motores que use reciben la consulta, nunca el historial. La dirección elegida nunca
+viene del modelo. No se sigue una redirección de búsqueda a un destino distinto.
+
+Para leer páginas, el anfitrión no usa proxy, cookies ni credenciales. Chequea cada IP
+literal y resuelve cada nombre antes de conectar; la conexión usa las mismas direcciones
+comprobadas, también tras una redirección. Si hay una dirección no pública, se rechaza
+todo el salto. Se incluyen IPv6, IPv4 mapeada y rangos reservados o de transición. No
+se sigue una redirección de HTTPS a HTTP. La excepción de la instancia de búsqueda no
+se aplica a las páginas que devuelve.
+
+La página no ejecuta código ni carga recursos. Su texto y los candidatos de búsqueda
+llegan marcados como datos externos. En esa respuesta el anfitrión impide otras acciones
+y restringe las lecturas siguientes a candidatos del buscador o a direcciones de la
+pregunta. El texto extraído no se guarda como resultado de una tarjeta; las citas guardan
+solo la dirección final de las lecturas exitosas. El contenido ajeno todavía puede
+inducir a una respuesta incorrecta. Ver [protocolo](AGENT_PROTOCOL.md#buscar-y-leer-la-web).
 
 ## Búsqueda y exportación de chats
 

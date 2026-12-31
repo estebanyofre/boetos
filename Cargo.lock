@@ -583,6 +583,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "boetos-review",
+ "dom_query",
  "httpdate",
  "reqwest",
  "serde",

@@ -5,8 +5,8 @@ use super::*;
 
 /// Pestañas de Ajustes que el agente puede pedir abrir.
 const TABS: &[&str] = &[
-    "system", "voice", "provider", "agents", "memory", "projects", "triggers", "skills", "mcp",
-    "avatar", "review", "profiles",
+    "system", "voice", "provider", "web", "agents", "memory", "projects", "triggers", "skills",
+    "mcp", "avatar", "review", "profiles",
 ];
 
 /// Permiso «siempre» de cambiar un ajuste.

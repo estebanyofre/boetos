@@ -20,6 +20,9 @@ use crate::{
 
 type Reply<T> = Result<T, &'static str>;
 
+/// Dirección de la instancia SearXNG; solo la persona puede elegirla o apagarla.
+pub const WEB_SEARCH_URL: &str = "web.search_url";
+
 /// Claves que este almacén guarda; el resto de los ajustes tiene su propio dueño.
 pub const KEYS: &[&str] = &[
     "sounds.on",
@@ -47,6 +50,9 @@ impl UiSettings {
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
         map.retain(|key, value| {
+            if key == WEB_SEARCH_URL {
+                return search_url(value).is_ok();
+            }
             settings_registry::spec(key)
                 .is_some_and(|spec| settings_registry::normalize(spec, value, &[]).is_ok())
                 && KEYS.contains(&key.as_str())
@@ -71,12 +77,16 @@ impl UiSettings {
     /// es de este almacén o el valor no cumple; un fallo de disco se registra y el valor rige
     /// igual hasta cerrar la app.
     pub fn set(&self, key: &str, value: &Value) -> Result<Value, String> {
-        if !KEYS.contains(&key) {
-            return Err(format!("«{key}» no es un ajuste de interfaz."));
-        }
-        let spec = settings_registry::spec(key).ok_or_else(|| format!("«{key}» no existe."))?;
-        debug_assert_eq!(spec.sensitivity, Sensitivity::Immediate);
-        let value = settings_registry::normalize(spec, value, &[])?;
+        let value = if key == WEB_SEARCH_URL {
+            search_url(value)?
+        } else {
+            if !KEYS.contains(&key) {
+                return Err(format!("«{key}» no es un ajuste de interfaz."));
+            }
+            let spec = settings_registry::spec(key).ok_or_else(|| format!("«{key}» no existe."))?;
+            debug_assert_eq!(spec.sensitivity, Sensitivity::Immediate);
+            settings_registry::normalize(spec, value, &[])?
+        };
         let mut map = self
             .map
             .lock()
@@ -92,6 +102,16 @@ impl UiSettings {
         }
         Ok(value)
     }
+}
+
+/// Normaliza texto de Ajustes: vacío apaga la búsqueda, o una URL válida la
+/// limita a la instancia elegida. Rechaza tipos distintos de texto y URL inválidas.
+fn search_url(value: &Value) -> Result<Value, String> {
+    let address = value.as_str().ok_or("se necesita una dirección")?.trim();
+    if !address.is_empty() {
+        boetos_provider::web::configured_search(address)?;
+    }
+    Ok(Value::String(address.to_owned()))
 }
 
 /// Registra el almacén en el directorio de datos.
@@ -134,6 +154,9 @@ pub fn ui_settings_set(
     };
     for (key, value) in &patch {
         if let Err(reason) = store.set(key, value) {
+            if key == WEB_SEARCH_URL {
+                return Err("invalid");
+            }
             log_warn!("ajustes de interfaz: se ignoró «{key}»: {reason}");
         }
     }
@@ -164,9 +187,23 @@ mod tests {
         let store = UiSettings::open(Some(file.clone()));
         store.set("panel.size", &json!("large")).unwrap();
         store.set("listen.silence_seconds", &json!(4)).unwrap();
+        let endpoint = json!("http://127.0.0.1:8888");
+        store.set(WEB_SEARCH_URL, &endpoint).unwrap();
+        assert!(
+            store
+                .set(WEB_SEARCH_URL, &json!("http://user:pass@127.0.0.1:8888"))
+                .is_err()
+        );
+        assert!(settings_registry::refusal(WEB_SEARCH_URL).is_some());
         let again = UiSettings::open(Some(file.clone()));
         assert_eq!(again.get("panel.size"), Some(json!("large")));
         assert_eq!(again.get("listen.silence_seconds"), Some(json!(4)));
+        assert_eq!(again.get(WEB_SEARCH_URL), Some(endpoint));
+        again.set(WEB_SEARCH_URL, &json!("")).unwrap();
+        assert_eq!(
+            UiSettings::open(Some(file.clone())).get(WEB_SEARCH_URL),
+            Some(json!(""))
+        );
         std::fs::write(
             &file,
             r#"{"panel.size":"huge","chat.model":"x","sounds.on":true}"#,

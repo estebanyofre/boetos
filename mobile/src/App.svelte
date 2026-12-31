@@ -705,7 +705,7 @@
               {#if message.error_code} · {errorText(message.error_code)}{/if}
             </p>
           {/if}
-          <Rich content={message.content} {proposals} {questions}
+          <Rich content={message.content} {proposals} {questions} showSources={message.role === 'assistant'}
             onanswer={!responding && !incomplete ? (answers) => send(answers) : undefined}
             ondecide={!responding ? decide : undefined} />
           {#if conversation.canRead(message)}
@@ -719,7 +719,7 @@
       {#if current.sending}
         <Mascot size={56} pose="thinking" />
         <div class="message assistant" aria-busy="true">
-          <Rich content={conversation.visibleDraft(current.draft) || t('thinking')} {proposals} {questions} />
+          <Rich content={conversation.visibleDraft(current.draft) || t('thinking')} {proposals} {questions} showSources />
         </div>
       {/if}
     </div>
