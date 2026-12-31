@@ -444,7 +444,7 @@ mod tests {
         let mut shortcuts = started(file.clone(), Default::default(), &system);
         for (value, code) in [
             (NEW, "busy"),
-            ("Control+Shift+KeyM", "duplicate"),
+            ("CommandOrControl+Shift+KeyM", "duplicate"),
             ("Shift+KeyA", "invalid"),
             ("KeyA", "invalid"),
             ("Control+Nada", "invalid"),
