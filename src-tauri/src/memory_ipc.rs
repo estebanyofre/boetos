@@ -1,9 +1,8 @@
 //! Memoria persistente: ver, agregar a mano, cambiar la duración, relacionar y borrar (solo panel).
 
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use crate::clock::unix_now;
+
+use std::sync::Arc;
 
 use boetos_tasks::{
     Memory, MemoryCategory, MemoryDraft, MemoryLink, Origin, RepositoryError, SqliteRepository,
@@ -26,12 +25,6 @@ pub struct MemoryService {
 pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(MemoryService { db });
     Ok(())
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 /// Segunda barrera además de la capability.
@@ -74,7 +67,7 @@ fn link_view(link: MemoryLink) -> MemoryLinkView {
 
 impl MemoryService {
     async fn board(&self) -> Reply<MemoryBoard> {
-        let at = now();
+        let at = unix_now();
         Ok(MemoryBoard {
             items: self
                 .db
@@ -98,7 +91,7 @@ impl MemoryService {
     /// Aplica la operación y devuelve el tablero vigente. Lo agregado a mano
     /// no tiene conversación de origen.
     async fn manage(&self, request: MemoryAction) -> Reply<MemoryBoard> {
-        let at = now();
+        let at = unix_now();
         match request {
             MemoryAction::List => {
                 self.db.purge_expired_memories(at).await.map_err(storage)?;

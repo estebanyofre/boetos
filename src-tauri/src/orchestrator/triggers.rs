@@ -98,11 +98,13 @@ impl Orchestrator {
     /// reloj (así alcanza los que vencieron con la PC suspendida).
     pub(super) async fn run_reminders(&self) {
         loop {
-            self.ring_due_reminders(now()).await;
+            self.ring_due_reminders(unix_now()).await;
             let next = self.0.db.pending_reminders().await.ok();
             let wait = next
                 .and_then(|pending| pending.first().map(|r| r.at))
-                .map_or(TICK_SECS, |at| at.saturating_sub(now()).clamp(1, TICK_SECS));
+                .map_or(TICK_SECS, |at| {
+                    at.saturating_sub(unix_now()).clamp(1, TICK_SECS)
+                });
             tokio::select! {
                 () = self.0.root.cancelled() => return,
                 () = self.0.reminders.notified() => {}
@@ -184,7 +186,7 @@ impl Orchestrator {
     /// de llegar acá. Si falla el almacenamiento, lo registra y omite los hooks de agentes.
     pub(super) async fn fire_event(&self, event: &str, detail: &str) {
         (self.0.forward_hook)(event, detail);
-        let hooks = match self.0.db.claim_hooks(event.to_owned(), now()).await {
+        let hooks = match self.0.db.claim_hooks(event.to_owned(), unix_now()).await {
             Ok(hooks) => hooks,
             Err(error) => {
                 log_warn!("orquestación: no se pudieron leer los hooks: {error}");
@@ -192,7 +194,7 @@ impl Orchestrator {
             }
         };
         for hook in hooks {
-            if !self.allow_automatic(now()) {
+            if !self.allow_automatic(unix_now()) {
                 log_warn!(
                     "orquestación: tope horario alcanzado; se omite el hook «{}»",
                     hook.name
@@ -272,9 +274,18 @@ impl Orchestrator {
                 None => return Err(format!("No existe el agente «{name}».")),
             }
         }
-        match self.0.db.create_trigger(draft, Origin::Agent, now()).await {
+        match self
+            .0
+            .db
+            .create_trigger(draft, Origin::Agent, unix_now())
+            .await
+        {
             Ok(trigger) => {
-                let _ = self.0.db.set_trigger(trigger.id, true, true, now()).await;
+                let _ = self
+                    .0
+                    .db
+                    .set_trigger(trigger.id, true, true, unix_now())
+                    .await;
                 self.changed();
                 Ok("Creado y activo.".into())
             }

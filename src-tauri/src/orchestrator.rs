@@ -15,6 +15,8 @@ mod triggers;
 
 mod actions;
 
+use crate::clock::unix_now;
+
 use actions::source_label;
 use triggers::{TICK_SECS, trigger_draft};
 
@@ -27,7 +29,7 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use crate::contract::{AVATAR_LABEL, DELEGATION_STAGE_EVENT};
@@ -400,12 +402,6 @@ fn action_name(action: &Action) -> String {
         .unwrap_or_default()
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 fn clip(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(max).collect();
     if text.chars().count() > max {
@@ -417,12 +413,12 @@ fn clip(text: &str, max: usize) -> String {
 /// Registra el motor, marca como fallidas las ejecuciones que quedaron vivas
 /// y arranca el reloj de schedules. Debe ir después de `chat_ipc::setup`.
 pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
-    let opened_at = now();
+    let opened_at = unix_now();
     tauri::async_runtime::block_on(async {
-        db.ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), now())
+        db.ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), unix_now())
             .await?;
-        let stale = db.fail_interrupted_runs(now()).await?;
-        db.purge_expired_memories(now()).await?;
+        let stale = db.fail_interrupted_runs(unix_now()).await?;
+        db.purge_expired_memories(unix_now()).await?;
         if stale > 0 {
             log_warn!(
                 "orquestación: {stale} ejecución(es) quedaron a medias y se marcaron fallidas"
@@ -495,7 +491,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
                 () = tokio::time::sleep(Duration::from_secs(TICK_SECS)) => {}
             }
             // Un pánico en una vuelta no puede dejar sin schedules al resto del día.
-            if AssertUnwindSafe(ticker.tick(now(), opened_at))
+            if AssertUnwindSafe(ticker.tick(unix_now(), opened_at))
                 .catch_unwind()
                 .await
                 .is_err()
@@ -639,7 +635,7 @@ impl Orchestrator {
     pub async fn main_agent(&self) -> Result<Agent, &'static str> {
         self.0
             .db
-            .ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), now())
+            .ensure_main_agent(MAIN_NAME.into(), MAIN_PROMPT.into(), unix_now())
             .await
             .map_err(|_| "storage")
     }
@@ -685,7 +681,7 @@ impl Orchestrator {
         let run = self
             .0
             .db
-            .create_run(agent_id, parent, source, goal, authority, now())
+            .create_run(agent_id, parent, source, goal, authority, unix_now())
             .await
             .map_err(|e| match e {
                 RepositoryError::InvalidInput => "invalid_input",
@@ -790,7 +786,7 @@ impl Orchestrator {
         let closed = self
             .0
             .db
-            .finish_run(id.to_owned(), state, result, error, now())
+            .finish_run(id.to_owned(), state, result, error, unix_now())
             .await;
         if let Ok(mut live) = self.0.live.lock() {
             live.remove(id);
@@ -809,7 +805,7 @@ impl Orchestrator {
                 self.set_permit(&id, Some(permit));
                 self.0
                     .db
-                    .start_run(id.clone(), now())
+                    .start_run(id.clone(), unix_now())
                     .await
                     .unwrap_or(false)
             }
@@ -1025,7 +1021,7 @@ impl Orchestrator {
                 ));
             }
         }
-        if let Ok(memories) = self.0.db.memories(None, None, 25, now()).await
+        if let Ok(memories) = self.0.db.memories(None, None, 25, unix_now()).await
             && !memories.is_empty()
         {
             prompt.push_str("\n## Memoria (lo más reciente; usá recall para buscar más)\n");
@@ -1038,7 +1034,7 @@ impl Orchestrator {
                 ));
             }
         }
-        let now = now();
+        let now = unix_now();
         prompt.push_str(&format!(
             "\nHora local de la persona: {}. Segundos Unix UTC: {now}\n",
             boetos_tasks::local_clock(now)
@@ -1227,7 +1223,7 @@ impl Orchestrator {
             None => self
                 .0
                 .db
-                .select_profile(&agent.profile_id, &options, now())
+                .select_profile(&agent.profile_id, &options, unix_now())
                 .await
                 .map_err(|_| "profile_invalid")?,
         };
@@ -1778,7 +1774,7 @@ impl Orchestrator {
         let saved = self
             .0
             .db
-            .save_agent_skill(name, instructions, now())
+            .save_agent_skill(name, instructions, unix_now())
             .await?;
         if active {
             self.0.db.approve_skill(saved.id().to_owned()).await?;
@@ -1792,7 +1788,7 @@ impl Orchestrator {
         let stored = self
             .0
             .db
-            .append_run_step(id.to_owned(), kind, text.to_owned(), now())
+            .append_run_step(id.to_owned(), kind, text.to_owned(), unix_now())
             .await;
         if stored.is_ok() {
             self.changed();

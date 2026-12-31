@@ -5,6 +5,7 @@ mod autostart_ipc;
 mod cards;
 mod chat_ipc;
 mod chatgpt_ipc;
+mod clock;
 mod contract;
 mod conversation_ipc;
 mod credential_ipc;

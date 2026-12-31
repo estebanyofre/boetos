@@ -3,10 +3,9 @@
 //! La persona puede todo lo que puede un agente y además aprobar lo que los
 //! agentes proponen. Los identificadores los genera el host.
 
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use crate::clock::unix_now;
+
+use std::sync::Arc;
 
 use boetos_tasks::{
     Agent, AgentDraft, Origin, Project, RepositoryError, Run, RunAuthority, RunSource, RunStep,
@@ -54,12 +53,6 @@ fn storage(error: RepositoryError) -> &'static str {
         RepositoryError::RequestConflict => "conflict",
         _ => "storage",
     }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 fn agent_view(a: Agent) -> AgentView {
@@ -223,8 +216,8 @@ impl OrchestraService {
             OrchestraAction::SaveAgent { agent } => {
                 let data = draft(&agent);
                 match agent.id {
-                    Some(id) => self.db.update_agent(id, data, now()).await.map(|_| ()),
-                    None => self.db.create_agent(data, now()).await.map(|_| ()),
+                    Some(id) => self.db.update_agent(id, data, unix_now()).await.map(|_| ()),
+                    None => self.db.create_agent(data, unix_now()).await.map(|_| ()),
                 }
                 .map_err(storage)?;
             }
@@ -233,7 +226,7 @@ impl OrchestraService {
             }
             OrchestraAction::CreateTrigger { trigger } => {
                 self.db
-                    .create_trigger(trigger_draft(trigger)?, Origin::User, now())
+                    .create_trigger(trigger_draft(trigger)?, Origin::User, unix_now())
                     .await
                     .map_err(storage)?;
             }
@@ -243,7 +236,7 @@ impl OrchestraService {
                 approve,
             } => {
                 self.db
-                    .set_trigger(id, enabled, approve, now())
+                    .set_trigger(id, enabled, approve, unix_now())
                     .await
                     .map_err(storage)?;
             }
@@ -270,7 +263,7 @@ impl OrchestraService {
             OrchestraAction::AddProject { name, path } => {
                 let canonical = project_path(&path).ok_or("invalid_path")?;
                 self.db
-                    .create_project(name, display_path(&canonical), now())
+                    .create_project(name, display_path(&canonical), unix_now())
                     .await
                     .map_err(storage)?;
             }
@@ -314,9 +307,7 @@ pub fn cron_preview(
             next: Vec::new(),
         });
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let now = unix_now();
     let too_frequent = schedule
         .min_gap_secs(now, 64)
         .is_some_and(|gap| gap < boetos_tasks::MIN_INTERVAL_SECS);

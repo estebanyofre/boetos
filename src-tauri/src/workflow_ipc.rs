@@ -1,9 +1,8 @@
 //! Composición del motor con SQLite, el proveedor configurado y el IPC.
 
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use crate::clock::unix_now;
+
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
@@ -81,13 +80,6 @@ pub(crate) fn forward_hook(event: &str, detail: &str) {
 /// Lo que muestra la traza de un paso cuyo servidor pide iniciar sesión.
 const SIGN_IN_AGAIN: &str =
     "venció la sesión del servidor MCP: pedile a Boetos en el chat que vuelva a iniciar sesión";
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
 struct DesktopWorkflowHost(AppHandle, Arc<SqliteRepository>);
 
@@ -516,10 +508,7 @@ pub async fn workflow_manage(
     authorize(&window)?;
     let _edit = service.edits.lock().await;
     let db = service.db.as_ref();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = unix_now();
     match request {
         WorkflowAction::List => {}
         WorkflowAction::Get { id } => {

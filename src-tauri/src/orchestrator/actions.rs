@@ -53,7 +53,7 @@ impl Orchestrator {
         if recent.is_empty() {
             report.push_str("Archivos: ninguno modificado en los últimos 15 min.\n");
         } else {
-            let at = now();
+            let at = unix_now();
             report.push_str("Archivos modificados en los últimos 15 min:\n");
             for (path, mtime) in recent {
                 report.push_str(&format!("- {path} (hace {} s)\n", at.saturating_sub(mtime)));
@@ -271,9 +271,9 @@ impl Orchestrator {
                     profile_id: caller.profile_id.clone(),
                 };
                 let created = if temporary {
-                    db.create_temporary_agent(draft, now()).await
+                    db.create_temporary_agent(draft, unix_now()).await
                 } else {
-                    db.create_agent(draft, now()).await
+                    db.create_agent(draft, unix_now()).await
                 };
                 match created {
                     Ok(agent) => {
@@ -336,12 +336,12 @@ impl Orchestrator {
                     keep_days,
                     source_conversation_id: conversation.map(str::to_owned),
                 };
-                match db.create_memory(draft, Origin::Agent, now()).await {
+                match db.create_memory(draft, Origin::Agent, unix_now()).await {
                     Ok(memory) => {
                         let mut linked = 0;
                         for other in related {
                             if db
-                                .link_memories(memory.id.clone(), other.id, other.relation, now())
+                                .link_memories(memory.id.clone(), other.id, other.relation, unix_now())
                                 .await
                                 .is_ok()
                             {
@@ -366,7 +366,7 @@ impl Orchestrator {
                 "Aviso mostrado.".into()
             }
             Action::Remind { at, text } => {
-                let now = now();
+                let now = unix_now();
                 let Some(at) = boetos_tasks::parse_reminder_time(&at, now) else {
                     return Err("Fecha inválida: usá AAAA-MM-DD HH:MM, en hora local y en el futuro.".into());
                 };
@@ -420,7 +420,7 @@ impl Orchestrator {
             }
             Action::Recall { query, category } => {
                 let category = category.as_deref().and_then(MemoryCategory::parse);
-                match db.memories(category, query, 15, now()).await {
+                match db.memories(category, query, 15, unix_now()).await {
                     Ok(found) if found.is_empty() => "No hay memorias que coincidan.".into(),
                     Ok(found) => found
                         .iter()
@@ -430,7 +430,7 @@ impl Orchestrator {
                     Err(_) => return Err("Error de almacenamiento.".into()),
                 }
             }
-            Action::Forget { id } => match db.delete_memory(id, Origin::Agent, now()).await {
+            Action::Forget { id } => match db.delete_memory(id, Origin::Agent, unix_now()).await {
                 Ok(()) => {
                     self.changed();
                     "Memoria borrada.".into()
@@ -441,7 +441,7 @@ impl Orchestrator {
                 Err(_) => return Err("No existe esa memoria.".into()),
             },
             Action::LinkMemories { from, to, relation } => {
-                match db.link_memories(from, to, relation, now()).await {
+                match db.link_memories(from, to, relation, unix_now()).await {
                     Ok(()) => {
                         self.changed();
                         "Relación guardada.".into()
@@ -631,7 +631,7 @@ impl Orchestrator {
     fn describe_memory(memory: &Memory) -> String {
         let life = match memory.expires_at {
             None => "para siempre".to_owned(),
-            Some(at) => format!("vence en {} días", at.saturating_sub(now()) / DAY_SECS),
+            Some(at) => format!("vence en {} días", at.saturating_sub(unix_now()) / DAY_SECS),
         };
         let source = memory
             .source_conversation_id
@@ -648,7 +648,7 @@ impl Orchestrator {
 
     /// Los últimos mensajes de la conversación de la que salió una memoria.
     pub(super) async fn memory_source(&self, id: &str) -> String {
-        let Ok(memory) = self.0.db.memory(id.to_owned(), now()).await else {
+        let Ok(memory) = self.0.db.memory(id.to_owned(), unix_now()).await else {
             return "No existe esa memoria.".into();
         };
         let Some(chat) = memory.source_conversation_id else {

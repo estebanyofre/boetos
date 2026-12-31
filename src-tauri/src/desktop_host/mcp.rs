@@ -440,7 +440,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             Ok(tools) if tools.is_empty() => text.push_str(" No ofrece herramientas."),
             Ok(tools) => {
                 if assign {
-                    let assigned = self.db.assign_item(profile, &id, now()).await.is_ok();
+                    let assigned = self.db.assign_item(profile, &id, unix_now()).await.is_ok();
                     let mut enabled = 0;
                     if assigned {
                         for tool in &tools {

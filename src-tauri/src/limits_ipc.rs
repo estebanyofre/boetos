@@ -4,10 +4,9 @@
 //! conserva todo, que es como viene. La purga corre al rato de abrir la app y una vez por día,
 //! por lotes, para no frenar lo que se esté haciendo.
 
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use crate::clock::unix_now;
+
+use std::{sync::Arc, time::Duration};
 
 use boetos_tasks::{
     HistoryCount, PreferencesPatch, PreferencesRepository, RepositoryError, RunLimits,
@@ -54,19 +53,13 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) {
         tokio::time::sleep(FIRST_PURGE).await;
         let mut last = 0;
         loop {
-            if now() >= last + DAY {
-                last = now();
+            if unix_now() >= last + DAY {
+                last = unix_now();
                 purge_expired(&app).await;
             }
             tokio::time::sleep(CHECK_EVERY).await;
         }
     });
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 /// Días que se conservan; `None` (todo) si falta o no se entiende: ante la duda, no se borra.
@@ -117,7 +110,7 @@ async fn purge_expired(app: &AppHandle) {
     };
     let Some(days) = days else { return };
     let tasks = app.state::<DesktopTasks>().service().clone();
-    match purge(&service.db, &tasks, cutoff(days, now())).await {
+    match purge(&service.db, &tasks, cutoff(days, unix_now())).await {
         Ok(gone) if gone.is_empty() => {}
         Ok(gone) => {
             log_info!(
@@ -235,7 +228,7 @@ pub async fn preview_retention(
     }
     let count = service
         .db
-        .history_before(cutoff(days, now()))
+        .history_before(cutoff(days, unix_now()))
         .await
         .map_err(|_| "storage")?;
     Ok(HistoryCountView {
@@ -292,7 +285,7 @@ mod tests {
             .unwrap();
         let mut ids = Vec::new();
         for age in [40, 5] {
-            let at = now() - age * DAY;
+            let at = unix_now() - age * DAY;
             let run = db
                 .create_run(
                     agent.id.clone(),
@@ -339,7 +332,7 @@ mod tests {
 
         let (executor, _runs) = ControlledExecutor::new();
         let tasks = TaskService::new(db.clone(), Arc::new(executor), TimeLimits::default());
-        let gone = purge(&db, &tasks, cutoff(30, now())).await.unwrap();
+        let gone = purge(&db, &tasks, cutoff(30, unix_now())).await.unwrap();
         assert_eq!(gone.runs, 1);
         assert!(db.run(ids[0].clone()).await.is_err());
         assert!(db.run(ids[1].clone()).await.is_ok());

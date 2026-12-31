@@ -509,7 +509,7 @@ async fn cancelling_stops_a_conversation() {
 async fn the_automatic_budget_caps_firing_per_hour() {
     let (engine, _db, _dir) = engine("http://127.0.0.1:9".into()).await;
     let allowed = (0..AUTOMATIC_PER_HOUR + 5)
-        .filter(|_| engine.allow_automatic(now()))
+        .filter(|_| engine.allow_automatic(unix_now()))
         .count();
     assert_eq!(allowed, AUTOMATIC_PER_HOUR);
 }
@@ -779,7 +779,7 @@ async fn the_agent_remembers_in_a_chat_and_can_review_where_it_came_from() {
         )
         .await
         .unwrap();
-    let memories = db.memories(None, None, 10, now()).await.unwrap();
+    let memories = db.memories(None, None, 10, unix_now()).await.unwrap();
     assert_eq!(memories.len(), 1, "la categoría inválida no guarda nada");
     let memory = &memories[0];
     assert_eq!(
@@ -815,7 +815,10 @@ async fn the_agent_remembers_in_a_chat_and_can_review_where_it_came_from() {
         report.contains("al menos 30"),
         "un agente no puede olvidar una memoria joven: {report}"
     );
-    assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
+    assert_eq!(
+        db.memories(None, None, 10, unix_now()).await.unwrap().len(),
+        1
+    );
     let source = engine.memory_source(&memory.id).await;
     assert!(source.contains("Hablame con voseo"), "{source}");
 }
@@ -1179,7 +1182,7 @@ async fn a_project_chat_writes_in_its_folder_only_with_the_level_allowing_it() {
         .create_project(
             "Prueba".into(),
             folder.to_string_lossy().into_owned(),
-            now(),
+            unix_now(),
         )
         .await
         .unwrap();
@@ -1240,7 +1243,11 @@ async fn an_approved_command_is_stopped_from_its_chat_and_reported_as_stopped() 
     let base = scripted(SLOW_COMMAND, "Hecho.").await;
     let (engine, db, dir) = engine_logging(base, Arc::default()).await;
     let project = db
-        .create_project("Prueba".into(), dir.0.to_string_lossy().into_owned(), now())
+        .create_project(
+            "Prueba".into(),
+            dir.0.to_string_lossy().into_owned(),
+            unix_now(),
+        )
         .await
         .unwrap();
     let chat = chat_at(&db, ApprovalLevel::SemiAutomatic).await;
@@ -1278,7 +1285,7 @@ async fn semi_automatic_shows_every_card_at_once_and_nothing_runs_until_the_pers
     let found = cards(&say(&engine, &chat).await);
     assert_eq!(found.len(), 2, "las dos tarjetas salen juntas");
     assert_eq!(found[0].2, ["once", "always", "reject"]);
-    let count = async || db.memories(None, None, 10, now()).await.unwrap().len();
+    let count = async || db.memories(None, None, 10, unix_now()).await.unwrap().len();
     assert_eq!(count().await, 0);
     assert!(log.lock().unwrap().is_empty());
 
@@ -1332,7 +1339,12 @@ async fn a_held_action_is_not_decided_from_another_chat() {
             Some(Err("invalid"))
         );
     }
-    assert!(db.memories(None, None, 10, now()).await.unwrap().is_empty());
+    assert!(
+        db.memories(None, None, 10, unix_now())
+            .await
+            .unwrap()
+            .is_empty()
+    );
     // El intento ajeno no la consume: desde su chat sigue valiendo.
     engine
         .resolve_held(&found[0].0, "once", &chat)
@@ -1340,7 +1352,10 @@ async fn a_held_action_is_not_decided_from_another_chat() {
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
+    assert_eq!(
+        db.memories(None, None, 10, unix_now()).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -1382,7 +1397,10 @@ async fn changing_the_level_applies_from_the_next_action() {
         .await
         .unwrap();
     assert!(cards(&say(&engine, &chat).await).is_empty());
-    assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
+    assert_eq!(
+        db.memories(None, None, 10, unix_now()).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1407,7 +1425,10 @@ async fn lowering_the_level_during_a_reply_stops_the_next_action() {
     shared.set((Arc::clone(&db), chat.clone())).ok().unwrap();
     let found = cards(&say(&engine, &chat).await);
     assert_eq!(found.len(), 1, "la primera corrió y la segunda pregunta");
-    assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
+    assert_eq!(
+        db.memories(None, None, 10, unix_now()).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -1480,7 +1501,10 @@ async fn an_approved_action_that_fails_is_reported_as_failed_with_the_same_text(
         keep_days: None,
         source_conversation_id: None,
     };
-    let recent = db.create_memory(draft, Origin::Agent, now()).await.unwrap();
+    let recent = db
+        .create_memory(draft, Origin::Agent, unix_now())
+        .await
+        .unwrap();
     let forgot = approve(Action::Forget { id: recent.id }).await;
     assert!(forgot.unwrap_err().contains("al menos"));
     let missing = approve(Action::Forget { id: "nadie".into() }).await;
@@ -1540,14 +1564,22 @@ async fn an_unattended_run_leaves_its_card_in_a_chat_and_keeps_going() {
             .iter()
             .any(|l| l.contains("necesita tu permiso"))
     );
-    assert!(db.memories(None, None, 10, now()).await.unwrap().is_empty());
+    assert!(
+        db.memories(None, None, 10, unix_now())
+            .await
+            .unwrap()
+            .is_empty()
+    );
     engine
         .resolve_held(&found[0].0, "once", &chat.id)
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(db.memories(None, None, 10, now()).await.unwrap().len(), 1);
+    assert_eq!(
+        db.memories(None, None, 10, unix_now()).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -2026,7 +2058,7 @@ async fn profiled(
             expires_at: None,
         },
         &options,
-        now(),
+        unix_now(),
     )
     .await
     .unwrap();
@@ -2042,7 +2074,7 @@ async fn profiled(
             can_delegate: true,
             profile_id: "fino".into(),
         },
-        now(),
+        unix_now(),
     )
     .await
     .unwrap();
@@ -2085,11 +2117,11 @@ async fn a_skill_of_another_profile_is_not_in_the_prompt() {
         ("Skill ajena", Some(AGENT_PROFILE_ID)),
     ] {
         let id = db
-            .propose_skill(name.into(), "Texto.".into(), Origin::User, now())
+            .propose_skill(name.into(), "Texto.".into(), Origin::User, unix_now())
             .await
             .unwrap();
         if let Some(profile) = profile {
-            db.assign_item(profile, &id, now()).await.unwrap();
+            db.assign_item(profile, &id, unix_now()).await.unwrap();
         }
     }
     only_run(&engine, &db).await;
@@ -2121,7 +2153,7 @@ async fn a_new_agent_inherits_the_profile_of_its_creator() {
             can_delegate: true,
             profile_id: AGENT_PROFILE_ID.into(),
         },
-        now(),
+        unix_now(),
     )
     .await
     .unwrap();
@@ -2190,7 +2222,7 @@ async fn typed_delegation(finals: [&'static str; 2]) -> (Vec<Run>, Value, String
             can_delegate: false,
             profile_id: String::new(),
         },
-        now(),
+        unix_now(),
     )
     .await
     .unwrap();

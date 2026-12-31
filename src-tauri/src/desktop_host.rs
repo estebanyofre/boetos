@@ -13,6 +13,8 @@ mod mcp;
 
 mod workflows;
 
+use crate::clock::unix_now;
+
 use mcp::typed_secrets;
 
 use settings::setting_grant;
@@ -271,7 +273,7 @@ impl DesktopHost {
             Pending::Setting { id, value } => {
                 if decision == "always" {
                     self.db
-                        .grant_action(setting_grant(&id), now())
+                        .grant_action(setting_grant(&id), unix_now())
                         .await
                         .map_err(|_| "No pude guardar el permiso.".to_owned())?;
                 }
@@ -417,12 +419,6 @@ impl DesktopHost {
             .await
             .map(Outcome::Done)
     }
-}
-
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 #[async_trait]

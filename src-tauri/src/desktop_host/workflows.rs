@@ -159,7 +159,7 @@ impl DesktopHost {
         }
         workflow_grants::grant(&self.db, id, grants).await?;
         self.workflow_scheduler()
-            .set_status(id, WorkflowStatus::Active, now())
+            .set_status(id, WorkflowStatus::Active, unix_now())
             .await
             .map(|_| ())
             .map_err(|error| format!("No pude activarlo: {error}"))
@@ -173,7 +173,7 @@ impl DesktopHost {
             .save(SaveWorkflow {
                 definition,
                 author: WorkflowOrigin::Agent,
-                now: now(),
+                now: unix_now(),
             })
             .await
             .map_err(|error| format!("No pude guardar el workflow: {error}"))?;
@@ -351,7 +351,7 @@ impl DesktopHost {
                     .save(SaveWorkflow {
                         definition: draft.clone(),
                         author: WorkflowOrigin::Agent,
-                        now: now(),
+                        now: unix_now(),
                     })
                     .await
                 {
@@ -632,7 +632,7 @@ impl DesktopHost {
         }
         match self
             .workflow_scheduler()
-            .set_status(id, WorkflowStatus::Paused, now())
+            .set_status(id, WorkflowStatus::Paused, unix_now())
             .await
         {
             Ok(_) => Ok(format!("«{id}» quedó pausado: ya no se dispara solo.")),

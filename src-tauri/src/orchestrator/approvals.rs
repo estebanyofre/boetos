@@ -403,7 +403,7 @@ impl Orchestrator {
         if decision == "always"
             && let Some(grant) = held.grant
         {
-            if self.0.db.grant_action(grant, now()).await.is_err() {
+            if self.0.db.grant_action(grant, unix_now()).await.is_err() {
                 return Some(Err("storage"));
             }
             self.changed();
