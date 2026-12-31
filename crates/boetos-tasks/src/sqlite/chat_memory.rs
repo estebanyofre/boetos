@@ -1,7 +1,7 @@
 //! Cross-chat retrieval over the existing FTS index and optional local vectors.
 
 use std::collections::HashSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
@@ -74,11 +74,64 @@ fn hit(row: &Row<'_>) -> rusqlite::Result<ChatRecall> {
 /// English question words so requests such as “what did I say?” do not match.
 fn literal_query(text: &str) -> String {
     const COMMON: &[&str] = &[
-        "about", "aquella", "aquel", "chat", "chats", "como", "cómo", "cual", "cuál", "cuando",
-        "cuándo", "dame", "dije", "dime", "dónde", "donde", "esta", "este", "from", "había",
-        "have", "know", "months", "para", "pasado", "please", "recall", "recuerda", "remember",
-        "said", "sobre", "tell", "that", "the", "this", "told", "was", "were", "what", "when",
-        "where", "which", "with", "would", "you", "your",
+        "about",
+        "and",
+        "aquella",
+        "aquel",
+        "chat",
+        "chats",
+        "como",
+        "cómo",
+        "cual",
+        "cuál",
+        "cuando",
+        "cuándo",
+        "dame",
+        "del",
+        "dicho",
+        "did",
+        "dije",
+        "dime",
+        "dónde",
+        "donde",
+        "era",
+        "esta",
+        "este",
+        "for",
+        "from",
+        "había",
+        "habíamos",
+        "have",
+        "know",
+        "months",
+        "para",
+        "pasado",
+        "please",
+        "por",
+        "que",
+        "qué",
+        "recall",
+        "recordás",
+        "recuerda",
+        "recuerdas",
+        "remember",
+        "said",
+        "sobre",
+        "tell",
+        "that",
+        "the",
+        "this",
+        "told",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "with",
+        "would",
+        "you",
+        "your",
     ];
     let mut seen = HashSet::new();
     text.split(|c: char| !c.is_alphanumeric())
@@ -98,14 +151,19 @@ fn lexical(db: &Connection, query: &str, chat: &str) -> Result<Vec<ChatRecall>, 
         return Ok(Vec::new());
     }
     db.prepare_cached(&format!(
-        "{SOURCE} FROM message_fts
+        "{SOURCE}, snippet(message_fts, 0, '', '', ' … ', 64) FROM message_fts
          JOIN message_search_key k ON k.rowid = message_fts.rowid
          JOIN message m ON m.id = k.message_id JOIN conversation c ON c.id = m.conversation_id
          WHERE message_fts MATCH ? AND c.id != ? AND {ELIGIBLE}
          ORDER BY bm25(message_fts), m.created_at DESC, m.id LIMIT {HITS}"
     ))
     .map_err(storage)?
-    .query_map(params![query, chat], hit)
+    .query_map(params![query, chat], |row| {
+        let mut source = hit(row)?;
+        let excerpt: String = row.get(6)?;
+        source.excerpt = excerpt.chars().take(EXCERPT).collect();
+        Ok(source)
+    })
     .map_err(storage)?
     .collect::<rusqlite::Result<_>>()
     .map_err(storage)
@@ -209,10 +267,14 @@ impl SqliteRepository {
                     return Ok(Vec::new());
                 }
                 let words = lexical(db, &query, &chat)?;
+                // Leave room to load source rows and return existing FTS
+                // matches, even when only part of the vector index fits.
+                let scan_end = deadline
+                    .checked_sub(Duration::from_millis(7))
+                    .unwrap_or(deadline);
                 let meaning = vector
                     .as_ref()
-                    .map(|vector| semantic(db, vector, &chat, deadline))
-                    .transpose()?
+                    .and_then(|vector| semantic(db, vector, &chat, scan_end).ok())
                     .unwrap_or_default();
                 let mut seen = HashSet::new();
                 let mut meaning = meaning.into_iter().map(Some).chain(std::iter::repeat(None));

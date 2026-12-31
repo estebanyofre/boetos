@@ -198,6 +198,44 @@ async fn chat_memory_repairs_missing_fts_entries() {
     );
 }
 
+/// The lexical fallback ignores generic question words and shows the hit
+/// itself, even when the fact is well past the start of a long message.
+#[tokio::test]
+async fn chat_memory_returns_the_matching_passage_without_filler_hits() {
+    let (_dir, db, old, _) = indexed_chat().await;
+    let current = db.create_conversation("Nuevo").await.unwrap();
+    let contents = format!(
+        "{} Guardé la copia del pasaporte.",
+        "Introducción larga. ".repeat(80)
+    );
+    let source = db
+        .append_message(&old, MessageRole::User, &contents)
+        .await
+        .unwrap();
+    let found = db
+        .recall_chats(
+            "¿Recordás lo dicho del pasaporte?",
+            current.id.clone(),
+            None,
+            recall_deadline(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found[0].message_id, source.id);
+    assert!(found[0].excerpt.contains("pasaporte"));
+    assert!(
+        db.recall_chats(
+            "¿Qué habíamos dicho sobre la cotización del dólar?",
+            current.id,
+            None,
+            recall_deadline()
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+}
+
 /// Crea un índice aislado con acentos en título y cuerpo y un mensaje interno.
 async fn indexed_chat() -> (tempfile::TempDir, SqliteRepository, String, String) {
     let dir = tempfile::tempdir().unwrap();
