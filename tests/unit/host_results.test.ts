@@ -1,6 +1,6 @@
 // Resultado de las tarjetas en inglés (TK #102): se traduce al mostrarlo y coincide con lo que escribe el host.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -9,11 +9,16 @@ import { EXTERNAL, PHRASES, WORDS, englishResult } from '../../src/shared/host-r
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** Fuente Rust con los argumentos de formato sin nombre, como en la tabla. */
 const source = (file: string) => readFileSync(join(ROOT, file), 'utf8').replace(/\r\n/g, '\n').replace(/\{\w+\}/g, '{}');
-const HOST = source('src-tauri/src/desktop_host.rs');
-const ALL = [HOST, ...[
-  'src-tauri/src/orchestrator.rs', 'src-tauri/src/workflow_grants.rs', 'src-tauri/src/ui_settings.rs',
+const moduleSources = (name: string) => [
+  `${name}.rs`,
+  ...readdirSync(join(ROOT, name)).filter((file) => file.endsWith('.rs') && file !== 'tests.rs')
+    .map((file) => `${name}/${file}`),
+];
+const ALL = [
+  ...moduleSources('src-tauri/src/desktop_host'), ...moduleSources('src-tauri/src/orchestrator'),
+  'src-tauri/src/workflow_grants.rs', 'src-tauri/src/ui_settings.rs',
   'src-tauri/src/settings_registry.rs', 'crates/boetos-tasks/src/mcp/oauth.rs',
-].map(source)].join('\n');
+].map(source).join('\n');
 
 test('cada frase de la tabla sigue existiendo en el host y lleva los mismos datos', () => {
   for (const [spanish, english] of [...PHRASES, ...EXTERNAL]) {
@@ -26,14 +31,16 @@ test('cada frase de la tabla sigue existiendo en el host y lleva los mismos dato
 });
 
 test('todo lo que devuelve una tarjeta al aplicarse está traducido', () => {
-  const body = (from: string, to: string) => {
-    const start = HOST.indexOf(from);
-    const end = HOST.indexOf(to, start);
+  const body = (module: string, from: string, to: string) => {
+    const host = source(`src-tauri/src/desktop_host${module}.rs`);
+    const start = host.indexOf(from);
+    const end = host.indexOf(to, start);
     assert.ok(start >= 0 && end > start, from);
-    return HOST.slice(start, end);
+    return host.slice(start, end);
   };
-  const code = body('async fn execute(', '/// Secretos que la persona escribe')
-    + body('async fn approve_workflow(', '/// Guarda una versión escrita');
+  const code = body('', 'async fn execute(', '\n}')
+    + body('/mcp', 'async fn execute_add(', 'async fn list_mcp_skills(')
+    + body('/workflows', 'async fn approve_workflow(', '/// Guarda una versión escrita');
   const said = [...code.replace(/^\s*\/\/.*$/gm, '').matchAll(/"((?:[^"\\]|\\.)*)"/g)]
     .map((match) => match[1]).filter((text) => /[a-z] [a-zí]/.test(text));
   assert.ok(said.length > 25, String(said.length));
