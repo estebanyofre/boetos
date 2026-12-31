@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { ease, duration, motionStyle } from '../motion';
-  import { animation, type AnimationId } from './catalog';
+  import type { AnimationId } from './catalog';
+  import { t } from '../i18n.svelte';
   import { animatePose } from './svg-motion';
   import Props from './RobotProps.svelte';
 
@@ -66,7 +67,7 @@
   onDestroy(() => stop());
 </script>
 
-<svg bind:this={svg} viewBox="0 0 200 200" role="img" aria-label={animation(pose).label}
+<svg bind:this={svg} viewBox="0 0 200 200" role="img" aria-label={t(`avatar.pose.${pose}.label`)}
   data-pose={pose} data-motion={visible && !reduced} style={motionStyle}>
   <defs>
     <linearGradient id={gel} x1="0" x2="0.85" y1="0" y2="1" gradientUnits="objectBoundingBox">

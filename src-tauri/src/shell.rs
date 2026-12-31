@@ -369,7 +369,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     crate::limits_ipc::setup(app.handle(), Arc::clone(&repository));
     theme_ipc::setup(app.handle())?;
     ui_settings::setup(app.handle())?;
-    log::stage("orquestaci�n", || {
+    log::stage("orquestación", || {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
         orchestrator::setup(app.handle(), Arc::clone(&repository))?;
         crate::workflow_ipc::setup(app.handle(), Arc::clone(&repository))?;

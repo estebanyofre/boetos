@@ -51,8 +51,8 @@ use crate::{
     cards::{self, Card},
     chat_ipc::ChatService,
     contract::{
-        AGENT_OPEN_SETTINGS_EVENT, AGENT_SETTING_EVENT, CONVERSATION_MESSAGE_EVENT, LANGUAGE_EVENT,
-        LanguageSetting, McpGrantAction, McpGrantView, PANEL_LABEL, ProposalResult,
+        AGENT_OPEN_SETTINGS_EVENT, AGENT_SETTING_EVENT, AVATAR_LABEL, CONVERSATION_MESSAGE_EVENT,
+        LANGUAGE_EVENT, LanguageSetting, McpGrantAction, McpGrantView, PANEL_LABEL, ProposalResult,
         WORKFLOWS_LABEL,
     },
     credential_ipc::DesktopCredentials,
@@ -603,7 +603,7 @@ fn panel(window: &WebviewWindow) -> Reply<()> {
     }
 }
 
-/// Avisa a la ventana de workflows que vuelva a pedir el idioma.
+/// Actualiza los textos nativos y avisa a todas las ventanas que vuelvan a pedir el idioma.
 pub(crate) async fn language_changed(app: &AppHandle) {
     let preferences = app.state::<crate::task_ipc::DesktopTasks>().preferences();
     match preferences.load().await {
@@ -613,7 +613,7 @@ pub(crate) async fn language_changed(app: &AppHandle) {
         }
         Err(error) => log_warn!("no se pudo leer el idioma para los menús: {error}"),
     }
-    for window in [PANEL_LABEL, WORKFLOWS_LABEL] {
+    for window in [AVATAR_LABEL, PANEL_LABEL, WORKFLOWS_LABEL] {
         crate::shell::report(app.emit_to(window, LANGUAGE_EVENT, ()));
     }
 }
@@ -642,7 +642,7 @@ pub async fn get_language(
     window: WebviewWindow,
     host: State<'_, Arc<DesktopHost>>,
 ) -> Result<Value, String> {
-    if ![PANEL_LABEL, WORKFLOWS_LABEL].contains(&window.label()) {
+    if ![AVATAR_LABEL, PANEL_LABEL, WORKFLOWS_LABEL].contains(&window.label()) {
         return Err("denied".into());
     }
     host.read("language").await

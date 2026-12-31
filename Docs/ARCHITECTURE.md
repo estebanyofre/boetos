@@ -43,7 +43,7 @@ src/
     avatar/                         # Robot por capas en SVG, catálogo de animaciones y proyección de estados
     theme/                          # Temas de personaje: paleta, carácter del sonido y dibujo SVG de un tema
     task-ipc/, workflow-ipc/, ipc.generated.ts  # Tipos generados desde Rust (no editar a mano)
-    locales/                        # Textos en español (es) e inglés (en)
+    locales/                        # Textos en español (es) e inglés (en), incluidas las poses del avatar y la Galería
                                     # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
   src/native/                       # Adaptadores por SO (windows.rs, macos.rs)

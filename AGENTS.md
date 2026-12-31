@@ -76,6 +76,7 @@ No son las skills del producto (ver [GLOSSARY.md](GLOSSARY.md)): son instruccion
 
 ## Documentación (se mantiene junto con el código)
 
+- Textos de la UI: agregá las claves de español e inglés en `src/shared/locales/`. `tests/unit/encoding.test.ts` detecta U+FFFD en las fuentes y excluye las migraciones publicadas.
 - Al agregar o modificar una función, documentá junto a su declaración por qué existe, qué cumple, qué espera de cada parámetro (unidades/restricciones), qué devuelve o produce y qué errores debe manejar el llamador (`///` en Rust, JSDoc en TypeScript): lo que la firma no cuenta.
 - Un cambio que invalida un doc se hace en el mismo cambio: la tabla de [Docs/README.md](Docs/README.md) mapea cada tema con su documento. Término nuevo del dominio → [GLOSSARY.md](GLOSSARY.md). Decisión costosa de revertir → ADR nuevo (copiar plantilla, numerar consecutivo, sumar a [Docs/adr/README.md](Docs/adr/README.md)). Si cambian comandos, estructura o toolchains, actualizá este archivo en el mismo cambio.
 - Guardá la evidencia gráfica fuera de Git según la [política de evidencia](Docs/LOCAL_GRAPHICAL_TESTING.md#política-de-evidencia).
