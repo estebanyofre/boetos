@@ -858,7 +858,7 @@ async fn the_agent_remembers_in_a_chat_and_can_review_where_it_came_from() {
 use serde_json::Value;
 
 #[derive(Default)]
-struct FakeHost {
+pub(crate) struct FakeHost {
     calls: Mutex<Vec<String>>,
 }
 
@@ -883,13 +883,20 @@ impl AgentHost for FakeHost {
     }
     async fn change_setting(
         &self,
-        _id: &str,
+        id: &str,
         _value: Value,
         level: ApprovalLevel,
     ) -> Result<Outcome, String> {
         self.calls.lock().unwrap().push("change_setting".into());
         if level != ApprovalLevel::Automatic {
             return Ok(fake_card("change_setting"));
+        }
+        if id == "test.undo" {
+            return Ok(Outcome::Block {
+                text: "cambio-del-fake".into(),
+                fence: "```boetos-change\n{\"id\":\"test-undo\",\"title\":\"Ajuste\",\"from\":\"Sí\",\"to\":\"No\"}\n```".into(),
+                cuts: false,
+            });
         }
         Ok(Outcome::Done("cambio-del-fake".into()))
     }

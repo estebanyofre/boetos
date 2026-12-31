@@ -162,20 +162,20 @@ export class ConversationSync {
     if (question) this.#versionChoice[question] = messageId;
   }
 
-  /** Última versión de la última pregunta, o ninguna si no se puede repetir ahora. */
+  /** Última versión de la última pregunta, o la pregunta si el intento no llegó a guardarse. */
   get repeatable(): Message | undefined {
-    if (this.loading || this.loadFailed || this.replying || this.sending || !this.#api.reply) return;
+    if (this.loading || this.loadFailed || !this.#api.reply) return;
     for (let at = this.messages.length - 1; at >= 0; at--) {
       const message = this.messages[at];
-      if (message.role === 'user') return this.#versions.get(message.id)?.at(-1);
+      if (message.role === 'user') return this.#versions.get(message.id)?.at(-1) ?? message;
     }
   }
 
-  /** Repite la versión confirmada solo si el chat y la respuesta siguen siendo los elegidos. */
-  async repeat(previous: Message): Promise<void> {
-    if (previous.conversation_id !== this.selected || this.repeatable?.id !== previous.id) return;
+  /** Repite solo si el chat y la versión siguen vigentes. `true` pide confirmar el aviso. */
+  async repeat(previous: Message, confirmEffects = false): Promise<boolean> {
+    if (this.replying || this.sending || previous.conversation_id !== this.selected || this.repeatable?.id !== previous.id) return false;
     this.showLatest();
-    await this.#reply(previous.conversation_id, previous.id);
+    return this.#reply(previous.conversation_id, previous.id, confirmEffects);
   }
 
   /** Suma como máximo una página posterior. Al llegar al final, sigue los mensajes nuevos. */
@@ -480,15 +480,17 @@ export class ConversationSync {
     if (this.isReplying(conversationId)) void this.#api.cancelReply?.(conversationId!).catch(() => {});
   }
 
-  /** Pide al host una respuesta o una nueva versión; al llegar el mensaje sustituye el borrador. */
-  async #reply(conversationId: string, previousId?: string) {
-    if (!this.#api.reply || this.isReplying(conversationId)) return;
-    this.#fail(conversationId);
+  /** Sustituye el borrador por el mensaje guardado. `true` significa que el host
+   * exige un aviso antes de repetir; en ese caso todavía no empezó otro intento. */
+  async #reply(conversationId: string, previousId?: string, confirmEffects = false): Promise<boolean> {
+    if (!this.#api.reply || this.isReplying(conversationId)) return false;
+    if (!previousId) this.#fail(conversationId);
     const key = `reply-${++this.#replies}`;
     this.#liveKeys.set(conversationId, key);
     this.drafts = { ...this.drafts, [conversationId]: '' };
     const done: Finished = { conversationId };
     let detail: string | undefined;
+    let needsConfirmation = false;
     try {
       done.message = await this.#api.reply(conversationId, (text) => {
         if (this.isReplying(conversationId)) this.drafts[conversationId] += text;
@@ -496,26 +498,31 @@ export class ConversationSync {
         // Puede llegar antes o después del rechazo.
         detail = reason;
         if (done.error && this.#errors[conversationId] === done.error) this.#details[conversationId] = reason;
-      }, previousId);
+      }, previousId, confirmEffects);
       done.error = done.message.error_code ?? undefined;
+      this.#fail(conversationId);
       this.#rowKeys.set(done.message.id, key);
       if (done.message.reply_to) delete this.#versionChoice[done.message.reply_to];
       this.#receive(done.message);
     } catch (failure) {
       done.error = errorCode(failure) ?? 'unavailable';
+      needsConfirmation = done.error === 'repeat_confirmation_required';
     } finally {
       // Detenerla o borrar el chat no es una falla.
-      if (done.error && done.error !== 'cancelled' && this.items.some((item) => item.id === conversationId)) {
+      if (!needsConfirmation && done.error && done.error !== 'cancelled' && this.items.some((item) => item.id === conversationId)) {
         this.#fail(conversationId, done.error);
         if (detail) this.#details[conversationId] = detail;
       }
       const { [conversationId]: _done, ...rest } = this.drafts;
       this.drafts = rest;
       this.#liveKeys.delete(conversationId);
-      if (this.selected !== conversationId && done.error !== 'cancelled') this.unread = { ...this.unread, [conversationId]: true };
-      this.finished = done;
-      void this.#settle(conversationId, done.message?.status !== 'stopped' && done.error !== 'cancelled');
+      if (!needsConfirmation) {
+        if (this.selected !== conversationId && done.error !== 'cancelled') this.unread = { ...this.unread, [conversationId]: true };
+        this.finished = done;
+      }
+      void this.#settle(conversationId, !needsConfirmation && done.message?.status !== 'stopped' && done.error !== 'cancelled');
     }
+    return needsConfirmation;
   }
 
   /** Borra la conversación; `deleteTasks` también borra sus tareas. Propaga el código de error. */

@@ -627,6 +627,7 @@ window.__TAURI_INTERNALS__ = {
         const list = window.backend.messages[args.conversationId];
         const previous = list.at(-1);
         if (previous.id !== args.previousId || !previous.reply_to) throw 'invalid_input';
+        if (window.backend.chat.priorEffect && !args.confirmEffects) throw 'repeat_confirmation_required';
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
           ordinal: list.length + 1, role: 'assistant', status: 'complete', reply_to: previous.reply_to,
           content: previous.status === 'complete' ? 'Versión regenerada.' : 'Respuesta reintentada.'};
@@ -2326,18 +2327,21 @@ with sync_playwright() as playwright:
     repeat = page.get_by_test_id("panel:reply-repeat")
     expect(repeat).to_have_text("Reintentar")
     repeat.click()
-    expect(page.get_by_test_id("confirm-message")).to_contain_text("sin volver a ejecutar acciones")
-    page.get_by_test_id("confirm-no").click()
-    assert count(page, "chat_repeat") == 0
-    repeat.click()
-    page.get_by_test_id("confirm-yes").click()
     expect(listed.last).to_contain_text("Respuesta reintentada.")
+    expect(page.get_by_test_id("confirm")).to_be_hidden()
     assert count(page, "append_message") == sent
     expect(detail).to_have_count(0)
     expect(repeat).to_have_text("Regenerar")
+    page.evaluate("window.backend.chat.priorEffect = true")
+    repeat.click()
+    expect(page.get_by_test_id("confirm-message")).to_contain_text("sin volver a ejecutar acciones")
+    page.get_by_test_id("confirm-no").click()
+    expect(listed.last).to_contain_text("Respuesta reintentada.")
     repeat.click()
     page.get_by_test_id("confirm-yes").click()
     expect(listed.last).to_contain_text("Versión regenerada.")
+    assert args_of(page, "chat_repeat", count(page, "chat_repeat") - 1)["confirmEffects"] is True
+    assert count(page, "append_message") == sent
     listed.last.get_by_role("button", name="Versión anterior").click()
     expect(listed.last).to_contain_text("Respuesta reintentada.")
     listed.last.get_by_role("button", name="Versión anterior").click()

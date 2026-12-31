@@ -44,6 +44,7 @@ erDiagram
     MESSAGE ||--o| MESSAGE_SEARCH_KEY : indexes_content
     MESSAGE ||--o| MESSAGE_USAGE : costs
     MESSAGE o|--o{ MESSAGE : answers
+    MESSAGE ||--o{ CHAT_ANSWER_EFFECT : tracks
     TASK ||--|{ ATTEMPT : executes
     ATTEMPT ||--|{ TASK_EVENT : records
     ATTEMPT ||--o| TASK_RESULT : produces
@@ -68,6 +69,13 @@ erDiagram
       TEXT status
       TEXT reply_to FK
       TEXT error_code
+    }
+    CHAT_ANSWER_EFFECT {
+      TEXT id PK
+      TEXT question_id FK
+      TEXT attempt_id
+      TEXT action
+      TEXT state
     }
     CONVERSATION_SEARCH_KEY {
       INTEGER rowid PK
@@ -146,6 +154,7 @@ erDiagram
 - `MESSAGE.role` es `user`, `assistant` o `system`. `created_at` registra UTC en mensajes nuevos; `NULL` significa que se guardó antes de la migración 0032 y no se conoce su fecha. `PREFERENCE` guarda un JSON por clave (`language`, `provider`, `shell`, `retention`, `chat`); un valor ausente o con forma inválida se lee como el predeterminado.
 - La migración 0032 crea dos índices virtuales FTS5 de contenido externo: `conversation_fts(title)` y `message_fts(content)`. Las vistas `searchable_conversation` y `searchable_message` apuntan a los datos originales, con claves enteras explícitas que sobreviven a `VACUUM`. Los disparadores mantienen las claves y el índice al crear o renombrar chats, al agregar mensajes visibles (no `system`) y al borrarlos en cascada. La migración incorpora el historial previo; el comando `rebuild` de FTS5 puede regenerar el índice a partir de esas vistas. La búsqueda local usa `unicode61 remove_diacritics 2`, sin sintaxis de consulta para la persona, busca cada término como comienzo de palabra y devuelve el origen exacto de cada coincidencia. El índice se puede reutilizar sin depender del panel (base del TK #218).
 - La migración 0033 agrega `status` (`complete`, `stopped`, `failed`), `reply_to` (id de la pregunta del mismo chat) y `error_code` (solo la clave localizable del fallo). Cada intento nuevo agrega una fila con el mismo `reply_to`; el ordinal ordena las versiones. Los mensajes anteriores quedan completos: se vinculan las respuestas históricas identificables por su registro de consumo, sin confundirlas con avisos de tareas. Dos índices parciales permiten ubicar la última pregunta y sus versiones. La referencia dentro de `message` se elimina junto con el resto del chat al borrarlo.
+- `CHAT_ANSWER_EFFECT` se escribe antes de despachar una acción con efectos (`possible`). Si el despacho confirma éxito se marca `complete`; si falla o se interrumpe, se conserva como posible. Las tarjetas sin aplicar quedan `pending` y no cuentan como efecto. `attempt_id` existe aunque el intento no llegue a guardar un mensaje; `question_id` permite consultar todas sus versiones y borrar los efectos en cascada al eliminar el chat. Las preguntas anteriores a la migración quedan con un efecto incierto, porque no se llevaba ese registro.
 - `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. La retención no borra eventos sueltos: elimina tareas sin intentos activos cuyo último intento terminó antes del corte, con todo su historial, y publica una lápida `task_deleted` por tarea. También borra, por lotes, ejecuciones de agentes, llamadas de `tool_call` y ejecuciones de workflows terminadas. Nunca alcanza a mensajes, memorias, trabajo en curso ni a lo vinculado con un chat fijado.
 - `TASK_EVENT.event_type` distingue `state_changed`, `stage_changed` y `task_deleted` (lápida que se publica al borrar o purgar una tarea; la fila la retira la cascada). Los mensajes se guardan como clave localizable con argumentos, no como texto en un idioma fijo.
 - El resultado se escribe con la transición a `completed` en la misma transacción. Solo una transición terminal es válida por intento. `result_json` guarda la salida validada completa; `references_json` contiene IDs (`F1:H2`) ya resueltos a ruta y rango de líneas; `validation_json` registra comprobaciones, reparación usada y referencias descartadas; `omissions_json` lista archivos o hunks excluidos y el motivo.

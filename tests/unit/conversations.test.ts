@@ -165,6 +165,34 @@ test('repetir una respuesta fallida no vuelve a agregar la pregunta y deja elegi
   assert.equal(sync.rows.at(-1)?.message?.id, failed.id);
 });
 
+test('el pedido de aviso no cuenta como otro intento y solo se reenvía si se confirma', async () => {
+  const { api, add, sync } = await opened();
+  const user = add('a', 'user', 'Una pregunta');
+  const prior = Object.assign(add('a', 'assistant', 'Ya hice un cambio'), {
+    reply_to: user.id,
+    status: 'complete' as const,
+  });
+  await sync.select('b');
+  await sync.select('a');
+  const calls: boolean[] = [];
+  api.reply = async (id, _write, _detail, previous, confirmed) => {
+    assert.equal(previous, prior.id);
+    calls.push(confirmed === true);
+    if (!confirmed) throw 'repeat_confirmation_required';
+    return Object.assign(add(id, 'assistant', 'Otra versión'), {
+      reply_to: user.id,
+      status: 'complete' as const,
+    });
+  };
+  assert.equal(await sync.repeat(prior), true);
+  assert.equal(sync.error, undefined);
+  assert.equal(sync.finished, undefined);
+  assert.equal(sync.repeatable?.id, prior.id);
+  assert.equal(await sync.repeat(prior, true), false);
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(sync.rows.at(-1)?.message?.content, 'Otra versión');
+});
+
 test('una respuesta sigue en su chat aunque se pase a otro', async () => {
   const { sync, open, state } = await opened();
   await sync.send('hola');

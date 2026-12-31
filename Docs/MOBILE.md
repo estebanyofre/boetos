@@ -37,7 +37,7 @@ flowchart LR
 | Puerta de entrada en la PC | `src-tauri/src/remote_ipc.rs` | Implementa `RemoteHost`: traduce cada pedido a las mismas operaciones que usa el panel y aplica los límites del teléfono |
 | Agente | `src-tauri/src/chat_ipc.rs`, `orchestrator.rs` | El mismo del escritorio: no distingue de dónde vino el mensaje |
 
-La PC guarda también las respuestas detenidas o fallidas. El teléfono muestra el texto y su estado al consultar el chat, sin leerlo en voz alta. Se actualizan ambos extremos: un cliente anterior no distinguiría esos mensajes de una respuesta completa. Reintentar y regenerar se hacen desde el panel de la PC.
+La PC guarda también las respuestas detenidas o fallidas. El teléfono muestra el texto y su estado al consultar el chat, sin leerlo en voz alta. Una propuesta que la PC ya había emitido sigue visible y se decide según los permisos habituales. Se actualizan ambos extremos: un cliente anterior no distinguiría esos mensajes de una respuesta completa. Reintentar y regenerar se hacen desde el panel de la PC.
 
 ## Vincular
 

@@ -303,7 +303,7 @@ fn phone_card(messages: &[Message], card: &str, decision: &str) -> Result<bool, 
         .collect();
     let (message, block) = messages
         .iter()
-        .filter(|m| m.role == MessageRole::Assistant && m.status == MessageStatus::Complete)
+        .filter(|m| m.role == MessageRole::Assistant)
         .find_map(|m| {
             let block = blocks(&m.content, "proposal")
                 .into_iter()

@@ -19,7 +19,7 @@ use crate::{
     PreferencesRepository, Profile, ProfileKind, ProfileRepository, Registration, RepositoryError,
     SCHEMA_VERSION, StartTaskInput, StartedTask, Task, TaskRepository, TaskResult, Transition,
     catalog::{CatalogError, validate_item},
-    conversation::{ConversationMatch, validate_title},
+    conversation::{ChatEffect, ConversationMatch, validate_title},
     domain::utc_now,
     profiles::{ProfileError, ensure_assignable_profile, validate},
     repository::{RetryBasis, fingerprint, retry_matches, storage, validate_request},
@@ -873,8 +873,9 @@ fn insert_message(
 
 impl SqliteRepository {
     /// Lee la última pregunta y su versión más reciente, con hasta `limit` mensajes
-    /// anteriores completos; de cada respuesta versionada conserva la última versión
-    /// completa. Un chat sin pregunta da `InvalidInput`; uno inexistente, `NotFound`.
+    /// anteriores. De cada respuesta versionada conserva la última completa, o la
+    /// última incompleta si no hay completa. Incluye efectos de todos los intentos
+    /// de la última pregunta. Sin pregunta da `InvalidInput`; sin chat, `NotFound`.
     pub async fn answer_context(
         &self,
         chat: &str,
@@ -906,11 +907,11 @@ impl SqliteRepository {
                 .prepare_cached(
                     "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code
                      FROM message AS m
-                     WHERE conversation_id = ?1 AND ordinal < ?2 AND status = 'complete' AND role != 'system'
+                     WHERE conversation_id = ?1 AND ordinal < ?2 AND role != 'system'
                        AND (reply_to IS NULL OR ordinal = (
                            SELECT ordinal FROM message
-                           WHERE reply_to = m.reply_to AND status = 'complete' AND ordinal < ?2
-                           ORDER BY ordinal DESC LIMIT 1
+                           WHERE reply_to = m.reply_to AND ordinal < ?2
+                           ORDER BY (status = 'complete') DESC, ordinal DESC LIMIT 1
                        ))
                      ORDER BY ordinal DESC LIMIT ?3",
                 )
@@ -920,9 +921,118 @@ impl SqliteRepository {
                 .collect::<rusqlite::Result<_>>()
                 .map_err(storage)?;
             history.reverse();
-            Ok(AnswerContext { question, latest, history })
+            let effects = connection
+                .prepare_cached(
+                    "SELECT action, state = 'complete'
+                     FROM chat_answer_effect WHERE question_id = ? AND state != 'pending'
+                     GROUP BY action, state ORDER BY MIN(rowid)",
+                )
+                .map_err(storage)?
+                .query_map([&question.id], |row| Ok(ChatEffect { action: row.get(0)?, confirmed: row.get(1)? }))
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?;
+            Ok(AnswerContext { question, latest, history, effects })
         })
         .await
+    }
+
+    /// Persiste el posible efecto `id` antes de despachar `action`. Para un reintento
+    /// (`repeating`), devuelve `false` sin insertar si otro intento ya pudo actuar.
+    /// Un error de SQLite impide despachar.
+    pub async fn begin_chat_effect(
+        &self,
+        question: &str,
+        attempt: &str,
+        id: &str,
+        action: &str,
+        repeating: bool,
+    ) -> Result<bool, RepositoryError> {
+        let (question, attempt, id, action) = (
+            question.to_owned(),
+            attempt.to_owned(),
+            id.to_owned(),
+            action.to_owned(),
+        );
+        self.write(move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO chat_answer_effect
+                 SELECT ?1, ?2, ?3, ?4, 'possible'
+                 WHERE NOT ?5 OR NOT EXISTS (
+                     SELECT 1 FROM chat_answer_effect
+                     WHERE question_id = ?2 AND attempt_id != ?3 AND state != 'pending'
+                 )",
+                    params![id, question, attempt, action, repeating],
+                )
+                .map(|count| count == 1)
+                .map_err(storage)
+        })
+        .await
+    }
+
+    /// Registra `card` para una acción que necesita aprobación. `replace` retira
+    /// un posible efecto provisional solo si se sabe que pedir permiso no hizo cambios.
+    /// Cualquier error revierte las dos operaciones.
+    pub async fn register_chat_effect_card(
+        &self,
+        question: &str,
+        attempt: &str,
+        card: &str,
+        action: &str,
+        replace: Option<String>,
+    ) -> Result<(), RepositoryError> {
+        let (question, attempt, card, action) = (
+            question.to_owned(),
+            attempt.to_owned(),
+            card.to_owned(),
+            action.to_owned(),
+        );
+        self.write(move |connection| {
+            connection
+                .execute(
+                    "INSERT INTO chat_answer_effect VALUES (?, ?, ?, ?, 'pending')",
+                    params![card, question, attempt, action],
+                )
+                .map_err(storage)?;
+            if let Some(id) = replace {
+                connection
+                    .execute("DELETE FROM chat_answer_effect WHERE id = ?", [id])
+                    .map_err(storage)?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Marca que se va a aplicar una tarjeta de efecto en `chat`, antes del despacho.
+    /// `false` significa que esa tarjeta no corresponde a un efecto rastreado.
+    pub async fn begin_chat_card(&self, chat: &str, card: &str) -> Result<bool, RepositoryError> {
+        let (chat, card) = (chat.to_owned(), card.to_owned());
+        self.write(move |connection| {
+            connection
+                .execute(
+                    "UPDATE chat_answer_effect SET state = 'possible'
+                 WHERE id = ? AND state = 'pending' AND EXISTS (
+                     SELECT 1 FROM message WHERE id = chat_answer_effect.question_id AND conversation_id = ?
+                 )",
+                    params![card, chat],
+                )
+                .map(|count| count == 1)
+                .map_err(storage)
+        })
+        .await
+    }
+
+    /// Confirma `id` después de un despacho exitoso. Si falla, el posible efecto anterior subsiste.
+    pub async fn finish_chat_effect(&self, id: String) -> Result<(), RepositoryError> {
+        self.write(move |connection| {
+            connection.execute(
+                "UPDATE chat_answer_effect SET state = 'complete' WHERE id = ? AND state = 'possible'",
+                [id],
+            ).map_err(storage)?;
+            Ok(())
+        }).await
     }
 
     /// Agrega una versión para `question`, un mensaje de usuario de `chat`. Propaga

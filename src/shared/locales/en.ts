@@ -85,7 +85,7 @@ export const en: Record<MessageKey, string> = {
   'conv.previousVersion': 'Previous version',
   'conv.nextVersion': 'Next version',
   'conv.version': 'Version {current} of {total}',
-  'conv.repeatNotice': 'The previous response may have run actions, and their changes still apply. This time Boetos will only generate text, without running actions again.',
+  'conv.repeatNotice': 'One or more earlier attempts may have run actions. Their changes are not undone. This time Boetos will only generate text, without running actions again.',
   'conv.earlier': 'Show earlier messages',
   'conv.later': 'Show newer messages',
   'conv.searchLabel': 'Search titles and messages',

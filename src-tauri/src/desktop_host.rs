@@ -726,7 +726,15 @@ pub(crate) async fn resolve_proposal(
         );
         return Err("missing_secret");
     }
+    let tracked = host
+        .db
+        .begin_chat_card(chat, &id)
+        .await
+        .map_err(|_| "storage")?;
     let result = host.execute(pending, &decision, secrets, assign).await;
+    if tracked && result.is_ok() {
+        engine.confirm_answer_effect(Some(id.clone())).await;
+    }
     if result.is_err() {
         log_warn!("agente: propuesta {id} no se pudo aplicar");
     }

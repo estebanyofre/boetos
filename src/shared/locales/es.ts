@@ -83,7 +83,7 @@ export const es = {
   'conv.previousVersion': 'Versión anterior',
   'conv.nextVersion': 'Versión siguiente',
   'conv.version': 'Versión {current} de {total}',
-  'conv.repeatNotice': 'La respuesta anterior pudo haber ejecutado acciones y sus cambios siguen vigentes. Esta vez Boetos solo generará texto, sin volver a ejecutar acciones.',
+  'conv.repeatNotice': 'Uno o más intentos anteriores pudieron haber ejecutado acciones. Sus cambios no se deshacen. Esta vez Boetos solo generará texto, sin volver a ejecutar acciones.',
   'conv.earlier': 'Ver mensajes anteriores',
   'conv.later': 'Ver mensajes posteriores',
   'conv.searchLabel': 'Buscar en título y mensajes',

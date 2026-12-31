@@ -100,9 +100,10 @@
 
   /** Confirma el aviso de efectos antes de repetir la última respuesta del chat. */
   async function repeatReply(previous: Message): Promise<void> {
-    const label = t(previous.status === 'complete' ? 'conv.regenerate' : 'conv.retry');
-    if (!await confirmAction(t('conv.repeatNotice'), label)) return;
-    await conversations?.repeat(previous);
+    const sync = conversations;
+    if (!sync || !await sync.repeat(previous) || sync.selected !== previous.conversation_id) return;
+    const label = t(previous.role === 'assistant' && previous.status === 'complete' ? 'conv.regenerate' : 'conv.retry');
+    if (await confirmAction(t('conv.repeatNotice'), label)) await sync.repeat(previous, true);
   }
 
   /** Identificador de la confirmación hablada de la escucha activa. */
@@ -643,16 +644,16 @@
                 <li data-role={message?.role ?? 'assistant'} class={{ 'reply-draft': !message }} aria-busy={message ? undefined : 'true'}
                   id={message ? `chat-message-${message.id}` : undefined} tabindex="-1"
                   data-testid={message ? undefined : 'panel:chat-draft'}>
-                  {#if !message && !conversations?.draft}
-                    <p class="content">{t('conv.thinking')}</p>
-                  {:else if message && incomplete}
+                  {#if message && incomplete}
                     <p class="reply-status" data-testid="panel:reply-status">
                       {t(message.status === 'stopped' ? 'conv.stopped' : 'conv.failed')}
                     </p>
-                    {#if message.content}<div class="content md"><Markdown source={message.content} copyCode /></div>{/if}
+                  {/if}
+                  {#if !message && !conversations?.draft}
+                    <p class="content">{t('conv.thinking')}</p>
                   {:else if !message || message.role === 'assistant'}
                     <div class="content md"><RichContent source={message?.content ?? conversations?.draft ?? ''} running={!message} statusOf={(id) => blockStatus.get(id)}
-                      onanswer={conversations?.replying ? undefined : sendAnswers}
+                      onanswer={incomplete || conversations?.replying ? undefined : sendAnswers}
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onundo={native ? undoChange : undefined}/></div>
                   {:else if resolutionOf(message.content)}
@@ -683,9 +684,10 @@
                         <button type="button" class="reply-version" disabled={version.index === version.ids.length - 1}
                           onclick={() => conversations?.showVersion(version.ids[version.index + 1])}>{t('conv.nextVersion')}</button>
                       {/if}
-                      {#if repeatable && message.reply_to === repeatable.reply_to}
-                        <button type="button" class="reply-version" data-testid="panel:reply-repeat" onclick={() => repeatReply(repeatable)}>
-                          {t(repeatable.status === 'complete' ? 'conv.regenerate' : 'conv.retry')}
+                      {#if repeatable && (message.id === repeatable.id || (repeatable.reply_to && message.reply_to === repeatable.reply_to))}
+                        <button type="button" class="reply-version" data-testid="panel:reply-repeat"
+                          disabled={conversations?.replying || conversations?.sending} onclick={() => repeatReply(repeatable)}>
+                          {t(repeatable.role === 'assistant' && repeatable.status === 'complete' ? 'conv.regenerate' : 'conv.retry')}
                         </button>
                       {/if}
                     </div>

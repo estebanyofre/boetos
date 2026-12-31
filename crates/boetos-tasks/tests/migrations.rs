@@ -30,10 +30,10 @@ async fn upgrading_from_32_links_only_identifiable_chat_answers() {
     );
     assert_eq!(messages[1].reply_to.as_deref(), Some("ask"));
     assert_eq!(messages[2].reply_to, None);
-    assert_eq!(
-        db.answer_context("chat", 40).await.unwrap().latest,
-        Some(messages[1].clone())
-    );
+    let context = db.answer_context("chat", 40).await.unwrap();
+    assert_eq!(context.latest, Some(messages[1].clone()));
+    assert_eq!(context.effects.len(), 1);
+    assert!(!context.effects[0].confirmed);
 }
 
 #[tokio::test]

@@ -22,8 +22,9 @@ export interface ConversationApi {
   approve(conversationId: string, level: ApprovalLevel): Promise<Conversation>;
   setProject(conversationId: string, projectId: string | null): Promise<Conversation>;
   /** Transmite fragmentos y devuelve el mensaje guardado, incluso incompleto. Con `previousId`
-   * repite esa respuesta sin acciones. `onDetail` recibe el detalle técnico si está disponible. */
-  reply?(conversationId: string, onFragment: (text: string) => void, onDetail: (detail: string) => void, previousId?: string): Promise<Message>;
+   * repite esa respuesta. El host puede exigir `confirmEffects` para repetir sin acciones.
+   * `onDetail` recibe el detalle técnico si está disponible. */
+  reply?(conversationId: string, onFragment: (text: string) => void, onDetail: (detail: string) => void, previousId?: string, confirmEffects?: boolean): Promise<Message>;
   /** Cancela la respuesta en curso de ese chat. */
   cancelReply?(conversationId: string): Promise<void>;
   /** Resuelve cuando el oyente de `conversation_message` ya está registrado. */
@@ -45,11 +46,11 @@ export const nativeConversationApi: ConversationApi = {
   pin: (conversationId, pinned) => invoke('set_conversation_pinned', { conversationId, pinned }),
   approve: (conversationId, level) => invoke('set_conversation_approval', { conversationId, level }),
   setProject: (conversationId, projectId) => invoke('set_conversation_project', { conversationId, projectId }),
-  reply(conversationId, onFragment, onDetail, previousId) {
+  reply(conversationId, onFragment, onDetail, previousId, confirmEffects = false) {
     const fragments = new Channel<ChatFragment>();
     fragments.onmessage = ({ text, detail }) => (detail ? onDetail(detail) : onFragment(text));
     return previousId
-      ? invoke('chat_repeat', { conversationId, previousId, fragments })
+      ? invoke('chat_repeat', { conversationId, previousId, confirmEffects, fragments })
       : invoke('chat_reply', { conversationId, fragments });
   },
   cancelReply: (conversationId) => invoke('chat_cancel', { conversationId }),

@@ -65,11 +65,18 @@ pub enum AnswerStatus<'a> {
     Failed(&'a str),
 }
 
-/// Pregunta, su versión más reciente (si existe) y el historial anterior para el modelo.
+/// Efecto confirmado o incierto que pudo dejar una versión de la respuesta.
+pub struct ChatEffect {
+    pub action: String,
+    pub confirmed: bool,
+}
+
+/// Pregunta, última versión, efectos de todos sus intentos y contexto anterior para el modelo.
 pub struct AnswerContext {
     pub question: Message,
     pub latest: Option<Message>,
     pub history: Vec<Message>,
+    pub effects: Vec<ChatEffect>,
 }
 
 /// Origen de una coincidencia léxica. Sin mensaje, la coincidencia es por el título.

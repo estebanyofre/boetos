@@ -690,7 +690,7 @@
           {/if}
           <Rich content={message.content} {proposals} {questions}
             onanswer={!responding && !incomplete ? (answers) => send(answers) : undefined}
-            ondecide={!responding && !incomplete ? decide : undefined} />
+            ondecide={!responding ? decide : undefined} />
           {#if conversation.canRead(message)}
             <span class="listen">
               <Btn icon={speaking === message.id ? 'stop' : 'volume'} label={speaking === message.id ? t('stop') : t('play')}

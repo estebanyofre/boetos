@@ -20,8 +20,8 @@ use boetos_provider::{
     CancellationToken, ChatDiagnostic, ChatMessage, ChatRole, ProviderError, ProviderKind,
 };
 use boetos_tasks::{
-    AnswerContext, AnswerStatus, CHANGE_FENCE, Message, MessageRole, ModelUsage, PROPOSAL_FENCE,
-    PreferencesPatch, PreferencesRepository, QUESTIONS_FENCE, RepositoryError, SqliteRepository,
+    AnswerContext, AnswerStatus, Message, MessageRole, MessageStatus, ModelUsage, PreferencesPatch,
+    PreferencesRepository, QUESTIONS_FENCE, RepositoryError, SqliteRepository,
     neutralize_reserved_fences,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
@@ -35,7 +35,7 @@ use crate::{
     },
     credential_ipc::DesktopCredentials,
     credentials::{CredentialStore, KeyFor, NOWHERE, destination},
-    orchestrator::Orchestrator,
+    orchestrator::{ChatAnswerRun, Orchestrator},
     shell,
 };
 
@@ -635,10 +635,11 @@ pub async fn chat_reply(
         .await
 }
 
-/// Repite la pregunta de la última respuesta `previous_id` de ese chat, sin agregar
-/// un mensaje de la persona ni ejecutar acciones. Un id obsoleto da `invalid_input`.
-/// Devuelve la nueva versión persistida, incluso si se detuvo o falló.
+/// Repite la última pregunta: `previous_id` es la última versión o la pregunta si aún
+/// no hay respuesta. Un id obsoleto da `invalid_input`. Con efectos previos exige
+/// `confirm_effects` (`repeat_confirmation_required`) y solo genera texto.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn chat_repeat(
     window: WebviewWindow,
     app: AppHandle,
@@ -646,6 +647,7 @@ pub async fn chat_repeat(
     orchestrator: State<'_, Orchestrator>,
     conversation_id: String,
     previous_id: String,
+    confirm_effects: bool,
     fragments: Channel<ChatFragment>,
 ) -> Reply<Message> {
     panel(window.label())?;
@@ -655,7 +657,7 @@ pub async fn chat_repeat(
             &app,
             &orchestrator,
             lease,
-            Some(&previous_id),
+            Some((&previous_id, confirm_effects)),
             &|fragment| {
                 shell::report(fragments.send(fragment));
             },
@@ -664,11 +666,12 @@ pub async fn chat_repeat(
 }
 
 /// Carga la pregunta y su contexto sin copiarla al historial local. Un intento original
-/// exige una pregunta sin respuesta; repetir exige el id de la versión vigente.
+/// exige una pregunta sin respuesta ni efectos. Repetir exige el id vigente y
+/// confirma el aviso si algún intento anterior pudo actuar.
 async fn answer_context(
     db: &SqliteRepository,
     chat: &str,
-    previous: Option<&str>,
+    previous: Option<(&str, bool)>,
 ) -> Reply<AnswerContext> {
     let context =
         db.answer_context(chat, HISTORY_LIMIT - 1)
@@ -678,29 +681,36 @@ async fn answer_context(
                 RepositoryError::InvalidInput => "invalid_input",
                 _ => "storage",
             })?;
-    if context.latest.as_ref().map(|message| message.id.as_str()) != previous {
-        return Err("invalid_input");
+    match previous {
+        Some((id, confirmed)) => {
+            if context.latest.as_ref().unwrap_or(&context.question).id != id {
+                return Err("invalid_input");
+            }
+            if !confirmed && !context.effects.is_empty() {
+                return Err("repeat_confirmation_required");
+            }
+        }
+        None if context.latest.is_some() || !context.effects.is_empty() => {
+            return Err("invalid_input");
+        }
+        None => {}
     }
     Ok(context)
 }
 
-/// Guarda lo visible si la respuesta falló o se detuvo; los bloques del parcial
-/// quedan inertes. Si el modelo terminó, guarda el resultado confirmado.
+/// Guarda la respuesta que terminó, incluso frente a un Detener tardío.
+/// Si falla o se detiene usa `partial`, que ya trae las tarjetas genuinas y
+/// texto del modelo filtrado por el orquestador.
 async fn persist_answer(
     db: &SqliteRepository,
     question: &Message,
-    cancel: &CancellationToken,
     outcome: Reply<String>,
     partial: String,
 ) -> Reply<Message> {
     let (text, status) = match outcome {
-        _ if cancel.is_cancelled() => (neutralize_reserved_fences(&partial), AnswerStatus::Stopped),
         Ok(text) => (text, AnswerStatus::Complete),
-        Err("cancelled") => (neutralize_reserved_fences(&partial), AnswerStatus::Stopped),
-        Err(code) => (
-            neutralize_reserved_fences(&partial),
-            AnswerStatus::Failed(code),
-        ),
+        Err("cancelled") => (partial, AnswerStatus::Stopped),
+        Err(code) => (partial, AnswerStatus::Failed(code)),
     };
     db.append_chat_answer(&question.conversation_id, &question.id, text, status)
         .await
@@ -756,14 +766,14 @@ impl ChatService {
     }
 
     /// Responde al panel o a un celular vinculado, bajo la reserva `lease`. `previous`
-    /// identifica una repetición explícita sin acciones; `fragments` recibe texto y detalle.
+    /// identifica la repetición y si confirmó su aviso; `fragments` recibe texto y detalle.
     /// Devuelve el mensaje terminal y lo anuncia al panel; propaga validación y almacenamiento.
     pub(crate) async fn answer(
         &self,
         app: &AppHandle,
         orchestrator: &Orchestrator,
         lease: Lease<'_>,
-        previous: Option<&str>,
+        previous: Option<(&str, bool)>,
         fragments: &(dyn Fn(ChatFragment) + Send + Sync),
     ) -> Reply<Message> {
         let message = run_answer(
@@ -780,19 +790,22 @@ impl ChatService {
     }
 }
 
-/// Ejecuta y guarda una respuesta de un chat ya reservado. `previous` activa la
-/// repetición sin efectos; `cancel` detiene la ejecución y `fragments` recibe la vista
+/// Ejecuta y guarda una respuesta de un chat ya reservado. `previous` identifica la
+/// versión y la confirmación; `cancel` detiene la ejecución y `fragments` recibe la vista
 /// provisional. Devuelve el mensaje persistido o un error de validación/almacenamiento.
 async fn run_answer(
     db: &SqliteRepository,
     orchestrator: &Orchestrator,
     conversation_id: &str,
     cancel: &CancellationToken,
-    previous: Option<&str>,
+    previous: Option<(&str, bool)>,
     fragments: &(dyn Fn(ChatFragment) + Send + Sync),
 ) -> Reply<Message> {
     let AnswerContext {
-        question, history, ..
+        question,
+        history,
+        effects,
+        ..
     } = answer_context(db, conversation_id, previous).await?;
     let messages: Vec<_> = history
         .into_iter()
@@ -802,9 +815,16 @@ async fn run_answer(
                 MessageRole::Assistant => ChatRole::Assistant,
                 MessageRole::System => return None,
             };
+            let content = match m.status {
+                MessageStatus::Complete => m.content,
+                MessageStatus::Stopped | MessageStatus::Failed => format!(
+                    "[Respuesta incompleta de un intento anterior; no es un resultado confirmado.]\n{}",
+                    neutralize_reserved_fences(&m.content),
+                ),
+            };
             Some(ChatMessage {
                 role,
-                content: m.content,
+                content,
             })
         })
         .chain(std::iter::once(ChatMessage {
@@ -812,7 +832,12 @@ async fn run_answer(
             content: question.content.clone(),
         }))
         .collect();
-    let text_only = previous.is_some();
+    let attempt = ChatAnswerRun {
+        question_id: question.id.clone(),
+        attempt_id: uuid::Uuid::new_v4().to_string(),
+        repeating: previous.is_some(),
+        prior_effects: effects,
+    };
     let buffer = Mutex::new(String::new());
     let flush = || {
         let text = buffer.lock().map(|mut b| std::mem::take(&mut *b));
@@ -824,11 +849,9 @@ async fn run_answer(
     };
     let mut partial = String::new();
     let mut sink = |text: &str| {
-        // Las tarjetas que crea el host solo valen dentro de una respuesta completa.
-        if !matches!(
-            text.trim_start().lines().next(),
-            Some(QUESTIONS_FENCE | PROPOSAL_FENCE | CHANGE_FENCE)
-        ) {
+        // Conserva propuestas y Deshacer ya emitidos, aun si el texto no termina.
+        // Un formulario de preguntas todavía no confirmado no se guarda.
+        if text.trim_start().lines().next() != Some(QUESTIONS_FENCE) {
             partial.push_str(text);
         }
         if let Ok(mut buffer) = buffer.lock() {
@@ -838,7 +861,7 @@ async fn run_answer(
     let mut spent = ModelUsage::default();
     let outcome = match orchestrator.main_agent().await {
         Ok(agent) => {
-            if !text_only {
+            if !attempt.repeating {
                 let content = question.content.clone();
                 let notifier = orchestrator.clone();
                 tokio::spawn(async move { notifier.notify_message(&content).await });
@@ -851,7 +874,7 @@ async fn run_answer(
                 cancel,
                 &mut sink,
                 &mut spent,
-                text_only,
+                Some(&attempt),
             );
             tokio::pin!(work);
             let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
@@ -870,7 +893,7 @@ async fn run_answer(
         let text = String::new();
         fragments(ChatFragment { text, detail });
     }
-    let message = persist_answer(db, &question, cancel, outcome, partial).await?;
+    let message = persist_answer(db, &question, outcome, partial).await?;
     log_info!(
         "chat: respuesta de {} caracteres ({:?})",
         message.content.chars().count(),
@@ -885,11 +908,28 @@ async fn run_answer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestrator::tests::{engine, fake_http_partial, fake_model};
-    use boetos_tasks::{ConversationRepository, MessageStatus};
+    use crate::clock::unix_now;
+    use crate::orchestrator::tests::{FakeHost, engine, fake_http_partial, fake_model};
+    use boetos_tasks::{ApprovalLevel, ConversationRepository};
+    use std::sync::atomic::AtomicUsize;
 
     const PARTIAL_SSE: &str =
         "data: {\"choices\":[{\"delta\":{\"content\":\"Texto recibido.\"}}]}\n\n";
+    /// Fecha válida futura, independiente del año y la zona donde corra la prueba.
+    fn remind() -> String {
+        let at = boetos_tasks::local_time(unix_now() + 3600);
+        format!(
+            "```boetos-action\n{{\"action\":\"remind\",\"text\":\"Una vez\",\"at\":\"{at}\"}}\n```"
+        )
+    }
+
+    /// SSE completo para un turno falso del modelo.
+    fn sse(text: &str) -> String {
+        format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            serde_json::json!({"choices":[{"delta":{"content":text}}]})
+        )
+    }
 
     /// Abre un chat de prueba con un único mensaje de la persona.
     async fn question(db: &SqliteRepository) -> Message {
@@ -983,52 +1023,333 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn repeating_reuses_the_question_and_cannot_repeat_an_effect() {
-        let base = fake_model(|body| {
-            let request: serde_json::Value = serde_json::from_str(body).unwrap();
-            let sent = request["messages"].as_array().unwrap();
-            assert_eq!(sent.iter().filter(|m| m["content"] == "Una sola pregunta").count(), 1);
-            assert!(!body.contains("Parcial anterior"));
-            assert!(!body.contains("\"tools\""));
-            "Nueva versión.\n\n```boetos-action\n{\"action\":\"remind\",\"text\":\"Duplicado\",\"at\":\"2030-01-01 09:00\"}\n```".into()
-        })
+    async fn retry_after_network_failure_before_the_effect_creates_one_reminder() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let attempts = calls.clone();
+        let base = fake_http_partial(
+            move |body| match attempts.fetch_add(1, Ordering::SeqCst) {
+                0 => (
+                    200,
+                    sse("```boetos-action\n{\"action\":\"list_reminders\"}\n```"),
+                    0,
+                ),
+                1 => (200, PARTIAL_SSE.into(), 256),
+                2 => {
+                    assert!(body.contains("Sos Boetos"));
+                    assert!(body.contains("## Acciones"));
+                    assert!(body.contains("load_actions"));
+                    assert_eq!(body.matches("Una sola pregunta").count(), 1);
+                    assert!(!body.contains("Texto recibido."));
+                    (200, sse(&remind()), 0)
+                }
+                3 => (200, sse("Creé el recordatorio."), 0),
+                _ => {
+                    assert!(body.contains("Sos Boetos"));
+                    assert!(
+                        body.contains("remind")
+                            && body.contains("Una vez")
+                            && body.contains("ejecutada")
+                    );
+                    assert!(body.contains("CONTEXTO DEL PROYECTO DE PRUEBA"));
+                    assert!(body.contains("Memoria de prueba"));
+                    assert!(body.contains("Instrucciones de skill de prueba"));
+                    assert!(!body.contains("\"tools\""));
+                    assert!(!body.contains("## Acciones"));
+                    (200, sse(&format!("Otra versión.\n\n{}", remind())), 0)
+                }
+            },
+            false,
+        )
         .await;
-        let (orchestrator, db, _dir) = engine(base).await;
+        let (orchestrator, db, dir) = engine(base).await;
         let question = question(&db).await;
-        let stopped = persist_answer(
-            &db,
-            &question,
-            &CancellationToken::new(),
-            Err("cancelled"),
-            "Parcial anterior".into(),
+        let chat = &question.conversation_id;
+        std::fs::write(dir.0.join("AGENTS.md"), "CONTEXTO DEL PROYECTO DE PRUEBA").unwrap();
+        let project = db
+            .create_project(
+                "Proyecto de prueba".into(),
+                dir.0.to_string_lossy().into_owned(),
+                unix_now(),
+            )
+            .await
+            .unwrap();
+        db.set_conversation_project(chat, Some(project.id))
+            .await
+            .unwrap();
+        db.create_memory(
+            boetos_tasks::MemoryDraft {
+                category: boetos_tasks::MemoryCategory::Fact,
+                title: "Memoria de prueba".into(),
+                content: "Una memoria sintética".into(),
+                source_conversation_id: Some(chat.clone()),
+                keep_days: None,
+            },
+            boetos_tasks::Origin::User,
+            unix_now(),
         )
         .await
         .unwrap();
-        let chat = &question.conversation_id;
+        let skill = db
+            .propose_skill(
+                "Skill de prueba".into(),
+                "Instrucciones de skill de prueba".into(),
+                boetos_tasks::Origin::User,
+                unix_now(),
+            )
+            .await
+            .unwrap();
+        db.approve_skill(skill).await.unwrap();
         let cancel = CancellationToken::new();
+        let first = run_answer(&db, &orchestrator, chat, &cancel, None, &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(first.status, MessageStatus::Failed);
+        assert!(
+            db.answer_context(chat, 40)
+                .await
+                .unwrap()
+                .effects
+                .is_empty()
+        );
+        assert!(orchestrator.reminders().await.unwrap().is_empty());
+
         let reply = run_answer(
             &db,
             &orchestrator,
             chat,
             &cancel,
-            Some(&stopped.id),
+            Some((&first.id, false)),
             &|_| {},
         )
         .await
         .unwrap();
         assert_eq!(reply.status, MessageStatus::Complete);
-        assert_eq!(reply.content, "Nueva versión.");
-        assert!(orchestrator.reminders().await.unwrap().is_empty());
-        let version = run_answer(&db, &orchestrator, chat, &cancel, Some(&reply.id), &|_| {})
+        assert!(reply.content.contains("Creé el recordatorio."));
+        assert_eq!(orchestrator.reminders().await.unwrap().len(), 1);
+
+        let reopened = SqliteRepository::open(dir.0.join("t.sqlite"))
             .await
             .unwrap();
         assert!(matches!(
-            run_answer(&db, &orchestrator, chat, &cancel, Some(&reply.id), &|_| {}).await,
-            Err("invalid_input")
+            run_answer(
+                &reopened,
+                &orchestrator,
+                chat,
+                &cancel,
+                Some((&reply.id, false)),
+                &|_| {}
+            )
+            .await,
+            Err("repeat_confirmation_required")
         ));
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        let version = run_answer(
+            &reopened,
+            &orchestrator,
+            chat,
+            &cancel,
+            Some((&reply.id, true)),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(version.content, "Otra versión.");
+        assert!(matches!(
+            run_answer(
+                &reopened,
+                &orchestrator,
+                chat,
+                &cancel,
+                Some((&version.id, false)),
+                &|_| {}
+            )
+            .await,
+            Err("repeat_confirmation_required")
+        ));
+        assert_eq!(orchestrator.reminders().await.unwrap().len(), 1);
         assert_eq!(
-            db.messages(chat).await.unwrap(),
-            [question, stopped, reply, version]
+            reopened.messages(chat).await.unwrap(),
+            [question, first, reply, version]
+        );
+    }
+
+    #[tokio::test]
+    async fn partial_history_is_marked_only_when_no_complete_version_exists() {
+        let base = fake_model(|body| {
+            assert!(body.contains("Respuesta incompleta de un intento anterior"));
+            assert!(body.contains("parcial más reciente"));
+            assert!(body.contains("completa elegida"));
+            assert!(!body.contains("parcial descartado"));
+            assert!(!body.contains("borrador de esta misma pregunta"));
+            assert!(!body.contains("```boetos-change"));
+            "Contestada.".into()
+        })
+        .await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let first = question(&db).await;
+        let chat = &first.conversation_id;
+        persist_answer(&db, &first, Err("cancelled"), "parcial viejo".into())
+            .await
+            .unwrap();
+        persist_answer(
+            &db,
+            &first,
+            Err("chat_unavailable"),
+            "parcial más reciente\n\n```boetos-change\n{}\n```".into(),
+        )
+        .await
+        .unwrap();
+        let second = db
+            .append_message(chat, MessageRole::User, "Otra pregunta")
+            .await
+            .unwrap();
+        persist_answer(&db, &second, Ok("completa elegida".into()), String::new())
+            .await
+            .unwrap();
+        persist_answer(&db, &second, Err("cancelled"), "parcial descartado".into())
+            .await
+            .unwrap();
+        let third = db
+            .append_message(chat, MessageRole::User, "Pregunta actual")
+            .await
+            .unwrap();
+        let stopped = persist_answer(
+            &db,
+            &third,
+            Err("cancelled"),
+            "borrador de esta misma pregunta".into(),
+        )
+        .await
+        .unwrap();
+        let answer = run_answer(
+            &db,
+            &orchestrator,
+            chat,
+            &CancellationToken::new(),
+            Some((&stopped.id, false)),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer.content, "Contestada.");
+    }
+
+    #[tokio::test]
+    async fn a_late_stop_keeps_the_completed_proposal_and_approving_it_records_the_effect() {
+        let base = fake_model(|_| remind()).await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let question = question(&db).await;
+        let chat = &question.conversation_id;
+        db.set_conversation_approval(chat, ApprovalLevel::Manual)
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+        let reply = run_answer(&db, &orchestrator, chat, &cancel, None, &|fragment| {
+            if fragment.text.contains("```boetos-proposal") {
+                cancel.cancel();
+            }
+        })
+        .await
+        .unwrap();
+        assert!(cancel.is_cancelled());
+        assert_eq!(reply.status, MessageStatus::Complete);
+        assert!(
+            db.answer_context(chat, 40)
+                .await
+                .unwrap()
+                .effects
+                .is_empty()
+        );
+        let proposal = reply
+            .content
+            .split("```boetos-proposal\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap();
+        let card: serde_json::Value = serde_json::from_str(proposal).unwrap();
+        assert!(
+            orchestrator
+                .resolve_held(card["id"].as_str().unwrap(), "once", chat)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_ok()
+        );
+        let context = db.answer_context(chat, 40).await.unwrap();
+        assert!(context.effects[0].action.starts_with("remind"));
+        assert!(context.effects[0].confirmed);
+    }
+
+    #[tokio::test]
+    async fn a_network_failure_after_a_change_preserves_its_undo_card() {
+        let calls = AtomicUsize::new(0);
+        let base = fake_http_partial(move |_| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                (200, sse("```boetos-action\n{\"action\":\"change_setting\",\"id\":\"test.undo\",\"value\":false}\n```"), 0)
+            } else {
+                (200, PARTIAL_SSE.into(), 256)
+            }
+        }, false).await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        orchestrator.set_host(Arc::new(FakeHost::default()));
+        let question = question(&db).await;
+        let chat = &question.conversation_id;
+        let reply = run_answer(
+            &db,
+            &orchestrator,
+            chat,
+            &CancellationToken::new(),
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status, MessageStatus::Failed);
+        assert!(
+            reply
+                .content
+                .contains("```boetos-change\n{\"id\":\"test-undo\"")
+        );
+        assert!(db.answer_context(chat, 40).await.unwrap().effects[0].confirmed);
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_dispatch_requires_confirmation_even_without_a_saved_reply() {
+        let (orchestrator, db, dir) = engine(String::new()).await;
+        let question = question(&db).await;
+        assert!(
+            db.begin_chat_effect(&question.id, "interrupted", "ticket", "remind", false)
+                .await
+                .unwrap()
+        );
+        let reopened = SqliteRepository::open(dir.0.join("t.sqlite"))
+            .await
+            .unwrap();
+        let context = reopened
+            .answer_context(&question.conversation_id, 40)
+            .await
+            .unwrap();
+        assert!(context.latest.is_none());
+        assert!(!context.effects[0].confirmed);
+        assert!(matches!(
+            run_answer(
+                &reopened,
+                &orchestrator,
+                &question.conversation_id,
+                &CancellationToken::new(),
+                Some((&question.id, false)),
+                &|_| {}
+            )
+            .await,
+            Err("repeat_confirmation_required")
+        ));
+        assert!(
+            !reopened
+                .begin_chat_effect(&question.id, "other-repeat", "second", "remind", true)
+                .await
+                .unwrap()
         );
     }
 
