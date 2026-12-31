@@ -97,6 +97,12 @@ Volver a la lista o cambiar de chat no cancela un envío, ni siquiera si todaví
 
 Cada chat conserva su borrador en memoria, incluso un chat que todavía no se creó. Al bloquearse se retiran de la interfaz el historial y las respuestas parciales. Después de autenticarte volvés al chat abierto con su borrador y la app vuelve a leer el historial de la PC. Android puede cerrar el proceso en segundo plano: los borradores no se guardan en disco y en ese caso se pierden.
 
+## Fotos
+
+El mensaje puede llevar hasta 4 fotos. El teléfono las achica antes de enviarlas y la PC les quita los metadatos,
+las guarda con las del panel y rechaza el envío (`no_vision`) si el modelo elegido no admite imágenes. Se ven en la
+computadora; en el teléfono quedan mencionadas en el chat ([ADR-0028](adr/0028-imagenes-en-el-chat.md)).
+
 ## Cuando el agente pide permiso
 
 El [nivel de aprobación](SECURITY_MODEL.md#aprobaciones) es de cada chat y se elige desde el panel o desde el teléfono. Si una acción necesita permiso, la respuesta trae una tarjeta.

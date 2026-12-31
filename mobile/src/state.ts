@@ -86,6 +86,8 @@ export interface Room {
   loaded: boolean;
   waitingForText: boolean;
   sendError: unknown;
+  /** Imágenes del borrador, como URL `data:`. */
+  images: string[];
   /** Id por texto que la PC aún no confirmó; se reutiliza al reintentar. */
   pending: Record<string, string>;
 }
@@ -120,6 +122,7 @@ export function parkDrafts(session: ChatSession): ParkedDrafts {
     parked.rooms[key] = draft;
     if (room === session.selected) parked.selectedKey = key;
     room.text = '';
+    room.images = [];
     room.pending = {};
   }
   return parked;
@@ -131,7 +134,7 @@ export function selectRoom(session: ChatSession, chat: Chat | null, approval: Ap
   session.rooms[key] ??= {
     conversation: open(chat?.id ?? null),
     config: { approval: chat?.approval ?? approval, project: chat?.project ?? of },
-    text: '', earlier: false, responding: false, reading: false, loaded: false,
+    text: '', images: [], earlier: false, responding: false, reading: false, loaded: false,
     waitingForText: false, sendError: null, pending: {},
   };
   const room = session.rooms[key]!;
@@ -142,7 +145,10 @@ export function selectRoom(session: ChatSession, chat: Chat | null, approval: Ap
 
 interface SendTransport {
   create(config: NewChat & { title: string }): Promise<Chat>;
-  send(chat: string, text: string, requestId: string, update: (event: Progress) => void): Promise<Message>;
+  /** `images`: base64 de las adjuntas. */
+  send(chat: string, text: string, requestId: string, update: (event: Progress) => void, images: string[]): Promise<Message>;
+  /** Título de un chat que empieza solo con imágenes. */
+  untitled?: string;
   created?(chat: Chat): void;
   updated?(): void;
 }
@@ -158,9 +164,11 @@ export async function sendMessage(
   session: ChatSession, room: Room, transport: SendTransport, answers?: string,
 ): Promise<Message | undefined> {
   const content = answers ?? room.text.trim();
-  if (!content || room.conversation.sending || room.responding || session.expired) return;
-  const key = `text:${content}`;
   const fromComposer = answers === undefined;
+  const images = fromComposer ? room.images.map((url) => url.slice(url.indexOf(',') + 1)) : [];
+  if ((!content && !images.length) || room.conversation.sending || room.responding || session.expired) return;
+  // Con otras imágenes es otro envío, con otro id.
+  const key = `text:${content}${images.map((data) => `:${data.length}`).join('')}`;
   room.conversation = start(room.conversation);
   room.waitingForText = fromComposer;
   room.sendError = null;
@@ -168,13 +176,16 @@ export async function sendMessage(
   /** Consume el borrador solo una vez, incluso si llegan tanto la confirmación como la respuesta. */
   function confirm() {
     delete room.pending[key];
-    if (room.waitingForText) room.text = '';
+    if (room.waitingForText) {
+      room.text = '';
+      room.images = [];
+    }
     room.waitingForText = false;
   }
   try {
     let chat = room.conversation.chat;
     if (chat === null) {
-      const created = await transport.create({ ...room.config, title: titleOf(content) });
+      const created = await transport.create({ ...room.config, title: titleOf(content) || transport.untitled || '' });
       if (session.expired) return;
       chat = created.id;
       room.conversation = { ...room.conversation, chat };
@@ -189,7 +200,7 @@ export async function sendMessage(
       if (event.kind === 'accepted') confirm();
       room.conversation = progress(room.conversation, event);
       transport.updated?.();
-    });
+    }, images);
     if (session.expired) return;
     confirm();
     room.conversation = done(room.conversation, reply);

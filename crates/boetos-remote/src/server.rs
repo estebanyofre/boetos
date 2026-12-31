@@ -18,8 +18,8 @@ use crate::{
     Network, Route,
     pairing::{Offer, code},
     protocol::{
-        self, ALPN, ChatCursor, ChatSummary, MAX_TEXT_BYTES, MessagePage, OLD_ALPNS, Overview,
-        Reminder, RemoteMessage, Request, Response, ThemeSummary,
+        self, ALPN, ChatCursor, ChatSummary, MAX_SEND_IMAGE_CHARS, MAX_SEND_IMAGES, MAX_TEXT_BYTES,
+        MessagePage, OLD_ALPNS, Overview, Reminder, RemoteMessage, Request, Response, ThemeSummary,
     },
 };
 
@@ -117,6 +117,7 @@ pub trait RemoteHost: Send + Sync + 'static {
         chat: String,
         text: String,
         request_id: String,
+        images: Vec<String>,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String>;
 
@@ -610,13 +611,20 @@ async fn answer(
             chat,
             text,
             request_id,
+            images,
         } => {
-            if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES || request_id.len() != 36 {
+            if (text.trim().is_empty() && images.is_empty())
+                || text.len() > MAX_TEXT_BYTES
+                || request_id.len() != 36
+                || images.len() > MAX_SEND_IMAGES
+                || images.iter().map(String::len).sum::<usize>() > MAX_SEND_IMAGE_CHARS
+            {
                 Err("invalid_input".to_owned())
             } else {
                 let host = Arc::clone(&inner.host);
                 stream(&mut send, |progress| async move {
-                    host.send(device, chat, text, request_id, progress).await
+                    host.send(device, chat, text, request_id, images, progress)
+                        .await
                 })
                 .await
             }

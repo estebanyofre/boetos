@@ -21,6 +21,10 @@ instrucciones.
 - Junto a las imágenes va el aviso de que son contenido externo: lo que muestren son datos.
 - Antes de enviar se avisa si el modelo no admite imágenes (Ollama lo declara; en las APIs
   oficiales se decide por la familia del modelo) o si no se sabe.
+- **El teléfono adjunta fotos en el mismo pedido de envío** (amplía la lista cerrada de
+  [ADR-0020](0020-el-telefono-decide-y-usa-los-niveles.md)): hasta 4 y 3 MB en base64 en total,
+  con la misma limpieza en la PC. Si el modelo no las admite, la PC rechaza el envío sin
+  guardarlo. No cambia `ALPN`: la versión 5 del protocolo todavía no se publicó.
 - Se borran con el chat y, con retención, al vencer. No se registran en el log.
 - **La captura usa el selector del sistema del propio WebView** (`getDisplayMedia`): la persona
   elige pantalla o ventana y puede recortar en un diálogo que muestra lo que se va a adjuntar.

@@ -482,6 +482,15 @@ impl ChatService {
         self.view().await
     }
 
+    /// Si el modelo configurado admite imágenes; `None` si no se sabe o no hay proveedor.
+    pub(crate) async fn vision(&self) -> Reply<Option<bool>> {
+        let Some(config) = self.current_config().await? else {
+            return Ok(None);
+        };
+        let base = (!config.base_url.is_empty()).then_some(config.base_url.as_str());
+        Ok(vision_support(kind(config.kind), base, &config.model).await)
+    }
+
     async fn list_models(&self, config: ChatConfig) -> Reply<Vec<ChatModelView>> {
         let config = normalize(&config).ok_or("invalid_input")?;
         let secret = self.secret(&config).await?;
@@ -837,17 +846,11 @@ pub async fn chat_vision(
     service: State<'_, ChatService>,
 ) -> Reply<&'static str> {
     panel(window.label())?;
-    let Some(config) = service.current_config().await? else {
-        return Ok("unknown");
-    };
-    let base = (!config.base_url.is_empty()).then_some(config.base_url.as_str());
-    Ok(
-        match vision_support(kind(config.kind), base, &config.model).await {
-            Some(true) => "yes",
-            Some(false) => "no",
-            None => "unknown",
-        },
-    )
+    Ok(match service.vision().await? {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    })
 }
 
 /// Ejecuta y guarda una respuesta de un chat ya reservado. `previous` identifica la

@@ -31,6 +31,25 @@ test('volver mientras se crea el chat no interrumpe ni duplica el envío', async
   assert.equal(room.text, '');
 });
 
+test('las fotos viajan con el envío y se descartan cuando la PC lo confirma', async () => {
+  const session: ChatSession = { rooms: {}, selected: null };
+  const room = selectRoom(session, null, 'manual');
+  room.images = ['data:image/png;base64,QUJD'];
+  const titles: string[] = [];
+  const sent: string[][] = [];
+  await sendMessage(session, room, {
+    untitled: 'Imagen',
+    create: async ({ title }) => { titles.push(title); return chat('c1'); },
+    send: async (_chat, text, _requestId, _update, images) => {
+      sent.push([text, ...images]);
+      return message('respuesta', 2, 'assistant');
+    },
+  });
+  assert.deepEqual(titles, ['Imagen']);
+  assert.deepEqual(sent, [['', 'QUJD']]);
+  assert.deepEqual(room.images, []);
+});
+
 test('un corte conserva el texto exacto de su chat y reintenta con el mismo id', async () => {
   const session: ChatSession = { rooms: {}, selected: null };
   const room = selectRoom(session, chat('c1'), 'manual');

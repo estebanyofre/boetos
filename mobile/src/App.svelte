@@ -6,6 +6,7 @@
   import { blocksAsText, blockStatuses, proposalStatuses } from '../../src/shared/questions';
   import Btn from '../../src/shared/Btn.svelte';
   import Icon from '../../src/shared/Icon.svelte';
+  import { prepareImage } from '../../src/shared/image';
   import Mascot from './Mascot.svelte';
   import { clearReminders, syncReminders } from './reminders.ts';
   import Rich from './Rich.svelte';
@@ -369,6 +370,21 @@
     }
   }
 
+  let picker: HTMLInputElement | undefined = $state();
+
+  /** Suma fotos al borrador: hasta 4, achicadas para que entren en un envío. */
+  async function attach(files: File[]) {
+    const target = room;
+    if (!target) return;
+    error = '';
+    for (const file of files) {
+      if (target.images.length >= 4) { error = t('imagesMax'); break; }
+      const ready = await prepareImage(file, 1600, 700_000).catch(() => undefined);
+      if (!ready) error = t('imageFailed');
+      else if (target.images.length < 4) target.images.push(ready.url);
+    }
+  }
+
   /** Envía el borrador de este chat o `answers`; navegar solo cambia dónde se muestra el resultado. */
   async function send(answers?: string) {
     const target = room;
@@ -384,11 +400,12 @@
             overview = { ...overview, chats: [created, ...overview.chats.filter((item) => item.id !== created.id)] };
           }
         },
-        send: (chat, text, requestId, update) => {
+        untitled: t('imagesAttached'),
+        send: (chat, text, requestId, update, images) => {
           if (owner !== session) return Promise.reject('auth');
           const channel = new Channel<Progress>();
           channel.onmessage = update;
-          return invoke<Message>('send', { chat, text, requestId, progress: channel });
+          return invoke<Message>('send', { chat, text, requestId, images, progress: channel });
         },
         updated: () => { if (screen === 'chat' && target === room) void scrollDown(); },
       }, answers);
@@ -708,12 +725,23 @@
     </div>
     {#if room.responding && !current.sending}<p class="notice" role="status">{t('responding')}</p>{/if}
     {#if notice}<p class="notice" role="status">{notice}</p>{/if}
+    {#if room.images.length}
+      <ul class="attached" aria-label={t('imagesAttached')}>
+        {#each room.images as url, index (index)}
+          <li><img src={url} alt="{t('image')} {index + 1}" />
+            <Btn type="button" icon="close" label="{t('removeImage')} {index + 1}" size={16} onclick={() => room?.images.splice(index, 1)} /></li>
+        {/each}
+      </ul>
+    {/if}
     <form class="composer" onsubmit={(event) => { event.preventDefault(); void send(); }}>
       <textarea bind:this={field} bind:value={room.text} name="message" rows="1" readonly={room.waitingForText}
         placeholder={t('placeholder')} aria-label={t('placeholder')}></textarea>
+      <input type="file" accept="image/*" multiple hidden bind:this={picker}
+        onchange={(event) => { void attach([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ''; }} />
+      <Btn type="button" icon="image" label={t('attachImage')} size={22} onclick={() => picker?.click()} />
       {#if responding}
         <Btn type="button" icon="stop" label={t('stop')} variant="solid" size={22} disabled={!current.chat} onclick={stop} />
-      {:else if room.text.trim()}
+      {:else if room.text.trim() || room.images.length}
         <Btn type="submit" icon="send" label={t('send')} variant="solid" size={22} />
       {:else}
         <Btn type="button" icon={listening ? 'stop' : 'mic'} label={listening ? t('stop') : t('dictate')} variant={listening ? 'solid' : 'plain'}

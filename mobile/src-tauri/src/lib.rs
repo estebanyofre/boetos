@@ -244,11 +244,12 @@ async fn send(
     chat: String,
     text: String,
     request_id: String,
+    images: Vec<String>,
     progress: Channel<Event>,
 ) -> Reply<RemoteMessage> {
     let client = session.client().await?;
     client
-        .send(&chat, &text, &request_id, |event| {
+        .send(&chat, &text, &request_id, images, |event| {
             let _ = progress.send(forwarded(event));
         })
         .await

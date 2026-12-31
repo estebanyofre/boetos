@@ -412,4 +412,33 @@ mod tests {
         images.sweep(&HashSet::new(), None);
         assert!(!dir.path().join("c").exists());
     }
+
+    #[tokio::test]
+    async fn a_phone_retry_with_images_returns_the_saved_message() {
+        use crate::ConversationRepository as _;
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::SqliteRepository::open(dir.path().join("t.sqlite"))
+            .await
+            .unwrap();
+        let chat = db.create_conversation("x").await.unwrap().id;
+        let text = |id: &str| {
+            let image = ImageRef {
+                id: id.into(),
+                mime: "image/png".into(),
+            };
+            with_images("mirá", vec![image])
+        };
+        let key = || "phone:1".to_owned();
+        let (first, inserted) = db
+            .append_phone_message(&chat, key(), &text("a"))
+            .await
+            .unwrap();
+        assert!(inserted);
+        let (again, inserted) = db
+            .append_phone_message(&chat, key(), &text("b"))
+            .await
+            .unwrap();
+        assert!(!inserted && again.content == first.content);
+        assert!(db.append_phone_message(&chat, key(), "mirá").await.is_err());
+    }
 }

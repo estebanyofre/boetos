@@ -103,6 +103,9 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
   padding: 4px 4px 4px 16px; background: var(--field); border: 1px solid var(--line); border-radius: 28px;
 }
 .composer:focus-within { border-color: var(--aqua); }
+.attached { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0 4px; list-style: none; }
+.attached li { display: flex; align-items: flex-start; }
+.attached img { width: 64px; height: 64px; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; }
 .composer textarea {
   flex: 1; min-width: 0; max-height: 132px; resize: none; font: inherit; line-height: 1.4;
   color: var(--ink); background: transparent; border: 0; outline: 0; padding: 11px 0;

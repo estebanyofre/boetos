@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { prepareImage } from '../shared/image';
 
 /** Imágenes por mensaje; el host aplica el mismo tope. */
 export const MAX_IMAGES = 4;
@@ -11,33 +12,6 @@ const MAX_DATA_CHARS = 5_000_000;
 export type Attachment = { url: string; data: string };
 export type Vision = 'yes' | 'no' | 'unknown';
 export type AttachError = 'unreadable' | 'tooMany' | 'tooLarge' | 'capture';
-
-/**
- * Vuelve a codificar una imagen: aplica su orientación, la achica si hace falta y descarta los
- * metadatos (el host los vuelve a quitar). `undefined` si ni así entra en el tope.
- */
-async function prepare(file: Blob): Promise<Attachment | undefined> {
-  const bitmap = await createImageBitmap(file);
-  try {
-    for (let side = MAX_SIDE; side >= 512; side = Math.floor(side * 0.7)) {
-      const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      const context = canvas.getContext('2d');
-      if (!context) return;
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      // El texto de una captura se lee mejor en PNG; una foto entra en JPEG.
-      for (const type of file.type === 'image/jpeg' ? ['image/jpeg'] : ['image/png', 'image/jpeg']) {
-        const url = canvas.toDataURL(type, 0.85);
-        const data = url.slice(url.indexOf(',') + 1);
-        if (data.length <= MAX_DATA_CHARS) return { url, data };
-      }
-    }
-  } finally {
-    bitmap.close();
-  }
-}
 
 /** Lo que se va a adjuntar al próximo mensaje, y si el modelo del chat admite imágenes. */
 export class Attachments {
@@ -54,7 +28,7 @@ export class Attachments {
         break;
       }
       try {
-        const ready = await prepare(file);
+        const ready = await prepareImage(file, MAX_SIDE, MAX_DATA_CHARS);
         if (!ready) this.error = 'tooLarge';
         else if (this.items.length < MAX_IMAGES) this.items.push(ready);
       } catch {

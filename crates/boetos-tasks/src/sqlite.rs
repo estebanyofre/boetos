@@ -721,6 +721,12 @@ fn require_conversation(connection: &Connection, id: &str) -> Result<(), Reposit
     }
 }
 
+/// El mismo texto y la misma cantidad de imágenes.
+fn same_message(a: &str, b: &str) -> bool {
+    let (a, b) = (crate::split_images(a), crate::split_images(b));
+    a.0 == b.0 && a.1.len() == b.1.len()
+}
+
 /// Lee la proyección común de mensajes, incluyendo estado y vínculo de la respuesta.
 fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
@@ -1123,7 +1129,8 @@ impl SqliteRepository {
             if let Some(message) = existing {
                 if message.conversation_id != chat
                     || message.role != MessageRole::User
-                    || message.content != text
+                    // Un reintento guarda otra vez sus imágenes, con otros nombres.
+                    || !same_message(&message.content, &text)
                 {
                     return Err(RepositoryError::RequestConflict);
                 }
