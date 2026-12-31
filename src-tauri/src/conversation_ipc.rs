@@ -13,7 +13,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use boetos_tasks::{ApprovalLevel, Conversation, ConversationMatch, Message, MessageRole};
+use boetos_tasks::{
+    ApprovalLevel, Conversation, ConversationMatch, Message, MessageRole, MessageStatus,
+};
 use boetos_tasks::{
     AttemptState, ConversationRepository, DeleteTasks, RepositoryError, SqliteRepository,
     TaskService,
@@ -313,7 +315,11 @@ impl ConversationService {
             .messages(conversation_id)
             .await?
             .iter()
-            .any(|message| message.role == MessageRole::Assistant && message.content == content);
+            .any(|message| {
+                message.role == MessageRole::Assistant
+                    && message.status == MessageStatus::Complete
+                    && message.content == content
+            });
         if already {
             return Ok(None);
         }

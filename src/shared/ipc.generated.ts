@@ -512,11 +512,12 @@ approval: ApprovalLevel,
  */
 project_id: string | null, };
 export type MessageRole = "user" | "assistant" | "system";
+export type MessageStatus = "complete" | "stopped" | "failed";
 export type Message = { id: string, conversation_id: string,
 /**
  * Starts at 1 and grows by one within a conversation.
  */
-ordinal: number, role: MessageRole, content: string, created_at: string | null, };
+ordinal: number, role: MessageRole, content: string, created_at: string | null, status: MessageStatus, reply_to: string | null, error_code: string | null, };
 export type ConversationIpcError = "invalid_input" | "not_found" | "busy" | "storage";
 export type ConversationMatch = { conversation_id: string, title: string, message_id: string | null, ordinal: number | null, };
 export type FeedbackIpcError = "invalid_input" | "not_found" | "storage";

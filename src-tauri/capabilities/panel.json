@@ -48,6 +48,7 @@
     "allow-chat-forget-key",
     "allow-chat-list-models",
     "allow-chat-reply",
+    "allow-chat-repeat",
     "allow-chat-cancel",
     "allow-pick-path",
     "allow-chatgpt-get",

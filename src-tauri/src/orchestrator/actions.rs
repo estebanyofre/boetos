@@ -646,7 +646,8 @@ impl Orchestrator {
         )
     }
 
-    /// Los últimos mensajes de la conversación de la que salió una memoria.
+    /// Resume hasta 20 mensajes completos del chat de origen de la memoria `id`.
+    /// No entrega borradores a un agente ni da por existentes los orígenes borrados.
     pub(super) async fn memory_source(&self, id: &str) -> String {
         let Ok(memory) = self.0.db.memory(id.to_owned(), unix_now()).await else {
             return "No existe esa memoria.".into();
@@ -655,7 +656,8 @@ impl Orchestrator {
             return "Esa memoria no está ligada a ninguna conversación.".into();
         };
         match self.0.db.messages(&chat).await {
-            Ok(messages) if !messages.is_empty() => {
+            Ok(mut messages) if !messages.is_empty() => {
+                messages.retain(|message| message.status == boetos_tasks::MessageStatus::Complete);
                 let skip = messages.len().saturating_sub(20);
                 messages
                     .iter()

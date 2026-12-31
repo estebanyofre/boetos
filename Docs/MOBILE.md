@@ -33,9 +33,11 @@ flowchart LR
 |---|---|---|
 | Pantallas | `mobile/src/` | Lista de chats por proyecto, conversación, tarjetas y voz. `state.ts` es el estado sin DOM; el Markdown y los bloques del agente se interpretan con el código del escritorio (`src/shared`) |
 | Comandos | `mobile/src-tauri/src/lib.rs` | Lo único que la parte web puede pedir: desbloquear, vincular, olvidar, listar, leer, crear, configurar, enviar, decidir y cancelar, más la voz |
-| Protocolo y túnel | `crates/boetos-remote/` | Los dos extremos, sin Tauri ni SQLite. Protocolo `boetos/remote/4` |
+| Protocolo y túnel | `crates/boetos-remote/` | Los dos extremos, sin Tauri ni SQLite. Protocolo `boetos/remote/5` |
 | Puerta de entrada en la PC | `src-tauri/src/remote_ipc.rs` | Implementa `RemoteHost`: traduce cada pedido a las mismas operaciones que usa el panel y aplica los límites del teléfono |
 | Agente | `src-tauri/src/chat_ipc.rs`, `orchestrator.rs` | El mismo del escritorio: no distingue de dónde vino el mensaje |
+
+La PC guarda también las respuestas detenidas o fallidas. El teléfono muestra el texto y su estado al consultar el chat, sin leerlo en voz alta. Se actualizan ambos extremos: un cliente anterior no distinguiría esos mensajes de una respuesta completa. Reintentar y regenerar se hacen desde el panel de la PC.
 
 ## Vincular
 

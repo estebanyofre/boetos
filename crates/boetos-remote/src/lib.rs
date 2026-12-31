@@ -16,7 +16,7 @@ pub use client::{Client, ClientError};
 pub use pairing::{Offer, OfferError, pairing_code};
 pub use protocol::{
     ChatCursor, ChatSummary, MAX_FRAME, MAX_TEXT_BYTES, MessagePage, Overview, ProjectSummary,
-    Reminder, RemoteMessage, ThemeSummary,
+    Reminder, RemoteMessage, RemoteMessageStatus, ThemeSummary,
 };
 pub use server::{Device, DeviceStore, PairingStatus, Progress, RemoteHost, Server};
 

@@ -12,12 +12,12 @@ use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::{
-    ActivityEvent, ActivityReader, ActivitySnapshot, Attempt, AttemptMetadata, CatalogItem,
-    CatalogRepository, Conversation, ConversationDeletion, ConversationRepository, DeleteTasks,
-    EventType, Feedback, FeedbackRepository, Message, MessageRole, ModelOption, NewFeedback,
-    Preferences, PreferencesPatch, PreferencesRepository, Profile, ProfileKind, ProfileRepository,
-    Registration, RepositoryError, SCHEMA_VERSION, StartTaskInput, StartedTask, Task,
-    TaskRepository, TaskResult, Transition,
+    ActivityEvent, ActivityReader, ActivitySnapshot, AnswerContext, AnswerStatus, Attempt,
+    AttemptMetadata, CatalogItem, CatalogRepository, Conversation, ConversationDeletion,
+    ConversationRepository, DeleteTasks, EventType, Feedback, FeedbackRepository, Message,
+    MessageRole, MessageStatus, ModelOption, NewFeedback, Preferences, PreferencesPatch,
+    PreferencesRepository, Profile, ProfileKind, ProfileRepository, Registration, RepositoryError,
+    SCHEMA_VERSION, StartTaskInput, StartedTask, Task, TaskRepository, TaskResult, Transition,
     catalog::{CatalogError, validate_item},
     conversation::{ConversationMatch, validate_title},
     domain::utc_now,
@@ -70,6 +70,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0030_reminder_state.sql"),
     include_str!("../migrations/0031_activity_and_workflow_budget.sql"),
     include_str!("../migrations/0032_conversation_search.sql"),
+    include_str!("../migrations/0033_chat_answers.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "
@@ -720,6 +721,7 @@ fn require_conversation(connection: &Connection, id: &str) -> Result<(), Reposit
     }
 }
 
+/// Lee la proyección común de mensajes, incluyendo estado y vínculo de la respuesta.
 fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
     Ok(Message {
         id: row.get(0)?,
@@ -728,6 +730,9 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<Message> {
         role: from_enum_text(row.get(3)?, 3)?,
         content: row.get(4)?,
         created_at: row.get(5)?,
+        status: from_enum_text(row.get(6)?, 6)?,
+        reply_to: row.get(7)?,
+        error_code: row.get(8)?,
     })
 }
 
@@ -834,31 +839,125 @@ fn require_project(connection: &Connection, project: Option<&str>) -> Result<(),
     Ok(())
 }
 
-/// Inserta un mensaje con su id y el próximo ordinal dentro de la transacción del escritor.
+/// Inserta el mensaje con el próximo ordinal. Para una respuesta, `answer` trae el id
+/// de la pregunta y el estado terminal; propaga errores de escritura.
 fn insert_message(
     connection: &Connection,
     message_id: &str,
     chat: &str,
     role: MessageRole,
     content: &str,
+    answer: Option<(&str, AnswerStatus<'_>)>,
 ) -> Result<Message, RepositoryError> {
+    let (reply_to, status, error) = match answer {
+        None => (None, MessageStatus::Complete, None),
+        Some((id, AnswerStatus::Complete)) => (Some(id), MessageStatus::Complete, None),
+        Some((id, AnswerStatus::Stopped)) => (Some(id), MessageStatus::Stopped, None),
+        Some((id, AnswerStatus::Failed(code))) => (Some(id), MessageStatus::Failed, Some(code)),
+    };
     // Single writer plus the UNIQUE(conversation_id, ordinal) key keeps ordinals gapless.
     connection
         .prepare_cached(
-            "INSERT INTO message (id, conversation_id, ordinal, role, content, created_at)
-             SELECT ?, ?, COALESCE(MAX(ordinal), 0) + 1, ?, ?, ?
+            "INSERT INTO message (id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code)
+             SELECT ?, ?, COALESCE(MAX(ordinal), 0) + 1, ?, ?, ?, ?, ?, ?
              FROM message WHERE conversation_id = ?
-             RETURNING id, conversation_id, ordinal, role, content, created_at",
+             RETURNING id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code",
         )
         .map_err(storage)?
         .query_row(
-            params![message_id, chat, enum_text(role)?, content, utc_now(), chat],
+            params![message_id, chat, enum_text(role)?, content, utc_now(), enum_text(status)?, reply_to, error, chat],
             read_message,
         )
         .map_err(storage)
 }
 
 impl SqliteRepository {
+    /// Lee la última pregunta y su versión más reciente, con hasta `limit` mensajes
+    /// anteriores completos; de cada respuesta versionada conserva la última versión
+    /// completa. Un chat sin pregunta da `InvalidInput`; uno inexistente, `NotFound`.
+    pub async fn answer_context(
+        &self,
+        chat: &str,
+        limit: usize,
+    ) -> Result<AnswerContext, RepositoryError> {
+        let chat = chat.to_owned();
+        self.read(move |connection| {
+            require_conversation(connection, &chat)?;
+            let question = connection
+                .prepare_cached(
+                    "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code
+                     FROM message WHERE conversation_id = ? AND role = 'user' ORDER BY ordinal DESC LIMIT 1",
+                )
+                .map_err(storage)?
+                .query_row([&chat], read_message)
+                .optional()
+                .map_err(storage)?
+                .ok_or(RepositoryError::InvalidInput)?;
+            let latest = connection
+                .prepare_cached(
+                    "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code
+                     FROM message WHERE reply_to = ? ORDER BY ordinal DESC LIMIT 1",
+                )
+                .map_err(storage)?
+                .query_row([&question.id], read_message)
+                .optional()
+                .map_err(storage)?;
+            let mut history: Vec<_> = connection
+                .prepare_cached(
+                    "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code
+                     FROM message AS m
+                     WHERE conversation_id = ?1 AND ordinal < ?2 AND status = 'complete' AND role != 'system'
+                       AND (reply_to IS NULL OR ordinal = (
+                           SELECT ordinal FROM message
+                           WHERE reply_to = m.reply_to AND status = 'complete' AND ordinal < ?2
+                           ORDER BY ordinal DESC LIMIT 1
+                       ))
+                     ORDER BY ordinal DESC LIMIT ?3",
+                )
+                .map_err(storage)?
+                .query_map(params![chat, question.ordinal, limit], read_message)
+                .map_err(storage)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(storage)?;
+            history.reverse();
+            Ok(AnswerContext { question, latest, history })
+        })
+        .await
+    }
+
+    /// Agrega una versión para `question`, un mensaje de usuario de `chat`. Propaga
+    /// `NotFound` si la pregunta o el chat se borraron; guarda también parciales vacíos.
+    pub async fn append_chat_answer(
+        &self,
+        chat: &str,
+        question: &str,
+        text: String,
+        status: AnswerStatus<'static>,
+    ) -> Result<Message, RepositoryError> {
+        let (chat, question) = (chat.to_owned(), question.to_owned());
+        self.write(move |connection| {
+            let found = connection
+                .prepare_cached(
+                    "SELECT 1 FROM message WHERE id = ? AND conversation_id = ? AND role = 'user'",
+                )
+                .map_err(storage)?
+                .exists(params![question, chat])
+                .map_err(storage)?;
+            if !found {
+                return Err(RepositoryError::NotFound);
+            }
+            insert_message(
+                connection,
+                &uuid::Uuid::new_v4().to_string(),
+                &chat,
+                MessageRole::Assistant,
+                &text,
+                Some((&question, status)),
+            )
+        })
+        .await
+    }
+
     /// Crea un chat con nivel y proyecto explícitos en una sola transacción.
     /// Devuelve el chat y si el nivel difiere del predeterminado. No inserta nada si el
     /// proyecto no existe (`NotFound`), el título no es válido o falla la persistencia.
@@ -905,7 +1004,7 @@ impl SqliteRepository {
             require_conversation(connection, &chat)?;
             let existing = connection
                 .prepare_cached(
-                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message WHERE id = ?",
+                    "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code FROM message WHERE id = ?",
                 )
                 .map_err(storage)?
                 .query_row([&message_id], read_message)
@@ -920,7 +1019,7 @@ impl SqliteRepository {
                 }
                 return Ok((message, false));
             }
-            insert_message(connection, &message_id, &chat, MessageRole::User, &text)
+            insert_message(connection, &message_id, &chat, MessageRole::User, &text, None)
                 .map(|message| (message, true))
         })
         .await
@@ -969,13 +1068,13 @@ impl SqliteRepository {
             require_conversation(connection, &chat)?;
             let (query, bound) = if let Some(after) = after {
                 (
-                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message
+                    "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code FROM message
                   WHERE conversation_id = ?1 AND ordinal > ?2 ORDER BY ordinal ASC LIMIT ?3",
                     i64::from(after),
                 )
             } else {
                 (
-                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message
+                    "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code FROM message
                   WHERE conversation_id = ?1 AND ordinal < ?2 ORDER BY ordinal DESC LIMIT ?3",
                     before.map_or(i64::from(u32::MAX) + 1, i64::from),
                 )
@@ -1158,7 +1257,7 @@ impl ConversationRepository for SqliteRepository {
             require_conversation(connection, &id)?;
             connection
                 .prepare_cached(
-                    "SELECT id, conversation_id, ordinal, role, content, created_at FROM message
+                    "SELECT id, conversation_id, ordinal, role, content, created_at, status, reply_to, error_code FROM message
                      WHERE conversation_id = ? ORDER BY ordinal",
                 )
                 .map_err(storage)?
@@ -1199,6 +1298,7 @@ impl ConversationRepository for SqliteRepository {
                 &id,
                 role,
                 &content,
+                None,
             )
         })
         .await

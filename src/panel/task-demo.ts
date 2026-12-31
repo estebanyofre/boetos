@@ -329,7 +329,7 @@ export function createDemoBackend(): { tasks: TaskApi; review: ReviewApi; conver
     if (!bucket) return fail('not_found');
     const message: Message = {
       id: crypto.randomUUID(), conversation_id: conversationId, ordinal: bucket.messages.length + 1,
-      role, content, created_at: new Date().toISOString(),
+      role, content, created_at: new Date().toISOString(), status: 'complete', reply_to: null, error_code: null,
     };
     bucket.messages.push(message);
     return clone(message);

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { backgroundLock, dictated, grouped, phoneDecidable, speakable, titleOf, applyMessagePage, mergeChatPage, done, failed, reminderChanges, LOCK_AFTER_MS, open, parkDrafts, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession, type Progress } from '../src/state.ts';
+import { backgroundLock, canRead, dictated, grouped, phoneDecidable, speakable, titleOf, applyMessagePage, mergeChatPage, done, failed, reminderChanges, LOCK_AFTER_MS, open, parkDrafts, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession, type Progress } from '../src/state.ts';
 
 const message = (id: string, ordinal: number, role = 'user', chat = 'c1'): Message =>
-  ({ id, ordinal, role, chat, content: id });
+  ({ id, ordinal, role, chat, content: id, status: 'complete', error_code: null });
 
 const chat = (id: string): Chat => ({ id, title: id, approval: 'semi_automatic', project: '' });
 
@@ -99,12 +99,24 @@ test('un mensaje repetido no se duplica y queda en orden', () => {
   assert.deepEqual(state.messages.map((item) => item.id), ['a', 'b']);
 });
 
-test('un fallo descarta lo parcial y conserva lo guardado', () => {
+test('un corte del enlace descarta el borrador local y conserva lo guardado', () => {
   let state = progress(start(open('c1', [message('u', 1)])), { kind: 'text', text: 'a medias' });
   state = failed(state);
   assert.equal(state.draft, '');
   assert.equal(state.sending, false);
   assert.equal(state.messages.length, 1);
+});
+
+test('el parcial guardado por la PC conserva su estado y el teléfono no lo lee', () => {
+  const state = progress(start(open('c1', [message('u', 1)])), { kind: 'text', text: 'a medias' });
+  for (const status of ['stopped', 'failed'] as const) {
+    const reply = { ...message('a medias', 2, 'assistant'), status };
+    const result = done(state, reply);
+    assert.deepEqual(result.messages.at(-1), reply);
+    assert.equal(result.draft, '');
+    assert.equal(canRead(reply), false);
+  }
+  assert.equal(canRead({ ...message('terminado', 2, 'assistant'), status: 'complete' }), true);
 });
 
 test('la sesión vence al minuto sin esperar a que vuelva a primer plano', (t) => {

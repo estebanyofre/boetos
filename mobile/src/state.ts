@@ -1,6 +1,7 @@
 /** Estado de la conversación abierta en el teléfono, sin DOM ni IPC. */
 
 import type { ProposalBlock } from '../../src/shared/proposals';
+import type { MessageStatus } from '../../src/shared/ipc.generated';
 
 export interface Message {
   id: string;
@@ -8,6 +9,13 @@ export interface Message {
   role: string;
   content: string;
   ordinal: number;
+  status: MessageStatus;
+  error_code: string | null;
+}
+
+/** Solo una respuesta completa del asistente se puede leer automática o manualmente. */
+export function canRead(message: Message): boolean {
+  return message.role === 'assistant' && message.status === 'complete';
 }
 
 /** Cuándo pide permiso el agente, igual que en el panel. */

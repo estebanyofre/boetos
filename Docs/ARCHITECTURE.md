@@ -176,7 +176,9 @@ El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la
 | `chat_unreadable` | Evento que no es JSON, evento > 256 KiB o respuesta > 1 MiB | Detalle en el registro |
 | `chat_unavailable` / `chat_context` | Proveedor caído, saturado o con un error dentro del stream que no sea un límite de uso / contexto excedido | Reintentar / conversación nueva |
 
-El motivo exacto (p. ej. `finish=SAFETY`) queda en el registro y, según dónde falló, como «Detalle técnico» bajo el error del chat (último fragmento de `chat_reply`, no se guarda) o como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+El motivo exacto (p. ej. `finish=SAFETY`) queda en el registro y, según dónde falló, como «Detalle técnico» bajo el error del chat (último fragmento de `chat_reply` o `chat_repeat`, no se guarda) o como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+
+El chat guarda el texto visible al detenerse o fallar, incluso un mensaje vacío si todavía no llegó texto. Lo incompleto queda fuera del historial que recibe el modelo, de la voz y de los resultados de automatización. `chat_repeat` exige el id de la última respuesta a la última pregunta y usa la misma reserva que `chat_reply`. Genera otra versión sin acciones ni un nuevo evento de mensaje de la persona; el historial enviado toma la versión completa más reciente de cada respuesta anterior. Cambiar de versión en el panel solo cambia qué texto se muestra.
 
 ## IPC, ventanas y rendimiento
 

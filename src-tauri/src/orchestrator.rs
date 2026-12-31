@@ -1086,13 +1086,15 @@ impl Orchestrator {
             cancel,
             sink,
             &mut spent,
+            false,
         )
         .await
     }
 
     /// Igual que [`converse_in`](Self::converse_in) y deja en `spent` lo que consumió, también
     /// si falla. Los topes de tiempo y tokens rigen acá, en cualquier nivel de aprobación; al
-    /// pasarse se detiene además lo que haya delegado.
+    /// pasarse se detiene además lo que haya delegado. `text_only` deshabilita las acciones
+    /// del modelo aunque pida una de todos modos (repetición de una respuesta del chat).
     #[allow(clippy::too_many_arguments)]
     pub async fn converse_counting(
         &self,
@@ -1103,9 +1105,19 @@ impl Orchestrator {
         cancel: &CancellationToken,
         sink: &mut (dyn FnMut(&str) + Send),
         spent: &mut ModelUsage,
+        text_only: bool,
     ) -> Result<String, &'static str> {
         let reply = self
-            .limited(agent, messages, run_id, conversation, cancel, sink, spent)
+            .limited(
+                agent,
+                messages,
+                run_id,
+                conversation,
+                cancel,
+                sink,
+                spent,
+                text_only,
+            )
             .await;
         if let (None, Some(chat)) = (run_id, conversation) {
             self.stage(|all| all.answered(chat));
@@ -1113,7 +1125,7 @@ impl Orchestrator {
         reply
     }
 
-    /// Una respuesta completa dentro de los topes de tiempo y tokens.
+    /// Una respuesta completa dentro de los topes de tiempo y tokens, opcionalmente sin acciones.
     #[allow(clippy::too_many_arguments)]
     async fn limited(
         &self,
@@ -1124,6 +1136,7 @@ impl Orchestrator {
         cancel: &CancellationToken,
         sink: &mut (dyn FnMut(&str) + Send),
         spent: &mut ModelUsage,
+        text_only: bool,
     ) -> Result<String, &'static str> {
         if cancel.is_cancelled() {
             return Err("cancelled");
@@ -1141,6 +1154,7 @@ impl Orchestrator {
             sink,
             limits.max_tokens,
             spent,
+            text_only,
         );
         tokio::pin!(work);
         let code = tokio::select! {
@@ -1230,6 +1244,8 @@ impl Orchestrator {
         Ok(Some(profile))
     }
 
+    /// Ejecuta las vueltas del modelo y sus acciones, salvo en `text_only`, que solo
+    /// entrega texto. Conserva lo ya emitido en `sink` aunque devuelva un código de error.
     #[allow(clippy::too_many_arguments)]
     async fn respond(
         &self,
@@ -1241,6 +1257,7 @@ impl Orchestrator {
         sink: &mut (dyn FnMut(&str) + Send),
         max_tokens: u64,
         spent: &mut ModelUsage,
+        text_only: bool,
     ) -> Result<String, &'static str> {
         let provider = (self.0.provider)().await?;
         // Con perfil manda su modelo; sin perfil, el del agente o el del chat.
@@ -1302,7 +1319,7 @@ impl Orchestrator {
                 .take(HINT_MESSAGES)
                 .flat_map(|m| groups_for(&m.content))
                 .collect(),
-            native: supports_tools(provider.kind),
+            native: !text_only && supports_tools(provider.kind),
             project,
         };
         // Con esquema, la respuesta final se valida y admite una sola reparación.
@@ -1339,7 +1356,14 @@ impl Orchestrator {
             }
             replies += 1;
             if instructions.is_empty() {
-                instructions = self.system_prompt(agent, &toolbox).await;
+                instructions = if text_only {
+                    "Respondé de nuevo a la última pregunta, en el idioma de la persona, usando \
+                     el historial disponible. Solo podés escribir texto; no ejecutes acciones ni \
+                     afirmes haberlas ejecutado en este intento. Si falta información, decilo."
+                        .into()
+                } else {
+                    self.system_prompt(agent, &toolbox).await
+                };
                 if let Some(task) = task {
                     instructions.push_str(&result_instructions(task));
                 }
@@ -1439,6 +1463,9 @@ impl Orchestrator {
                         }
                         continue;
                     }
+                    if let Some(rest) = filter.finish() {
+                        sink(&rest);
+                    }
                     provider.rejected(error).await;
                     // En el chat no hay un registro de pasos donde leerlo: se guarda para `chat_reply`.
                     if let (None, Some(chat), Ok(mut failed)) =
@@ -1460,6 +1487,9 @@ impl Orchestrator {
             let parsed = parse_reply(&reply.text);
             if !parsed.text.is_empty() {
                 visible.push(neutralize_reserved_fences(&parsed.text));
+            }
+            if text_only {
+                return visible.pop().ok_or("chat_empty_reply");
             }
             // Primero las funciones nativas, en orden: cada una necesita su resultado. Un modelo
             // con funciones igual puede escribir bloques, y se atienden.
@@ -1808,4 +1838,4 @@ necesita permiso):\n<instrucciones-del-proyecto>\n{instructions}\n</instruccione
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -11,8 +11,8 @@ use std::{
 use async_trait::async_trait;
 use boetos_remote::{
     ChatCursor, ChatSummary, Client, ClientError, Device, DeviceStore, MessagePage, Network, Offer,
-    Overview, PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage, Route,
-    Server, ThemeSummary, new_secret, pairing_code,
+    Overview, PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage,
+    RemoteMessageStatus, Route, Server, ThemeSummary, new_secret, pairing_code,
 };
 use tokio::sync::{Notify, mpsc};
 
@@ -25,6 +25,8 @@ fn message(chat: &str, role: &str, content: &str) -> RemoteMessage {
         role: role.into(),
         content: content.into(),
         ordinal: 1,
+        status: RemoteMessageStatus::Complete,
+        error_code: None,
     }
 }
 
@@ -350,7 +352,7 @@ async fn wire_page(mut send: iroh::endpoint::SendStream, pause: Duration) {
 #[tokio::test]
 /// Una respuesta cuyo total supera seis segundos no se reenvía si cada parte sigue llegando.
 async fn a_slow_frame_keeps_making_progress() {
-    let endpoint = wire_endpoint(&new_secret(), vec![b"boetos/remote/4".to_vec()]).await;
+    let endpoint = wire_endpoint(&new_secret(), vec![b"boetos/remote/5".to_vec()]).await;
     let phone = wire_phone(&endpoint).await;
     let ((), slow) = tokio::join!(
         async {
@@ -375,7 +377,7 @@ async fn a_slow_frame_keeps_making_progress() {
 #[tokio::test]
 /// Un cuerpo que deja de avanzar suelta la conexión anterior y reintenta por otro flujo.
 async fn a_stalled_frame_reconnects_without_waiting_for_the_peer_to_close() {
-    let endpoint = wire_endpoint(&new_secret(), vec![b"boetos/remote/4".to_vec()]).await;
+    let endpoint = wire_endpoint(&new_secret(), vec![b"boetos/remote/5".to_vec()]).await;
     let phone = wire_phone(&endpoint).await;
     let ((), recovered) = tokio::join!(
         async {
@@ -411,7 +413,7 @@ async fn old_alpns_receive_a_version_error_in_the_old_format() {
     let offer = serde_json::to_value(Offer::parse(&payload).unwrap()).unwrap();
     let addr: iroh::EndpointAddr = serde_json::from_value(offer["addr"].clone()).unwrap();
     let old_phone = wire_endpoint(&secret, vec![]).await;
-    for version in [b"boetos/remote/2", b"boetos/remote/3"] {
+    for version in [b"boetos/remote/2", b"boetos/remote/3", b"boetos/remote/4"] {
         let connection = old_phone.connect(addr.clone(), version).await.unwrap();
         let (mut send, mut receive) = connection.open_bi().await.unwrap();
         let request = br#"{"op":"chats"}"#;

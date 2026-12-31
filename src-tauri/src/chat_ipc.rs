@@ -20,8 +20,9 @@ use boetos_provider::{
     CancellationToken, ChatDiagnostic, ChatMessage, ChatRole, ProviderError, ProviderKind,
 };
 use boetos_tasks::{
-    ConversationRepository, MessageRole, ModelUsage, PreferencesPatch, PreferencesRepository,
-    SqliteRepository,
+    AnswerContext, AnswerStatus, CHANGE_FENCE, Message, MessageRole, ModelUsage, PROPOSAL_FENCE,
+    PreferencesPatch, PreferencesRepository, QUESTIONS_FENCE, RepositoryError, SqliteRepository,
+    neutralize_reserved_fences,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Channel};
 use zeroize::Zeroizing;
@@ -614,7 +615,8 @@ pub fn chat_cancel(
 /// llegan por `fragments` mientras tanto. El agente puede delegar, programar y
 /// guardar skills (ver `orchestrator`). Una sola respuesta a la vez por chat (`busy`);
 /// los fragmentos viajan agrupados cada [`FRAGMENTS_EVERY`].
-/// Un error no deja mensaje parcial; si falló el modelo, el último fragmento trae el detalle técnico.
+/// También devuelve el mensaje guardado al detenerse o fallar; el detalle técnico del proveedor,
+/// si lo hay, viaja aparte. Un fallo de validación o de almacenamiento no guarda una respuesta.
 #[tauri::command]
 pub async fn chat_reply(
     window: WebviewWindow,
@@ -627,10 +629,85 @@ pub async fn chat_reply(
     panel(window.label())?;
     let lease = service.claim(&orchestrator, &conversation_id)?;
     service
-        .answer(&app, &orchestrator, lease, &|fragment| {
+        .answer(&app, &orchestrator, lease, None, &|fragment| {
             shell::report(fragments.send(fragment));
         })
         .await
+}
+
+/// Repite la pregunta de la última respuesta `previous_id` de ese chat, sin agregar
+/// un mensaje de la persona ni ejecutar acciones. Un id obsoleto da `invalid_input`.
+/// Devuelve la nueva versión persistida, incluso si se detuvo o falló.
+#[tauri::command]
+pub async fn chat_repeat(
+    window: WebviewWindow,
+    app: AppHandle,
+    service: State<'_, ChatService>,
+    orchestrator: State<'_, Orchestrator>,
+    conversation_id: String,
+    previous_id: String,
+    fragments: Channel<ChatFragment>,
+) -> Reply<Message> {
+    panel(window.label())?;
+    let lease = service.claim(&orchestrator, &conversation_id)?;
+    service
+        .answer(
+            &app,
+            &orchestrator,
+            lease,
+            Some(&previous_id),
+            &|fragment| {
+                shell::report(fragments.send(fragment));
+            },
+        )
+        .await
+}
+
+/// Carga la pregunta y su contexto sin copiarla al historial local. Un intento original
+/// exige una pregunta sin respuesta; repetir exige el id de la versión vigente.
+async fn answer_context(
+    db: &SqliteRepository,
+    chat: &str,
+    previous: Option<&str>,
+) -> Reply<AnswerContext> {
+    let context =
+        db.answer_context(chat, HISTORY_LIMIT - 1)
+            .await
+            .map_err(|error| match error {
+                RepositoryError::NotFound => "not_found",
+                RepositoryError::InvalidInput => "invalid_input",
+                _ => "storage",
+            })?;
+    if context.latest.as_ref().map(|message| message.id.as_str()) != previous {
+        return Err("invalid_input");
+    }
+    Ok(context)
+}
+
+/// Guarda lo visible si la respuesta falló o se detuvo; los bloques del parcial
+/// quedan inertes. Si el modelo terminó, guarda el resultado confirmado.
+async fn persist_answer(
+    db: &SqliteRepository,
+    question: &Message,
+    cancel: &CancellationToken,
+    outcome: Reply<String>,
+    partial: String,
+) -> Reply<Message> {
+    let (text, status) = match outcome {
+        _ if cancel.is_cancelled() => (neutralize_reserved_fences(&partial), AnswerStatus::Stopped),
+        Ok(text) => (text, AnswerStatus::Complete),
+        Err("cancelled") => (neutralize_reserved_fences(&partial), AnswerStatus::Stopped),
+        Err(code) => (
+            neutralize_reserved_fences(&partial),
+            AnswerStatus::Failed(code),
+        ),
+    };
+    db.append_chat_answer(&question.conversation_id, &question.id, text, status)
+        .await
+        .map_err(|error| match error {
+            RepositoryError::NotFound => "not_found",
+            _ => "storage",
+        })
 }
 
 impl ChatService {
@@ -678,67 +755,103 @@ impl ChatService {
         }
     }
 
-    /// Lo que hace [`chat_reply`] para quien lo pida: el panel o un celular vinculado. El
-    /// mensaje guardado se avisa además al panel.
+    /// Responde al panel o a un celular vinculado, bajo la reserva `lease`. `previous`
+    /// identifica una repetición explícita sin acciones; `fragments` recibe texto y detalle.
+    /// Devuelve el mensaje terminal y lo anuncia al panel; propaga validación y almacenamiento.
     pub(crate) async fn answer(
         &self,
         app: &AppHandle,
         orchestrator: &Orchestrator,
         lease: Lease<'_>,
+        previous: Option<&str>,
         fragments: &(dyn Fn(ChatFragment) + Send + Sync),
-    ) -> Reply<boetos_tasks::Message> {
-        let conversation_id = lease.conversation_id.clone();
-        let cancel = lease.cancel.clone();
-        let history = self
-            .db
-            .recent_messages(&conversation_id, HISTORY_LIMIT)
-            .await
-            .map_err(|_| "not_found")?;
-        let messages: Vec<ChatMessage> = history
-            .into_iter()
-            .filter_map(|m| {
-                let role = match m.role {
-                    MessageRole::User => ChatRole::User,
-                    MessageRole::Assistant => ChatRole::Assistant,
-                    MessageRole::System => return None,
-                };
-                Some(ChatMessage {
-                    role,
-                    content: m.content,
-                })
+    ) -> Reply<Message> {
+        let message = run_answer(
+            &self.db,
+            orchestrator,
+            &lease.conversation_id,
+            lease.token(),
+            previous,
+            fragments,
+        )
+        .await?;
+        shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()));
+        Ok(message)
+    }
+}
+
+/// Ejecuta y guarda una respuesta de un chat ya reservado. `previous` activa la
+/// repetición sin efectos; `cancel` detiene la ejecución y `fragments` recibe la vista
+/// provisional. Devuelve el mensaje persistido o un error de validación/almacenamiento.
+async fn run_answer(
+    db: &SqliteRepository,
+    orchestrator: &Orchestrator,
+    conversation_id: &str,
+    cancel: &CancellationToken,
+    previous: Option<&str>,
+    fragments: &(dyn Fn(ChatFragment) + Send + Sync),
+) -> Reply<Message> {
+    let AnswerContext {
+        question, history, ..
+    } = answer_context(db, conversation_id, previous).await?;
+    let messages: Vec<_> = history
+        .into_iter()
+        .filter_map(|m| {
+            let role = match m.role {
+                MessageRole::User => ChatRole::User,
+                MessageRole::Assistant => ChatRole::Assistant,
+                MessageRole::System => return None,
+            };
+            Some(ChatMessage {
+                role,
+                content: m.content,
             })
-            .collect();
-        let Some(last) = messages.last().filter(|m| m.role == ChatRole::User) else {
-            return Err("invalid_input");
-        };
-        let content = last.content.clone();
-        let agent = orchestrator.main_agent().await?;
-        let notifier = orchestrator.clone();
-        tauri::async_runtime::spawn(async move { notifier.notify_message(&content).await });
-        let buffer = Mutex::new(String::new());
-        let flush = || {
-            let text = buffer.lock().map(|mut b| std::mem::take(&mut *b));
-            if let Ok(text) = text
-                && !text.is_empty()
-            {
-                fragments(ChatFragment { text, detail: None });
+        })
+        .chain(std::iter::once(ChatMessage {
+            role: ChatRole::User,
+            content: question.content.clone(),
+        }))
+        .collect();
+    let text_only = previous.is_some();
+    let buffer = Mutex::new(String::new());
+    let flush = || {
+        let text = buffer.lock().map(|mut b| std::mem::take(&mut *b));
+        if let Ok(text) = text
+            && !text.is_empty()
+        {
+            fragments(ChatFragment { text, detail: None });
+        }
+    };
+    let mut partial = String::new();
+    let mut sink = |text: &str| {
+        // Las tarjetas que crea el host solo valen dentro de una respuesta completa.
+        if !matches!(
+            text.trim_start().lines().next(),
+            Some(QUESTIONS_FENCE | PROPOSAL_FENCE | CHANGE_FENCE)
+        ) {
+            partial.push_str(text);
+        }
+        if let Ok(mut buffer) = buffer.lock() {
+            buffer.push_str(text);
+        }
+    };
+    let mut spent = ModelUsage::default();
+    let outcome = match orchestrator.main_agent().await {
+        Ok(agent) => {
+            if !text_only {
+                let content = question.content.clone();
+                let notifier = orchestrator.clone();
+                tokio::spawn(async move { notifier.notify_message(&content).await });
             }
-        };
-        let mut sink = |text: &str| {
-            if let Ok(mut buffer) = buffer.lock() {
-                buffer.push_str(text);
-            }
-        };
-        let mut spent = ModelUsage::default();
-        let text = {
             let work = orchestrator.converse_counting(
                 &agent,
                 messages,
                 None,
-                Some(&conversation_id),
-                &cancel,
+                Some(conversation_id),
+                cancel,
                 &mut sink,
                 &mut spent,
+                text_only,
             );
             tokio::pin!(work);
             let mut tick = tokio::time::interval(FRAGMENTS_EVERY);
@@ -748,31 +861,176 @@ impl ChatService {
                     _ = tick.tick() => flush(),
                 }
             }
-        };
-        flush();
-        let detail = orchestrator.take_failure(&conversation_id);
-        if text.is_err() && detail.is_some() {
-            let text = String::new();
-            fragments(ChatFragment { text, detail });
         }
-        let text = text?;
-        log_info!("chat: respuesta de {} caracteres", text.chars().count());
-        let message = self
-            .db
-            .append_message(&conversation_id, MessageRole::Assistant, &text)
-            .await
-            .map_err(|_| "storage")?;
-        // La respuesta ya está a salvo: sin el registro del consumo igual vale.
-        if let Err(error) = self.db.save_message_usage(message.id.clone(), spent).await {
-            log_warn!("chat: no se guardó el consumo: {error}");
-        }
-        shell::report(app.emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()));
-        Ok(message)
+        Err(code) => Err(code),
+    };
+    flush();
+    let detail = orchestrator.take_failure(conversation_id);
+    if outcome.is_err() && !cancel.is_cancelled() && detail.is_some() {
+        let text = String::new();
+        fragments(ChatFragment { text, detail });
     }
+    let message = persist_answer(db, &question, cancel, outcome, partial).await?;
+    log_info!(
+        "chat: respuesta de {} caracteres ({:?})",
+        message.content.chars().count(),
+        message.status
+    );
+    // La respuesta ya está a salvo: sin el registro del consumo igual vale.
+    if let Err(error) = db.save_message_usage(message.id.clone(), spent).await {
+        log_warn!("chat: no se guardó el consumo: {error}");
+    }
+    Ok(message)
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::orchestrator::tests::{engine, fake_http_partial, fake_model};
+    use boetos_tasks::{ConversationRepository, MessageStatus};
+
+    const PARTIAL_SSE: &str =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Texto recibido.\"}}]}\n\n";
+
+    /// Abre un chat de prueba con un único mensaje de la persona.
+    async fn question(db: &SqliteRepository) -> Message {
+        let chat = db.create_conversation("Chat de prueba").await.unwrap();
+        db.append_message(&chat.id, MessageRole::User, "Una sola pregunta")
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn stopping_with_text_keeps_the_reply_after_reopening() {
+        let base = fake_http_partial(|_| (200, PARTIAL_SSE.into(), 256), true).await;
+        let (orchestrator, db, dir) = engine(base).await;
+        let question = question(&db).await;
+        let cancel = CancellationToken::new();
+        let reply = tokio::time::timeout(
+            Duration::from_secs(5),
+            run_answer(
+                &db,
+                &orchestrator,
+                &question.conversation_id,
+                &cancel,
+                None,
+                &|fragment| {
+                    if !fragment.text.is_empty() {
+                        cancel.cancel();
+                    }
+                },
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply.status, MessageStatus::Stopped);
+        assert_eq!(reply.content, "Texto recibido.");
+        drop(orchestrator);
+        drop(db);
+        let reopened = SqliteRepository::open(dir.0.join("t.sqlite"))
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened.messages(&question.conversation_id).await.unwrap(),
+            [question, reply]
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_before_any_text_keeps_an_empty_stopped_reply() {
+        let (orchestrator, db, _dir) = engine(String::new()).await;
+        let question = question(&db).await;
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let reply = run_answer(
+            &db,
+            &orchestrator,
+            &question.conversation_id,
+            &cancel,
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status, MessageStatus::Stopped);
+        assert!(reply.content.is_empty());
+        assert_eq!(reply.reply_to, Some(question.id));
+        assert_eq!(reply.error_code, None);
+    }
+
+    #[tokio::test]
+    async fn a_network_disconnect_keeps_the_text_and_classifies_the_failure() {
+        let base = fake_http_partial(|_| (200, PARTIAL_SSE.into(), 256), false).await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let question = question(&db).await;
+        let reply = run_answer(
+            &db,
+            &orchestrator,
+            &question.conversation_id,
+            &CancellationToken::new(),
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status, MessageStatus::Failed);
+        assert_eq!(reply.content, "Texto recibido.");
+        assert_eq!(reply.error_code.as_deref(), Some("chat_unavailable"));
+        assert_eq!(
+            db.messages(&question.conversation_id).await.unwrap(),
+            [question, reply]
+        );
+    }
+
+    #[tokio::test]
+    async fn repeating_reuses_the_question_and_cannot_repeat_an_effect() {
+        let base = fake_model(|body| {
+            let request: serde_json::Value = serde_json::from_str(body).unwrap();
+            let sent = request["messages"].as_array().unwrap();
+            assert_eq!(sent.iter().filter(|m| m["content"] == "Una sola pregunta").count(), 1);
+            assert!(!body.contains("Parcial anterior"));
+            assert!(!body.contains("\"tools\""));
+            "Nueva versión.\n\n```boetos-action\n{\"action\":\"remind\",\"text\":\"Duplicado\",\"at\":\"2030-01-01 09:00\"}\n```".into()
+        })
+        .await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let question = question(&db).await;
+        let stopped = persist_answer(
+            &db,
+            &question,
+            &CancellationToken::new(),
+            Err("cancelled"),
+            "Parcial anterior".into(),
+        )
+        .await
+        .unwrap();
+        let chat = &question.conversation_id;
+        let cancel = CancellationToken::new();
+        let reply = run_answer(
+            &db,
+            &orchestrator,
+            chat,
+            &cancel,
+            Some(&stopped.id),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status, MessageStatus::Complete);
+        assert_eq!(reply.content, "Nueva versión.");
+        assert!(orchestrator.reminders().await.unwrap().is_empty());
+        let version = run_answer(&db, &orchestrator, chat, &cancel, Some(&reply.id), &|_| {})
+            .await
+            .unwrap();
+        assert!(matches!(
+            run_answer(&db, &orchestrator, chat, &cancel, Some(&reply.id), &|_| {}).await,
+            Err("invalid_input")
+        ));
+        assert_eq!(
+            db.messages(chat).await.unwrap(),
+            [question, stopped, reply, version]
+        );
+    }
 
     fn config(base_url: &str, model: &str, kind: ChatProviderKind) -> ChatConfig {
         ChatConfig {

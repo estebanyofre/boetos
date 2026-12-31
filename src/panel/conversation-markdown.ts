@@ -36,15 +36,16 @@ export function conversationMessageMarkdown(content: string): string {
 export function conversationMarkdown(
   conversation: Conversation,
   messages: readonly Message[],
-  labels: { user: string; assistant: string; created: string; unknownDate: string },
+  labels: { user: string; assistant: string; created: string; unknownDate: string; stopped: string; failed: string },
 ): string {
   const title = conversation.title.replace(/\s+/g, ' ').replace(/[\\`*_{}\[\]()#+.!|<>~]/g, '\\$&');
   const sections = [`# ${title}`, `${labels.created}: ${conversation.created_at}`];
   for (const message of messages) {
     if (message.role === 'system') continue;
     const content = conversationMessageMarkdown(message.content);
-    if (!content.trim()) continue;
-    sections.push(`## ${labels[message.role]} · ${message.created_at ?? labels.unknownDate}\n\n${content}`);
+    const state = message.status === 'stopped' || message.status === 'failed' ? ` · ${labels[message.status]}` : '';
+    if (!content.trim() && !state) continue;
+    sections.push(`## ${labels[message.role]} · ${message.created_at ?? labels.unknownDate}${state}\n\n${content}`);
   }
   return `${sections.join('\n\n')}\n`;
 }

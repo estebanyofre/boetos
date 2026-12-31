@@ -21,8 +21,9 @@ export interface ConversationApi {
   /** Cambia cuándo pide permiso el agente en una conversación; devuelve la conversación actualizada. */
   approve(conversationId: string, level: ApprovalLevel): Promise<Conversation>;
   setProject(conversationId: string, projectId: string | null): Promise<Conversation>;
-  /** Pide la respuesta del proveedor; los fragmentos son efímeros y el host guarda el mensaje final. Si falla, `onDetail` recibe el motivo técnico, quizá después del rechazo. Ausente en la demo. */
-  reply?(conversationId: string, onFragment: (text: string) => void, onDetail: (detail: string) => void): Promise<Message>;
+  /** Transmite fragmentos y devuelve el mensaje guardado, incluso incompleto. Con `previousId`
+   * repite esa respuesta sin acciones. `onDetail` recibe el detalle técnico si está disponible. */
+  reply?(conversationId: string, onFragment: (text: string) => void, onDetail: (detail: string) => void, previousId?: string): Promise<Message>;
   /** Cancela la respuesta en curso de ese chat. */
   cancelReply?(conversationId: string): Promise<void>;
   /** Resuelve cuando el oyente de `conversation_message` ya está registrado. */
@@ -44,10 +45,12 @@ export const nativeConversationApi: ConversationApi = {
   pin: (conversationId, pinned) => invoke('set_conversation_pinned', { conversationId, pinned }),
   approve: (conversationId, level) => invoke('set_conversation_approval', { conversationId, level }),
   setProject: (conversationId, projectId) => invoke('set_conversation_project', { conversationId, projectId }),
-  reply(conversationId, onFragment, onDetail) {
+  reply(conversationId, onFragment, onDetail, previousId) {
     const fragments = new Channel<ChatFragment>();
     fragments.onmessage = ({ text, detail }) => (detail ? onDetail(detail) : onFragment(text));
-    return invoke('chat_reply', { conversationId, fragments });
+    return previousId
+      ? invoke('chat_repeat', { conversationId, previousId, fragments })
+      : invoke('chat_reply', { conversationId, fragments });
   },
   cancelReply: (conversationId) => invoke('chat_cancel', { conversationId }),
   async watchMessages(onMessage) {
