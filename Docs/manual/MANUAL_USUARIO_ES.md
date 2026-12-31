@@ -91,7 +91,7 @@ Arriba tenés: *Nueva conversación*, *Historial de conversaciones*, *Actividad 
 Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boetos responde en streaming (se ve cómo escribe).
 
 - **Historial**: ícono del reloj. Podés **fijar** las conversaciones importantes, **renombrarlas** con el lápiz o borrarlas. Si hay más de 25, usá las flechas para cambiar de página.
-- **Buscar un chat**: escribí palabras en el buscador del historial y presioná Enter. «reunion» encuentra «reunión», tanto en títulos como en mensajes. Si el resultado es un mensaje, al abrirlo vas directo a ese punto del chat.
+- **Buscar un chat**: escribí palabras en el buscador del historial y presioná Enter. «reunion» encuentra «reunión», tanto en títulos como en mensajes; alcanza con el comienzo de la palabra. Si el resultado es un mensaje, al abrirlo vas directo a ese punto del chat.
 - **Copiar y exportar**: el botón debajo de cada mensaje lo copia en Markdown; el de cada bloque de código copia solo el código. Para guardar un chat completo, elegí **Exportar a Markdown** en su fila del historial y confirmá dónde guardarlo. El archivo incluye autores y las fechas que se conocen; no incluye claves guardadas ni los datos internos de las tarjetas. Revisá el contenido antes de compartirlo si escribiste datos sensibles en el chat.
 - **Varios chats a la vez**: mientras uno responde podés abrir otro y escribir ahí. En el Historial, el que está trabajando dice «Pensando…» y el que ya terminó, «Respuesta nueva»; un punto en el ícono te avisa.
 - **Leer hacia arriba**: si subís mientras Boetos escribe, la vista se queda donde estás. La flecha ↓ te lleva a lo último.

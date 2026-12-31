@@ -991,7 +991,8 @@ impl SqliteRepository {
         .await
     }
 
-    /// Busca todos los términos literales en el título o en un mismo mensaje visible.
+    /// Busca todos los términos literales, como comienzo de palabra, en el título o en un mismo
+    /// mensaje visible.
     /// `offset` omite coincidencias y `limit` devuelve hasta 101, en orden estable.
     /// Una consulta vacía no coincide; más de 500 caracteres da `InvalidInput`.
     pub async fn search_conversations(
@@ -1010,7 +1011,7 @@ impl SqliteRepository {
         // Parámetros SQL evitan inyección SQL; el entrecomillado evita además la sintaxis MATCH.
         let query = query
             .split_whitespace()
-            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+            .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
             .collect::<Vec<_>>()
             .join(" AND ");
         self.read(move |connection| {

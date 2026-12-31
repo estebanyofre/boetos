@@ -26,6 +26,9 @@ async fn indexed_chat() -> (tempfile::TempDir, SqliteRepository, String, String)
 #[tokio::test]
 async fn fts_matches_title_and_message_case_and_accents() {
     let (_dir, db, chat, message) = indexed_chat().await;
+    // El comienzo de una palabra alcanza; el medio no.
+    assert!(!db.search_conversations("revis", 0, 10).await.unwrap().is_empty());
+    assert!(db.search_conversations("vision", 0, 10).await.unwrap().is_empty());
     let titles = db.search_conversations("REVISION", 0, 10).await.unwrap();
     assert_eq!(titles.len(), 1);
     assert_eq!(titles[0].conversation_id, chat);
@@ -60,7 +63,7 @@ async fn fts_does_not_execute_quotes_or_query_operators() {
         "reunión OR revisión",
         "NEAR(reunión, revisión)",
         "title:revisión",
-        "reun*",
+        "reu*ion",
         "\"",
         " \n\t",
     ] {
