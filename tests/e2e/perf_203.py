@@ -1,16 +1,16 @@
 """Mide el panel nativo con datos sintéticos, sin enviar pedidos a un proveedor."""
 
+import argparse
 import os
 from contextlib import closing
 from pathlib import Path
 import sqlite3
 import statistics
 import subprocess
-import sys
 import tempfile
 import time
 
-from native_flow import TMP_BASE
+from native_flow import TMP_BASE, panel_window_visible
 from native_workflows import EXE, ROOT, find_page, free_port, published, wait_for
 from playwright.sync_api import sync_playwright
 
@@ -85,16 +85,26 @@ def seed(path: Path) -> None:
 
 def main() -> None:
     """Toma 30 muestras calientes de IPC y de apertura de Actividad en WebView2."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, default=EXE)
+    parser.add_argument("--visible", action="store_true", help="show the native panel before timing")
+    parser.add_argument("--workflow-overlap", action="store_true")
+    args = parser.parse_args()
+    exe = args.exe.resolve()
     TMP_BASE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="boetos-perf-203-", dir=TMP_BASE) as directory:
         data = Path(directory)
         port = free_port()
         env = {**os.environ, "BOETOS_DATA_DIR": str(data),
                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
-        app = subprocess.Popen([str(EXE)], cwd=ROOT, env=env)
+        app = subprocess.Popen([str(exe)], cwd=ROOT, env=env)
         try:
             wait_for(lambda: published(port, "panel.html"), 90, "no se abrió el panel")
             seed(data / "tasks.sqlite3")
+            if args.visible and not panel_window_visible(app.pid):
+                # A second launch invokes the single-instance callback that shows the panel.
+                subprocess.run([str(exe)], cwd=ROOT, env=env, timeout=30, check=True)
+                wait_for(lambda: panel_window_visible(app.pid), 15, "el panel no quedó visible")
             with sync_playwright() as playwright:
                 browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
                 panel = find_page(browser, "panel.html")
@@ -125,7 +135,7 @@ def main() -> None:
                 for name in ("ipc", "activity"):
                     values = sorted(result[name])
                     print(f"{name}: median {statistics.median(values):.3f} ms, p95 {values[28]:.3f} ms")
-                if "--workflow-overlap" in sys.argv:
+                if args.workflow_overlap:
                     check_overlap(panel, data)
         finally:
             app.terminate()

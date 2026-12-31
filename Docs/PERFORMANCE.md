@@ -30,8 +30,8 @@ Tiempos en ms (mediana / p95):
 | Snapshot SQLite | 5.000 tareas | 41,894 / 50,753 | 1,047 / 1,234 |
 | Contexto SQLite | 100 mensajes | 0,243 / 0,331 | 0,229 / 0,310 |
 | Contexto SQLite | 5.000 mensajes | 7,758 / 9,038 | 0,198 / 0,295 |
-| `get_activity` en WebView2 | 5.000 tareas | 236,100 / 255,500 | Pendiente |
-| Abrir Actividad en WebView2 | 5.000 tareas | 6,350 / 7,700 | Pendiente |
+| `get_activity` en WebView2 | 5.000 tareas | 236,100 / 255,500 | 15,550 / 20,300 |
+| Abrir Actividad en WebView2 | 5.000 tareas | 6,350 / 7,700 | 13,650 / 18,100 |
 
 El snapshot inicial incluye 50 tareas recientes y cualquier tarea activa más
 antigua. SQLite usa un índice de fecha e id y lee juntos los intentos de las
@@ -39,6 +39,13 @@ tareas seleccionadas. El historial anterior sigue accesible con «Cargar
 tareas anteriores», en páginas de 50. El contexto del modelo lee los últimos
 40 mensajes por ordinal. La lista de workflows trae un resumen de su último
 run; ocultar la ventana suspende sus relecturas hasta mostrarla otra vez.
+
+Para comprobar el paralelismo en Windows, ejecutar el mismo script con
+`--workflow-overlap`. Configura un proveedor lento en `127.0.0.1`, arranca
+dos workflows y lee la traza local en cuanto llega el segundo pedido.
+En la referencia el primer run ya estaba `completed`; con el cambio, al
+leer la traza 270,1 ms después de los IPC de inicio ambos pasos seguían
+`running`, y luego los dos terminaron `completed`.
 
 ## Hipótesis iniciales
 
