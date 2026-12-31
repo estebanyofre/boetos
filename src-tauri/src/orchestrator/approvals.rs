@@ -9,95 +9,6 @@ const CARD_WAITING: &str = "Ya le dejaste una tarjeta a la persona por esto mism
 
 const CARD_LEFT: &str = "Todavía no se hizo: necesita el permiso de la persona y le dejé una tarjeta en el chat. Si lo permite, se ejecuta solo. Seguí con lo que no dependa de esto y aclaralo en tu resultado.";
 
-/// `true` para las acciones que arman su propia tarjeta en el anfitrión, con datos que el
-/// orquestador no conoce (el comando resuelto, el riesgo de un workflow, el dominio).
-pub(super) fn host_decides(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::ChangeSetting { .. }
-            | Action::AddMcpServer { .. }
-            | Action::RemoveMcpServer { .. }
-            | Action::SignInMcpServer { .. }
-            | Action::LoadMcpSkill { .. }
-            | Action::SetMcpTool { .. }
-            | Action::CallMcpTool { .. }
-            | Action::ProposeWorkflow { .. }
-    )
-}
-
-/// `true` para lo que obra en la carpeta del proyecto del chat.
-pub(super) fn in_project_folder(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::ListFiles { .. }
-            | Action::SearchFiles { .. }
-            | Action::ReadFile { .. }
-            | Action::WriteFile { .. }
-            | Action::EditFile { .. }
-            | Action::RunCommand { .. }
-    )
-}
-
-/// `true` para lo que solo tiene sentido con la persona delante.
-fn needs_chat(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::OpenSettings { .. }
-            | Action::ListFiles { .. }
-            | Action::SearchFiles { .. }
-            | Action::ReadFile { .. }
-            | Action::WriteFile { .. }
-            | Action::EditFile { .. }
-            | Action::RunCommand { .. }
-            | Action::DryRunWorkflow { .. }
-            | Action::RunWorkflow { .. }
-            | Action::PauseWorkflow { .. }
-    )
-}
-
-/// `true` para lo que sin la persona delante solo se puede si hay dónde dejarle una tarjeta: una
-/// ejecución registrada sí, un paso de un workflow no. Todos pueden leer ajustes y usar
-/// herramientas MCP.
-fn needs_card(action: &Action) -> bool {
-    is_host_action(action)
-        && !needs_chat(action)
-        && !matches!(
-            action,
-            Action::GetSettings { .. }
-                | Action::ListMcpServers
-                | Action::ListMcpTools { .. }
-                | Action::CallMcpTool { .. }
-        )
-}
-
-/// `true` para las acciones que atiende el puerto del anfitrión (ajustes y MCP).
-pub(super) fn is_host_action(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::GetSettings { .. }
-            | Action::ChangeSetting { .. }
-            | Action::OpenSettings { .. }
-            | Action::ListMcpServers
-            | Action::AddMcpServer { .. }
-            | Action::RemoveMcpServer { .. }
-            | Action::SignInMcpServer { .. }
-            | Action::ListMcpSkills { .. }
-            | Action::LoadMcpSkill { .. }
-            | Action::SetMcpTool { .. }
-            | Action::ListMcpTools { .. }
-            | Action::CallMcpTool { .. }
-            | Action::FindComponents { .. }
-            | Action::DescribeComponent { .. }
-            | Action::ValidateWorkflow { .. }
-            | Action::DryRunWorkflow { .. }
-            | Action::ProposeWorkflow { .. }
-            | Action::ListWorkflows
-            | Action::RunWorkflow { .. }
-            | Action::WorkflowRuns { .. }
-            | Action::PauseWorkflow { .. }
-    )
-}
-
 impl Orchestrator {
     /// Nivel vigente: el del chat, el de la ejecución o el de los chats nuevos. Si no se puede
     /// leer, el más estricto.
@@ -128,8 +39,9 @@ impl Orchestrator {
         conversation: Option<&str>,
         cancel: &CancellationToken,
     ) -> (String, Option<(String, bool)>) {
+        let route = action_route(&action);
         if conversation.is_none()
-            && (needs_chat(&action) || (run_id.is_none() && needs_card(&action)))
+            && (route.needs_chat() || (run_id.is_none() && route.needs_card()))
         {
             return (
                 "Esto necesita a la persona: solo se puede dentro de un chat con ella.".into(),
@@ -143,12 +55,12 @@ impl Orchestrator {
         let mut level = self.level(run_id, conversation).await;
         // Lo que cambia la app o suma capacidades no se aplica sin que alguien lo vea, aunque la
         // automatización corra en Automático: pudo pedirlo un texto ajeno.
-        if conversation.is_none() && needs_card(&action) && level == ApprovalLevel::Automatic {
+        if conversation.is_none() && route.needs_card() && level == ApprovalLevel::Automatic {
             level = ApprovalLevel::SemiAutomatic;
         }
         let title = action_label(english(), &action);
         let reads = source_label(&action);
-        let (result, block) = if host_decides(&action) {
+        let (result, block) = if route.host_decides() {
             let seen = run_id
                 .filter(|_| conversation.is_none())
                 .map(|run| (run.to_owned(), action.clone()));
@@ -188,7 +100,7 @@ impl Orchestrator {
                     let root = self
                         .chat_project(conversation)
                         .await
-                        .filter(|_| in_project_folder(&action))
+                        .filter(|_| route == ActionRoute::ProjectFolder)
                         .map(|project| project.path);
                     let held = Held {
                         root,
@@ -230,7 +142,7 @@ impl Orchestrator {
         conversation: Option<&str>,
         cancel: &CancellationToken,
     ) -> (Result<String, String>, Option<(String, bool)>) {
-        if is_host_action(&action) {
+        if action_route(&action).is_host() {
             let profile = capability_profile(&caller.profile_id);
             return self
                 .perform_host(action, profile, ApprovalLevel::Automatic, cancel)

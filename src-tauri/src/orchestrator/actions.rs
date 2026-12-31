@@ -143,7 +143,7 @@ impl Orchestrator {
     ) -> Result<String, String> {
         let db = &self.0.db;
         let denied = || Err("No tenés permiso para delegar.".to_owned());
-        if in_project_folder(&action) {
+        if action_route(&action) == ActionRoute::ProjectFolder {
             return self.in_folder(action, conversation, cancel).await;
         }
         Ok(match action {
@@ -501,7 +501,7 @@ impl Orchestrator {
 
     /// Atiende las acciones de ajustes, MCP y workflows con el puerto del anfitrión.
     ///
-    /// `level` rige para las que arman su propia tarjeta ([`approvals::host_decides`]). Devuelve el texto
+    /// `level` rige para las que arman su propia tarjeta ([`ActionRoute::host_decides`]). Devuelve el texto
     /// para el modelo y, si hay, un bloque para el mensaje con si espera a la persona.
     pub(super) async fn perform_host(
         &self,

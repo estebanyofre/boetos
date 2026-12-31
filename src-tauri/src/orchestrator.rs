@@ -16,7 +16,6 @@ mod triggers;
 mod actions;
 
 use actions::source_label;
-use approvals::{in_project_folder, is_host_action};
 use triggers::{TICK_SECS, trigger_draft};
 
 use std::{
@@ -38,16 +37,17 @@ use boetos_provider::{
     ProviderError, ProviderKind, TokenUsage, ToolSpec, supports_tools,
 };
 use boetos_tasks::{
-    Action, ActionGrant, ActionGroup, ActionProblem, ActionScope, Agent, AgentDraft, ApprovalLevel,
-    ConversationRepository, DAY_SECS, Effect, FenceFilter, Lesson, MAX_ACTIONS_PER_REPLY,
-    MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft, MessageRole, ModelOption,
-    ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project, ProposalBlock, Reads,
-    ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState, SavedSkill,
-    SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect, action_help,
-    action_tools, approval_for, capability_profile, decode_action, edit_file, git_status,
-    groups_for, lesson, list_files, neutralize_reserved_fences, normalize_questions, parse_reply,
-    predefined_profiles, project_instructions, proposal_fence, proposal_id, questions_fence,
-    read_file, recent_files, replaced_lines, run_command, search_files, write_file,
+    Action, ActionGrant, ActionGroup, ActionProblem, ActionRoute, ActionScope, Agent, AgentDraft,
+    ApprovalLevel, ConversationRepository, DAY_SECS, Effect, FenceFilter, Lesson,
+    MAX_ACTIONS_PER_REPLY, MAX_GOAL_CHARS, MIN_KEEP_DAYS, Memory, MemoryCategory, MemoryDraft,
+    MessageRole, ModelOption, ModelUsage, Origin, Profile, ProfileKind, ProfileRepository, Project,
+    ProposalBlock, Reads, ReasoningLevel, RepositoryError, Run, RunAuthority, RunSource, RunState,
+    SavedSkill, SqliteRepository, StepKind, TriggerDraft, TriggerKind, Verdict, action_effect,
+    action_help, action_route, action_tools, approval_for, capability_profile, decode_action,
+    edit_file, git_status, groups_for, lesson, list_files, neutralize_reserved_fences,
+    normalize_questions, parse_reply, predefined_profiles, project_instructions, proposal_fence,
+    proposal_id, questions_fence, read_file, recent_files, replaced_lines, run_command,
+    search_files, write_file,
 };
 use boetos_tasks::{
     RESULT_SCHEMA, ResultTask, Source, repair_request, result_instructions, validate_result,
@@ -1644,7 +1644,7 @@ impl Orchestrator {
                 );
                 sink(&note);
                 visible.push(note.trim().to_owned());
-                let long_result = is_host_action(&action) || in_project_folder(&action);
+                let long_result = action_route(&action) != ActionRoute::Orchestrator;
                 let reads_runs =
                     matches!(action, Action::WaitRun { .. } | Action::RunStatus { .. });
                 let tool_of = run_id.filter(|_| matches!(action, Action::CallMcpTool { .. }));
