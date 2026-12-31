@@ -30,8 +30,8 @@ Tiempos en ms (mediana / p95):
 | Snapshot SQLite | 5.000 tareas | 41,894 / 50,753 | 0,257 / 0,415 |
 | Contexto SQLite | 100 mensajes | 0,243 / 0,331 | 0,189 / 0,316 |
 | Contexto SQLite | 5.000 mensajes | 7,758 / 9,038 | 0,080 / 0,161 |
-| `get_activity` en WebView2 | 5.000 tareas | 262,700 / 346,700 | 15,100 / 24,800 |
-| Abrir Actividad en WebView2 | 5.000 tareas | 7,500 / 13,300 | 11,700 / 15,700 |
+| `get_activity` en WebView2 | 5.000 tareas | 262,700 / 346,700 | 9,000 / 19,400 |
+| Abrir Actividad en WebView2 | 5.000 tareas | 7,500 / 13,300 | 10,050 / 14,300 |
 
 El snapshot inicial incluye 50 tareas recientes y cualquier tarea activa más
 antigua. `EXPLAIN QUERY PLAN` confirmó que SQLite usa el índice de fecha e id
@@ -46,7 +46,7 @@ Para comprobar el paralelismo en Windows, ejecutar el mismo script con
 `--workflow-overlap`. Configura un proveedor lento en `127.0.0.1`, arranca
 dos workflows y lee la traza local en cuanto llega el segundo pedido.
 En la referencia el primer run ya estaba `completed`; con el cambio, al
-leer la traza 17,1 ms después de los IPC de inicio ambos pasos seguían
+leer la traza 11,9 ms después de los IPC de inicio ambos pasos seguían
 `running`, y luego los dos terminaron `completed`.
 
 ## Hipótesis iniciales
