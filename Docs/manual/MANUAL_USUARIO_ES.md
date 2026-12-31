@@ -248,6 +248,8 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 Preguntale por un proyecto y te cuenta su **estado de git** y qué **archivos cambiaron** en los últimos 15 minutos. Solo mira: no cambia nada en la carpeta ni ejecuta herramientas en ella.
 
+**Deshacer lo que cambió.** La respuesta que tocó archivos muestra cuáles; tocá uno para ver la diferencia y **Deshacer** para volver todo como estaba (después, **Rehacer**). Si cambiaste alguno después del agente, pregunta antes: podés dejar tus cambios o sobrescribirlos. No se deshace lo que un comando hizo fuera de la carpeta (red, bases de datos) ni en carpetas generadas como `node_modules` o `target`, y un archivo de más de 10 MB no se copia. Las copias se guardan hasta 30 días y 1 GB, y se borran con el chat. En el teléfono solo se ve la lista.
+
 ## 10. Memoria
 
 **Ajustes › Memoria.** Lo que Boetos recuerda entre conversaciones. Cada recuerdo tiene:

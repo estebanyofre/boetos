@@ -248,6 +248,8 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 Ask about a project and Boetos tells you its **git status** and which **files changed** in the last 15 minutes. It only looks: it changes nothing in the folder and runs no tools in it.
 
+**Undoing changes.** A reply that touched files lists them; select one to see the difference, and **Undo** to put everything back (then **Redo**). If you changed one after the agent, it asks first: keep your changes or overwrite them. What a command did outside the folder (network, databases) or in generated folders such as `node_modules` or `target` is not undone, and a file over 10 MB is not copied. Copies are kept up to 30 days and 1 GB, and go away with the chat. The phone only shows the list.
+
 ## 10. Memory
 
 **Settings › Memory.** What Boetos remembers between conversations. Each memory has:

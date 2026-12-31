@@ -508,10 +508,16 @@ pub async fn append_message(
 #[tauri::command]
 pub async fn delete_conversation(
     service: State<'_, ConversationService>,
+    orchestrator: State<'_, crate::orchestrator::Orchestrator>,
     conversation_id: String,
     delete_tasks: bool,
 ) -> Result<(), ConversationIpcError> {
-    service.delete(&conversation_id, delete_tasks).await
+    service.delete(&conversation_id, delete_tasks).await?;
+    // Las copias guardan contenido del proyecto: se van con el chat.
+    if let Some(copies) = orchestrator.file_copies() {
+        shell::report(tokio::task::spawn_blocking(move || copies.forget(&conversation_id)).await);
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -9,6 +9,7 @@ mod delegation;
 mod domain;
 mod executor;
 mod feedback;
+mod file_copies;
 mod limits;
 mod mcp;
 mod memories;
@@ -37,6 +38,7 @@ pub use delegation::*;
 pub use domain::*;
 pub use executor::*;
 pub use feedback::*;
+pub use file_copies::*;
 pub use limits::*;
 pub use mcp::{
     FolderError, McpHttp, McpStdio, SIGN_IN_TIMEOUT, ServerInfo, SignInError, allowed_folder,

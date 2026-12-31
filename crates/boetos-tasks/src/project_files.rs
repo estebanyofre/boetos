@@ -38,7 +38,7 @@ const MAX_INSTRUCTIONS_CHARS: usize = 24_000;
 const MAX_REMEMBERED_READS: usize = 2_000;
 const BOM: char = '\u{feff}';
 /// Carpetas generadas o ajenas que una búsqueda no recorre.
-const SKIPPED: [&str; 8] = [
+pub(crate) const SKIPPED: [&str; 8] = [
     ".git",
     "node_modules",
     "target",
@@ -57,7 +57,7 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 /// Ruta real de `relative` dentro de `root`, exista o no.
 ///
 /// Rechaza rutas absolutas, `..` y enlaces que lleven fuera de la carpeta.
-fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let outside = || "La ruta tiene que quedar dentro de la carpeta del proyecto.".to_owned();
     let root = root
         .canonicalize()

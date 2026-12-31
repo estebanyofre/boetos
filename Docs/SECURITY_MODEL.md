@@ -56,6 +56,16 @@ Esta es la única tabla de aprobaciones; los demás documentos enlazan acá. La 
 - **Riesgo aceptado en Automático:** un texto ajeno (una web, un correo) puede provocar efectos sin revisión, incluido cambiar la dirección del proveedor del chat, adonde irían las conversaciones (la clave guardada no). No es el nivel de fábrica y el selector lo advierte.
 - «Solo lectura» lo declara el servidor MCP; Boetos no puede comprobarlo.
 
+### Deshacer en la carpeta de un proyecto
+
+Antes de escribir, editar o ejecutar en un chat de proyecto se copia en `<datos>\undo\` lo que se
+puede tocar; si no se puede, no se actúa ([ADR-0027](adr/0027-deshacer-cambios-del-agente-en-archivos.md)).
+Deshacer y rehacer son solo del panel: ni el agente ni el teléfono. No sale de la carpeta, no sigue
+enlaces ni junctions, no toca `.git` y no pisa sin confirmar lo que la persona cambió después. Las
+copias son contenido de los proyectos sin cifrar, con tope de 1 GB y 30 días, y se borran con el chat.
+**No deshace** lo que un comando haga fuera de la carpeta (red, bases de datos, otros directorios) ni
+en carpetas generadas.
+
 ## Workflows
 
 El motor valida catálogo, esquemas y permisos antes de correr; un borrador solo admite pruebas en seco. `llm.call` requiere presupuesto en ambos workflows si se llama a través de un sub-workflow, y usa el proveedor configurado en el shell. Las credenciales no se entregan al motor. Lo que viene del modelo, la red, MCP, un archivo, el portapapeles, un evento o el cuerpo de un webhook es **no confiable**: el validador sigue esas referencias (también a través de variables, estado, bucles y sub-workflows) y rechaza que lleguen a una ruta de `file.*` o a una URL de `http.request`, `rss.read` o `url.open`. Se admite un campo `enum` del `output_schema` de `llm.call` o la salida de una pausa `human.*`. Servidor, herramienta, URI, aplicación y sub-workflow son literales. La entrada de cada paso se guarda en la traza sin los secretos reconocibles por nombre (`Authorization`, `token`, `password`, parámetros de la URL…); las salidas y la definición no se redactan.

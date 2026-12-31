@@ -365,6 +365,14 @@ impl Orchestrator {
             let replaced = replaced_lines(std::path::Path::new(root), path);
             rows.insert(0, cards::write_row(en, replaced));
         }
+        if let (Action::RunCommand { .. }, Some(root), Some(copies)) =
+            (&held.action, &held.root, self.file_copies())
+        {
+            rows.push(cards::undo_row(
+                en,
+                copies.uncovered(std::path::Path::new(root)),
+            ));
+        }
         if held.run_id.is_some() {
             rows.insert(0, cards::asker_row(en, &held.caller.name));
         }

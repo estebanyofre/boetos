@@ -94,6 +94,12 @@
       <strong>{segment.block.title}</strong>
       <p class="row-line">{segment.block.from} → {segment.block.to}</p>
     </div>
+  {:else if segment.kind === 'files'}
+    <div class="card">
+      {#each segment.block.files as file (file.path)}<p class="row-line">{file.path}{file.folder ? '/' : ''}</p>{/each}
+      {#if segment.block.more}<p class="muted">+{segment.block.more}</p>{/if}
+      <p class="muted">{t('filesOnComputer')}</p>
+    </div>
   {:else if segment.kind === 'resolution'}
     <p class="muted">{segment.resolution.text}</p>
   {:else}

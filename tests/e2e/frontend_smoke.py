@@ -566,6 +566,19 @@ window.__TAURI_INTERNALS__ = {
         return {...(window.backend.limits = args.limits)};
       case 'preview_retention':
         return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3, reminders: 1} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0, reminders: 0};
+      case 'get_file_changes':
+        if (args.setId !== 'fc-1') throw 'not_found';
+        return clone(window.backend.fileSet ??= {id: 'fc-1', state: 'applied', command: true, files: [
+          {path: 'src/a.txt', change: 'modified', folder: false, unsaved: false},
+          {path: 'nuevo.txt', change: 'created', folder: false, unsaved: false}]});
+      case 'get_file_change_diff':
+        return ' uno\\n-dos\\n+2\\n';
+      case 'restore_file_changes': {
+        const set = window.backend.fileSet;
+        if (args.mode === 'ask' && window.backend.fileConflict) return {set: clone(set), conflicts: ['src/a.txt'], failed: []};
+        set.state = args.redo ? 'applied' : 'undone';
+        return {set: clone(set), conflicts: [], failed: []};
+      }
       case 'get_shortcuts':
         return clone(window.backend.shortcuts ??= [
           {action: 'panel', accelerator: 'CommandOrControl+Shift+Space', source: 'default', registered: true},
@@ -994,6 +1007,42 @@ def shortcut_settings(page, shots):
     settings_tab(page, "devices")
     settings_tab(page, "system")
     expect(page.get_by_test_id("shortcut-unregistered-talk")).to_have_count(0)
+
+
+def file_changes(browser, shots):
+    """La respuesta lista los archivos, muestra la diferencia, deshace, rehace y pregunta antes de pisar."""
+    block = {"id": "fc-1", "command": True, "more": 0,
+             "files": [{"path": "src/a.txt", "change": "modified", "folder": False, "unsaved": False}]}
+    gone = {**block, "id": "fc-9"}
+    fence = lambda value: "```boetos-files\n" + json.dumps(value) + "\n```"
+    conversations = [{"id": "c1", "title": "Proyecto", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}]
+    messages = {"c1": [
+        {"id": "m1", "conversation_id": "c1", "role": "user", "content": "cambialo", "created_at": "2026-12-30T10:00:00Z"},
+        {"id": "m2", "conversation_id": "c1", "role": "assistant", "content": f"Listo.\n\n{fence(block)}\n\n{fence(gone)}",
+         "created_at": "2026-12-30T10:00:01Z"}]}
+    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages=messages, view=None)
+    card = page.get_by_test_id("files").first
+    expect(card).to_contain_text("src/a.txt")
+    expect(card).to_contain_text("fuera de la carpeta")
+    expect(page.get_by_test_id("files").nth(1).get_by_test_id("files:gone")).to_be_visible()
+    card.get_by_role("button", name="src/a.txt").click()
+    expect(card.get_by_test_id("files:diff")).to_contain_text("+2")
+
+    card.get_by_test_id("files:restore").click()
+    expect(card.get_by_test_id("files:undone")).to_be_visible()
+    expect(card.get_by_test_id("files:restore")).to_have_text("Rehacer")
+    card.get_by_test_id("files:restore").click()
+    expect(card.get_by_test_id("files:undone")).to_have_count(0)
+
+    page.evaluate("window.backend.fileConflict = true")
+    card.get_by_test_id("files:restore").click()
+    expect(card.get_by_test_id("files:conflicts")).to_contain_text("src/a.txt")
+    expect(card.get_by_test_id("files:undone")).to_have_count(0)
+    page.screenshot(path=shots / "file-changes.png")
+    card.get_by_test_id("files:keep").click()
+    expect(card.get_by_test_id("files:undone")).to_be_visible()
+    assert args_of(page, "restore_file_changes", 3) == {"setId": "fc-1", "redo": False, "mode": "keep"}
+    page.context.close()
 
 
 def chat_view(page):
@@ -3334,6 +3383,7 @@ with sync_playwright() as playwright:
 
     assert not rejected, sorted(set(rejected))
     assert not page_errors, page_errors
+    file_changes(browser, shots)
     browser.close()
 
 print("ok; capturas en", shots)

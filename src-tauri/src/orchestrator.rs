@@ -53,6 +53,7 @@ use boetos_tasks::{
     proposal_id, questions_fence, read_file, recent_files, replaced_lines, run_command,
     search_files, write_file,
 };
+use boetos_tasks::{CopyLimits, FileCopies};
 use boetos_tasks::{
     RESULT_SCHEMA, ResultTask, Source, repair_request, result_instructions, validate_result,
     validation_report,
@@ -154,6 +155,8 @@ struct Inner {
     working: AtomicUsize,
     /// Lo que cada chat leyó de la carpeta de su proyecto.
     reads: Arc<Reads>,
+    /// Copias para deshacer lo que se toca en esas carpetas; sin ellas, no se puede deshacer.
+    copies: OnceLock<Arc<FileCopies>>,
     /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
     commands: Mutex<HashMap<u64, (String, CancellationToken)>>,
     command_seq: AtomicU64,
@@ -473,6 +476,12 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         // Antes había un interruptor global de autonomía; ahora manda el nivel de cada chat.
         let _ = std::fs::remove_file(dir.join("autonomy.flag"));
     }
+    if let Ok(dir) = crate::data_dir::resolve(app) {
+        match FileCopies::open(dir.join("undo"), CopyLimits::default()) {
+            Ok(copies) => engine.set_file_copies(copies),
+            Err(error) => log_warn!("no se podrá deshacer en archivos: {error}"),
+        }
+    }
     engine.set_stage_sink({
         let app = app.clone();
         Box::new(move |stage| {
@@ -536,6 +545,7 @@ impl Orchestrator {
             root: CancellationToken::new(),
             working: AtomicUsize::new(0),
             reads: Arc::default(),
+            copies: OnceLock::new(),
             commands: Mutex::default(),
             command_seq: AtomicU64::new(0),
             failed: Mutex::default(),
@@ -546,6 +556,32 @@ impl Orchestrator {
     /// Conecta el puerto de ajustes y MCP del anfitrión. Solo se puede una vez.
     pub fn set_models(&self, models: ModelsFn) {
         let _ = self.0.models.set(models);
+    }
+
+    /// Dónde se copian los archivos antes de tocarlos. Solo se puede fijar una vez.
+    pub fn set_file_copies(&self, copies: FileCopies) {
+        let _ = self.0.copies.set(Arc::new(copies));
+    }
+
+    pub fn file_copies(&self) -> Option<Arc<FileCopies>> {
+        self.0.copies.get().cloned()
+    }
+
+    /// Los bloques de archivos cambiados que todavía no figuran en una respuesta del chat.
+    pub async fn announce_changes(&self, conversation: &str) -> Vec<String> {
+        let Some(copies) = self.file_copies() else {
+            return Vec::new();
+        };
+        let conversation = conversation.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let blocks = copies.announce(&conversation);
+            if !blocks.is_empty() {
+                copies.trim(unix_now());
+            }
+            blocks
+        })
+        .await
+        .unwrap_or_default()
     }
 
     /// Quién recibe la etapa de lo delegado desde un chat cada vez que cambia.

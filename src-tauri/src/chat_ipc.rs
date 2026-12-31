@@ -893,6 +893,19 @@ async fn run_answer(
         let text = String::new();
         fragments(ChatFragment { text, detail });
     }
+    let mut outcome = outcome;
+    for block in orchestrator.announce_changes(conversation_id).await {
+        let append = |text: &mut String| {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(&block);
+        };
+        if let Ok(text) = &mut outcome {
+            append(text);
+        }
+        append(&mut partial);
+    }
     let message = persist_answer(db, &question, outcome, partial).await?;
     log_info!(
         "chat: respuesta de {} caracteres ({:?})",

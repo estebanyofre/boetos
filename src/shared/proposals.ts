@@ -9,6 +9,8 @@
  */
 
 /** Una línea «etiqueta: valor» de una propuesta. */
+import type { FileChangeView } from './ipc.generated';
+
 export type ProposalRow = { label: string; value: string };
 
 /** Botones posibles de una propuesta, en el orden en que se muestran. */
@@ -71,6 +73,22 @@ export function asChange(value: unknown): ChangeBlock | undefined {
   return block && isText(block.id) && isText(block.title) && isText(block.from) && isText(block.to)
     ? { id: block.id, title: block.title, from: block.from, to: block.to }
     : undefined;
+}
+
+/** Archivos que el agente cambió en una respuesta; `more` son los que no entraron en la lista. */
+export type FilesBlock = {
+  id: string;
+  command: boolean;
+  files: FileChangeView[];
+  more: number;
+};
+
+/** Valida un bloque de archivos cambiados. */
+export function asFiles(value: unknown): FilesBlock | undefined {
+  const block = value as Partial<FilesBlock> | null;
+  if (!block || !isText(block.id) || !Array.isArray(block.files)) return undefined;
+  if (!block.files.every((file) => isText(file?.path) && ['created', 'modified', 'deleted'].includes(file.change))) return undefined;
+  return { id: block.id, command: block.command === true, files: block.files, more: Number(block.more) || 0 };
 }
 
 /** Valida un bloque de resolución. */
