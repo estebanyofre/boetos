@@ -25,6 +25,8 @@ def check_overlap(panel, data: Path) -> None:
     try:
         assert stub.wait_ready()
         configure(panel, stub)
+        config = panel.evaluate("window.__TAURI_INTERNALS__.invoke('chat_get_config')")
+        assert config["config"]["base_url"] == f"{stub.base}/v1" and not config["credential_saved"]
         stub.mode = "slow"
         panel.evaluate("""async () => {
           const invoke = window.__TAURI_INTERNALS__.invoke;

@@ -1400,10 +1400,12 @@ impl SqliteRepository {
                 None
             };
             if before.is_none() {
+                // Drive the join from the partial live-attempt index. An ordinary
+                // JOIN can scan every task in date order to avoid sorting.
                 let mut statement = connection
                     .prepare_cached(
                         "SELECT t.id, t.objective, t.created_at FROM attempt a
-                     JOIN task t ON t.id = a.task_id
+                     CROSS JOIN task t ON t.id = a.task_id
                      WHERE a.state IN ('queued','running','cancelling')
                      ORDER BY t.created_at DESC, t.id DESC",
                     )
