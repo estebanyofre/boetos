@@ -817,7 +817,9 @@ pub async fn mcp_grants(
 
 #[cfg(test)]
 mod tests {
-    use super::mcp::{authority, command_line, describe_sandbox, resolve_command, sandbox_for};
+    use super::mcp::{authority, command_line, describe_sandbox, resolve_command};
+    #[cfg(windows)]
+    use super::mcp::sandbox_for;
     use super::*;
     use std::path::PathBuf;
 
