@@ -7,9 +7,10 @@ use iroh::endpoint::{RecvStream, SendStream};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Un cambio incompatible del protocolo cambia el número.
-pub(crate) const ALPN: &[u8] = b"boetos/remote/4";
+pub(crate) const ALPN: &[u8] = b"boetos/remote/5";
 /// Se negocian únicamente para informar la incompatibilidad al APK anterior.
-pub(crate) const OLD_ALPNS: [&[u8]; 2] = [b"boetos/remote/2", b"boetos/remote/3"];
+pub(crate) const OLD_ALPNS: [&[u8]; 3] =
+    [b"boetos/remote/2", b"boetos/remote/3", b"boetos/remote/4"];
 /// Tope de una trama en cualquier sentido.
 pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 /// Tope del pedido de un aparato todavía sin vincular.
@@ -173,6 +174,15 @@ pub struct Reminder {
     pub lost: bool,
 }
 
+/// Estado terminal de una respuesta. El texto detenido o fallido no se reproduce por voz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemoteMessageStatus {
+    Complete,
+    Stopped,
+    Failed,
+}
+
 /// Un mensaje de un chat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteMessage {
@@ -183,6 +193,8 @@ pub struct RemoteMessage {
     pub content: String,
     /// Posición dentro del chat, desde 1.
     pub ordinal: u32,
+    pub status: RemoteMessageStatus,
+    pub error_code: Option<String>,
 }
 
 /// Escribe una trama.

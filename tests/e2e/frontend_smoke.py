@@ -618,7 +618,22 @@ window.__TAURI_INTERNALS__ = {
         if (!window.backend.chat.saved && args.config.kind !== 'ollama') throw 'auth_required';
         return clone(window.backend.chat.models);
       case 'chat_cancel':
+        if (window.backend.chat.release) {
+          window.backend.chat.stopped = true;
+          if (!window.backend.chat.deferStop) window.backend.chat.release();
+        }
         return null;
+      case 'chat_repeat': {
+        const list = window.backend.messages[args.conversationId];
+        const previous = list.at(-1);
+        if (previous.id !== args.previousId || !previous.reply_to) throw 'invalid_input';
+        if (window.backend.chat.priorEffect && !args.confirmEffects) throw 'repeat_confirmation_required';
+        const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
+          ordinal: list.length + 1, role: 'assistant', status: 'complete', reply_to: previous.reply_to,
+          content: previous.status === 'complete' ? 'Versión regenerada.' : 'Respuesta reintentada.'};
+        list.push(message);
+        return clone(message);
+      }
       case 'chat_reply': {
         if (!window.backend.chat.config) throw 'not_configured';
         if (window.backend.chat.proposal) {
@@ -654,14 +669,22 @@ window.__TAURI_INTERNALS__ = {
         callbacks[args.fragments.id]({index: 0, message: {text: 'Hola, '}});
         callbacks[args.fragments.id]({index: 1, message: {text: 'soy Boetos.'}});
         callbacks[args.fragments.id]({index: 2, message: {text: '\\n\\n> \\u2699 Listar agentes\\n\\n'}});
-        if (window.backend.chat.hold) await new Promise((resolve) => { window.backend.chat.release = resolve; });
+        if (window.backend.chat.hold) {
+          await new Promise((resolve) => { window.backend.chat.release = resolve; });
+          window.backend.chat.release = null;
+        }
         if (window.backend.chat.broken) {
           callbacks[args.fragments.id]({index: 3, message: {text: '', detail: window.backend.chat.broken}});
-          throw 'chat_blocked';
         }
         const list = window.backend.messages[args.conversationId];
+        const stopped = window.backend.chat.stopped;
+        const failed = !stopped && window.backend.chat.broken;
+        window.backend.chat.stopped = false;
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
-          ordinal: list.length + 1, role: 'assistant', content: 'Hola, soy Boetos.\\n\\n> \\u2699 Listar agentes\\n\\nListo.'};
+          ordinal: list.length + 1, role: 'assistant', reply_to: list.at(-1).id,
+          status: stopped ? 'stopped' : failed ? 'failed' : 'complete',
+          error_code: failed ? 'chat_blocked' : null,
+          content: stopped || failed ? 'Hola, soy Boetos.' : 'Hola, soy Boetos.\\n\\n> \\u2699 Listar agentes\\n\\nListo.'};
         list.push(message);
         return clone(message);
       }
@@ -2235,11 +2258,12 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "chat-parallel.png")
     page.get_by_role("button", name="Abrir la conversación Primero").click()
     expect(draft).to_contain_text("soy Boetos.")
+    page.evaluate("window.backend.chat.deferStop = true")
     page.get_by_test_id("panel:chat-stop").click()
     assert args_of(page, "chat_cancel") == {"conversationId": "c1"}
     page.get_by_test_id("panel:history-toggle").click()
     page.get_by_role("button", name="Abrir la conversación Segundo").click()
-    page.evaluate("window.firstReply()")
+    page.evaluate("window.backend.chat.deferStop = false; window.firstReply()")
     expect(page.get_by_test_id("panel:unread")).to_be_visible()
     expect(listed).to_have_count(2)
     # Si un chat no carga, no se ven los mensajes del otro y se reintenta ahí mismo.
@@ -2294,12 +2318,45 @@ with sync_playwright() as playwright:
     expect(detail.locator("code")).to_be_hidden()
     detail.locator("summary").click()
     expect(detail).to_contain_text("finish=SAFETY")
+    expect(listed.last).to_contain_text("Respuesta fallida")
+    expect(listed.last).to_contain_text("Hola, soy Boetos.")
+    expect(listed.last.get_by_test_id("panel:message-play")).to_have_count(0)
     page.screenshot(path=shots / "chat-error-detail.png")
     page.evaluate("window.backend.chat.broken = null")
-    field.fill("Otra vez")
-    page.get_by_role("button", name="Enviar").click()
-    expect(listed.last).to_contain_text("Listo.")
+    sent = count(page, "append_message")
+    repeat = page.get_by_test_id("panel:reply-repeat")
+    expect(repeat).to_have_text("Reintentar")
+    repeat.click()
+    expect(listed.last).to_contain_text("Respuesta reintentada.")
+    expect(page.get_by_test_id("confirm")).to_be_hidden()
+    assert count(page, "append_message") == sent
     expect(detail).to_have_count(0)
+    expect(repeat).to_have_text("Regenerar")
+    page.evaluate("window.backend.chat.priorEffect = true")
+    repeat.click()
+    expect(page.get_by_test_id("confirm-message")).to_contain_text("sin volver a ejecutar acciones")
+    page.get_by_test_id("confirm-no").click()
+    expect(listed.last).to_contain_text("Respuesta reintentada.")
+    repeat.click()
+    page.get_by_test_id("confirm-yes").click()
+    expect(listed.last).to_contain_text("Versión regenerada.")
+    assert args_of(page, "chat_repeat", count(page, "chat_repeat") - 1)["confirmEffects"] is True
+    assert count(page, "append_message") == sent
+    listed.last.get_by_role("button", name="Versión anterior").click()
+    expect(listed.last).to_contain_text("Respuesta reintentada.")
+    listed.last.get_by_role("button", name="Versión anterior").click()
+    expect(listed.last).to_contain_text("Respuesta fallida")
+    # Detener conserva el mismo texto y la marca al volver a abrir el chat.
+    page.evaluate("window.backend.chat.hold = true")
+    field.fill("Una respuesta detenida")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_contain_text("Hola, soy Boetos.")
+    page.get_by_test_id("panel:chat-stop").click()
+    expect(listed.last).to_contain_text("Respuesta detenida")
+    go("Segundo")
+    go("Primero")
+    expect(listed.last).to_contain_text("Respuesta detenida")
+    expect(listed.last).to_contain_text("Hola, soy Boetos.")
     # Quien subió a leer no pierde el lugar cuando llega texto; un botón lo lleva a lo último.
     page.locator("#chat-input").fill("renglón\n" * 120)
     page.evaluate("window.backend.chat.hold = true")

@@ -20,7 +20,7 @@
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
   import { lookup, setLanguage, t } from '../shared/i18n.svelte';
-  import { REMOTE_CHANGED_EVENT, type AppSettingsView } from '../shared/ipc.generated';
+  import { REMOTE_CHANGED_EVENT, type AppSettingsView, type Message } from '../shared/ipc.generated';
   import { watchLanguage } from '../shared/language';
   import { duration, ease } from '../shared/motion';
   import { playChime } from './chime';
@@ -31,6 +31,7 @@
   import Activity from './Activity.svelte';
   import { orchestra, startOrchestra } from './orchestra.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import { confirmAction } from './confirm.svelte';
   import ResizeGrips from './ResizeGrips.svelte';
   import ReviewPane from './ReviewPane.svelte';
   import { nativeReviewApi, type ReviewApi } from './review-api';
@@ -59,6 +60,7 @@
   let review = $state<ReviewApi>();
   let settings = $state<AppSettingsView>();
   let conversations = $state<ConversationSync>();
+  const repeatable = $derived(conversations?.repeatable);
   /** Lo escrito y sin enviar en el chat elegido. */
   let chat = $state('');
   /** De qué chat es `chat` (`''`: uno nuevo; sin definir hasta leer la lista) y lo escrito en los demás. */
@@ -82,10 +84,12 @@
       // Una respuesta de otro chat espera a que se lo abra: no se lee encima de este.
       if (!conversations || done.conversationId !== conversations.selected) return;
       const { message, error } = done;
-      announced = message ? splitBlocks(message.content).filter((part) => typeof part === 'string').join(' ') : '';
+      const partial = message?.status === 'stopped' || message?.status === 'failed';
+      announced = partial ? t(message.status === 'stopped' ? 'conv.stopped' : 'conv.failed')
+        : message ? splitBlocks(message.content).filter((part) => typeof part === 'string').join(' ') : '';
       const unseen = !visible && listener.handsFree;
       if (!unseen && !voice.view?.config.speak_replies) return;
-      if (message) {
+      if (message && !partial) {
         const pending = unseen && proposalsOf(message.content).length > 0;
         void voice.speak(pending ? `${message.content}\n\n${t('voice.needsPanel')}` : message.content, message.id);
       } else if (unseen && error && error !== 'cancelled') {
@@ -93,6 +97,14 @@
       }
     });
   });
+
+  /** Confirma el aviso de efectos antes de repetir la última respuesta del chat. */
+  async function repeatReply(previous: Message): Promise<void> {
+    const sync = conversations;
+    if (!sync || !await sync.repeat(previous) || sync.selected !== previous.conversation_id) return;
+    const label = t(previous.role === 'assistant' && previous.status === 'complete' ? 'conv.regenerate' : 'conv.retry');
+    if (await confirmAction(t('conv.repeatNotice'), label)) await sync.repeat(previous, true);
+  }
 
   /** Identificador de la confirmación hablada de la escucha activa. */
   const ACK_ID = 'listen-ack';
@@ -627,15 +639,21 @@
               <button type="button" class="earlier" data-testid="panel:earlier" onclick={showEarlier}>{t('conv.earlier')}</button>
             {/if}
             <ul class="messages" data-testid="panel:message-list">
-              {#each conversations?.rows ?? [] as { key, message } (key)}
+              {#each conversations?.rows ?? [] as { key, message, version } (key)}
+                {const incomplete = $derived(message?.status === 'stopped' || message?.status === 'failed')}
                 <li data-role={message?.role ?? 'assistant'} class={{ 'reply-draft': !message }} aria-busy={message ? undefined : 'true'}
                   id={message ? `chat-message-${message.id}` : undefined} tabindex="-1"
                   data-testid={message ? undefined : 'panel:chat-draft'}>
+                  {#if message && incomplete}
+                    <p class="reply-status" data-testid="panel:reply-status">
+                      {t(message.status === 'stopped' ? 'conv.stopped' : 'conv.failed')}
+                    </p>
+                  {/if}
                   {#if !message && !conversations?.draft}
                     <p class="content">{t('conv.thinking')}</p>
                   {:else if !message || message.role === 'assistant'}
                     <div class="content md"><RichContent source={message?.content ?? conversations?.draft ?? ''} running={!message} statusOf={(id) => blockStatus.get(id)}
-                      onanswer={conversations?.replying ? undefined : sendAnswers}
+                      onanswer={incomplete || conversations?.replying ? undefined : sendAnswers}
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onundo={native ? undoChange : undefined}/></div>
                   {:else if resolutionOf(message.content)}
@@ -649,14 +667,27 @@
                   {/if}
                   {#if message}
                     <div class="bubble-tools">
-                      <CopyButton label={t('copy.message', { ordinal: message.ordinal })} text={() => conversationMessageMarkdown(message.content)} />
-                      {#if message.role === 'assistant' && native && voice.view}
+                      {#if message.content}<CopyButton label={t('copy.message', { ordinal: message.ordinal })} text={() => conversationMessageMarkdown(message.content)} />{/if}
+                      {#if message.role === 'assistant' && !incomplete && native && voice.view}
                         <button type="button" class="icon-btn mini" data-testid="panel:message-play"
                           title={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
                           aria-label={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
                           aria-pressed={voice.speakingId === message.id}
                           onclick={() => voice.speakingId === message.id ? voice.stopSpeaking() : voice.speak(message.content, message.id)}>
                           <Icon name={voice.speakingId === message.id ? 'stop' : 'play'} size={14} />
+                        </button>
+                      {/if}
+                      {#if version}
+                        <button type="button" class="reply-version" disabled={version.index === 0}
+                          onclick={() => conversations?.showVersion(version.ids[version.index - 1])}>{t('conv.previousVersion')}</button>
+                        <span class="reply-status" aria-live="polite">{t('conv.version', { current: version.index + 1, total: version.ids.length })}</span>
+                        <button type="button" class="reply-version" disabled={version.index === version.ids.length - 1}
+                          onclick={() => conversations?.showVersion(version.ids[version.index + 1])}>{t('conv.nextVersion')}</button>
+                      {/if}
+                      {#if repeatable && (message.id === repeatable.id || (repeatable.reply_to && message.reply_to === repeatable.reply_to))}
+                        <button type="button" class="reply-version" data-testid="panel:reply-repeat"
+                          disabled={conversations?.replying || conversations?.sending} onclick={() => repeatReply(repeatable)}>
+                          {t(repeatable.role === 'assistant' && repeatable.status === 'complete' ? 'conv.regenerate' : 'conv.retry')}
                         </button>
                       {/if}
                     </div>

@@ -1,8 +1,40 @@
 use boetos_tasks::{
-    ActivityReader, Attempt, AttemptState, ConversationRepository, RepositoryError,
+    ActivityReader, Attempt, AttemptState, ConversationRepository, MessageStatus, RepositoryError,
     SqliteRepository, Stage, StartTaskInput, Task, TaskRepository, TaskResult, Transition,
 };
 use rusqlite::Connection;
+
+#[tokio::test]
+async fn upgrading_from_32_links_only_identifiable_chat_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    drop(SqliteRepository::open(&path).await.unwrap());
+    {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
+            .unwrap();
+        db.execute_batch(
+            "INSERT INTO conversation(id,title,created_at) VALUES ('chat','Viejo','2026-01-01T00:00:00Z');
+             INSERT INTO message(id,conversation_id,ordinal,role,content) VALUES
+               ('ask','chat',1,'user','Una pregunta'),('answer','chat',2,'assistant','Una respuesta'),
+               ('notice','chat',3,'assistant','Terminó una tarea');
+             INSERT INTO message_usage VALUES ('answer','local','model',1,2,0);",
+        ).unwrap();
+    }
+    let db = SqliteRepository::open(&path).await.unwrap();
+    let messages = db.messages("chat").await.unwrap();
+    assert!(
+        messages
+            .iter()
+            .all(|message| message.status == MessageStatus::Complete)
+    );
+    assert_eq!(messages[1].reply_to.as_deref(), Some("ask"));
+    assert_eq!(messages[2].reply_to, None);
+    let context = db.answer_context("chat", 40).await.unwrap();
+    assert_eq!(context.latest, Some(messages[1].clone()));
+    assert_eq!(context.effects.len(), 1);
+    assert!(!context.effects[0].confirmed);
+}
 
 #[tokio::test]
 async fn upgrading_from_31_indexes_existing_chats_and_messages() {
@@ -11,6 +43,8 @@ async fn upgrading_from_31_indexes_existing_chats_and_messages() {
     drop(SqliteRepository::open(&path).await.unwrap());
     {
         let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
+            .unwrap();
         db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
             .unwrap();
         db.execute_batch(
@@ -31,6 +65,8 @@ async fn upgrading_from_31_indexes_existing_chats_and_messages() {
 
 /// Devuelve `db` a las columnas de planificación de la versión 28 para probar la migración real.
 fn remove_schedule_admission(db: &Connection) {
+    db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
+        .unwrap();
     db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
         .unwrap();
     db.execute_batch(
@@ -277,7 +313,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
 }
 
 #[tokio::test]
@@ -316,7 +352,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
 }
 
 #[tokio::test]
@@ -356,7 +392,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
 }
 
 #[tokio::test]
@@ -455,7 +491,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 32);
+    assert_eq!(version, 33);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

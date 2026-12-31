@@ -30,7 +30,7 @@ impl Orchestrator {
     ///
     /// Devuelve el texto para el modelo y, si hay, un bloque para el mensaje con si espera a la
     /// persona. Sin un chat delante (`conversation` vacío), la tarjeta va al chat de la
-    /// ejecución y el agente sigue con lo que no dependa de ella.
+    /// ejecución. `chat_answer` registra efectos antes de despacharlos.
     pub(super) async fn attempt(
         &self,
         action: Action,
@@ -38,6 +38,7 @@ impl Orchestrator {
         run_id: Option<&str>,
         conversation: Option<&str>,
         cancel: &CancellationToken,
+        chat_answer: Option<&ChatAnswerRun>,
     ) -> (String, Option<(String, bool)>) {
         let route = action_route(&action);
         if conversation.is_none()
@@ -60,6 +61,20 @@ impl Orchestrator {
         }
         let title = action_label(english(), &action);
         let reads = source_label(&action);
+        let name = action_name(&action);
+        let effect = action_effect(&name);
+        // Un ensayo con definición propia puede guardar un borrador. Una anotación
+        // de solo lectura del servidor MCP no certifica que la herramienta no cambie nada.
+        let writes = matches!(effect, Effect::Write | Effect::Send)
+            || matches!(
+                &action,
+                Action::DryRunWorkflow {
+                    definition: Some(_),
+                    ..
+                }
+            );
+        let tracked = chat_answer.filter(|_| writes);
+        let effect_label = format!("{name}: {}", clip(&title, 120));
         let (result, block) = if route.host_decides() {
             let seen = run_id
                 .filter(|_| conversation.is_none())
@@ -70,7 +85,30 @@ impl Orchestrator {
                 return (CARD_WAITING.into(), None);
             }
             let profile = capability_profile(&caller.profile_id);
+            let draft = matches!(&action, Action::ProposeWorkflow { .. });
+            let ticket = match self.begin_answer_effect(tracked, &effect_label).await {
+                Ok(ticket) => ticket,
+                Err(why) => return (why.into(), None),
+            };
             let done = self.perform_host(action, profile, level, cancel).await;
+            if let Some((fence, true)) = &done.1 {
+                let replace = if draft {
+                    if done.0.is_ok() {
+                        self.confirm_answer_effect(ticket).await;
+                    }
+                    None
+                } else {
+                    ticket
+                };
+                if let Err(why) = self
+                    .track_answer_card(tracked, &effect_label, fence, replace)
+                    .await
+                {
+                    return (why.into(), None);
+                }
+            } else if done.0.is_ok() {
+                self.confirm_answer_effect(ticket).await;
+            }
             if let (Some(seen), Some((_, true))) = (seen, &done.1)
                 && let Ok(mut left) = self.0.left.lock()
             {
@@ -91,10 +129,19 @@ impl Orchestrator {
                     .unwrap_or(false),
                 None => false,
             };
-            match approval_for(level, action_effect(&action_name(&action)), remembered) {
+            match approval_for(level, effect, remembered) {
                 Verdict::Allow => {
-                    self.execute(action, caller, run_id, conversation, cancel)
-                        .await
+                    let ticket = match self.begin_answer_effect(tracked, &effect_label).await {
+                        Ok(ticket) => ticket,
+                        Err(why) => return (why.into(), None),
+                    };
+                    let done = self
+                        .execute(action, caller, run_id, conversation, cancel)
+                        .await;
+                    if done.0.is_ok() {
+                        self.confirm_answer_effect(ticket).await;
+                    }
+                    done
                 }
                 Verdict::Ask { can_remember } => {
                     let root = self
@@ -113,7 +160,15 @@ impl Orchestrator {
                         at: Instant::now(),
                     };
                     match self.hold(held) {
-                        Some(fence) => (Ok(CARD_SHOWN.into()), Some((fence, true))),
+                        Some(fence) => {
+                            if let Err(why) = self
+                                .track_answer_card(tracked, &effect_label, &fence, None)
+                                .await
+                            {
+                                return (why.into(), None);
+                            }
+                            (Ok(CARD_SHOWN.into()), Some((fence, true)))
+                        }
                         None => return (CARD_WAITING.into(), None),
                     }
                 }
@@ -130,6 +185,71 @@ impl Orchestrator {
                 };
                 (text, block)
             }
+        }
+    }
+
+    /// Reserva un efecto de `action` antes del despacho. Si una tarjeta anterior
+    /// se aprobó durante el reintento, rechaza nuevos efectos de ese reintento.
+    pub(super) async fn begin_answer_effect(
+        &self,
+        attempt: Option<&ChatAnswerRun>,
+        action: &str,
+    ) -> Result<Option<String>, &'static str> {
+        let Some(attempt) = attempt else {
+            return Ok(None);
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let allowed = self
+            .0
+            .db
+            .begin_chat_effect(
+                &attempt.question_id,
+                &attempt.attempt_id,
+                &id,
+                action,
+                attempt.repeating,
+            )
+            .await
+            .map_err(|_| "No se pudo registrar el posible efecto; no se ejecutó.")?;
+        if !allowed {
+            return Err(
+                "Otro intento de esta pregunta pudo actuar durante la repetición. No se ejecutó esta acción: avisale a la persona.",
+            );
+        }
+        Ok(Some(id))
+    }
+
+    /// Asocia una tarjeta con el intento que la creó, sin contar aún un efecto.
+    /// `replace` retira el registro provisional de un anfitrión que solo pidió permiso.
+    async fn track_answer_card(
+        &self,
+        attempt: Option<&ChatAnswerRun>,
+        action: &str,
+        fence: &str,
+        replace: Option<String>,
+    ) -> Result<(), &'static str> {
+        if let (Some(attempt), Some(id)) = (attempt, proposal_id(fence)) {
+            self.0
+                .db
+                .register_chat_effect_card(
+                    &attempt.question_id,
+                    &attempt.attempt_id,
+                    &id,
+                    action,
+                    replace,
+                )
+                .await
+                .map_err(|_| "No se pudo registrar la propuesta; no se publicó.")?;
+        }
+        Ok(())
+    }
+
+    /// Confirma un efecto tras el éxito. Si el disco falla, queda registrado como posible.
+    pub(crate) async fn confirm_answer_effect(&self, ticket: Option<String>) {
+        if let Some(id) = ticket
+            && let Err(error) = self.0.db.finish_chat_effect(id).await
+        {
+            log_warn!("chat: no se pudo confirmar un efecto registrado: {error}");
         }
     }
 
@@ -419,6 +539,10 @@ impl Orchestrator {
             },
             CancellationToken::child_token,
         );
+        let tracked = match self.0.db.begin_chat_card(chat, id).await {
+            Ok(tracked) => tracked,
+            Err(_) => return Some(Err("storage")),
+        };
         let (result, _) = self
             .execute(
                 held.action,
@@ -428,6 +552,9 @@ impl Orchestrator {
                 &cancel,
             )
             .await;
+        if tracked && result.is_ok() {
+            self.confirm_answer_effect(Some(id.to_owned())).await;
+        }
         let short = |text: String| clip(&text, MAX_HOST_RESULT_CHARS);
         Some(Ok(result.map(short).map_err(short)))
     }

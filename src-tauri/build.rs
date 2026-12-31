@@ -42,6 +42,7 @@ fn main() {
         "chat_forget_key",
         "chat_list_models",
         "chat_reply",
+        "chat_repeat",
         "chat_cancel",
         "pick_path",
         "chatgpt_get",

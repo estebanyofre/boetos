@@ -123,6 +123,7 @@
 
   /** Lee un mensaje; devuelve si llegó al final sin que lo cortaran. */
   async function read(message: Message): Promise<boolean> {
+    if (!conversation.canRead(message)) return false;
     const content = conversation.speakable(blocksAsText(message.content));
     if (!content) return true;
     speaking = message.id;
@@ -362,7 +363,7 @@
     if (screen !== 'chat' || target !== room) return;
     const mine = generation;
     await scrollDown();
-    if (mine === generation && reply.role === 'assistant' && voice !== 'off' && document.visibilityState === 'visible') {
+    if (mine === generation && conversation.canRead(reply) && voice !== 'off' && document.visibilityState === 'visible') {
       const finished = await read(reply);
       if (finished && voice === 'free' && mine === generation) void dictate();
     }
@@ -680,11 +681,17 @@
         </div>
       {/if}
       {#each current.messages as message (message.id)}
+        {const incomplete = $derived(message.status === 'stopped' || message.status === 'failed')}
         <div class="message {message.role}">
+          {#if incomplete}
+            <p class="notice">{t(message.status === 'stopped' ? 'reply.stopped' : 'reply.failed')}
+              {#if message.error_code} · {errorText(message.error_code)}{/if}
+            </p>
+          {/if}
           <Rich content={message.content} {proposals} {questions}
-            onanswer={!responding ? (answers) => send(answers) : undefined}
+            onanswer={!responding && !incomplete ? (answers) => send(answers) : undefined}
             ondecide={!responding ? decide : undefined} />
-          {#if message.role === 'assistant'}
+          {#if conversation.canRead(message)}
             <span class="listen">
               <Btn icon={speaking === message.id ? 'stop' : 'volume'} label={speaking === message.id ? t('stop') : t('play')}
                 onclick={() => (speaking === message.id ? stopVoice() : read(message))} />

@@ -188,6 +188,7 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::workflow_list_models,
             chat_ipc::workflow_output_cap,
             chat_ipc::chat_reply,
+            chat_ipc::chat_repeat,
             chat_ipc::chat_cancel,
             picker_ipc::pick_path,
             chatgpt_ipc::chatgpt_get,

@@ -132,7 +132,8 @@ El juez LLM usa un modelo y prompt versionados distintos del evaluado, recibe la
 ## 8. Errores y feedback
 
 - Los errores del proveedor se clasifican según la tabla de [Arquitectura](ARCHITECTURE.md#errores-clasificados) y siempre ofrecen una acción.
-- QUAL-06 (ampliación): 👍/👎 con motivo opcional y "Regenerar" (nuevo intento). Exportar un caso al golden set es una acción separada que muestra exactamente qué se copiará; el diff completo solo se guarda en esa exportación local y con consentimiento.
+- QUAL-06 en el chat: [reintentar y regenerar](ARCHITECTURE.md#errores-del-chat) conservan cada versión, incluso la incompleta. Un intento incompleto no es un resultado confirmado.
+- QUAL-06 en la revisión: 👍/👎 con motivo opcional y "Regenerar" (nuevo intento). Exportar un caso al golden set es una acción separada que muestra exactamente qué se copiará; el diff completo solo se guarda en esa exportación local y con consentimiento.
 
 ## 9. Más allá del resumen de diffs
 

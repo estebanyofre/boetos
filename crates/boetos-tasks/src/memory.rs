@@ -598,6 +598,9 @@ impl ConversationRepository for MemoryRepository {
             role,
             content: content.into(),
             created_at: Some(utc_now()),
+            status: crate::MessageStatus::Complete,
+            reply_to: None,
+            error_code: None,
         };
         messages.push(message.clone());
         Ok(message)

@@ -14,12 +14,12 @@ use async_trait::async_trait;
 use boetos_provider::CancellationToken;
 use boetos_remote::{
     ChatCursor, ChatSummary, Device, DeviceStore, MAX_FRAME, MessagePage, Network, Overview,
-    PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage, Route, Server,
-    ThemeSummary,
+    PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage,
+    RemoteMessageStatus, Route, Server, ThemeSummary,
 };
 use boetos_tasks::{
-    ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, RepositoryError,
-    SqliteRepository,
+    ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, MessageStatus,
+    RepositoryError, SqliteRepository,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -332,6 +332,7 @@ fn phone_card(messages: &[Message], card: &str, decision: &str) -> Result<bool, 
         }))
 }
 
+/// Proyecta el mensaje persistido al teléfono, sin el detalle técnico del proveedor.
 fn remote_message(message: Message) -> RemoteMessage {
     RemoteMessage {
         id: message.id,
@@ -344,6 +345,12 @@ fn remote_message(message: Message) -> RemoteMessage {
         .into(),
         content: message.content,
         ordinal: message.ordinal,
+        status: match message.status {
+            MessageStatus::Complete => RemoteMessageStatus::Complete,
+            MessageStatus::Stopped => RemoteMessageStatus::Stopped,
+            MessageStatus::Failed => RemoteMessageStatus::Failed,
+        },
+        error_code: message.error_code,
     }
 }
 
@@ -398,7 +405,7 @@ impl Host {
     ) -> Result<RemoteMessage, String> {
         let service = self.app.state::<ChatService>();
         let reply = service
-            .answer(&self.app, orchestrator, lease, &|fragment| {
+            .answer(&self.app, orchestrator, lease, None, &|fragment| {
                 if !fragment.text.is_empty() {
                     let _ = progress.send(Progress::Text(fragment.text));
                 }
@@ -1092,6 +1099,9 @@ mod tests {
             content,
             ordinal: 1,
             created_at: None,
+            status: MessageStatus::Complete,
+            reply_to: None,
+            error_code: None,
         };
         let cards = [
             card("a", "action", "[]"),
@@ -1139,6 +1149,9 @@ mod tests {
             content: "x".repeat(size),
             ordinal: n as u32,
             created_at: None,
+            status: MessageStatus::Complete,
+            reply_to: None,
+            error_code: None,
         };
         // Leídos hacia atrás: quedan los más nuevos, en orden cronológico.
         let older = (0..MAX_MESSAGES + 5).rev().map(|n| message(n, 1)).collect();

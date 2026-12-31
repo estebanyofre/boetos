@@ -28,7 +28,19 @@ pub enum MessageRole {
     System,
 }
 
+/// Estado final de una respuesta del chat; los mensajes que no son respuestas son completos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageStatus {
+    #[default]
+    Complete,
+    Stopped,
+    Failed,
+}
+
 /// Mensaje guardado. `created_at` es UTC o ausente si se guardó antes de registrar su fecha.
+/// Las versiones de una respuesta comparten la pregunta original en `reply_to`.
+/// `error_code` es la clave localizable del fallo, sin detalle técnico ni datos del proveedor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Message {
     pub id: String,
@@ -38,6 +50,33 @@ pub struct Message {
     pub role: MessageRole,
     pub content: String,
     pub created_at: Option<String>,
+    #[serde(default)]
+    pub status: MessageStatus,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub error_code: Option<String>,
+}
+
+/// Versión por guardar; un fallo conserva el texto visible y su código localizable.
+pub enum AnswerStatus<'a> {
+    Complete,
+    Stopped,
+    Failed(&'a str),
+}
+
+/// Efecto confirmado o incierto que pudo dejar una versión de la respuesta.
+pub struct ChatEffect {
+    pub action: String,
+    pub confirmed: bool,
+}
+
+/// Pregunta, última versión, efectos de todos sus intentos y contexto anterior para el modelo.
+pub struct AnswerContext {
+    pub question: Message,
+    pub latest: Option<Message>,
+    pub history: Vec<Message>,
+    pub effects: Vec<ChatEffect>,
 }
 
 /// Origen de una coincidencia léxica. Sin mensaje, la coincidencia es por el título.

@@ -34,6 +34,9 @@
 //! Errores: ConversationIpcError.
 //! Al terminar una tarea adherida, el host agrega un mensaje `assistant` (resultado o error
 //! clasificado) y emite `conversation_message` (Message) al panel.
+//! `chat_reply({ conversationId, fragments })` y `chat_repeat({ conversationId, previousId,
+//! confirmEffects, fragments })` → Message guardado, completo o parcial. `chat_repeat` reutiliza
+//! la pregunta. Si hubo posibles efectos exige confirmación y responde sin herramientas.
 //! Valoraciones (solo panel): `save_feedback({ taskId, attemptId, rating, reason? })` →
 //! Feedback, `get_feedback({ taskId })` → Feedback[] (una por intento; guardar de nuevo
 //! reemplaza). Errores: FeedbackIpcError. Los tipos Feedback/FeedbackRating/NewFeedback

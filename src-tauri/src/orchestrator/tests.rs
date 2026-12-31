@@ -9,7 +9,7 @@ use tokio::{
 
 /// Servidor compatible con OpenAI que responde en streaming lo que decida
 /// `reply(cuerpo de la petición)`; atiende cualquier cantidad de peticiones.
-async fn fake_model(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> String {
+pub(crate) async fn fake_model(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> String {
     fake_http(move |body| {
         let content = serde_json::to_string(&reply(body)).unwrap();
         (
@@ -24,6 +24,22 @@ async fn fake_model(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> S
 
 /// Servidor que contesta con el estado y el cuerpo crudo que decida `reply`.
 async fn fake_http(reply: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> String {
+    fake_http_partial(
+        move |body| {
+            let (status, sse) = reply(body);
+            (status, sse, 0)
+        },
+        false,
+    )
+    .await
+}
+
+/// Envía la parte disponible del SSE. El tercer valor anuncia bytes faltantes;
+/// `hold` espera la desconexión del cliente en vez de cerrar primero.
+pub(crate) async fn fake_http_partial(
+    reply: impl Fn(&str) -> (u16, String, usize) + Send + Sync + 'static,
+    hold: bool,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let reply = Arc::new(reply);
@@ -54,13 +70,16 @@ async fn fake_http(reply: impl Fn(&str) -> (u16, String) + Send + Sync + 'static
                 }
                 let text = String::from_utf8_lossy(&request).into_owned();
                 let body = text.split("\r\n\r\n").nth(1).unwrap_or("");
-                let (status, sse) = reply(body);
+                let (status, sse, missing) = reply(body);
                 let head = format!(
                     "HTTP/1.1 {status} X\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                    sse.len()
+                    sse.len() + missing
                 );
                 let _ = socket.write_all(head.as_bytes()).await;
                 let _ = socket.write_all(sse.as_bytes()).await;
+                if hold {
+                    let _ = socket.read(&mut [0]).await;
+                }
             });
         }
     });
@@ -68,14 +87,15 @@ async fn fake_http(reply: impl Fn(&str) -> (u16, String) + Send + Sync + 'static
 }
 
 /// Carpeta temporal que se borra al soltarla.
-struct TempDir(std::path::PathBuf);
+pub(crate) struct TempDir(pub(crate) std::path::PathBuf);
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
-async fn engine(base: String) -> (Orchestrator, Arc<SqliteRepository>, TempDir) {
+/// Motor y SQLite de prueba, sin credenciales, con el proveedor loopback indicado.
+pub(crate) async fn engine(base: String) -> (Orchestrator, Arc<SqliteRepository>, TempDir) {
     engine_logging(base, Arc::default()).await
 }
 
@@ -764,7 +784,8 @@ async fn the_agent_remembers_in_a_chat_and_can_review_where_it_came_from() {
     .await;
     let (engine, db, _dir) = engine(base).await;
     let chat = db.create_conversation("Charla").await.unwrap();
-    db.append_message(&chat.id, MessageRole::User, "Hablame con voseo, por favor")
+    let question = db
+        .append_message(&chat.id, MessageRole::User, "Hablame con voseo, por favor")
         .await
         .unwrap();
     let main = engine.main_agent().await.unwrap();
@@ -819,8 +840,17 @@ async fn the_agent_remembers_in_a_chat_and_can_review_where_it_came_from() {
         db.memories(None, None, 10, unix_now()).await.unwrap().len(),
         1
     );
+    db.append_chat_answer(
+        &chat.id,
+        &question.id,
+        "Borrador interrumpido".into(),
+        boetos_tasks::AnswerStatus::Stopped,
+    )
+    .await
+    .unwrap();
     let source = engine.memory_source(&memory.id).await;
     assert!(source.contains("Hablame con voseo"), "{source}");
+    assert!(!source.contains("Borrador interrumpido"), "{source}");
 }
 
 /// Host falso del puerto de ajustes/MCP/workflows: anota qué se le pidió y
@@ -828,7 +858,7 @@ async fn the_agent_remembers_in_a_chat_and_can_review_where_it_came_from() {
 use serde_json::Value;
 
 #[derive(Default)]
-struct FakeHost {
+pub(crate) struct FakeHost {
     calls: Mutex<Vec<String>>,
 }
 
@@ -853,13 +883,20 @@ impl AgentHost for FakeHost {
     }
     async fn change_setting(
         &self,
-        _id: &str,
+        id: &str,
         _value: Value,
         level: ApprovalLevel,
     ) -> Result<Outcome, String> {
         self.calls.lock().unwrap().push("change_setting".into());
         if level != ApprovalLevel::Automatic {
             return Ok(fake_card("change_setting"));
+        }
+        if id == "test.undo" {
+            return Ok(Outcome::Block {
+                text: "cambio-del-fake".into(),
+                fence: "```boetos-change\n{\"id\":\"test-undo\",\"title\":\"Ajuste\",\"from\":\"Sí\",\"to\":\"No\"}\n```".into(),
+                cuts: false,
+            });
         }
         Ok(Outcome::Done("cambio-del-fake".into()))
     }

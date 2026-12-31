@@ -112,6 +112,87 @@ test('saltar a una coincidencia antigua abre una ventana acotada', async () => {
   assert.equal(sync.shown.at(-1)?.ordinal, 101);
 });
 
+test('el parcial detenido reemplaza al borrador y conserva su estado al volver al chat', async () => {
+  const { api, add, sync, stored } = await opened();
+  api.reply = async (id, write) => {
+    write('A medio escribir');
+    return Object.assign(add(id, 'assistant', 'A medio escribir'), {
+      status: 'stopped' as const,
+      reply_to: stored[id][0].id,
+    });
+  };
+  await sync.send('Una pregunta');
+  await settled();
+  assert.equal(sync.draft, '');
+  assert.equal(sync.rows.at(-1)?.message?.status, 'stopped');
+  assert.equal(sync.error, undefined);
+  await sync.select('b');
+  await sync.select('a');
+  assert.equal(sync.repeatable?.content, 'A medio escribir');
+  assert.equal(sync.repeatable?.status, 'stopped');
+});
+
+test('repetir una respuesta fallida no vuelve a agregar la pregunta y deja elegir sus versiones', async () => {
+  const { api, add, sync, stored } = await opened();
+  const calls: (string | undefined)[] = [];
+  api.reply = async (id, _write, detail, previous) => {
+    calls.push(previous);
+    if (!previous) detail('detalle de red');
+    return Object.assign(add(id, 'assistant', previous ? 'Otra versión' : 'Texto incompleto'), {
+      status: previous ? 'complete' as const : 'failed' as const,
+      reply_to: stored[id][0].id,
+      error_code: previous ? null : 'chat_unavailable',
+    });
+  };
+  await sync.send('Una pregunta');
+  await settled();
+  const failed = sync.repeatable!;
+  assert.equal(failed.status, 'failed');
+  assert.equal(sync.error, 'chat_unavailable');
+  assert.equal(sync.errorDetail, 'detalle de red');
+  await sync.repeat(failed);
+  assert.equal(sync.error, undefined);
+  assert.deepEqual(calls, [undefined, failed.id]);
+  assert.equal(stored.a.filter((message) => message.role === 'user').length, 1);
+  const latest = sync.repeatable!;
+  assert.equal(sync.rows.length, 2);
+  assert.deepEqual(sync.rows.at(-1)?.version, { index: 1, ids: [failed.id, latest.id] });
+  sync.showVersion(failed.id);
+  assert.equal(sync.rows.at(-1)?.message?.content, 'Texto incompleto');
+  sync.showVersion(latest.id);
+  assert.equal(sync.rows.at(-1)?.message?.content, 'Otra versión');
+  assert.equal(sync.showMatch(failed.id), true);
+  assert.equal(sync.rows.at(-1)?.message?.id, failed.id);
+});
+
+test('el pedido de aviso no cuenta como otro intento y solo se reenvía si se confirma', async () => {
+  const { api, add, sync } = await opened();
+  const user = add('a', 'user', 'Una pregunta');
+  const prior = Object.assign(add('a', 'assistant', 'Ya hice un cambio'), {
+    reply_to: user.id,
+    status: 'complete' as const,
+  });
+  await sync.select('b');
+  await sync.select('a');
+  const calls: boolean[] = [];
+  api.reply = async (id, _write, _detail, previous, confirmed) => {
+    assert.equal(previous, prior.id);
+    calls.push(confirmed === true);
+    if (!confirmed) throw 'repeat_confirmation_required';
+    return Object.assign(add(id, 'assistant', 'Otra versión'), {
+      reply_to: user.id,
+      status: 'complete' as const,
+    });
+  };
+  assert.equal(await sync.repeat(prior), true);
+  assert.equal(sync.error, undefined);
+  assert.equal(sync.finished, undefined);
+  assert.equal(sync.repeatable?.id, prior.id);
+  assert.equal(await sync.repeat(prior, true), false);
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(sync.rows.at(-1)?.message?.content, 'Otra versión');
+});
+
 test('una respuesta sigue en su chat aunque se pase a otro', async () => {
   const { sync, open, state } = await opened();
   await sync.send('hola');

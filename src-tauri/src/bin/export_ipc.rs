@@ -158,6 +158,7 @@ fn main() -> io::Result<()> {
         ReviewIpcError::decl(&config),
         boetos_tasks::Conversation::decl(&config),
         boetos_tasks::MessageRole::decl(&config),
+        boetos_tasks::MessageStatus::decl(&config),
         boetos_tasks::Message::decl(&config),
         ConversationIpcError::decl(&config),
         ConversationMatch::decl(&config),

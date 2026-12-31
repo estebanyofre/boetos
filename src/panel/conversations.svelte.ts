@@ -15,7 +15,7 @@ const GENERAL = '';
 export interface Finished { conversationId: string; message?: Message; error?: string }
 
 /** Una fila del chat: un mensaje guardado o, sin `message`, la respuesta que se está escribiendo. */
-export interface Row { key: string; message?: Message }
+export interface Row { key: string; message?: Message; version?: { index: number; ids: string[] } }
 
 /** Mensajes que se dibujan al abrir un chat. */
 export const PAGE = 30;
@@ -66,6 +66,18 @@ export class ConversationSync {
   #liveKeys = new Map<string, string>();
   /** Mensajes que heredaron la fila de su borrador. */
   #rowKeys = new Map<string, string>();
+  /** La versión que la persona mira. Sin elección se muestra la más reciente. */
+  #versionChoice = $state<Record<string, string>>({});
+  #versions = $derived.by(() => {
+    const groups = new Map<string, Message[]>();
+    for (const message of this.messages) {
+      if (!message.reply_to) continue;
+      const versions = groups.get(message.reply_to) ?? [];
+      versions.push(message);
+      groups.set(message.reply_to, versions);
+    }
+    return groups;
+  });
 
   constructor(api: ConversationApi) {
     this.#api = api;
@@ -106,7 +118,24 @@ export class ConversationSync {
    * clave de su borrador: lo ya dibujado queda y no se arma de nuevo toda la respuesta.
    */
   rows: Row[] = $derived.by(() => {
-    const rows: Row[] = this.shown.map((message) => ({ key: this.#rowKeys.get(message.id) ?? message.id, message }));
+    const rows: Row[] = [];
+    const shownGroups = new Set<string>();
+    for (let message of this.shown) {
+      let rowId = message.id;
+      const question = message.reply_to;
+      let version: Row['version'];
+      if (question) {
+        if (shownGroups.has(question)) continue;
+        shownGroups.add(question);
+        const versions = this.#versions.get(question)!;
+        const chosen = versions.findIndex((item) => item.id === this.#versionChoice[question]);
+        const index = chosen < 0 ? versions.length - 1 : chosen;
+        rowId = versions[versions.length - 1].id;
+        message = versions[index];
+        if (versions.length > 1) version = { index, ids: versions.map((item) => item.id) };
+      }
+      rows.push({ key: this.#rowKeys.get(rowId) ?? rowId, message, version });
+    }
     if (this.replying && !this.later) rows.push({ key: this.#liveKeys.get(this.selected!) ?? 'draft' });
     return rows;
   });
@@ -120,10 +149,33 @@ export class ConversationSync {
   showMatch(messageId: string): boolean {
     const at = this.messages.findIndex((message) => message.id === messageId);
     if (at < 0) return false;
+    this.showVersion(messageId);
     this.earlier = Math.max(0, Math.min(at - Math.floor(PAGE / 2), this.messages.length - PAGE));
     const end = this.earlier + PAGE;
     this.#end = end < this.messages.length ? end : undefined;
     return true;
+  }
+
+  /** Cambia solo la versión visible de su pregunta; el historial guardado sigue intacto. */
+  showVersion(messageId: string): void {
+    const question = this.messages.find((message) => message.id === messageId)?.reply_to;
+    if (question) this.#versionChoice[question] = messageId;
+  }
+
+  /** Última versión de la última pregunta, o la pregunta si el intento no llegó a guardarse. */
+  get repeatable(): Message | undefined {
+    if (this.loading || this.loadFailed || !this.#api.reply) return;
+    for (let at = this.messages.length - 1; at >= 0; at--) {
+      const message = this.messages[at];
+      if (message.role === 'user') return this.#versions.get(message.id)?.at(-1) ?? message;
+    }
+  }
+
+  /** Repite solo si el chat y la versión siguen vigentes. `true` pide confirmar el aviso. */
+  async repeat(previous: Message, confirmEffects = false): Promise<boolean> {
+    if (this.replying || this.sending || previous.conversation_id !== this.selected || this.repeatable?.id !== previous.id) return false;
+    this.showLatest();
+    return this.#reply(previous.conversation_id, previous.id, confirmEffects);
   }
 
   /** Suma como máximo una página posterior. Al llegar al final, sigue los mensajes nuevos. */
@@ -329,7 +381,8 @@ export class ConversationSync {
     if (!this.isReplying(conversationId)) await this.#settle(conversationId);
   }
 
-  async #settle(conversationId: string) {
+  /** Guarda decisiones pendientes; tras detener la respuesta no arranca otra por su cuenta. */
+  async #settle(conversationId: string, continueAfter = true) {
     const waiting = this.#waiting.get(conversationId) ?? [];
     this.#waiting.delete(conversationId);
     let next = false;
@@ -343,7 +396,7 @@ export class ConversationSync {
         this.#fail(conversationId, errorCode(failure) ?? 'storage');
       }
     }
-    if (next) void this.#reply(conversationId);
+    if (next && continueAfter) void this.#reply(conversationId);
   }
 
   /** Fija o desfija una conversación y reordena el listado: las fijadas van arriba. Devuelve el código de error, si falló. */
@@ -381,6 +434,8 @@ export class ConversationSync {
       assistant: t('conv.assistant'),
       created: t('conv.exportCreated'),
       unknownDate: t('conv.exportUnknownDate'),
+      stopped: t('conv.stopped'),
+      failed: t('conv.failed'),
     });
     return this.#api.saveMarkdown(markdown, t('conv.export'));
   }
@@ -425,14 +480,17 @@ export class ConversationSync {
     if (this.isReplying(conversationId)) void this.#api.cancelReply?.(conversationId!).catch(() => {});
   }
 
-  /** Pide la respuesta al proveedor; un error deja el mensaje del usuario y se muestra sin texto parcial. */
-  async #reply(conversationId: string) {
-    if (!this.#api.reply || this.isReplying(conversationId)) return;
+  /** Sustituye el borrador por el mensaje guardado. `true` significa que el host
+   * exige un aviso antes de repetir; en ese caso todavía no empezó otro intento. */
+  async #reply(conversationId: string, previousId?: string, confirmEffects = false): Promise<boolean> {
+    if (!this.#api.reply || this.isReplying(conversationId)) return false;
+    if (!previousId) this.#fail(conversationId);
     const key = `reply-${++this.#replies}`;
     this.#liveKeys.set(conversationId, key);
     this.drafts = { ...this.drafts, [conversationId]: '' };
     const done: Finished = { conversationId };
     let detail: string | undefined;
+    let needsConfirmation = false;
     try {
       done.message = await this.#api.reply(conversationId, (text) => {
         if (this.isReplying(conversationId)) this.drafts[conversationId] += text;
@@ -440,24 +498,31 @@ export class ConversationSync {
         // Puede llegar antes o después del rechazo.
         detail = reason;
         if (done.error && this.#errors[conversationId] === done.error) this.#details[conversationId] = reason;
-      });
+      }, previousId, confirmEffects);
+      done.error = done.message.error_code ?? undefined;
+      this.#fail(conversationId);
       this.#rowKeys.set(done.message.id, key);
+      if (done.message.reply_to) delete this.#versionChoice[done.message.reply_to];
       this.#receive(done.message);
     } catch (failure) {
       done.error = errorCode(failure) ?? 'unavailable';
+      needsConfirmation = done.error === 'repeat_confirmation_required';
+    } finally {
       // Detenerla o borrar el chat no es una falla.
-      if (done.error !== 'cancelled' && this.items.some((item) => item.id === conversationId)) {
+      if (!needsConfirmation && done.error && done.error !== 'cancelled' && this.items.some((item) => item.id === conversationId)) {
         this.#fail(conversationId, done.error);
         if (detail) this.#details[conversationId] = detail;
       }
-    } finally {
       const { [conversationId]: _done, ...rest } = this.drafts;
       this.drafts = rest;
       this.#liveKeys.delete(conversationId);
-      if (this.selected !== conversationId && done.error !== 'cancelled') this.unread = { ...this.unread, [conversationId]: true };
-      this.finished = done;
-      void this.#settle(conversationId);
+      if (!needsConfirmation) {
+        if (this.selected !== conversationId && done.error !== 'cancelled') this.unread = { ...this.unread, [conversationId]: true };
+        this.finished = done;
+      }
+      void this.#settle(conversationId, !needsConfirmation && done.message?.status !== 'stopped' && done.error !== 'cancelled');
     }
+    return needsConfirmation;
   }
 
   /** Borra la conversación; `deleteTasks` también borra sus tareas. Propaga el código de error. */
@@ -487,6 +552,9 @@ export class ConversationSync {
     if (message.role === 'assistant' && draft && draft.trim() === message.content.trim()) return;
     // Un chat que el panel no conoce lo abrió un agente o un celular vinculado.
     if (!this.items.some((item) => item.id === message.conversation_id)) void this.refresh();
+    if (message.reply_to && !this.messages.some((item) => item.id === message.id)) {
+      delete this.#versionChoice[message.reply_to];
+    }
     this.#receive(message);
   }
 

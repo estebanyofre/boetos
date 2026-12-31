@@ -176,7 +176,11 @@ El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la
 | `chat_unreadable` | Evento que no es JSON, evento > 256 KiB o respuesta > 1 MiB | Detalle en el registro |
 | `chat_unavailable` / `chat_context` | Proveedor caído, saturado o con un error dentro del stream que no sea un límite de uso / contexto excedido | Reintentar / conversación nueva |
 
-El motivo exacto (p. ej. `finish=SAFETY`) queda en el registro y, según dónde falló, como «Detalle técnico» bajo el error del chat (último fragmento de `chat_reply`, no se guarda) o como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+El motivo exacto (p. ej. `finish=SAFETY`) queda en el registro y, según dónde falló, como «Detalle técnico» bajo el error del chat (último fragmento de `chat_reply` o `chat_repeat`, no se guarda) o como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+
+El chat guarda el texto visible al detenerse o fallar, incluso un mensaje vacío si todavía no llegó texto. Conserva las tarjetas de propuesta y Deshacer ya emitidas; un Detener tardío no sustituye un resultado confirmado. El historial enviado toma la versión completa más reciente de cada respuesta anterior o, si ninguna se completó, la última parcial con una marca de incompleto y sus bloques neutralizados. Un parcial no se lee por voz ni es resultado de una automatización.
+
+`chat_repeat` usa la misma reserva que `chat_reply`. Exige el id de la última versión de la última pregunta (o el de la pregunta si ningún intento guardó mensaje). Reusar la pregunta no dispara el evento de mensaje nuevo, y cambiar de versión en el panel solo cambia lo que se muestra. Sin efectos previos, el modelo recibe el contexto y las acciones habituales. Si cualquier intento de esa pregunta pudo actuar, el panel pide confirmación y el modelo recibe el mismo contexto del agente, el registro de efectos y ninguna acción. El anfitrión deja constancia antes de despachar un efecto; si aún no hay confirmación, se trata como posible. Una propuesta por sí sola no cuenta, salvo que crearla ya haya cambiado algo. Una herramienta MCP cuya lectura está sin verificar se trata como efecto posible.
 
 ## IPC, ventanas y rendimiento
 
