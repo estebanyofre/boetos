@@ -77,10 +77,6 @@ pub(crate) fn forward_hook(event: &str, detail: &str) {
     });
 }
 
-/// Lo que muestra la traza de un paso cuyo servidor pide iniciar sesión.
-const SIGN_IN_AGAIN: &str =
-    "venció la sesión del servidor MCP: pedile a Boetos en el chat que vuelva a iniciar sesión";
-
 struct DesktopWorkflowHost(AppHandle, Arc<SqliteRepository>);
 
 impl DesktopWorkflowHost {
@@ -265,15 +261,10 @@ impl NodeHost for DesktopWorkflowHost {
             )
             .await;
         self.track_sign_in(&found.server, &outcome);
-        let outcome = outcome.map_err(|error| match error {
-            GatewayError::Denied => {
-                "la herramienta ya no está habilitada o se revocó el permiso".to_owned()
-            }
-            GatewayError::Declined => "la llamada no fue aprobada".to_owned(),
-            GatewayError::Cancelled => "la llamada se canceló".to_owned(),
-            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
-            GatewayError::Transport => "falló la comunicación con el servidor MCP".to_owned(),
-            GatewayError::Store(_) => "error de almacenamiento".to_owned(),
+        let outcome = outcome.map_err(|error| {
+            crate::mcp_error::gateway_error_text(&error)
+                .workflow_call
+                .to_owned()
         })?;
         Ok(McpReply {
             text: outcome.text(),
@@ -316,12 +307,10 @@ impl NodeHost for DesktopWorkflowHost {
             )
             .await;
         self.track_sign_in(&found.0, &outcome);
-        let outcome = outcome.map_err(|error| match error {
-            GatewayError::Denied => "se revocó el acceso a ese servidor".to_owned(),
-            GatewayError::Cancelled => "la lectura se canceló".to_owned(),
-            GatewayError::Store(_) => "la URI no es válida o falló el almacenamiento".to_owned(),
-            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
-            _ => "el servidor MCP no pudo leer ese recurso".to_owned(),
+        let outcome = outcome.map_err(|error| {
+            crate::mcp_error::gateway_error_text(&error)
+                .workflow_resource
+                .to_owned()
         })?;
         Ok(McpReply {
             text: outcome.text(),

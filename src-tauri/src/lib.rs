@@ -20,6 +20,7 @@ mod gesture;
 mod host_text;
 mod limits_ipc;
 mod local_triggers;
+mod mcp_error;
 mod mcp_ipc;
 mod memory_ipc;
 mod native;

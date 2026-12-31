@@ -16,7 +16,7 @@ const moduleSources = (name: string) => [
 ];
 const ALL = [
   ...moduleSources('src-tauri/src/desktop_host'), ...moduleSources('src-tauri/src/orchestrator'),
-  'src-tauri/src/workflow_grants.rs', 'src-tauri/src/ui_settings.rs',
+  'src-tauri/src/mcp_error.rs', 'src-tauri/src/workflow_grants.rs', 'src-tauri/src/ui_settings.rs',
   'src-tauri/src/settings_registry.rs', 'crates/boetos-tasks/src/mcp/oauth.rs',
 ].map(source).join('\n');
 

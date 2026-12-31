@@ -138,14 +138,7 @@ fn panel(label: &str) -> Reply<()> {
 /// Proyecta errores estables sin copiar rutas, argumentos ni mensajes remotos.
 fn failure(error: GatewayError) -> &'static str {
     log_warn!("mcp: operación rechazada o fallida: {error:?}");
-    match error {
-        GatewayError::Denied => "denied",
-        GatewayError::Declined => "declined",
-        GatewayError::Cancelled => "cancelled",
-        GatewayError::SignIn => "sign_in",
-        GatewayError::Transport => "transport",
-        GatewayError::Store(_) => "storage",
-    }
+    crate::mcp_error::gateway_error_text(&error).code
 }
 
 /// Administra servidores registrados por el usuario y devuelve el estado persistido.

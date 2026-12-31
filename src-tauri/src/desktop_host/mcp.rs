@@ -1,6 +1,7 @@
 //! Servidores, skills y herramientas MCP solicitados por el agente.
 
 use super::*;
+use crate::mcp_error::gateway_error_text;
 
 /// Tope de caracteres del resultado de una herramienta que se le devuelve al modelo.
 const MAX_TOOL_OUTPUT: usize = 4_000;
@@ -228,23 +229,6 @@ impl DesktopHost {
             .ok_or_else(|| format!("No existe el servidor «{query}»; usá list_mcp_servers."))
     }
 
-    fn tool_failure(error: &GatewayError) -> String {
-        match error {
-            GatewayError::Denied => {
-                "La herramienta ya no está habilitada o asignada, o se revocó el permiso.".into()
-            }
-            GatewayError::Declined => "La persona no aprobó la llamada.".into(),
-            GatewayError::Cancelled => "La llamada se canceló.".into(),
-            GatewayError::SignIn => {
-                "Hay que iniciar sesión otra vez en este servidor: pedilo con sign_in_mcp_server.".into()
-            }
-            GatewayError::Transport => {
-                "Falló la comunicación con el servidor MCP (¿está instalado, accesible y con sus claves cargadas? Si pide iniciar sesión, puede haber vencido: sign_in_mcp_server).".into()
-            }
-            GatewayError::Store(_) => "Error de almacenamiento.".into(),
-        }
-    }
-
     /// Resultado de una herramienta como texto para el modelo: acotado y marcado como externo.
     /// `Err` si la herramienta informó un error.
     pub(super) fn render(
@@ -310,7 +294,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             Err(GatewayError::Transport | GatewayError::Cancelled) if sends_to_others(tool) => {
                 Err("No se sabe si se llegó a enviar. No lo repitas: decile a la persona que lo revise en el servicio.".into())
             }
-            Err(error) => Err(Self::tool_failure(&error)),
+            Err(error) => Err(gateway_error_text(&error).agent.to_owned()),
         }
     }
 
@@ -473,7 +457,7 @@ Pedile a la persona que lo complete y te avise; recién entonces repetí la mism
             }
             Err(error) => text.push_str(&format!(
                 " No se pudieron descubrir las herramientas: {}",
-                Self::tool_failure(&error)
+                gateway_error_text(&error).agent
             )),
         }
         text
