@@ -388,7 +388,7 @@
   {#if ed.message}<p class="wf-banner err" role="alert" data-testid="wf:edit-error">{ed.message.startsWith('wf.') ? t(ed.message as MessageKey) : ed.message}</p>{/if}
 
   <div class="wf-body" style="--wf-left:{leftW}px;--wf-right:{rightW}px">
-    <aside>
+    <aside id="wf-list-pane">
       <WorkflowList onpick={(id) => guard(() => void openWorkflow(id))} />
       {#if wf.config}
         <fieldset class="wf-limits" data-testid="wf:limits">
@@ -400,7 +400,9 @@
         </fieldset>
       {/if}
     </aside>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (separador interactivo: arrastre y flechas ajustan el ancho) -->
     <div class="wf-splitter left" role="separator" aria-orientation="vertical" tabindex="0"
+      aria-controls="wf-list-pane" aria-valuemin={180} aria-valuemax={480}
       aria-label={t('wf.split.left')} aria-valuenow={Math.round(leftW)} data-testid="wf:split-left"
       onpointerdown={(event) => dragSplitter('left', event)} onkeydown={(event) => splitKey('left', event)}></div>
 
@@ -549,7 +551,8 @@
               {#if ed.jsonError}<span class="wf-error" role="alert" data-testid="wf:json-error">{ed.jsonError.startsWith('wf.') ? t(ed.jsonError as MessageKey) : ed.jsonError}</span>{/if}
             </div>
           {:else}
-            <pre class="wf-json" tabindex="0" aria-label={t('wf.view.json')} data-testid="wf:json">{JSON.stringify(shown, null, 2)}</pre>
+             <!-- svelte-ignore a11y_no_noninteractive_tabindex (el foco permite desplazar el JSON con el teclado) -->
+             <pre class="wf-json" tabindex="0" aria-label={t('wf.view.json')} data-testid="wf:json">{JSON.stringify(shown, null, 2)}</pre>
           {/if}
         </div>
         {#if subNodes.length && !editing}
@@ -570,10 +573,12 @@
     </main>
 
     {#if shown && (record || editing)}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (separador interactivo: arrastre y flechas ajustan el ancho) -->
       <div class="wf-splitter right" role="separator" aria-orientation="vertical" tabindex="0"
+        aria-controls="wf-side-pane" aria-valuemin={220} aria-valuemax={560}
         aria-label={t('wf.split.right')} aria-valuenow={Math.round(rightW)} data-testid="wf:split-right"
         onpointerdown={(event) => dragSplitter('right', event)} onkeydown={(event) => splitKey('right', event)}></div>
-      <aside class="wf-side">
+      <aside class="wf-side" id="wf-side-pane">
         {#if editing}
           <div class="wf-tabs" role="tablist" aria-label={t('wf.side')}>
             {#each ['inspector', 'meta', 'problems', 'runs'] as tab (tab)}
