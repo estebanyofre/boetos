@@ -17,7 +17,7 @@ configuración ni el proveedor de la persona.
    Para la referencia se usa `messages()` y se toma la última ventana de 40
    mensajes en memoria; después se usa `recent_messages(40)`.
 2. Con Boetos cerrado, correr `npm run build`, `cargo build -p boetos --features custom-protocol --locked`
-   y `python tests/e2e/perf_203.py`. Mide `get_activity` hasta la recepción en el
+   y `python tests/e2e/perf_203.py --visible`. Mide `get_activity` hasta la recepción en el
    WebView2 y, por separado, el botón Actividad hasta que aparece su campo de
    objetivo. Este botón muestra los runs del agente: no espera el historial
    de revisiones, que se lee por páginas en la vista de revisión.
@@ -26,15 +26,17 @@ Tiempos en ms (mediana / p95):
 
 | Operación | Datos | Antes | Después |
 |---|---:|---:|---:|
-| Snapshot SQLite | 100 tareas | 0,863 / 1,308 | 0,546 / 0,771 |
-| Snapshot SQLite | 5.000 tareas | 41,894 / 50,753 | 1,047 / 1,234 |
-| Contexto SQLite | 100 mensajes | 0,243 / 0,331 | 0,229 / 0,310 |
-| Contexto SQLite | 5.000 mensajes | 7,758 / 9,038 | 0,198 / 0,295 |
-| `get_activity` en WebView2 | 5.000 tareas | 236,100 / 255,500 | 15,550 / 20,300 |
-| Abrir Actividad en WebView2 | 5.000 tareas | 6,350 / 7,700 | 13,650 / 18,100 |
+| Snapshot SQLite | 100 tareas | 0,863 / 1,308 | 0,408 / 0,707 |
+| Snapshot SQLite | 5.000 tareas | 41,894 / 50,753 | 0,257 / 0,415 |
+| Contexto SQLite | 100 mensajes | 0,243 / 0,331 | 0,189 / 0,316 |
+| Contexto SQLite | 5.000 mensajes | 7,758 / 9,038 | 0,080 / 0,161 |
+| `get_activity` en WebView2 | 5.000 tareas | 262,700 / 346,700 | 15,100 / 24,800 |
+| Abrir Actividad en WebView2 | 5.000 tareas | 7,500 / 13,300 | 11,700 / 15,700 |
 
 El snapshot inicial incluye 50 tareas recientes y cualquier tarea activa más
-antigua. SQLite usa un índice de fecha e id y lee juntos los intentos de las
+antigua. `EXPLAIN QUERY PLAN` confirmó que SQLite usa el índice de fecha e id
+para la página y parte del índice parcial de intentos activos para buscar
+las tareas activas, sin barrer las terminadas. Lee juntos los intentos de las
 tareas seleccionadas. El historial anterior sigue accesible con «Cargar
 tareas anteriores», en páginas de 50. El contexto del modelo lee los últimos
 40 mensajes por ordinal. La lista de workflows trae un resumen de su último
@@ -44,7 +46,7 @@ Para comprobar el paralelismo en Windows, ejecutar el mismo script con
 `--workflow-overlap`. Configura un proveedor lento en `127.0.0.1`, arranca
 dos workflows y lee la traza local en cuanto llega el segundo pedido.
 En la referencia el primer run ya estaba `completed`; con el cambio, al
-leer la traza 270,1 ms después de los IPC de inicio ambos pasos seguían
+leer la traza 17,1 ms después de los IPC de inicio ambos pasos seguían
 `running`, y luego los dos terminaron `completed`.
 
 ## Hipótesis iniciales
