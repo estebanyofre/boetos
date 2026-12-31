@@ -316,6 +316,19 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'list_conversations':
         return clone(window.backend.conversations);
+      case 'get_chat_memory':
+        return clone(window.backend.chatMemory?.[args.conversationId] ?? { excluded: false, summary: null });
+      case 'set_chat_memory_excluded': {
+        const all = window.backend.chatMemory ??= {};
+        const status = all[args.conversationId] ??= { excluded: false, summary: null };
+        status.excluded = args.excluded;
+        return null;
+      }
+      case 'chat_embedding_enabled':
+        return !!window.backend.embedding;
+      case 'set_chat_embedding':
+        window.backend.embedding = args.enabled;
+        return null;
       case 'rename_conversation': {
         const found = window.backend.conversations.find((chat) => chat.id === args.conversationId);
         if (!found) throw 'not_found';
@@ -861,6 +874,8 @@ window.__TAURI_INTERNALS__ = {
         const patch = args.patch;
         const url = patch['web.search_url'];
         const settings = window.backend.uiSettings ??= {};
+        if (typeof patch['chat_memory.allow_cloud'] === 'boolean')
+          settings['chat_memory.allow_cloud'] = patch['chat_memory.allow_cloud'];
         if (typeof url !== 'string') return clone(settings);
         if (window.backend.webSaveFailure) throw 'storage';
         if (url) {
@@ -1078,6 +1093,49 @@ def web_settings_and_sources(browser):
     page.get_by_role("button", name="Apagar búsqueda").click()
     expect(current).to_have_text("Búsqueda apagada.")
     expect(field).to_have_value("")
+    page.context.close()
+
+
+def cross_chat_memory(browser):
+    """Shows the real source, its date, the digest, and the two opt-in choices."""
+    now = "2026-12-31T10:00:00Z"
+    old = "2026-05-14T14:00:00Z"
+    chats = [{"id": "now", "title": "Actual", "created_at": now, "updated_at": now},
+             {"id": "old", "title": "Viaje de mayo", "created_at": old, "updated_at": old}]
+    source = {"conversation_id": "old", "title": "Viaje de mayo", "message_id": "original",
+              "created_at": old, "external": True, "excerpt": "<b>Viaje en barco</b>"}
+    messages = {
+        "now": [{"id": "answer", "conversation_id": "now", "role": "assistant", "ordinal": 1,
+                 "content": "Viaje en barco.\n\n```boetos-chat-memory\n" + json.dumps([source]) + "\n```",
+                 "created_at": now}],
+        "old": [{"id": "original", "conversation_id": "old", "role": "user", "ordinal": 1,
+                 "content": "Viaje en barco", "created_at": old}],
+    }
+    page = native_panel(browser, snapshot_of(0), conversations=chats, messages=messages, view=None)
+    sources = page.get_by_test_id("chat-memory:sources")
+    sources.locator("summary").click()
+    expect(sources).to_contain_text("2026-05-14")
+    expect(sources).to_contain_text("Puede incluir datos externos")
+    expect(sources.locator("blockquote")).to_have_text("<b>Viaje en barco</b>")
+    sources.get_by_role("button", name="Viaje de mayo").click()
+    expect(page.locator("#chat-message-original")).to_be_focused()
+    page.evaluate("window.backend.chatMemory = { old: { excluded: false, summary: 'Decisión al comienzo' } }")
+    page.get_by_text("Memoria de este chat", exact=True).click()
+    expect(page.get_by_text("Decisión al comienzo")).to_be_visible()
+    exclude = page.get_by_role("checkbox", name="Excluir este chat de la memoria entre chats")
+    expect(exclude).not_to_be_checked()
+    exclude.click()
+    expect(exclude).to_be_checked()
+    assert args_of(page, "set_chat_memory_excluded") == {"conversationId": "old", "excluded": True}
+
+    settings_tab(page, "memory")
+    cloud = page.get_by_role("checkbox", name="Permitir que el proveedor de chat externo", exact=False)
+    expect(cloud).not_to_be_checked()
+    page.get_by_role("button", name="Descargar y activar búsqueda por significado").click()
+    expect(page.get_by_role("button", name="Desactivar búsqueda por significado")).to_be_enabled()
+    assert args_of(page, "set_chat_embedding") == {"enabled": True}
+    cloud.click()
+    expect(cloud).to_be_checked()
     page.context.close()
 
 
@@ -3533,6 +3591,7 @@ with sync_playwright() as playwright:
     file_changes(browser, shots)
     image_attachments(browser, shots)
     web_settings_and_sources(browser)
+    cross_chat_memory(browser)
     browser.close()
 
 print("ok; capturas en", shots)

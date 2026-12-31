@@ -4,6 +4,7 @@ mod agent_host;
 mod autostart_ipc;
 mod cards;
 mod chat_ipc;
+mod chat_memory;
 mod chatgpt_ipc;
 mod clock;
 mod contract;

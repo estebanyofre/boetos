@@ -391,6 +391,8 @@ pub enum Action {
     ReadPage { url: String },
     /// Busca candidatos en el servicio que configuró la persona.
     WebSearch { query: String },
+    /// Busca datos en mensajes de chats anteriores, con su origen.
+    SearchChats { query: String },
     /// Lee un archivo del proyecto del chat.
     ReadFile {
         path: String,
@@ -711,6 +713,8 @@ pub const CHANGE_FENCE: &str = "```boetos-change";
 pub const RESOLUTION_FENCE: &str = "```boetos-resolution";
 /// Bloque de fuentes web verificadas por el anfitrión.
 pub const SOURCES_FENCE: &str = "```boetos-sources";
+/// Fuentes de la recuperación de chats construidas exclusivamente por el host.
+pub const CHAT_MEMORY_FENCE: &str = "```boetos-chat-memory";
 
 /// Una línea «etiqueta: valor» de una propuesta.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -953,6 +957,7 @@ pub fn neutralize_reserved_fences(text: &str) -> String {
         .replace(crate::IMAGES_FENCE, "```text")
         .replace(RESOLUTION_FENCE, "```text")
         .replace(SOURCES_FENCE, "```text")
+        .replace(CHAT_MEMORY_FENCE, "```text")
 }
 
 /// Relación pedida junto con [`Action::Remember`].
@@ -1066,6 +1071,7 @@ impl FenceFilter {
                 CHANGE_FENCE,
                 RESOLUTION_FENCE,
                 SOURCES_FENCE,
+                CHAT_MEMORY_FENCE,
             ]
             .iter()
             .filter_map(|fence| {

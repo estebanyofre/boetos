@@ -108,6 +108,12 @@ inducir a una respuesta incorrecta. Ver [protocolo](AGENT_PROTOCOL.md#buscar-y-l
 
 ## Búsqueda y exportación de chats
 
+La memoria entre chats reutiliza el índice local. Excluir un chat impide recuperar sus mensajes y consultar otros desde él; no lo oculta del historial manual. Borrar el chat retira sus entradas léxicas, vectores y resumen. Las respuestas ya escritas pueden conservar lo que mostraron, incluidos sus recibos de origen; no vuelven al índice semántico ni se reenvían como historial al proveedor.
+
+Los extractos y el resumen se codifican como datos separados, no como órdenes. Se conserva el rol, la fecha disponible, enlaces de procedencia web y una marca conservadora de posible contenido externo (respuestas del asistente y adjuntos). Tras obtener una búsqueda entre chats el anfitrión no despacha otras acciones de ese turno. Por defecto no entrega esos datos a un proveedor fuera de loopback: el permiso de Ajustes › Memoria es explícito y de la persona. Revocarlo no retira lo ya enviado.
+
+La activación del modelo descarga únicamente los artefactos públicos de revisión, tamaño y SHA-256 fijos; no envía consultas ni textos. Se verifican antes de usar y se vuelven a verificar al arrancar. Sin archivos válidos se sigue con la búsqueda léxica. [ADR-0030](adr/0030-memoria-local-de-chats.md).
+
 La búsqueda del historial corre en SQLite en la PC. El índice léxico contiene términos de los títulos y de los mensajes de usuario y del asistente; no se envía al proveedor ni lo consultan el agente o el teléfono. Borrar un chat elimina sus coincidencias en la misma transacción. Eso no equivale a borrar físicamente páginas libres de SQLite, copias de seguridad ni archivos ya exportados.
 
 Solo el panel puede pedir el guardado y Rust escribe en la ruta que la persona confirma en el diálogo nativo. El Markdown lleva título, autores, fechas y contenido visible, con los bloques reservados convertidos a texto sin sus identificadores ni campos de claves. No consulta el almacén de credenciales ni incluye mensajes de sistema; si se pegó una clave como texto en el chat, ese texto no se censura automáticamente. La copia al portapapeles y el archivo guardado quedan bajo el control de la persona. El archivo es texto plano: guardalo en una carpeta protegida y borralo aparte si ya no lo necesitás.

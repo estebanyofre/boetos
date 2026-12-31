@@ -11,6 +11,8 @@ async fn upgrading_from_32_links_only_identifiable_chat_answers() {
     drop(SqliteRepository::open(&path).await.unwrap());
     {
         let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+            .unwrap();
         db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
             .unwrap();
         db.execute_batch(
@@ -43,6 +45,8 @@ async fn upgrading_from_31_indexes_existing_chats_and_messages() {
     drop(SqliteRepository::open(&path).await.unwrap());
     {
         let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+            .unwrap();
         db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
             .unwrap();
         db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
@@ -65,6 +69,8 @@ async fn upgrading_from_31_indexes_existing_chats_and_messages() {
 
 /// Devuelve `db` a las columnas de planificación de la versión 28 para probar la migración real.
 fn remove_schedule_admission(db: &Connection) {
+    db.execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+        .unwrap();
     db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
         .unwrap();
     db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
@@ -313,7 +319,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
 }
 
 #[tokio::test]
@@ -352,7 +358,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
 }
 
 #[tokio::test]
@@ -392,7 +398,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
 }
 
 #[tokio::test]
@@ -491,7 +497,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 33);
+    assert_eq!(version, 34);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

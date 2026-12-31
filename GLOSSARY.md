@@ -39,6 +39,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Nivel de aprobación | Cuándo pide permiso el agente en un chat o automatización: Manual (siempre), Semiautomático (para lo que cambia algo) o Automático (nunca). |
 | Permiso «siempre» | Decisión de la persona de no volver a preguntar por una acción o herramienta en Semiautomático. Se revoca en Ajustes. |
 | Memoria | Dato persistente del agente con categoría, vida mínima de 30 días (después temporal o permanente), conversación de origen y relaciones con otras memorias. |
+| Memoria de chats | Recuperación de mensajes anteriores por palabras o significado, con chat y fecha de origen. Usa el historial y su índice local; es distinta de los recuerdos persistentes del agente. |
 | Herramienta | Operación que anuncia un servidor MCP y que un perfil puede llamar con asignación, habilitación y confirmación de la persona. Lo que el servidor declara sobre ella es una pista, no una garantía. No confundir con acción. |
 | Habilitación | Marca explícita por herramienta: descubrirla no la habilita, y un descriptor cambiado la deshabilita hasta que se revise. |
 | Asignación | Par (perfil, ítem del catálogo). Selecciona una capacidad; no es una autorización de ejecución. |

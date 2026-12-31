@@ -22,6 +22,8 @@ type Reply<T> = Result<T, &'static str>;
 
 /// Dirección de la instancia SearXNG; solo la persona puede elegirla o apagarla.
 pub const WEB_SEARCH_URL: &str = "web.search_url";
+/// Explicit permission to send recovered chat data to a non-loopback chat provider.
+pub const CHAT_MEMORY_CLOUD: &str = "chat_memory.allow_cloud";
 
 /// Claves que este almacén guarda; el resto de los ajustes tiene su propio dueño.
 pub const KEYS: &[&str] = &[
@@ -52,6 +54,9 @@ impl UiSettings {
         map.retain(|key, value| {
             if key == WEB_SEARCH_URL {
                 return search_url(value).is_ok();
+            }
+            if key == CHAT_MEMORY_CLOUD {
+                return value.is_boolean();
             }
             settings_registry::spec(key)
                 .is_some_and(|spec| settings_registry::normalize(spec, value, &[]).is_ok())
@@ -103,9 +108,15 @@ impl UiSettings {
     /// activo. Ante `invalid` o `storage` el valor anterior sigue rigiendo.
     fn set_web(&self, value: &Value) -> Reply<()> {
         let value = search_url(value).map_err(|_| "invalid")?;
+        self.set_person_choice(WEB_SEARCH_URL, value)
+    }
+
+    /// Persists a person-only choice before making it effective. The caller
+    /// validates `value` for `key`; disk failure leaves the previous value.
+    fn set_person_choice(&self, key: &str, value: Value) -> Reply<()> {
         let mut map = self.map.lock().map_err(|_| "storage")?;
         let mut next = map.clone();
-        next.insert(WEB_SEARCH_URL.to_owned(), value);
+        next.insert(key.to_owned(), value);
         if let Some(file) = &self.file {
             let bytes = serde_json::to_vec_pretty(&next).map_err(|_| "storage")?;
             let temporary = file.with_extension("tmp");
@@ -174,8 +185,15 @@ pub fn ui_settings_set(
     if let Some(value) = patch.get(WEB_SEARCH_URL) {
         store.set_web(value)?;
     }
+    if let Some(value) = patch.get(CHAT_MEMORY_CLOUD) {
+        if !value.is_boolean() {
+            return Err("invalid");
+        }
+        store.set_person_choice(CHAT_MEMORY_CLOUD, value.clone())?;
+    }
     for (key, value) in &patch {
         if key != WEB_SEARCH_URL
+            && key != CHAT_MEMORY_CLOUD
             && let Err(reason) = store.set(key, value)
         {
             log_warn!("ajustes de interfaz: se ignoró «{key}»: {reason}");

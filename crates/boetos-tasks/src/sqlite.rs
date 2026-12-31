@@ -26,6 +26,7 @@ use crate::{
 };
 
 pub mod approval;
+pub mod chat_memory;
 pub mod gateway;
 pub mod limits;
 pub mod memories;
@@ -71,6 +72,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0031_activity_and_workflow_budget.sql"),
     include_str!("../migrations/0032_conversation_search.sql"),
     include_str!("../migrations/0033_chat_answers.sql"),
+    include_str!("../migrations/0034_chat_memory.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "

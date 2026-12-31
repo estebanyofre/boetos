@@ -539,6 +539,7 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         Action::ReadFile { path, .. } => say!(en; "Leer {path}", "Read {path}"),
         Action::ReadPage { .. } => say!(en; "Leer página web", "Read web page"),
         Action::WebSearch { .. } => say!(en; "Buscar en SearXNG", "Search with SearXNG"),
+        Action::SearchChats { .. } => say!(en; "Buscar en chats", "Search chats"),
         Action::WriteFile { path, .. } => say!(en; "Escribir {path}", "Write {path}"),
         Action::EditFile { path, .. } => say!(en; "Editar {path}", "Edit {path}"),
         Action::RunCommand { command, .. } => {

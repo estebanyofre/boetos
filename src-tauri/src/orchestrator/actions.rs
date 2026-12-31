@@ -203,6 +203,9 @@ impl Orchestrator {
             Action::ReadPage { .. } | Action::WebSearch { .. } => {
                 return Err("La web se atiende solo dentro de una respuesta de chat.".into());
             }
+            Action::SearchChats { .. } => {
+                return Err("La recuperación se atiende solo dentro de una respuesta de chat.".into());
+            }
             Action::ListAgents => match db.agents().await {
                 Ok(agents) => agents
                     .iter()

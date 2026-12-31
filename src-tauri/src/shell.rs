@@ -18,7 +18,7 @@ use tauri::{
 };
 
 use crate::{
-    autostart_ipc, chat_ipc, chatgpt_ipc,
+    autostart_ipc, chat_ipc, chat_memory, chatgpt_ipc,
     contract::{
         AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
         DemoState, GestureVelocity, HitRegion, PANEL_LABEL, PUSH_TO_TALK_EVENT, SCHEMA_VERSION,
@@ -166,6 +166,10 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::list_conversations,
             conversation_ipc::rename_conversation,
             conversation_ipc::search_conversations,
+            chat_memory::get_chat_memory,
+            chat_memory::set_chat_memory_excluded,
+            chat_memory::chat_embedding_enabled,
+            chat_memory::set_chat_embedding,
             conversation_ipc::save_conversation_markdown,
             conversation_ipc::get_messages,
             conversation_ipc::create_conversation,

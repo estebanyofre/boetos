@@ -130,6 +130,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   );
   if (platform === 'windows') {
     all.push({ name: 'WebView2 Loader', version: '', license: 'BSD-3-Clause', url: 'https://www.nuget.org/packages/Microsoft.Web.WebView2', texts: extra('webview2.txt') });
+    const apache = all.flatMap(({ texts }) => texts).find((text) => /^\s*Apache License\s+Version 2\.0/.test(text) && text.includes('END OF TERMS'));
+    if (!apache) throw new Error('No se encontró el texto de Apache-2.0 para el modelo opcional.');
+    all.push({ name: 'static-similarity-mrl-multilingual-v1-d256-int8 (descarga opcional)', version: 'f26a61fa26aea89f18126eb7653e827ecda9b86a',
+      license: 'Apache-2.0', url: 'https://huggingface.co/taskyon/static-similarity-mrl-multilingual-v1-d256-int8', texts: [apache] });
   } else {
     // Bibliotecas que agrega Gradle: no están en Cargo.lock ni en package-lock.json.
     const apache = all.flatMap(({ texts }) => texts).find((text) => /^\s*Apache License\s+Version 2\.0/.test(text) && text.includes('END OF TERMS'));

@@ -8,6 +8,7 @@
   import Markdown from '../shared/Markdown.svelte';
   import CopyButton from '../shared/CopyButton.svelte';
   import ConversationHistory from './ConversationHistory.svelte';
+  import ChatMemoryOptions from './ChatMemoryOptions.svelte';
   import { conversationMessageMarkdown } from './conversation-markdown';
   import AnswerCard from './AnswerCard.svelte';
   import AttachmentStrip from './AttachmentStrip.svelte';
@@ -682,6 +683,11 @@
         ondragover={(event) => { if (native && event.dataTransfer?.types.includes('Files')) event.preventDefault(); }}
         ondrop={(event) => attachFrom(event, event.dataTransfer)}>
         <WorkflowPauses />
+        {#if native && conversations?.selected}
+          {#key conversations.selected}
+            <ChatMemoryOptions conversationId={conversations.selected} />
+          {/key}
+        {/if}
         <p class="sr-only" role="status" data-testid="panel:announce">{conversations?.replying ? t('conv.thinking') : announced}</p>
         <div class="messages-scroll" bind:this={scroller} onscroll={scrolled}>
           {#if conversations?.messages.length || conversations?.replying}
@@ -705,6 +711,7 @@
                     <div class="content md"><RichContent source={message?.content ?? conversations?.draft ?? ''} running={!message} statusOf={(id) => blockStatus.get(id)}
                       onanswer={incomplete || conversations?.replying ? undefined : sendAnswers}
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
+                      onmemory={pickConversation}
                       onundo={native ? undoChange : undefined}
                       oncapture={native ? lookAtScreen : undefined}/></div>
                   {:else if resolutionOf(message.content)}

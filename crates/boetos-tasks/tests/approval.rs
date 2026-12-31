@@ -141,6 +141,8 @@ async fn upgrading_leaves_everything_in_semi_automatic_and_keeps_the_mcp_permiss
     drop(repo);
     let path = dir.path().join("t.sqlite");
     let db = Connection::open(&path).unwrap();
+    db.execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+        .unwrap();
     db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
         .unwrap();
     db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))

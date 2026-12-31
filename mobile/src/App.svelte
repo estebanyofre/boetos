@@ -340,6 +340,13 @@
     await reload(target, mine);
   }
 
+  /** Navigates to an available origin using the existing chat-opening protocol. */
+  function openMemorySource(id: string) {
+    const source = overview.chats.find((chat) => chat.id === id);
+    if (source) void openChat(source);
+    else notice = t('chatMemory.sourceUnavailable');
+  }
+
   /** Sondea solo la vista abierta y solo en primer plano, sin acumular pedidos simultáneos. */
   async function poll() {
     if (document.hidden) return;
@@ -706,6 +713,7 @@
             </p>
           {/if}
           <Rich content={message.content} {proposals} {questions} showSources={message.role === 'assistant'}
+            onmemory={openMemorySource}
             onanswer={!responding && !incomplete ? (answers) => send(answers) : undefined}
             ondecide={!responding ? decide : undefined} />
           {#if conversation.canRead(message)}
@@ -719,7 +727,7 @@
       {#if current.sending}
         <Mascot size={56} pose="thinking" />
         <div class="message assistant" aria-busy="true">
-          <Rich content={conversation.visibleDraft(current.draft) || t('thinking')} {proposals} {questions} showSources />
+          <Rich content={conversation.visibleDraft(current.draft) || t('thinking')} {proposals} {questions} showSources onmemory={openMemorySource} />
         </div>
       {/if}
     </div>

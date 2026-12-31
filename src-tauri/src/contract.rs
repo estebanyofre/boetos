@@ -30,6 +30,9 @@
 //! `attach_task({ conversationId, taskId })` → void,
 //! `rename_conversation({ conversationId, title })` → Conversation,
 //! `search_conversations({ query, offset, limit })` → ConversationMatch[],
+//! `get_chat_memory({ conversationId })` → ChatMemoryView;
+//! `set_chat_memory_excluded({ conversationId, excluded })` → ();
+//! `chat_embedding_enabled()` → boolean; `set_chat_embedding({ enabled })` → ().
 //! `save_conversation_markdown({ markdown, dialogTitle })` → bool (`false` si cancela).
 //! Errores: ConversationIpcError.
 //! Al terminar una tarea adherida, el host agrega un mensaje `assistant` (resultado o error
@@ -605,6 +608,13 @@ pub enum ConversationIpcError {
     /// Borrar con tareas incluidas mientras alguna sigue activa; hay que detenerla antes.
     Busy,
     Storage,
+}
+
+/// Privacy choice and extractive digest for the selected chat (panel only).
+#[derive(Debug, Serialize, TS)]
+pub struct ChatMemoryView {
+    pub excluded: bool,
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

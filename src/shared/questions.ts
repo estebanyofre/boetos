@@ -29,6 +29,16 @@ export type AnswerBlock = { block: string; answers: Answer[] };
 /** Elección en curso de una pregunta: ids de opciones marcadas y texto libre escrito. */
 export type Pick = { ids: string[]; other: string };
 
+/** Exact source excerpt attached by the host to an answer. */
+export type ChatMemorySource = {
+  conversation_id: string;
+  message_id: string;
+  title: string;
+  created_at: string | null;
+  external: boolean;
+  excerpt: string;
+};
+
 /** Tramo de un mensaje que no es texto común. */
 export type BlockSegment =
   | { kind: 'questions'; block: QuestionBlock }
@@ -38,9 +48,10 @@ export type BlockSegment =
   | { kind: 'files'; block: FilesBlock }
   | { kind: 'resolution'; resolution: Resolution }
   | { kind: 'capture'; reason: string }
+  | { kind: 'chat-memory'; sources: ChatMemorySource[] }
   | { kind: 'sources'; urls: string[] };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -79,6 +90,12 @@ function parse(kind: string, json: string): BlockSegment | undefined {
     if (kind === 'sources' && Array.isArray(value) && value.length > 0 && value.length <= 4
         && value.every((url) => isText(url) && /^https?:\/\/\S+$/.test(url))) {
       return { kind: 'sources', urls: value };
+    }
+    if (kind === 'chat-memory' && Array.isArray(value) && value.length > 0 && value.length <= 4
+        && value.every((item) => isText(item?.conversation_id) && isText(item.message_id)
+          && isText(item.title) && isText(item.excerpt) && typeof item.external === 'boolean'
+          && (item.created_at === null || isText(item.created_at)))) {
+      return { kind: 'chat-memory', sources: value };
     }
     if (kind === 'answers' && isAnswerBlock(value)) return { kind: 'answers', answers: value };
     if (kind === 'proposal') {
@@ -190,6 +207,10 @@ export function blocksAsText(content: string, includeSources = false): string {
     if (segment.kind === 'capture') return segment.reason;
     if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
     if (segment.kind === 'sources') return includeSources ? segment.urls.map((url) => `- ${url}`).join('\n') : '';
+    if (segment.kind === 'chat-memory') return includeSources ? segment.sources.map((source) => {
+      const title = source.title.replace(/\s+/g, ' ').replace(/[\\`*_{}\[\]()#+.!|<>~]/g, '\\$&');
+      return `- ${title}${source.created_at ? ` (${source.created_at.slice(0, 10)})` : ''}`;
+    }).join('\n') : '';
     return segment.answers.answers.map((a) => [...a.selected, a.other].filter(Boolean).join(', ')).join('\n');
   }).join('\n');
 }

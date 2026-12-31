@@ -33,5 +33,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0027](0027-deshacer-cambios-del-agente-en-archivos.md) | Deshacer los cambios del agente en archivos con copias propias | Propuesta | TK #209 |
 | [0028](0028-imagenes-en-el-chat.md) | Imágenes en el chat como archivos por conversación | Propuesta | TK #208 |
 | [0029](0029-buscar-y-leer-la-web.md) | Buscar con SearXNG y leer páginas públicas | Propuesta | TK #220 |
+| [0030](0030-memoria-local-de-chats.md) | Memoria local de chats | Propuesta | TK #218 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.
