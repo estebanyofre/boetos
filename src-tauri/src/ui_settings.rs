@@ -77,16 +77,12 @@ impl UiSettings {
     /// es de este almacén o el valor no cumple; un fallo de disco se registra y el valor rige
     /// igual hasta cerrar la app.
     pub fn set(&self, key: &str, value: &Value) -> Result<Value, String> {
-        let value = if key == WEB_SEARCH_URL {
-            search_url(value)?
-        } else {
-            if !KEYS.contains(&key) {
-                return Err(format!("«{key}» no es un ajuste de interfaz."));
-            }
-            let spec = settings_registry::spec(key).ok_or_else(|| format!("«{key}» no existe."))?;
-            debug_assert_eq!(spec.sensitivity, Sensitivity::Immediate);
-            settings_registry::normalize(spec, value, &[])?
-        };
+        if !KEYS.contains(&key) {
+            return Err(format!("«{key}» no es un ajuste de interfaz."));
+        }
+        let spec = settings_registry::spec(key).ok_or_else(|| format!("«{key}» no existe."))?;
+        debug_assert_eq!(spec.sensitivity, Sensitivity::Immediate);
+        let value = settings_registry::normalize(spec, value, &[])?;
         let mut map = self
             .map
             .lock()
@@ -101,6 +97,28 @@ impl UiSettings {
             log_warn!("ajustes de interfaz: no se pudo guardar: {error}");
         }
         Ok(value)
+    }
+
+    /// Guarda la instancia elegida por la persona antes de cambiar el destino
+    /// activo. Ante `invalid` o `storage` el valor anterior sigue rigiendo.
+    fn set_web(&self, value: &Value) -> Reply<()> {
+        let value = search_url(value).map_err(|_| "invalid")?;
+        let mut map = self.map.lock().map_err(|_| "storage")?;
+        let mut next = map.clone();
+        next.insert(WEB_SEARCH_URL.to_owned(), value);
+        if let Some(file) = &self.file {
+            let bytes = serde_json::to_vec_pretty(&next).map_err(|_| "storage")?;
+            let temporary = file.with_extension("tmp");
+            if let Err(error) =
+                std::fs::write(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, file))
+            {
+                let _ = std::fs::remove_file(&temporary);
+                log_warn!("ajustes de interfaz: no se pudo guardar la configuración web: {error}");
+                return Err("storage");
+            }
+        }
+        *map = next;
+        Ok(())
     }
 }
 
@@ -141,7 +159,8 @@ pub fn ui_settings_get(window: WebviewWindow, store: State<'_, UiSettings>) -> R
 
 /// El panel informa ajustes que la persona cambió a mano o que el host aún no tenía
 /// (solo panel). `patch` es un objeto `clave → valor`; cada clave se valida y se ignoran
-/// las ajenas o inválidas. Devuelve lo guardado. No emite evento: quien cambió ya lo aplicó.
+/// las ajenas o inválidas. El ajuste de búsqueda falla con `invalid` o `storage`
+/// sin cambiar el servicio. Devuelve lo guardado. No emite evento.
 #[tauri::command]
 pub fn ui_settings_set(
     window: WebviewWindow,
@@ -152,11 +171,13 @@ pub fn ui_settings_set(
     let Value::Object(patch) = patch else {
         return Err("invalid");
     };
+    if let Some(value) = patch.get(WEB_SEARCH_URL) {
+        store.set_web(value)?;
+    }
     for (key, value) in &patch {
-        if let Err(reason) = store.set(key, value) {
-            if key == WEB_SEARCH_URL {
-                return Err("invalid");
-            }
+        if key != WEB_SEARCH_URL
+            && let Err(reason) = store.set(key, value)
+        {
             log_warn!("ajustes de interfaz: se ignoró «{key}»: {reason}");
         }
     }
@@ -188,10 +209,10 @@ mod tests {
         store.set("panel.size", &json!("large")).unwrap();
         store.set("listen.silence_seconds", &json!(4)).unwrap();
         let endpoint = json!("http://127.0.0.1:8888");
-        store.set(WEB_SEARCH_URL, &endpoint).unwrap();
+        store.set_web(&endpoint).unwrap();
         assert!(
             store
-                .set(WEB_SEARCH_URL, &json!("http://user:pass@127.0.0.1:8888"))
+                .set_web(&json!("http://user:pass@127.0.0.1:8888"))
                 .is_err()
         );
         assert!(settings_registry::refusal(WEB_SEARCH_URL).is_some());
@@ -199,7 +220,7 @@ mod tests {
         assert_eq!(again.get("panel.size"), Some(json!("large")));
         assert_eq!(again.get("listen.silence_seconds"), Some(json!(4)));
         assert_eq!(again.get(WEB_SEARCH_URL), Some(endpoint));
-        again.set(WEB_SEARCH_URL, &json!("")).unwrap();
+        again.set_web(&json!("")).unwrap();
         assert_eq!(
             UiSettings::open(Some(file.clone())).get(WEB_SEARCH_URL),
             Some(json!(""))
@@ -211,6 +232,25 @@ mod tests {
         .unwrap();
         let cleaned = UiSettings::open(Some(file));
         assert_eq!(cleaned.all(), json!({"sounds.on": true}));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Un fallo al persistir deja el destino anterior activo y devuelve error.
+    #[test]
+    fn web_search_settings_reject_a_disk_error_before_changing_the_service() {
+        let dir = std::env::temp_dir().join(format!("boetos-ui-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ui-settings.json");
+        let store = UiSettings::open(Some(file.clone()));
+        let endpoint = json!("http://127.0.0.1:8888");
+        store.set_web(&endpoint).unwrap();
+        std::fs::create_dir(file.with_extension("tmp")).unwrap();
+        assert_eq!(store.set_web(&json!("")), Err("storage"));
+        assert_eq!(store.get(WEB_SEARCH_URL), Some(endpoint.clone()));
+        assert_eq!(
+            UiSettings::open(Some(file)).get(WEB_SEARCH_URL),
+            Some(endpoint)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

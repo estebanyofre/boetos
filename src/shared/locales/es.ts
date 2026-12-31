@@ -608,6 +608,7 @@ export const es = {
   'web.disable': 'Apagar búsqueda',
   'web.load_error': 'No se pudo acceder a los ajustes de búsqueda.',
   'web.save_error': 'No se guardó la dirección. Usá HTTP o HTTPS, sin credenciales ni parámetros.',
+  'web.storage_error': 'No se pudo guardar el cambio de búsqueda. Sigue vigente el ajuste anterior.',
   'web.sources': 'Páginas leídas',
   'tab.review': 'Revisión de cambios',
   'tab.avatar': 'Avatar',

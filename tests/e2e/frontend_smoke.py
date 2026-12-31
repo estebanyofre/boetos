@@ -862,6 +862,7 @@ window.__TAURI_INTERNALS__ = {
         const url = patch['web.search_url'];
         const settings = window.backend.uiSettings ??= {};
         if (typeof url !== 'string') return clone(settings);
+        if (window.backend.webSaveFailure) throw 'storage';
         if (url) {
           const parsed = new URL(url);
           if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username
@@ -1069,6 +1070,11 @@ def web_settings_and_sources(browser):
     field.fill("http://127.0.0.1:8889")
     field.press("Enter")
     expect(current).to_contain_text("8889")
+    page.evaluate("window.backend.webSaveFailure = true")
+    page.get_by_role("button", name="Apagar búsqueda").click()
+    expect(page.locator("#web-service-status")).to_contain_text("Sigue vigente el ajuste anterior.")
+    expect(current).to_contain_text("8889")
+    page.evaluate("window.backend.webSaveFailure = false")
     page.get_by_role("button", name="Apagar búsqueda").click()
     expect(current).to_have_text("Búsqueda apagada.")
     expect(field).to_have_value("")

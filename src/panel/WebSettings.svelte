@@ -9,7 +9,7 @@
   let ready = $state(false);
   let saving = $state(false);
   let invalid = $state(false);
-  let status = $state<'' | 'web.load_error' | 'web.save_error' | 'settings.saved'>('');
+  let status = $state<'' | 'web.load_error' | 'web.save_error' | 'web.storage_error' | 'settings.saved'>('');
 
   onMount(async () => {
     try {
@@ -31,12 +31,12 @@
     status = '';
     try {
       const stored = await invoke<Record<string, unknown>>('ui_settings_set', { patch: { [key]: address } });
-      if (typeof stored[key] !== 'string') throw new Error('invalid');
+      if (typeof stored[key] !== 'string') throw new Error('storage');
       active = draft = stored[key];
       status = 'settings.saved';
-    } catch {
-      invalid = !!address;
-      status = address ? 'web.save_error' : 'web.load_error';
+    } catch (error) {
+      invalid = error === 'invalid';
+      status = invalid ? 'web.save_error' : 'web.storage_error';
     } finally {
       saving = false;
     }

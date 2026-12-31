@@ -610,6 +610,7 @@ export const en: Record<MessageKey, string> = {
   'web.disable': 'Turn off search',
   'web.load_error': 'Could not access search settings.',
   'web.save_error': 'The address was not saved. Use HTTP or HTTPS, without credentials or parameters.',
+  'web.storage_error': 'Could not save the search change. The previous setting is still active.',
   'web.sources': 'Pages read',
   'tab.review': 'Change review',
   'tab.avatar': 'Avatar',
