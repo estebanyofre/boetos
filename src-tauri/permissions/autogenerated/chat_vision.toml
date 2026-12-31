@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-vision"
+description = "Enables the chat_vision command without any pre-configured scope."
+commands.allow = ["chat_vision"]
+
+[[permission]]
+identifier = "deny-chat-vision"
+description = "Denies the chat_vision command without any pre-configured scope."
+commands.deny = ["chat_vision"]

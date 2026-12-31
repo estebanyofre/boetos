@@ -55,6 +55,8 @@ fn main() {
         "remote_manage",
         "get_autostart",
         "set_autostart",
+        "get_chat_image",
+        "chat_vision",
         "get_file_changes",
         "get_file_change_diff",
         "restore_file_changes",

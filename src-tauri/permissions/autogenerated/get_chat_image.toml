@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-chat-image"
+description = "Enables the get_chat_image command without any pre-configured scope."
+commands.allow = ["get_chat_image"]
+
+[[permission]]
+identifier = "deny-get-chat-image"
+description = "Denies the get_chat_image command without any pre-configured scope."
+commands.deny = ["get_chat_image"]

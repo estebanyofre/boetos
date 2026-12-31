@@ -103,6 +103,8 @@ Type in the bottom field and send with Enter or the send button. Boetos streams 
 - **Errors**: they appear inside the panel, never as pop-up windows.
 - **Long tasks**: if the request is a task, you see it progress in the activity view and Boetos tells you when it ends. You can cancel it from the tray or the activity view: anything it handed to other agents stops too. Quitting Boetos stops everything; a workflow waiting for your answer is still waiting when you reopen it.
 
+**Images.** Paste, drop or pick up to 4 images: you see them before sending and can remove them. They are sent without metadata (location included). You are warned if the chosen model does not accept images. The model only receives the ones in your last message: to have it look at an earlier one, select **Attach again**. They are deleted with the chat.
+
 ### When Boetos asks you questions
 
 If it needs something to go on, it shows you **one to six questions**, one per step. Pick an option (or several, when allowed) or write your own under **Other answer**. You can use the keyboard: `1`–`9` picks, `Enter` continues and `Alt+←/→` moves back and forth.

@@ -13,7 +13,7 @@ export interface ConversationApi {
   saveMarkdown(markdown: string, dialogTitle: string): Promise<boolean>;
   messages(conversationId: string): Promise<Message[]>;
   create(title: string): Promise<Conversation>;
-  append(conversationId: string, content: string): Promise<Message>;
+  append(conversationId: string, content: string, images?: string[]): Promise<Message>;
   remove(conversationId: string, deleteTasks: boolean): Promise<void>;
   attach(conversationId: string, taskId: string): Promise<void>;
   /** Fija o desfija una conversación; devuelve la conversación actualizada. */
@@ -40,7 +40,7 @@ export const nativeConversationApi: ConversationApi = {
   saveMarkdown: (markdown, dialogTitle) => invoke('save_conversation_markdown', { markdown, dialogTitle }),
   messages: (conversationId) => invoke('get_messages', { conversationId }),
   create: (title) => invoke('create_conversation', { title }),
-  append: (conversationId, content) => invoke('append_message', { conversationId, content }),
+  append: (conversationId, content, images) => invoke('append_message', { conversationId, content, ...(images?.length ? { images } : {}) }),
   remove: (conversationId, deleteTasks) => invoke('delete_conversation', { conversationId, deleteTasks }),
   attach: (conversationId, taskId) => invoke('attach_task', { conversationId, taskId }),
   pin: (conversationId, pinned) => invoke('set_conversation_pinned', { conversationId, pinned }),

@@ -200,6 +200,7 @@ fn user(text: &str) -> Vec<ChatMessage> {
     vec![ChatMessage {
         role: ChatRole::User,
         content: text.into(),
+        images: Vec::new(),
     }]
 }
 

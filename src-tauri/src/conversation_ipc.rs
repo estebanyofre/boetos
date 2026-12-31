@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boetos_tasks::{
     ApprovalLevel, Conversation, ConversationMatch, Message, MessageRole, MessageStatus,
 };
@@ -20,6 +21,7 @@ use boetos_tasks::{
     AttemptState, ConversationRepository, DeleteTasks, RepositoryError, SqliteRepository,
     TaskService,
 };
+use boetos_tasks::{ChatImages, ImageError, ImageRef, MAX_IMAGE_BYTES, MAX_IMAGES, with_images};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -196,6 +198,46 @@ impl ConversationService {
             .repository
             .append_message(conversation_id, MessageRole::User, content)
             .await?)
+    }
+
+    /// Como [`append`](Self::append), con imágenes en base64. El texto puede ir vacío. Se
+    /// guardan sin metadatos, todas o ninguna.
+    pub(crate) async fn append_with_images(
+        &self,
+        store: Arc<ChatImages>,
+        conversation_id: &str,
+        content: &str,
+        images: Vec<String>,
+    ) -> Result<Message, ConversationIpcError> {
+        let invalid = ConversationIpcError::InvalidInput;
+        if content.len() > MAX_CONTENT_BYTES
+            || images.len() > MAX_IMAGES
+            || images.iter().any(|data| data.len() > MAX_IMAGE_BYTES * 2)
+        {
+            return Err(invalid);
+        }
+        let decoded = images
+            .iter()
+            .map(|data| STANDARD.decode(data))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| ConversationIpcError::InvalidInput)?;
+        let (chat, folder) = (conversation_id.to_owned(), Arc::clone(&store));
+        let saved = tokio::task::spawn_blocking(move || folder.save(&chat, &decoded))
+            .await
+            .map_err(|_| ConversationIpcError::Storage)?
+            .map_err(|error| match error {
+                ImageError::Storage => ConversationIpcError::Storage,
+                _ => ConversationIpcError::InvalidInput,
+            })?;
+        let text = with_images(content, saved.clone());
+        let appended = self
+            .repository
+            .append_message(conversation_id, MessageRole::User, &text)
+            .await;
+        if appended.is_err() {
+            store.discard(conversation_id, &saved);
+        }
+        Ok(appended?)
     }
 
     /// Con `delete_tasks`, borra también las tareas de la conversación (`Busy` si
@@ -499,10 +541,43 @@ pub async fn set_conversation_project(
 #[tauri::command]
 pub async fn append_message(
     service: State<'_, ConversationService>,
+    orchestrator: State<'_, crate::orchestrator::Orchestrator>,
     conversation_id: String,
     content: String,
+    images: Option<Vec<String>>,
 ) -> Result<Message, ConversationIpcError> {
-    service.append(&conversation_id, &content).await
+    match images {
+        Some(images) if !images.is_empty() => {
+            let store = orchestrator
+                .chat_images()
+                .ok_or(ConversationIpcError::Storage)?;
+            service
+                .append_with_images(store, &conversation_id, &content, images)
+                .await
+        }
+        _ => service.append(&conversation_id, &content).await,
+    }
+}
+
+/// Una imagen de un mensaje como URL `data:`; `None` si ya no está.
+#[tauri::command]
+pub async fn get_chat_image(
+    orchestrator: State<'_, crate::orchestrator::Orchestrator>,
+    conversation_id: String,
+    id: String,
+    mime: String,
+) -> Result<Option<String>, ConversationIpcError> {
+    let Some(store) = orchestrator.chat_images() else {
+        return Ok(None);
+    };
+    let image = ImageRef { id, mime };
+    tokio::task::spawn_blocking(move || {
+        store
+            .load(&conversation_id, &image)
+            .map(|bytes| format!("data:{};base64,{}", image.mime, STANDARD.encode(bytes)))
+    })
+    .await
+    .map_err(|_| ConversationIpcError::Storage)
 }
 
 #[tauri::command]
@@ -513,6 +588,10 @@ pub async fn delete_conversation(
     delete_tasks: bool,
 ) -> Result<(), ConversationIpcError> {
     service.delete(&conversation_id, delete_tasks).await?;
+    if let Some(images) = orchestrator.chat_images() {
+        let chat = conversation_id.clone();
+        shell::report(tokio::task::spawn_blocking(move || images.forget(&chat)).await);
+    }
     // Las copias guardan contenido del proyecto: se van con el chat.
     if let Some(copies) = orchestrator.file_copies() {
         shell::report(tokio::task::spawn_blocking(move || copies.forget(&conversation_id)).await);

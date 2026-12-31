@@ -66,6 +66,13 @@ copias son contenido de los proyectos sin cifrar, con tope de 1 GB y 30 días, y
 **No deshace** lo que un comando haga fuera de la carpeta (red, bases de datos, otros directorios) ni
 en carpetas generadas.
 
+## Imágenes adjuntas
+
+Lo que la persona adjunta se envía al proveedor del chat. Se guarda sin metadatos (ni ubicación) en
+`<datos>\images\`, sin cifrar, se borra con el chat o al vencer la retención y no entra al registro.
+Solo se reenvían las del último mensaje, marcadas como contenido externo
+([ADR-0028](adr/0028-imagenes-en-el-chat.md)). Una imagen puede mostrar datos privados: mirala antes de enviarla.
+
 ## Workflows
 
 El motor valida catálogo, esquemas y permisos antes de correr; un borrador solo admite pruebas en seco. `llm.call` requiere presupuesto en ambos workflows si se llama a través de un sub-workflow, y usa el proveedor configurado en el shell. Las credenciales no se entregan al motor. Lo que viene del modelo, la red, MCP, un archivo, el portapapeles, un evento o el cuerpo de un webhook es **no confiable**: el validador sigue esas referencias (también a través de variables, estado, bucles y sub-workflows) y rechaza que lleguen a una ruta de `file.*` o a una URL de `http.request`, `rss.read` o `url.open`. Se admite un campo `enum` del `output_schema` de `llm.call` o la salida de una pausa `human.*`. Servidor, herramienta, URI, aplicación y sub-workflow son literales. La entrada de cada paso se guarda en la traza sin los secretos reconocibles por nombre (`Authorization`, `token`, `password`, parámetros de la URL…); las salidas y la definición no se redactan.

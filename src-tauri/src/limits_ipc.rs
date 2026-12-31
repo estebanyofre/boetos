@@ -8,6 +8,7 @@ use crate::clock::unix_now;
 
 use std::{sync::Arc, time::Duration};
 
+use boetos_tasks::ConversationRepository as _;
 use boetos_tasks::{
     HistoryCount, PreferencesPatch, PreferencesRepository, RepositoryError, RunLimits,
     SqliteRepository, TaskService, utc_from_secs,
@@ -59,6 +60,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) {
                 let copies = app
                     .try_state::<crate::orchestrator::Orchestrator>()
                     .and_then(|engine| engine.file_copies());
+                sweep_images(&app).await;
                 if let Some(copies) = copies {
                     shell::report(
                         tokio::task::spawn_blocking(move || copies.sweep(unix_now())).await,
@@ -133,6 +135,25 @@ async fn purge_expired(app: &AppHandle) {
         }
         Err(error) => log_warn!("retención: la limpieza quedó a medias: {error}"),
     }
+}
+
+/// Borra las imágenes de chats eliminados y, con retención, las vencidas.
+async fn sweep_images(app: &AppHandle) {
+    let Some(images) = app
+        .try_state::<crate::orchestrator::Orchestrator>()
+        .and_then(|engine| engine.chat_images())
+    else {
+        return;
+    };
+    let db = Arc::clone(&app.state::<LimitsService>().db);
+    let (Ok(conversations), Ok(preferences)) = (db.list_conversations().await, db.load().await)
+    else {
+        return;
+    };
+    let alive = conversations.into_iter().map(|chat| chat.id).collect();
+    let age = keep_days(&preferences.retention)
+        .map(|days| std::time::Duration::from_secs(u64::from(days) * DAY));
+    shell::report(tokio::task::spawn_blocking(move || images.sweep(&alive, age)).await);
 }
 
 /// Segunda barrera además de la capability: la etiqueta proviene de Tauri.
@@ -215,7 +236,10 @@ pub async fn set_limits(
     panel(window.label())?;
     let saved = save(&service.db, &limits).await?;
     if saved.keep_days.is_some() {
-        tauri::async_runtime::spawn(async move { purge_expired(&app).await });
+        tauri::async_runtime::spawn(async move {
+            purge_expired(&app).await;
+            sweep_images(&app).await;
+        });
     }
     Ok(saved)
 }

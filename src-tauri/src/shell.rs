@@ -170,6 +170,8 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::get_messages,
             conversation_ipc::create_conversation,
             conversation_ipc::append_message,
+            conversation_ipc::get_chat_image,
+            crate::chat_ipc::chat_vision,
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
             conversation_ipc::set_conversation_approval,
@@ -515,6 +517,8 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .on_navigation(allow_desktop_navigation)
     .on_page_load(trace_page_load)
     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    // Sin el manejador nativo, la página recibe los archivos que se arrastran (imágenes).
+    .disable_drag_drop_handler()
     // La escucha activa sigue con el panel oculto. Solo lo aplica macOS 14+; en Windows la
     // ventana oculta no se frena (medido en el TK #80).
     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)

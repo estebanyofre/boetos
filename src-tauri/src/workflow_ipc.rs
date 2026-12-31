@@ -163,17 +163,20 @@ impl NodeHost for DesktopWorkflowHost {
             messages.push(ChatMessage {
                 role: ChatRole::System,
                 content,
+                images: Vec::new(),
             });
         }
         if let Some(schema) = request.output_schema {
             messages.push(ChatMessage {
                 role: ChatRole::System,
                 content: format!("Respondé solo con JSON que cumpla este esquema: {schema}"),
+                images: Vec::new(),
             });
         }
         messages.push(ChatMessage {
             role: ChatRole::User,
             content: request.prompt,
+            images: Vec::new(),
         });
         let reply = boetos_provider::chat_bounded(
             provider.kind,

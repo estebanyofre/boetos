@@ -61,6 +61,8 @@
     "allow-remote-manage",
     "allow-get-autostart",
     "allow-set-autostart",
+    "allow-get-chat-image",
+    "allow-chat-vision",
     "allow-get-file-changes",
     "allow-get-file-change-diff",
     "allow-restore-file-changes",

@@ -53,7 +53,7 @@ use boetos_tasks::{
     proposal_id, questions_fence, read_file, recent_files, replaced_lines, run_command,
     search_files, write_file,
 };
-use boetos_tasks::{CopyLimits, FileCopies};
+use boetos_tasks::{ChatImages, CopyLimits, FileCopies};
 use boetos_tasks::{
     RESULT_SCHEMA, ResultTask, Source, repair_request, result_instructions, validate_result,
     validation_report,
@@ -157,6 +157,8 @@ struct Inner {
     reads: Arc<Reads>,
     /// Copias para deshacer lo que se toca en esas carpetas; sin ellas, no se puede deshacer.
     copies: OnceLock<Arc<FileCopies>>,
+    /// Imágenes adjuntas a los mensajes; sin carpeta, no se admiten.
+    images: OnceLock<Arc<ChatImages>>,
     /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
     commands: Mutex<HashMap<u64, (String, CancellationToken)>>,
     command_seq: AtomicU64,
@@ -477,6 +479,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         let _ = std::fs::remove_file(dir.join("autonomy.flag"));
     }
     if let Ok(dir) = crate::data_dir::resolve(app) {
+        engine.set_chat_images(ChatImages::new(dir.join("images")));
         match FileCopies::open(dir.join("undo"), CopyLimits::default()) {
             Ok(copies) => engine.set_file_copies(copies),
             Err(error) => log_warn!("no se podrá deshacer en archivos: {error}"),
@@ -546,6 +549,7 @@ impl Orchestrator {
             working: AtomicUsize::new(0),
             reads: Arc::default(),
             copies: OnceLock::new(),
+            images: OnceLock::new(),
             commands: Mutex::default(),
             command_seq: AtomicU64::new(0),
             failed: Mutex::default(),
@@ -565,6 +569,15 @@ impl Orchestrator {
 
     pub fn file_copies(&self) -> Option<Arc<FileCopies>> {
         self.0.copies.get().cloned()
+    }
+
+    /// Dónde se guardan las imágenes adjuntas. Solo se puede fijar una vez.
+    pub fn set_chat_images(&self, images: ChatImages) {
+        let _ = self.0.images.set(Arc::new(images));
+    }
+
+    pub fn chat_images(&self) -> Option<Arc<ChatImages>> {
+        self.0.images.get().cloned()
     }
 
     /// Los bloques de archivos cambiados que todavía no figuran en una respuesta del chat.
@@ -989,6 +1002,7 @@ impl Orchestrator {
         let messages = vec![ChatMessage {
             role: ChatRole::User,
             content: run.goal,
+            images: Vec::new(),
         }];
         let outcome = self
             .converse(&agent, messages, Some(id), cancel, &mut |_| {})
@@ -1417,6 +1431,7 @@ impl Orchestrator {
         let mut turns: Vec<ChatTurn> = std::iter::once(ChatMessage {
             role: ChatRole::System,
             content: String::new(),
+            images: Vec::new(),
         })
         .chain(messages)
         .map(ChatTurn::from)
@@ -1598,6 +1613,7 @@ impl Orchestrator {
                     turns.push(ChatTurn::from(ChatMessage {
                         role: ChatRole::User,
                         content: request,
+                        images: Vec::new(),
                     }));
                     first_errors = Some(errors.clone());
                     continue;

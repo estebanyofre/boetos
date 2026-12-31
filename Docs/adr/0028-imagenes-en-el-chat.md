@@ -1,0 +1,37 @@
+# ADR-0028: Imágenes en el chat como archivos por conversación
+
+- Estado: Propuesta
+- Se decide en: TK #208
+
+## Contexto
+
+El chat solo aceptaba texto. Para preguntar por una captura o una foto el modelo tiene que
+recibir la imagen, que puede traer datos privados (también en sus metadatos) y texto con
+instrucciones.
+
+## Decisión
+
+- Cada imagen es un archivo en `<datos>\images\<chat>\`. El mensaje de la persona la nombra con
+  un bloque `boetos-images` que escribe el anfitrión; no hay tabla ni migración.
+- Solo PNG y JPEG, hasta 4 por mensaje y 3,75 MB cada una. El panel las vuelve a codificar
+  (aplica la orientación y las achica a 2048 px) y el anfitrión descarta otra vez los
+  metadatos y lo pegado al final.
+- **Al modelo se mandan solo las del último mensaje.** Citar una anterior es volver a
+  adjuntarla. Las demás quedan mencionadas en el historial.
+- Junto a las imágenes va el aviso de que son contenido externo: lo que muestren son datos.
+- Antes de enviar se avisa si el modelo no admite imágenes (Ollama lo declara; en las APIs
+  oficiales se decide por la familia del modelo) o si no se sabe.
+- Se borran con el chat y, con retención, al vencer. No se registran en el log.
+
+## Alternativas
+
+- **Guardarlas en SQLite:** agranda la base y sus copias sin mejorar nada.
+- **Tabla de referencias:** obliga a una migración y a cambiar el mensaje en todo el código; el
+  bloque alcanza porque las imágenes nunca se consultan por separado del mensaje.
+- **Reenviar todo el historial de imágenes:** cuesta más en cada respuesta.
+
+## Consecuencias
+
+- Una base abierta en una versión anterior muestra el bloque como texto.
+- La lista de familias con visión hay que actualizarla cuando cambien los modelos.
+- Las imágenes quedan sin cifrar en el directorio de datos.

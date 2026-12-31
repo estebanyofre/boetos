@@ -10,12 +10,15 @@
   import ConversationHistory from './ConversationHistory.svelte';
   import { conversationMessageMarkdown } from './conversation-markdown';
   import AnswerCard from './AnswerCard.svelte';
+  import AttachmentStrip from './AttachmentStrip.svelte';
+  import { Attachments } from './attachments.svelte';
+  import MessageImages from './MessageImages.svelte';
   import ApprovalSelect from './ApprovalSelect.svelte';
   import ProjectSelect from './ProjectSelect.svelte';
   import ResolutionCard from './ResolutionCard.svelte';
   import type { ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import { invoke } from '@tauri-apps/api/core';
-  import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, splitBlocks, type AnswerBlock } from '../shared/questions';
+  import { answersMessage, answersOf, blockStatuses, proposalsOf, proposalStatuses, resolutionOf, splitBlocks, splitImages, type AnswerBlock } from '../shared/questions';
   import AppMark from '../shared/AppMark.svelte';
   import Character from '../shared/avatar/Character.svelte';
   import { animationFor } from '../shared/avatar/catalog';
@@ -68,6 +71,25 @@
   let chatOf: string | undefined;
   const unsent = new Map<string, string>();
   let chatField: HTMLTextAreaElement | undefined = $state();
+  const attachments = new Attachments();
+  let picker: HTMLInputElement | undefined = $state();
+  /** Las imágenes son del chat donde se adjuntaron. */
+  let attachedIn: string | undefined;
+  $effect(() => {
+    const selected = conversations?.selected;
+    untrack(() => {
+      if (attachedIn && attachedIn !== selected) attachments.clear();
+      attachedIn = selected;
+    });
+  });
+
+  /** Pegar o soltar imágenes las adjunta; el texto sigue su camino. */
+  function attachFrom(event: Event, data: DataTransfer | null) {
+    const files = [...(data?.files ?? [])].filter((file) => file.type.startsWith('image/'));
+    if (!native || !files.length) return;
+    event.preventDefault();
+    void attachments.add(files);
+  }
   let historyOpen = $state(false);
   let historyButton: HTMLButtonElement | undefined = $state();
   const voice = new VoiceController();
@@ -542,9 +564,12 @@
   async function sendMessage(event?: SubmitEvent) {
     event?.preventDefault();
     const text = chat;
-    if (!text.trim() || !conversations || conversations.sending || conversations.replying) return;
+    const images = attachments.items.map((item) => item.data);
+    if ((!text.trim() && !images.length) || !conversations || conversations.sending || conversations.replying) return;
+    if (images.length && attachments.vision === 'no') return;
     following = true;
-    if (await conversations.send(text)) {
+    if (await conversations.send(text, images, t('images.title'))) {
+      attachments.clear();
       // Lo enviado sale de su chat, aunque ya se esté mirando otro.
       if (chat === text) chat = '';
       for (const [id, kept] of unsent) if (kept === text) unsent.delete(id);
@@ -638,7 +663,9 @@
 
   <main bind:this={viewport}>
     {#if currentView === 'chat'}
-      <section class="chat" aria-label={t('panel.chat')}>
+      <section class="chat" aria-label={t('panel.chat')}
+        ondragover={(event) => { if (native && event.dataTransfer?.types.includes('Files')) event.preventDefault(); }}
+        ondrop={(event) => attachFrom(event, event.dataTransfer)}>
         <WorkflowPauses />
         <p class="sr-only" role="status" data-testid="panel:announce">{conversations?.replying ? t('conv.thinking') : announced}</p>
         <div class="messages-scroll" bind:this={scroller} onscroll={scrolled}>
@@ -668,10 +695,17 @@
                     <ResolutionCard resolution={resolutionOf(message.content)!} />
                   {:else if answersOf(message.content)}
                     <AnswerCard answers={answersOf(message.content)!} />
-                  {:else if /(^|\n) {0,3}(`{3,}|~{3,})/.test(message.content)}
-                    <div class="content md"><Markdown source={message.content} copyCode /></div>
                   {:else}
-                    <p class="content">{message.content}</p>
+                    {const sent = $derived(splitImages(message.content))}
+                    {#if sent.images.length && conversations?.selected}
+                      <MessageImages conversationId={conversations.selected} images={sent.images}
+                        onagain={(image) => void attachments.add([image])} />
+                    {/if}
+                    {#if /(^|\n) {0,3}(`{3,}|~{3,})/.test(sent.text)}
+                      <div class="content md"><Markdown source={sent.text} copyCode /></div>
+                    {:else if sent.text}
+                      <p class="content">{sent.text}</p>
+                    {/if}
                   {/if}
                   {#if message}
                     <div class="bubble-tools">
@@ -745,11 +779,17 @@
               data-testid="panel:command-stop" onclick={stopCommand}><Icon name="stop" size={14} /></button>
           </p>
         {/if}
+        <AttachmentStrip {attachments} />
         <form class="composer" onsubmit={sendMessage}>
           <label class="sr-only" for="chat-input">{t('conv.placeholder')}</label>
           <textarea id="chat-input" bind:this={chatField} bind:value={chat} rows="1"
-            placeholder={t('conv.placeholder')} onkeydown={composerKey}></textarea>
+            placeholder={t('conv.placeholder')} onkeydown={composerKey}
+            onpaste={(event) => attachFrom(event, event.clipboardData)}></textarea>
           {#if native}
+            <input type="file" accept="image/*" multiple hidden bind:this={picker} data-testid="panel:attach-input"
+              onchange={(event) => { void attachments.add([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ''; }} />
+            <button type="button" class="icon-btn" data-testid="panel:attach" title={t('images.attach')} aria-label={t('images.attach')}
+              onclick={() => picker?.click()}><Icon name="image" /></button>
             {#if listenPrefs.wakePhrase.trim() || listener.handsFree}
               <button type="button" class="icon-btn" class:listening={listener.handsFree} data-testid="panel:chat-listen"
                 title={listener.handsFree ? t('voice.listenOff') : t('voice.listenOn', { phrase: listenPrefs.wakePhrase })}
@@ -770,7 +810,7 @@
               data-testid="panel:chat-stop" onclick={() => conversations?.cancelReply()}><Icon name="stop" /></button>
           {:else}
             <button class="icon-btn solid" title={t('conv.send')} aria-label={t('conv.send')} data-testid="panel:chat-send"
-              disabled={!chat.trim() || conversations?.sending}><Icon name="send" /></button>
+              disabled={(!chat.trim() && !attachments.items.length) || (attachments.items.length > 0 && attachments.vision === 'no') || conversations?.sending}><Icon name="send" /></button>
           {/if}
         </form>
         {#if native}

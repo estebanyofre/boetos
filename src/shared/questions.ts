@@ -118,6 +118,28 @@ export function splitBlocks(content: string): (string | BlockSegment)[] {
   return out;
 }
 
+/** Imagen adjunta a un mensaje de la persona. */
+export type ImageRef = { id: string; mime: string };
+
+/**
+ * El texto de un mensaje sin su bloque de imágenes, y las que nombra. Como en el host
+ * (`chat_images.rs`), solo cuenta un bloque que cierra el mensaje.
+ */
+export function splitImages(content: string): { text: string; images: ImageRef[] } {
+  const match = /```boetos-images\n(.*)\n```\s*$/.exec(content);
+  if (match) {
+    try {
+      const images = (JSON.parse(match[1]) as { images?: ImageRef[] }).images;
+      if (Array.isArray(images) && images.every((image) => isText(image?.id) && isText(image.mime))) {
+        return { text: content.slice(0, match.index).trimEnd(), images };
+      }
+    } catch {
+      /* un bloque ilegible se deja como texto */
+    }
+  }
+  return { text: content, images: [] };
+}
+
 /** Primer bloque de preguntas de un mensaje, si lo tiene. */
 export function questionsOf(content: string): QuestionBlock | undefined {
   for (const segment of splitBlocks(content)) if (typeof segment !== 'string' && segment.kind === 'questions') return segment.block;
@@ -146,6 +168,8 @@ export function answersOf(content: string): AnswerBlock | undefined {
  * (las preguntas) o por una lista corta (las respuestas), sin JSON.
  */
 export function blocksAsText(content: string): string {
+  const { text, images } = splitImages(content);
+  if (images.length) return [blocksAsText(text), `[img × ${images.length}]`].filter(Boolean).join('\n');
   return splitBlocks(content).map((segment) => {
     if (typeof segment === 'string') return segment;
     if (segment.kind === 'questions') return segment.block.questions.map((q) => q.question).join('\n');
