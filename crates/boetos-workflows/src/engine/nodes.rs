@@ -4,16 +4,18 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
-    sync::atomic::Ordering,
+    sync::Arc,
 };
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 
 use super::{
     exec::{Ctx, RunShared},
     files,
-    host::{HttpRequest, LlmRequest, check_domain},
+    host::{HttpRequest, LlmFailure, LlmRequest, check_domain},
+    store::TokenRequest,
     util,
 };
 use crate::{engine::Inner, model::Workflow};
@@ -228,7 +230,6 @@ pub(super) async fn run(
             Ok(Done::of(json!({"message": message, "level": level}))
                 .note(format!("[{level}] {message}")))
         }
-        "llm.call" => llm_node(env, params, key).await,
         kind if kind.starts_with("file.") => file_node(env, kind, params).await,
         "mcp.call" | "mcp.query" => mcp_node(env, kind, params, key).await,
         "mcp.read_resource" => {
@@ -448,67 +449,96 @@ fn regex_node(params: &Value) -> Result<Done, String> {
     Ok(Done::of(output))
 }
 
-async fn llm_node(env: &Env<'_>, params: &Value, key: &str) -> Result<Done, String> {
-    // La consulta del consumo, la llamada y su registro no pueden cruzarse
-    // con otra llamada. También abarca las ramas y los sub-workflows.
-    let _gate = env.inner.llm_gate.lock().await;
-    let budget = env
-        .def
-        .permissions
-        .llm
-        .max_tokens_per_run
-        .min(env.shared.token_budget);
-    let used = env.shared.tokens.load(Ordering::Relaxed);
-    if used >= budget {
-        return Err(format!(
-            "se agotó el presupuesto de {budget} tokens del run"
-        ));
-    }
-    let day_ago = super::now_secs().saturating_sub(24 * 3600);
-    let usage = env
-        .inner
-        .runs
-        .usage_since(&env.shared.workflow_id, day_ago)
-        .await
-        .map_err(|_| "no se pudo leer el consumo diario")?;
-    let daily_remaining = env
-        .inner
-        .limits
-        .max_tokens_per_day
-        .saturating_sub(usage.tokens);
-    if daily_remaining == 0 {
-        return Err("se agotó el tope diario de tokens".into());
-    }
-    let remaining = (budget - used).min(daily_remaining);
-    let max_tokens = params
-        .get("max_tokens")
-        .and_then(Value::as_u64)
-        .map_or(remaining, |asked| asked.min(remaining));
+/// Runs `llm.call` with its acquired slot. The owner of the reservation survives
+/// a dropped node future so a cancellation cannot lose track of a committed charge.
+/// Returns the model result or a node error suitable for the run trace.
+pub(super) async fn llm_node(
+    env: &Env<'_>,
+    params: &Value,
+    key: &str,
+    permit: OwnedSemaphorePermit,
+) -> Result<Done, String> {
     let schema = params.get("output_schema").cloned();
-    let request = LlmRequest {
+    let mut request = LlmRequest {
         prompt: need(params, "prompt")?.to_owned(),
         system: text(params, "system").map(str::to_owned),
         model: text(params, "model").map(str::to_owned),
-        max_tokens: Some(u32::try_from(max_tokens).unwrap_or(u32::MAX)),
+        max_tokens: None,
         output_schema: schema.clone(),
     };
-    let reply = env.inner.host.llm(key, request).await?;
-    let tokens = reply.input_tokens.saturating_add(reply.output_tokens);
-    let total = used.saturating_add(tokens);
-    env.shared.tokens.store(total, Ordering::Relaxed);
-    env.inner
-        .runs
-        .set_tokens(&env.shared.run_id, total)
+    let runs = Arc::clone(&env.inner.runs);
+    let host = Arc::clone(&env.inner.host);
+    let input = host.llm_input_bound(&request);
+    let key = key.to_owned();
+    let reservation = TokenRequest {
+        key: uuid::Uuid::new_v4().to_string(),
+        run_id: env.shared.run_id.clone(),
+        at: super::now_secs(),
+        input,
+        max_output: params
+            .get("max_tokens")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(u32::MAX),
+        run_limit: env
+            .def
+            .permissions
+            .llm
+            .max_tokens_per_run
+            .min(env.shared.token_budget),
+        daily_limit: env.inner.limits.max_tokens_per_day,
+    };
+    let (mut send, receive) = oneshot::channel();
+    tokio::spawn(async move {
+        let _permit = permit;
+        if send.is_closed() {
+            return;
+        }
+        let reservation_key = reservation.key.clone();
+        let result = async {
+            let cap = runs.reserve_tokens(reservation).await
+                .map_err(|_| "no se pudo reservar el presupuesto de tokens")??;
+            request.max_tokens = Some(cap);
+            let mut dispatched = false;
+            let reply = tokio::select! {
+                biased;
+                () = send.closed() => {
+                    let message = "se canceló la llamada al modelo".into();
+                    Err(if dispatched { LlmFailure::UnknownUsage(message) } else { LlmFailure::NotSent(message) })
+                }
+                reply = async {
+                    dispatched = true;
+                    host.llm(&key, request).await
+                } => reply,
+            };
+            let reply = match reply {
+                Ok(reply) => reply,
+                Err(LlmFailure::UnknownUsage(message)) => return Err(message),
+                Err(LlmFailure::NotSent(message)) => {
+                    runs.settle_tokens(&reservation_key, 0).await
+                        .map_err(|_| "no se pudo devolver la reserva de tokens")?;
+                    return Err(message);
+                }
+            };
+            let charged = input + u64::from(cap);
+            let tokens = if let Some((actual_input, actual_output)) = reply.usage {
+                let actual = actual_input.saturating_add(actual_output);
+                if actual > charged || actual_output > u64::from(cap) {
+                    return Err("la respuesta del modelo superó el presupuesto reservado".into());
+                }
+                runs.settle_tokens(&reservation_key, actual).await
+                    .map_err(|_| "no se pudo guardar el consumo de tokens")?;
+                actual
+            } else {
+                charged
+            };
+            Ok((reply, tokens))
+        }.await;
+        let _ = send.send(result);
+    });
+    let (reply, tokens) = receive
         .await
-        .map_err(|_| "no se pudo guardar el consumo")?;
-    if total > budget {
-        return Err(format!(
-            "la respuesta superó el presupuesto de {budget} tokens del run"
-        ));
-    }
-    if tokens > daily_remaining {
-        return Err("la respuesta superó el tope diario de tokens".into());
-    }
+        .map_err(|_| "se interrumpió la llamada al modelo")??;
     let output = match schema {
         Some(schema) => {
             let value = parse_model_json(&reply.text)?;

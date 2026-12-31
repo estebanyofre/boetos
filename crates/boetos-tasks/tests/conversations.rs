@@ -39,6 +39,12 @@ async fn sqlite_keeps_messages_in_order_after_reopening() {
         .map(|m| (m.ordinal, m.content.as_str()))
         .collect();
     assert_eq!(texts, [(1, "one"), (2, "two"), (3, "three")]);
+    assert_eq!(store.recent_messages(&id, 2).await.unwrap(), messages[1..]);
+    assert!(store.recent_messages(&id, 0).await.unwrap().is_empty());
+    assert!(matches!(
+        store.recent_messages("missing", 0).await,
+        Err(RepositoryError::NotFound)
+    ));
 }
 
 /// Fijar una conversación la sube al principio y sobrevive a reabrir la base.

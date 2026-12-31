@@ -21,6 +21,7 @@ use crate::{
 
 /// El workflow que la ventana debe abrir (`{id}`), para una ventana ya cargada.
 pub const WORKFLOWS_OPEN_EVENT: &str = "workflows_open";
+const WORKFLOWS_VISIBILITY_EVENT: &str = "workflows_visibility";
 
 const MIN_WIDTH: u32 = 720;
 const MIN_HEIGHT: u32 = 480;
@@ -123,17 +124,21 @@ fn build(app: &AppHandle, target: Option<&str>) -> tauri::Result<WebviewWindow> 
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             save_placement(&closing);
-            report(closing.hide());
+            report(closing.hide().and_then(|()| {
+                closing.emit_to(WORKFLOWS_LABEL, WORKFLOWS_VISIBILITY_EVENT, false)
+            }));
         }
     });
     Ok(window)
 }
 
+/// Shows the native window and tells a retained WebView to refresh its projection.
 fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
     window.show()?;
     if window.is_minimized()? {
         window.unminimize()?;
     }
+    window.emit_to(WORKFLOWS_LABEL, WORKFLOWS_VISIBILITY_EVENT, true)?;
     window.set_focus()
 }
 
@@ -143,6 +148,7 @@ fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
 /// fragmento de la URL, porque su página todavía no escucha eventos.
 pub fn open(app: &AppHandle, target: Option<&str>) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(WORKFLOWS_LABEL) {
+        reveal(&window)?;
         if let Some(id) = target {
             window.emit_to(
                 WORKFLOWS_LABEL,
@@ -150,7 +156,7 @@ pub fn open(app: &AppHandle, target: Option<&str>) -> tauri::Result<()> {
                 serde_json::json!({ "id": id }),
             )?;
         }
-        return reveal(&window);
+        return Ok(());
     }
     let app = app.clone();
     let target = target.map(str::to_owned);

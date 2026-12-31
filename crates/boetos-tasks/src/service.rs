@@ -16,8 +16,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     ActivityEvent, ActivitySnapshot, AttemptMetadata, AttemptState, ErrorCode, ExecutionObserver,
     ExecutionOutcome, ExecutionRequest, Registration, RepositoryError, Stage, StartTaskInput,
-    StartedTask, StreamChunk, Task, TaskExecutor, TaskStore, Transition, executor::Observation,
-    repository::storage,
+    StartedTask, StreamChunk, Task, TaskExecutor, TaskHistoryCursor, TaskStore, Transition,
+    executor::Observation, repository::storage,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -108,6 +108,14 @@ impl TaskService {
 
     pub async fn get_activity(&self) -> Result<ActivitySnapshot, RepositoryError> {
         self.0.store.snapshot().await
+    }
+
+    /// Reads the next older history page before `before`, propagating repository errors.
+    pub async fn history_before(
+        &self,
+        before: TaskHistoryCursor,
+    ) -> Result<ActivitySnapshot, RepositoryError> {
+        self.0.store.task_history_before(before).await
     }
 
     pub async fn get_task(&self, task_id: &str) -> Result<Option<Task>, RepositoryError> {

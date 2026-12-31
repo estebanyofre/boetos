@@ -692,7 +692,7 @@ mod tests {
         Catalog, MemoryWorkflowStore, SaveWorkflow, WorkflowOrigin, WorkflowStatus, WorkflowStore,
         engine::{
             Engine, EngineLimits, MemoryRunStore, RunState, RunStore,
-            host::{LlmReply, LlmRequest, NodeHost},
+            host::{LlmFailure, LlmReply, LlmRequest, NodeHost},
             scheduler::{MemorySchedulerStore, SchedulerConfig},
         },
     };
@@ -732,8 +732,8 @@ mod tests {
         async fn show_in_panel(&self, _key: &str, _title: &str, _body: &str) -> Result<(), String> {
             Err("sin panel en la prueba".into())
         }
-        async fn llm(&self, _key: &str, _request: LlmRequest) -> Result<LlmReply, String> {
-            Err("sin proveedor en la prueba".into())
+        async fn llm(&self, _key: &str, _request: LlmRequest) -> Result<LlmReply, LlmFailure> {
+            Err(LlmFailure::NotSent("sin proveedor en la prueba".into()))
         }
     }
 

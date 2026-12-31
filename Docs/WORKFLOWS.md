@@ -66,6 +66,14 @@ Una sola instancia, creada al abrirla por primera vez desde el panel, la bandeja
 
 ## Límites conocidos
 
+`llm.call` admite hasta cuatro llamadas simultáneas globales por defecto
+(`EngineLimits::max_parallel_llm`). El cupo no consume el plazo del nodo, pero
+sí el del run. Cada llamada reserva entrada y salida antes de enviar; los
+topes del run y de las últimas 24 horas del workflow incluyen lo reservado
+por otras llamadas. Si no se conoce el consumo tras un envío, se cobra la
+reserva completa. Véanse el [ADR de reservas](adr/0026-reservas-durables-de-tokens-de-workflows.md)
+y las [mediciones de rendimiento](PERFORMANCE.md#tk-203-tareas-chat-y-workflows).
+
 - `flow.join` con `mode: any` espera a que terminen todas las ramas.
 - `flow.wait_for_event` vive en memoria: un reinicio interrumpe el run.
 - El contador de disparos por hora vuelve a cero al reiniciar.

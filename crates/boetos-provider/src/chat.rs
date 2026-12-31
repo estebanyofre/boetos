@@ -550,27 +550,35 @@ fn parse_event(
                     .collect()
             })
             .unwrap_or_default();
-        let usage = json["usageMetadata"].as_object().map(|u| TokenUsage {
-            input_tokens: u
-                .get("promptTokenCount")
+        let usage = json["usageMetadata"].as_object().and_then(|u| {
+            let input_tokens = u.get("promptTokenCount")?.as_u64()?;
+            let output_tokens = u
+                .get("totalTokenCount")
                 .and_then(Value::as_u64)
-                .unwrap_or(0),
-            output_tokens: u
-                .get("candidatesTokenCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+                .and_then(|total| total.checked_sub(input_tokens))
+                .or_else(|| {
+                    let candidates = u.get("candidatesTokenCount")?.as_u64()?;
+                    let thoughts = u
+                        .get("thoughtsTokenCount")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    candidates.checked_add(thoughts)
+                })?;
+            Some(TokenUsage {
+                input_tokens,
+                output_tokens,
+            })
         });
         Ok(((!text.is_empty()).then_some(text), usage))
     } else {
         let text = json["choices"][0]["delta"]["content"]
             .as_str()
             .filter(|t| !t.is_empty());
-        let usage = json["usage"].as_object().map(|u| TokenUsage {
-            input_tokens: u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
-            output_tokens: u
-                .get("completion_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+        let usage = json["usage"].as_object().and_then(|u| {
+            Some(TokenUsage {
+                input_tokens: u.get("prompt_tokens")?.as_u64()?,
+                output_tokens: u.get("completion_tokens")?.as_u64()?,
+            })
         });
         Ok((text.map(str::to_owned), usage))
     }

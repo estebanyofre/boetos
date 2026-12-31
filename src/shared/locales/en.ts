@@ -101,6 +101,7 @@ export const en: Record<MessageKey, string> = {
   'error.unavailable': 'The system credential store is not available.',
 
   'history.title': 'History',
+  'history.older': 'Load older tasks',
   'history.empty': 'There are no tasks yet.',
   'history.attempts': '{n} attempts',
   'attempts.aria': 'Previous attempts',

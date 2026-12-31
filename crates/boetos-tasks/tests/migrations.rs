@@ -7,7 +7,9 @@ use rusqlite::Connection;
 /// Devuelve `db` a las columnas de planificación de la versión 28 para probar la migración real.
 fn remove_schedule_admission(db: &Connection) {
     db.execute_batch(
-        "ALTER TABLE agent_trigger DROP COLUMN pending_at;
+        "DROP TABLE workflow_llm_charge;
+         DROP INDEX task_by_creation;
+         ALTER TABLE agent_trigger DROP COLUMN pending_at;
          ALTER TABLE agent_trigger DROP COLUMN pending_until;
          ALTER TABLE agent_trigger DROP COLUMN pending_reason;
          ALTER TABLE agent_trigger DROP COLUMN last_skip_at;
@@ -248,7 +250,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
 }
 
 #[tokio::test]
@@ -287,7 +289,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
 }
 
 #[tokio::test]
@@ -327,7 +329,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
 }
 
 #[tokio::test]
@@ -426,7 +428,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

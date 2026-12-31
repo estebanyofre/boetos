@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -64,7 +64,6 @@ pub(crate) struct RunShared {
     /// Cupo simultáneo del planificador que el run cede mientras espera a la persona; `None`
     /// si no ocupa ninguno.
     pub parked: Option<Parked>,
-    pub tokens: AtomicU64,
     pub workflow_id: String,
     pub token_budget: u64,
     pub seq: AtomicU32,
@@ -195,7 +194,6 @@ pub(crate) async fn probe(
         state_lock: tokio::sync::Mutex::new(()),
         waiting_since: HashMap::new(),
         parked: None,
-        tokens: AtomicU64::new(0),
         workflow_id: def.id.clone(),
         token_budget: 0,
         seq: AtomicU32::new(0),
@@ -1188,11 +1186,27 @@ impl<'a> Walker<'a> {
                 })
                 .await?;
             }
+            let execute = async {
+                if spec.type_id == "llm.call" {
+                    // Waiting for a slot still counts against the run's deadline,
+                    // but the node's own timeout starts only after admission.
+                    let Ok(permit) = Arc::clone(&self.inner.llm_slots).acquire_owned().await else {
+                        return Ok(Err("no se pudo obtener un cupo del modelo".into()));
+                    };
+                    timeout(node_timeout, nodes::llm_node(&env, &params, &key, permit)).await
+                } else {
+                    timeout(
+                        node_timeout,
+                        nodes::run(&env, &spec.type_id, &params, ctx, &key),
+                    )
+                    .await
+                }
+            };
             let result = tokio::select! {
                 biased;
                 () = self.shared.cancel.cancelled() => return Err(Abort::Cancelled),
                 () = self.shared.clock.wait() => return Err(Abort::TimedOut),
-                r = timeout(node_timeout, nodes::run(&env, &spec.type_id, &params, ctx, &key)) => r,
+                r = execute => r,
             };
             let outcome: Result<Done, String> = match result {
                 Ok(done) => done,

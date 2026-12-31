@@ -2,6 +2,44 @@
 
 Boetos debe poder quedar abierto todo el día sin notarse, responder al instante al atajo y animar con fluidez. Este documento fija **hipótesis iniciales** que la fase 0 debe medir; no son compromisos hasta que se acuerden con datos (PERF-01). PERF-02 convierte los presupuestos acordados en controles de CI.
 
+## TK #203: tareas, chat y workflows
+
+Equipo: AMD Ryzen 7 4800H, Windows (build 26300), Rust 1.100.0, Node 24.21.0.
+La referencia es `9c14150` (TK #204). Cada prueba usa su propia base de
+datos temporal. Se miden 30 muestras tras cinco lecturas de calentamiento;
+el p95 es la muestra 29, ordenada de menor a mayor. No se usa la
+configuración ni el proveedor de la persona.
+
+1. Desde la raíz, ejecutar `cargo test --release -p boetos-tasks --test perf_203 --locked -- --ignored --nocapture`.
+   La prueba prepara lotes de 100 y 5.000 tareas completas con resultado y
+   un chat del mismo tamaño, con mensajes sintéticos de 272 bytes. Mide la
+   lectura y materialización en SQLite/WAL del snapshot y del contexto del chat.
+   Para la referencia se usa `messages()` y se toma la última ventana de 40
+   mensajes en memoria; después se usa `recent_messages(40)`.
+2. Con Boetos cerrado, correr `npm run build`, `cargo build -p boetos --features custom-protocol --locked`
+   y `python tests/e2e/perf_203.py`. Mide `get_activity` hasta la recepción en el
+   WebView2 y, por separado, el botón Actividad hasta que aparece su campo de
+   objetivo. Este botón muestra los runs del agente: no espera el historial
+   de revisiones, que se lee por páginas en la vista de revisión.
+
+Tiempos en ms (mediana / p95):
+
+| Operación | Datos | Antes | Después |
+|---|---:|---:|---:|
+| Snapshot SQLite | 100 tareas | 0,863 / 1,308 | 0,546 / 0,771 |
+| Snapshot SQLite | 5.000 tareas | 41,894 / 50,753 | 1,047 / 1,234 |
+| Contexto SQLite | 100 mensajes | 0,243 / 0,331 | 0,229 / 0,310 |
+| Contexto SQLite | 5.000 mensajes | 7,758 / 9,038 | 0,198 / 0,295 |
+| `get_activity` en WebView2 | 5.000 tareas | 236,100 / 255,500 | Pendiente |
+| Abrir Actividad en WebView2 | 5.000 tareas | 6,350 / 7,700 | Pendiente |
+
+El snapshot inicial incluye 50 tareas recientes y cualquier tarea activa más
+antigua. SQLite usa un índice de fecha e id y lee juntos los intentos de las
+tareas seleccionadas. El historial anterior sigue accesible con «Cargar
+tareas anteriores», en páginas de 50. El contexto del modelo lee los últimos
+40 mensajes por ordinal. La lista de workflows trae un resumen de su último
+run; ocultar la ventana suspende sus relecturas hasta mostrarla otra vez.
+
 ## Hipótesis iniciales
 
 | Escenario / métrica | Hipótesis | Cómo se mide |

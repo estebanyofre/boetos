@@ -15,6 +15,7 @@ pub struct LlmRequest {
     pub system: Option<String>,
     /// Vacío = el modelo configurado.
     pub model: Option<String>,
+    /// Provider output cap in tokens; the engine sets it after reserving the input.
     pub max_tokens: Option<u32>,
     /// JSON Schema de la respuesta. El motor valida lo que vuelve.
     pub output_schema: Option<Value>,
@@ -24,8 +25,17 @@ pub struct LlmRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LlmReply {
     pub text: String,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
+    /// Confirmed input and output counts. Missing counts keep the full reservation.
+    pub usage: Option<(u64, u64)>,
+}
+
+/// Whether a failed host call may have reached a provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LlmFailure {
+    /// Validation or configuration rejected the call before sending it.
+    NotSent(String),
+    /// The request may have been processed; the full reservation still counts.
+    UnknownUsage(String),
 }
 
 /// Resultado de una herramienta MCP o de la lectura de un recurso.
@@ -137,8 +147,22 @@ pub trait NodeHost: Send + Sync {
     async fn speak(&self, key: &str, text: &str) -> Result<(), String>;
     /// Deja un chat nuevo en el panel con un aviso.
     async fn show_in_panel(&self, key: &str, title: &str, body: &str) -> Result<(), String>;
+    /// Bounds input tokens for `request` before sending it. The default covers
+    /// byte-based tokenization and allows for the chat template and schema prompt.
+    fn llm_input_bound(&self, request: &LlmRequest) -> u64 {
+        let system_bytes = request.system.as_ref().map_or(0, String::len);
+        let schema_bytes = request
+            .output_schema
+            .as_ref()
+            .map_or(0, |schema| schema.to_string().len());
+        (request.prompt.len() as u64)
+            .saturating_add(system_bytes as u64)
+            .saturating_add(schema_bytes as u64)
+            .saturating_add(128)
+    }
     /// Consulta al modelo. El contenido sale hacia el proveedor configurado.
-    async fn llm(&self, key: &str, request: LlmRequest) -> Result<LlmReply, String>;
+    /// The host must respect the input bound and set the provider output cap.
+    async fn llm(&self, key: &str, request: LlmRequest) -> Result<LlmReply, LlmFailure>;
 
     /// Llama a la herramienta `tool` del servidor MCP `server` (ambos fijos en
     /// la definición). El host exige el permiso «siempre» de esa herramienta.

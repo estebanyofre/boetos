@@ -67,8 +67,14 @@ impl NodeHost for Host {
         Ok(())
     }
 
-    async fn llm(&self, _key: &str, _request: LlmRequest) -> Result<LlmReply, String> {
-        Err("sin modelo en las pruebas".into())
+    async fn llm(
+        &self,
+        _key: &str,
+        _request: LlmRequest,
+    ) -> Result<LlmReply, boetos_workflows::engine::LlmFailure> {
+        Err(boetos_workflows::engine::LlmFailure::NotSent(
+            "sin modelo en las pruebas".into(),
+        ))
     }
 
     async fn mcp_call(

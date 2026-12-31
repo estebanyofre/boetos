@@ -5,15 +5,15 @@ use crate::clock::unix_now;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
+use boetos_provider::{CancellationToken, ChatMessage, ChatRole, ProviderKind};
 use boetos_tasks::sends_to_others;
 use boetos_tasks::{AGENT_PROFILE_ID, CatalogItem, GatewayError, SqliteRepository};
 use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
     WorkflowStatus, WorkflowStore,
     engine::{
-        HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, NodeHost, RunState, RunStore,
-        StepState,
+        HttpReply, HttpRequest, LlmFailure, LlmReply, LlmRequest, McpReply, NodeHost, RunState,
+        RunStore, StepState,
         host::check_domain,
         scheduler::{Scheduler, SchedulerStore, TICK_SECS},
     },
@@ -141,8 +141,20 @@ impl NodeHost for DesktopWorkflowHost {
             .ok_or_else(|| "no se pudo guardar el chat".into())
     }
 
-    async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, String> {
-        let provider = self.0.state::<ChatService>().provider().await?;
+    /// Sends only calls for which the configured API accepts a completion cap.
+    /// A missing provider or cap fails before sending; transport errors have unknown usage.
+    async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, LlmFailure> {
+        let provider = self
+            .0
+            .state::<ChatService>()
+            .provider()
+            .await
+            .map_err(|error| LlmFailure::NotSent(error.into()))?;
+        if provider.kind == ProviderKind::ChatGpt {
+            return Err(LlmFailure::NotSent(
+                "la sesión de ChatGPT no admite un tope de salida para llm.call".into(),
+            ));
+        }
         let mut messages = Vec::new();
         if let Some(content) = request.system {
             messages.push(ChatMessage {
@@ -167,38 +179,29 @@ impl NodeHost for DesktopWorkflowHost {
             request.model.as_deref().unwrap_or(&provider.model),
             &messages,
             &CancellationToken::new(),
-            request.max_tokens.ok_or("falta el presupuesto de salida")?,
+            request
+                .max_tokens
+                .ok_or_else(|| LlmFailure::NotSent("falta el presupuesto de salida".into()))?,
         )
         .await;
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
                 provider.rejected(error).await;
-                return Err(crate::chat_ipc::account_code(provider.kind, error.code()).into());
+                return Err(LlmFailure::UnknownUsage(
+                    crate::chat_ipc::account_code(provider.kind, error.code()).into(),
+                ));
             }
         };
-        // Los compatibles pueden omitir el consumo. En ese caso usamos un
-        // estimado conservador por bytes y no registramos el contenido en logs.
-        let (input_tokens, output_tokens) = reply.usage.map_or_else(
-            || {
-                (
-                    messages
-                        .iter()
-                        .map(|message| message.content.len() as u64)
-                        .sum(),
-                    reply.text.len() as u64,
-                )
-            },
-            |usage| (usage.input_tokens, usage.output_tokens),
-        );
         let text = match provider.secret.as_ref() {
             Some(secret) => reply.text.replace(secret.as_str(), "[credencial omitida]"),
             None => reply.text,
         };
         Ok(LlmReply {
             text,
-            input_tokens,
-            output_tokens,
+            usage: reply
+                .usage
+                .map(|usage| (usage.input_tokens, usage.output_tokens)),
         })
     }
 
@@ -672,9 +675,19 @@ pub async fn workflow_manage(
             triggers.insert(item.id.clone(), record.definition.triggers);
         }
     }
+    let last_runs = db
+        .latest_run_states()
+        .await
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|(id, (state, started_at))| {
+            (id, crate::contract::WorkflowLatestRun { state, started_at })
+        })
+        .collect();
     Ok(WorkflowView::List {
         workflows,
         triggers,
+        last_runs,
     })
 }
 

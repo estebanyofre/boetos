@@ -30,7 +30,7 @@ use std::{
     panic::AssertUnwindSafe,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -38,13 +38,15 @@ use std::{
 use futures_util::FutureExt;
 use serde_json::{Value, json};
 use tokio::{
-    sync::{Mutex, broadcast, mpsc, oneshot},
+    sync::{Mutex, Semaphore, broadcast, mpsc, oneshot},
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
 
-pub use host::{HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, NodeHost};
-pub use store::{MemoryRunStore, RunRecord, RunState, RunStore, StepRecord, StepState, Usage};
+pub use host::{HttpReply, HttpRequest, LlmFailure, LlmReply, LlmRequest, McpReply, NodeHost};
+pub use store::{
+    MemoryRunStore, RunRecord, RunState, RunStore, StepRecord, StepState, TokenRequest, Usage,
+};
 
 use crate::{
     catalog::Catalog,
@@ -68,6 +70,8 @@ pub struct EngineLimits {
     pub max_runs_per_day: u32,
     /// Tokens por workflow en las últimas 24 horas.
     pub max_tokens_per_day: u64,
+    /// Model requests in flight across all workflows (minimum one).
+    pub max_parallel_llm: usize,
 }
 
 impl Default for EngineLimits {
@@ -78,6 +82,7 @@ impl Default for EngineLimits {
             max_steps: 5_000,
             max_runs_per_day: 500,
             max_tokens_per_day: 500_000,
+            max_parallel_llm: 4,
         }
     }
 }
@@ -231,7 +236,7 @@ pub(crate) struct Inner {
     pub(crate) limits: EngineLimits,
     pub(crate) expr: Expressions,
     slots: Mutex<HashMap<String, Slot>>,
-    llm_gate: Mutex<()>,
+    llm_slots: Arc<Semaphore>,
     /// Serializa leer y escribir el estado en `flow.throttle` y `data.dedupe`.
     pub(crate) state_gate: Mutex<()>,
     /// Eventos de la app, para los nodos `flow.wait_for_event` en espera.
@@ -342,6 +347,9 @@ impl Engine {
     ) -> Self {
         let (events, _) = broadcast::channel(256);
         let (finished, finished_rx) = mpsc::unbounded_channel();
+        let llm_slots = Arc::new(Semaphore::new(
+            limits.max_parallel_llm.clamp(1, Semaphore::MAX_PERMITS),
+        ));
         Self {
             inner: Arc::new(Inner {
                 workflows,
@@ -351,7 +359,7 @@ impl Engine {
                 limits,
                 expr: Expressions::new(),
                 slots: Mutex::new(HashMap::new()),
-                llm_gate: Mutex::new(()),
+                llm_slots,
                 state_gate: Mutex::new(()),
                 app_events: broadcast::channel(64).0,
                 pending: std::sync::Mutex::default(),
@@ -1201,7 +1209,6 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         state_lock: Mutex::new(()),
         waiting_since,
         parked: holds_permit.then(|| exec::Parked::new(Arc::clone(&inner.parked))),
-        tokens: AtomicU64::new(run.tokens),
         workflow_id: def.id.clone(),
         token_budget: def.permissions.llm.max_tokens_per_run,
         seq: AtomicU32::new(first_seq),
@@ -1233,7 +1240,6 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         // La espera se abandonó sin respuesta: que no quede abierta en la traza.
         close_waiting(&inner, &run.id).await;
     }
-    run.tokens = shared.tokens.load(std::sync::atomic::Ordering::Relaxed);
     run.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     run.ended_at = Some(now_secs());
     match result {
@@ -1267,6 +1273,9 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         }
     }
     let _ = inner.runs.update_run(&run).await;
+    if let Ok(Some(saved)) = inner.runs.get_run(&run.id).await {
+        run.tokens = saved.tokens;
+    }
     inner.emit(&run.workflow_id, &run.id);
     inner.announce(&run);
     run

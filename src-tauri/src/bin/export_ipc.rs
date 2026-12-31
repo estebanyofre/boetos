@@ -13,7 +13,7 @@ use boetos::review_executor::{
 };
 use boetos_tasks::{
     ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ErrorCode, EventType, Stage,
-    StartTaskInput, StartedTask, StreamChunk, Task, TaskResult,
+    StartTaskInput, StartedTask, StreamChunk, Task, TaskHistoryCursor, TaskResult,
 };
 use contract::AvatarScaleEvent;
 use contract::ConversationIpcError;
@@ -94,6 +94,7 @@ fn main() -> io::Result<()> {
         contract::WorkflowAction::decl(&config),
         contract::WorkflowSummaryView::decl(&config),
         contract::WorkflowProposalView::decl(&config),
+        contract::WorkflowLatestRun::decl(&config),
         contract::WorkflowView::decl(&config),
         contract::WorkflowRunInput::decl(&config),
         contract::WorkflowStarted::decl(&config),
@@ -134,6 +135,7 @@ fn main() -> io::Result<()> {
         boetos_tasks::AttemptMetadata::decl(&config),
         Attempt::decl(&config),
         Task::decl(&config),
+        TaskHistoryCursor::decl(&config),
         ActivitySnapshot::decl(&config),
         ActivityEvent::decl(&config),
         StreamChunk::decl(&config),
