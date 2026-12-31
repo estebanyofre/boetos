@@ -12,8 +12,9 @@ use boetos::review_executor::{
     ReviewValidationWarning,
 };
 use boetos_tasks::{
-    ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ErrorCode, EventType, Stage,
-    StartTaskInput, StartedTask, StreamChunk, Task, TaskHistoryCursor, TaskResult,
+    ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ConversationMatch, ErrorCode,
+    EventType, Stage, StartTaskInput, StartedTask, StreamChunk, Task, TaskHistoryCursor,
+    TaskResult,
 };
 use contract::AvatarScaleEvent;
 use contract::ConversationIpcError;
@@ -159,6 +160,7 @@ fn main() -> io::Result<()> {
         boetos_tasks::MessageRole::decl(&config),
         boetos_tasks::Message::decl(&config),
         ConversationIpcError::decl(&config),
+        ConversationMatch::decl(&config),
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),
         CatalogEntryView::decl(&config),

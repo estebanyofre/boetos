@@ -48,7 +48,7 @@
   {:else if segment.kind === 'change'}
     <ChangeCard block={segment.block} onundo={running ? undefined : onundo} />
   {:else}
-    <div class="md"><Markdown source={segment.text}/></div>
+    <div class="md"><Markdown source={segment.text} copyCode={!running}/></div>
   {/if}
 {/each}
 

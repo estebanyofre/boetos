@@ -494,6 +494,23 @@ impl ConversationRepository for MemoryRepository {
         Ok(all)
     }
 
+    /// Valida el título y cambia solo ese campo; devuelve el chat o `NotFound`.
+    async fn rename_conversation(
+        &self,
+        conversation_id: &str,
+        title: &str,
+    ) -> Result<Conversation, RepositoryError> {
+        let title = validate_title(title)?;
+        let mut data = self.data.lock().map_err(storage)?;
+        let found = data
+            .conversations
+            .iter_mut()
+            .find(|c| c.id == conversation_id)
+            .ok_or(RepositoryError::NotFound)?;
+        found.title = title;
+        Ok(found.clone())
+    }
+
     async fn set_conversation_pinned(
         &self,
         conversation_id: &str,
@@ -580,6 +597,7 @@ impl ConversationRepository for MemoryRepository {
             ordinal,
             role,
             content: content.into(),
+            created_at: Some(utc_now()),
         };
         messages.push(message.clone());
         Ok(message)

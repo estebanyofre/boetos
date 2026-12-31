@@ -4,6 +4,7 @@ import { readyToContinue } from '../shared/questions';
 import { t } from '../shared/i18n.svelte';
 import { errorCode } from './task-api';
 import type { ConversationApi } from './conversation-api';
+import { conversationMarkdown } from './conversation-markdown';
 
 const MAX_CONTENT_BYTES = 64 * 1024;
 const TITLE_FROM_MESSAGE = 48;
@@ -57,6 +58,7 @@ export class ConversationSync {
   #details = $state<Record<string, string>>({});
   /** Mensajes que llegan mientras se carga su chat. */
   #pending: Message[] = [];
+  #selection = 0;
   /** Decisiones tomadas durante una respuesta, por chat; se cuentan al agente cuando termina. */
   #waiting = new Map<string, Resolution[]>();
   #replies = 0;
@@ -86,10 +88,17 @@ export class ConversationSync {
    * congela el panel; `messages` los tiene todos y quedan a un `showEarlier` de distancia.
    */
   earlier = $state(0);
+  /** Fin exclusivo de la ventana alrededor de una coincidencia; sin fin, sigue lo último. */
+  #end = $state<number>();
 
   /** Los mensajes que se dibujan: los últimos, y los anteriores que ya se pidieron ver. */
   get shown(): Message[] {
-    return this.earlier ? this.messages.slice(this.earlier) : this.messages;
+    return this.earlier || this.#end !== undefined ? this.messages.slice(this.earlier, this.#end) : this.messages;
+  }
+
+  /** Cuántos mensajes posteriores quedan fuera de una ventana abierta desde la búsqueda. */
+  get later(): number {
+    return this.#end === undefined ? 0 : this.messages.length - this.#end;
   }
 
   /**
@@ -98,13 +107,36 @@ export class ConversationSync {
    */
   rows: Row[] = $derived.by(() => {
     const rows: Row[] = this.shown.map((message) => ({ key: this.#rowKeys.get(message.id) ?? message.id, message }));
-    if (this.replying) rows.push({ key: this.#liveKeys.get(this.selected!) ?? 'draft' });
+    if (this.replying && !this.later) rows.push({ key: this.#liveKeys.get(this.selected!) ?? 'draft' });
     return rows;
   });
 
   /** Suma a la vista los `count` mensajes anteriores. */
   showEarlier(count = STEP) {
     this.earlier = Math.max(0, this.earlier - count);
+  }
+
+  /** Centra una página acotada en el mensaje guardado; `false` si ya no está. */
+  showMatch(messageId: string): boolean {
+    const at = this.messages.findIndex((message) => message.id === messageId);
+    if (at < 0) return false;
+    this.earlier = Math.max(0, Math.min(at - Math.floor(PAGE / 2), this.messages.length - PAGE));
+    const end = this.earlier + PAGE;
+    this.#end = end < this.messages.length ? end : undefined;
+    return true;
+  }
+
+  /** Suma como máximo una página posterior. Al llegar al final, sigue los mensajes nuevos. */
+  showLater(): void {
+    if (this.#end === undefined) return;
+    this.#end = this.later > PAGE ? this.#end + PAGE : undefined;
+  }
+
+  /** Desde una coincidencia vieja, vuelve a los mensajes recientes sin dibujar todo el chat. */
+  showLatest(): void {
+    if (this.#end === undefined) return;
+    this.#end = undefined;
+    this.earlier = Math.max(0, this.messages.length - PAGE);
   }
 
   /** Borrador de la respuesta en curso del chat elegido. */
@@ -158,18 +190,21 @@ export class ConversationSync {
     this.#stops = [];
   }
 
+  /** Abre el chat y conserva solo la carga más reciente, aunque se vuelva al mismo chat. */
   async select(conversationId: string) {
-    if (this.selected === conversationId && !this.loadFailed) return;
+    if (this.selected === conversationId && !this.loadFailed && !this.loading) return;
+    const selection = ++this.#selection;
     this.selected = conversationId;
     const { [conversationId]: _seen, ...unread } = this.unread;
     this.unread = unread;
     // Nunca quedan a la vista los mensajes de otro chat.
     this.messages = [];
     this.earlier = 0;
+    this.#end = undefined;
     this.#pending = [];
     this.loading = true;
     this.loadFailed = false;
-    const current = () => !this.#closed && this.selected === conversationId;
+    const current = () => !this.#closed && this.#selection === selection;
     try {
       const loaded = await this.#api.messages(conversationId);
       if (!current()) return;
@@ -206,9 +241,11 @@ export class ConversationSync {
 
   /** Deja la vista sin ningún chat elegido. */
   #clear() {
+    this.#selection++;
     this.selected = undefined;
     this.messages = [];
     this.earlier = 0;
+    this.#end = undefined;
     this.#pending = [];
     this.loading = false;
     this.loadFailed = false;
@@ -323,6 +360,36 @@ export class ConversationSync {
     }
   }
 
+  /** Valida y guarda el título; conserva selección y orden. Devuelve un código si falla. */
+  async rename(conversationId: string, title: string): Promise<string | undefined> {
+    const trimmed = title.trim();
+    if (!trimmed || [...trimmed].length > 200) return 'invalid_input';
+    try {
+      const updated = await this.#api.rename(conversationId, trimmed);
+      this.items = this.items.map((item) => item.id === conversationId ? { ...item, title: updated.title } : item);
+      return undefined;
+    } catch (failure) {
+      return errorCode(failure) ?? 'storage';
+    }
+  }
+
+  /** Lee todos los mensajes guardados, incluidos los que la vista no dibuja, y abre el guardado. */
+  async exportMarkdown(conversation: Conversation): Promise<boolean> {
+    const messages = await this.#api.messages(conversation.id);
+    const markdown = conversationMarkdown(conversation, messages, {
+      user: t('conv.exportUser'),
+      assistant: t('conv.assistant'),
+      created: t('conv.exportCreated'),
+      unknownDate: t('conv.exportUnknownDate'),
+    });
+    return this.#api.saveMarkdown(markdown, t('conv.export'));
+  }
+
+  /** Propaga los errores del host; `offset` y `limit` cuentan coincidencias. */
+  search(query: string, offset: number, limit: number) {
+    return this.#api.search(query, offset, limit);
+  }
+
   /** Mensaje de usuario; crea la conversación si no hay ninguna elegida. Devuelve `false` si falló. */
   async send(content: string): Promise<boolean> {
     const text = content.trim();
@@ -336,6 +403,7 @@ export class ConversationSync {
     await this.reload();
     if (this.loadFailed || this.selected !== conversationId) return false;
     this.sending = true;
+    this.showLatest();
     this.#fail(conversationId);
     this.#fail(undefined);
     try {

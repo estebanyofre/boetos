@@ -28,6 +28,7 @@ pub enum MessageRole {
     System,
 }
 
+/// Mensaje guardado. `created_at` es UTC o ausente si se guardó antes de registrar su fecha.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Message {
     pub id: String,
@@ -36,6 +37,16 @@ pub struct Message {
     pub ordinal: u32,
     pub role: MessageRole,
     pub content: String,
+    pub created_at: Option<String>,
+}
+
+/// Origen de una coincidencia léxica. Sin mensaje, la coincidencia es por el título.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ConversationMatch {
+    pub conversation_id: String,
+    pub title: String,
+    pub message_id: Option<String>,
+    pub ordinal: Option<u32>,
 }
 
 /// What deleting a conversation does with the tasks it originated (DATA-01).
@@ -63,6 +74,13 @@ pub trait ConversationRepository: Send + Sync {
     async fn create_conversation(&self, title: &str) -> Result<Conversation, RepositoryError>;
     /// Pinned first, then newest first.
     async fn list_conversations(&self) -> Result<Vec<Conversation>, RepositoryError>;
+    /// Guarda el título recortado (1 a 200 caracteres) y devuelve el chat actualizado.
+    /// `InvalidInput` si el título no es válido, `NotFound` si no existe el chat.
+    async fn rename_conversation(
+        &self,
+        conversation_id: &str,
+        title: &str,
+    ) -> Result<Conversation, RepositoryError>;
     /// Pins or unpins a conversation and returns it; NotFound if it does not exist.
     async fn set_conversation_pinned(
         &self,

@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import type { ConversationApi } from '../../src/panel/conversation-api.ts';
 import { ConversationSync, PAGE, STEP } from '../../src/panel/conversations.svelte.ts';
 import type { Conversation, Message } from '../../src/shared/ipc.generated.ts';
+import { conversationMessageMarkdown } from '../../src/panel/conversation-markdown.ts';
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -21,6 +22,9 @@ function host(ids: string[]) {
   };
   const api: ConversationApi = {
     list: async () => ids.map((id) => ({ id, title: id, created_at: '', pinned: false, approval: 'manual' }) as Conversation),
+    async rename() { throw 'storage'; },
+    async search() { return []; },
+    async saveMarkdown() { return false; },
     async messages(id) {
       await state.gate;
       if (state.broken) throw 'storage';
@@ -48,6 +52,65 @@ async function opened(ids = ['a', 'b']) {
   await sync.start();
   return { ...backend, sync };
 }
+
+test('renombrar recorta el título, rechaza el vacío y actualiza solo la fila guardada', async () => {
+  const { api, sync } = await opened();
+  const calls: string[][] = [];
+  api.rename = async (id, title) => {
+    calls.push([id, title]);
+    return { ...sync.items[1], title };
+  };
+  assert.equal(await sync.rename('b', ' \n\t '), 'invalid_input');
+  assert.equal(await sync.rename('b', 'x'.repeat(201)), 'invalid_input');
+  assert.deepEqual(calls, []);
+  assert.equal(await sync.rename('b', '  Reunión  '), undefined);
+  assert.deepEqual(calls, [['b', 'Reunión']]);
+  assert.deepEqual(sync.items.map(({ id, title }) => [id, title]), [['a', 'a'], ['b', 'Reunión']]);
+  assert.equal(sync.selected, 'a');
+});
+
+test('exporta todo el historial con autor y fecha, sin bloques internos, claves ni ids de propuesta', async () => {
+  const { api, sync, add } = await opened();
+  const archived = add('a', 'user', '**Reunión**');
+  archived.created_at = '2026-12-31T12:00:00Z';
+  add('a', 'system', 'dato-interno');
+  const card = '```boetos-proposal\n{"id":"id-propuesta","kind":"action","title":"Preparar informe","rows":[{"label":"Token","value":"valor-secreto"}],"secrets":["API_KEY"],"buttons":["once"]}\n```';
+  const diagram = '```mermaid\nflowchart TD\n A --> B\n```';
+  add('a', 'assistant', `${card}\n\n${diagram}\n\n~~~boetos-unknown\r\nclave-interna\r\n~~~`);
+  for (let n = 0; n < PAGE; n++) add('a', 'user', 'Otro mensaje');
+  const sent: string[] = [];
+  api.saveMarkdown = async (text) => { sent.push(text); return true; };
+  assert.equal(await sync.exportMarkdown({ ...sync.items[0], title: 'Equipo', created_at: '2026-12-31T11:00:00Z' }), true);
+  assert.match(sent[0], /^# Equipo\n\nConversación creada: 2026-12-31T11:00:00Z/);
+  assert.match(sent[0], /## Usuario · 2026-12-31T12:00:00Z\n\n\*\*Reunión\*\*/);
+  assert.match(sent[0], /## Boetos · Fecha desconocida/);
+  assert.ok(sent[0].includes('Preparar informe'));
+  assert.ok(sent[0].includes(diagram));
+  assert.doesNotMatch(sent[0], /boetos-|id-propuesta|valor-secreto|API_KEY|clave-interna|dato-interno/);
+  api.saveMarkdown = async () => false;
+  assert.equal(await sync.exportMarkdown(sync.items[0]), false);
+});
+
+test('copiar el mensaje conserva el Markdown ordinario y omite una tarjeta truncada', () => {
+  const markdown = '**Código**\r\n\r\n````text\r\n```boetos-change\r\n````\r\n';
+  assert.equal(conversationMessageMarkdown(markdown), markdown);
+  assert.equal(conversationMessageMarkdown(`${markdown}\r\n\`\`\`boetos-change\r\nid-secreto`), `${markdown}\r\n`);
+});
+
+test('saltar a una coincidencia antigua abre una ventana acotada', async () => {
+  const { api, add } = await opened();
+  const oldest = add('a', 'user', 'Reunión');
+  for (let n = 0; n < 100; n++) add('a', 'user', 'Más reciente');
+  const sync = new ConversationSync(api);
+  await sync.start();
+  assert.equal(sync.showMatch(oldest.id), true);
+  assert.equal(sync.shown[0].id, oldest.id);
+  assert.equal(sync.shown.length, PAGE);
+  assert.equal(sync.later, 101 - PAGE);
+  sync.showLatest();
+  assert.equal(sync.later, 0);
+  assert.equal(sync.shown.at(-1)?.ordinal, 101);
+});
 
 test('una respuesta sigue en su chat aunque se pase a otro', async () => {
   const { sync, open, state } = await opened();

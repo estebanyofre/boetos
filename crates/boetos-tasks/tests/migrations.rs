@@ -1,11 +1,38 @@
 use boetos_tasks::{
-    ActivityReader, Attempt, AttemptState, RepositoryError, SqliteRepository, Stage,
-    StartTaskInput, Task, TaskRepository, TaskResult, Transition,
+    ActivityReader, Attempt, AttemptState, ConversationRepository, RepositoryError,
+    SqliteRepository, Stage, StartTaskInput, Task, TaskRepository, TaskResult, Transition,
 };
 use rusqlite::Connection;
 
+#[tokio::test]
+async fn upgrading_from_31_indexes_existing_chats_and_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    drop(SqliteRepository::open(&path).await.unwrap());
+    {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
+            .unwrap();
+        db.execute_batch(
+            "INSERT INTO conversation (id,title,created_at) VALUES ('viejo','Clásico','2020-01-01T00:00:00Z');
+             INSERT INTO message (id,conversation_id,ordinal,role,content)
+             VALUES ('mensaje','viejo',1,'assistant','Antes de la migración');",
+        ).unwrap();
+    }
+    let db = SqliteRepository::open(&path).await.unwrap();
+    let title = db.search_conversations("clasico", 0, 10).await.unwrap();
+    let messages = db.search_conversations("migracion", 0, 10).await.unwrap();
+    assert_eq!(title.len(), 1);
+    assert_eq!(title[0].conversation_id, "viejo");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].message_id.as_deref(), Some("mensaje"));
+    assert_eq!(db.messages("viejo").await.unwrap()[0].created_at, None);
+}
+
 /// Devuelve `db` a las columnas de planificación de la versión 28 para probar la migración real.
 fn remove_schedule_admission(db: &Connection) {
+    db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
+        .unwrap();
     db.execute_batch(
         "DROP TABLE workflow_llm_charge;
          DROP INDEX task_by_creation;
@@ -250,7 +277,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
 }
 
 #[tokio::test]
@@ -289,7 +316,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
 }
 
 #[tokio::test]
@@ -329,7 +356,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
 }
 
 #[tokio::test]
@@ -428,7 +455,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(version, 32);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

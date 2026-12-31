@@ -5,6 +5,10 @@
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
   import RichContent from './RichContent.svelte';
+  import Markdown from '../shared/Markdown.svelte';
+  import CopyButton from '../shared/CopyButton.svelte';
+  import ConversationHistory from './ConversationHistory.svelte';
+  import { conversationMessageMarkdown } from './conversation-markdown';
   import AnswerCard from './AnswerCard.svelte';
   import ApprovalSelect from './ApprovalSelect.svelte';
   import ProjectSelect from './ProjectSelect.svelte';
@@ -27,7 +31,6 @@
   import Activity from './Activity.svelte';
   import { orchestra, startOrchestra } from './orchestra.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
-  import { confirmAction } from './confirm.svelte';
   import ResizeGrips from './ResizeGrips.svelte';
   import ReviewPane from './ReviewPane.svelte';
   import { nativeReviewApi, type ReviewApi } from './review-api';
@@ -64,7 +67,6 @@
   let chatField: HTMLTextAreaElement | undefined = $state();
   let historyOpen = $state(false);
   let historyButton: HTMLButtonElement | undefined = $state();
-  let convFailure = $state('');
   const voice = new VoiceController();
   /** Lo que se anuncia al lector de pantalla: que está respondiendo y, una vez, la respuesta completa. */
   let announced = $state('');
@@ -330,9 +332,11 @@
 
   /** La vista sigue lo último. Subir a leer la suelta; volver abajo, enviar o cambiar de chat la retoma. */
   let following = $state(true);
+  let jump = 0;
+  let locating = $state(false);
   const toBottom = () => scroller?.scrollTo({ top: scroller.scrollHeight });
   function scrolled() {
-    if (!scroller) return;
+    if (!scroller || locating || conversations?.later) return;
     following = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
     if (!following && scroller.scrollTop < 400) void showEarlier();
   }
@@ -345,16 +349,17 @@
     if (growing || !scroller || !conversations?.earlier) return;
     growing = true;
     const chat = conversations.selected;
+    const request = jump;
     try {
       // Volver arriba durante la carga no avisa de nuevo: se sigue mientras el borde esté cerca.
       const from = conversations.earlier;
-      while (scroller && conversations.earlier && conversations.selected === chat
+      while (scroller && conversations.earlier && conversations.selected === chat && request === jump
         && (from - conversations.earlier < PAGE || scroller.scrollTop < 400)) {
         const { scrollTop, scrollHeight } = scroller;
         const start = performance.now();
         conversations.showEarlier(batch);
         await tick();
-        if (!scroller) break;
+        if (!scroller || request !== jump || conversations.selected !== chat) break;
         scroller.scrollTop = scrollTop + scroller.scrollHeight - scrollHeight;
         const each = (performance.now() - start) / batch;
         batch = Math.max(1, Math.min(STEP, batch + 1, Math.floor(BATCH_MS / each)));
@@ -364,14 +369,14 @@
   }
   $effect(() => {
     void conversations?.selected;
-    following = true;
+    if (!untrack(() => locating)) following = true;
   });
   /** Mantiene visible lo último de la conversación al llegar mensajes o fragmentos. */
   $effect(() => {
     void conversations?.messages.length;
     void conversations?.draft;
     void conversations?.selected;
-    if (currentView !== 'chat' || !untrack(() => following)) return;
+    if (currentView !== 'chat' || !untrack(() => following && !locating && !conversations?.later)) return;
     // Tras decidir una tarjeta puede quedar otra arriba: no se mueve lo que se está leyendo.
     const last = conversations?.messages.at(-1);
     if (last && resolutionOf(last.content) && !conversations?.replying) return;
@@ -427,7 +432,8 @@
 
   async function startConversation() {
     historyOpen = false;
-    convFailure = '';
+    jump++;
+    locating = false;
     conversations?.startNew();
     await navigate('chat');
     chatField?.focus();
@@ -439,28 +445,32 @@
     await conversations?.setProject(project);
   }
 
-  async function pickConversation(id: string) {
+  /** Abre el chat; una coincidencia de contenido además revela y enfoca ese mensaje. */
+  async function pickConversation(id: string, messageId?: string) {
+    const request = ++jump;
     historyOpen = false;
-    convFailure = '';
+    locating = !!messageId;
     await conversations?.select(id);
+    if (request !== jump) return;
+    if (!messageId) conversations?.showLatest();
+    const found = messageId && conversations?.selected === id && conversations.showMatch(messageId);
     await navigate('chat');
-    chatField?.focus();
-  }
-
-  async function togglePin(id: string, pinned: boolean) {
-    convFailure = (await conversations?.pin(id, pinned)) ?? '';
-  }
-
-  async function removeConversation(id: string) {
-    convFailure = '';
-    if (!(await confirmAction(t('conv.deleteConfirm')))) return;
-    const failure = await conversations?.remove(id, false);
-    if (failure) convFailure = failure;
+    await tick();
+    if (request !== jump) return;
+    const message = found ? document.getElementById(`chat-message-${messageId}`) : undefined;
+    following = !message;
+    if (message) {
+      message.scrollIntoView({ block: 'center' });
+      message.focus({ preventScroll: true });
+    } else {
+      toBottom();
+      chatField?.focus();
+    }
+    locating = false;
   }
 
   function toggleHistory() {
     historyOpen = !historyOpen;
-    convFailure = '';
   }
 
   /** Estado (pendiente, respondido o descartado) de cada bloque de preguntas del chat abierto. */
@@ -602,31 +612,8 @@
 
   {#if hostError}<p class="host-error" role="alert">{hostError}</p>{/if}
 
-  {#if historyOpen}
-    <section class="history-panel" id="history-panel" aria-label={t('panel.history')}>
-      {#if conversations?.items.length}
-        <ul class="conv-list" data-testid="panel:conversation-list">
-          {#each conversations.items as conversation (conversation.id)}
-            <li>
-                              <button type="button" class="conv-open" aria-current={conversation.id === conversations?.selected ? 'true' : undefined}
-                  aria-label={t('conv.open', { title: conversation.title })} onclick={() => pickConversation(conversation.id)}>
-                  <span class="history-title">{conversation.title}</span>
-                  {#if conversations.isReplying(conversation.id)}<small data-testid="panel:conversation-replying">{t('conv.thinking')}</small>
-                  {:else if conversations.unread[conversation.id]}<small class="new" data-testid="panel:conversation-unread">{t('conv.unread')}</small>{/if}
-                </button>
-                <button type="button" class="icon-btn pin" title={conversation.pinned ? t('conv.unpin') : t('conv.pin')}
-                  aria-label={conversation.pinned ? t('conv.unpin') : t('conv.pin')} aria-pressed={conversation.pinned}
-                  data-testid="panel:conversation-pin" onclick={() => togglePin(conversation.id, !conversation.pinned)}><Icon name="pin" size={16} /></button>
-                <button type="button" class="icon-btn" title={t('conv.delete')} aria-label={t('conv.delete')}
-                  data-testid="panel:conversation-delete" onclick={() => removeConversation(conversation.id)}><Icon name="trash" size={16} /></button>
-            </li>
-          {/each}
-        </ul>
-      {:else if conversations?.ready}
-        <p class="empty">{t('conv.empty')}</p>
-      {/if}
-      {#if convFailure}<p class="host-error inline" role="alert">{syncError(convFailure)}</p>{/if}
-    </section>
+  {#if historyOpen && conversations}
+    <ConversationHistory {conversations} onopen={pickConversation} />
   {/if}
 
   <main bind:this={viewport}>
@@ -642,6 +629,7 @@
             <ul class="messages" data-testid="panel:message-list">
               {#each conversations?.rows ?? [] as { key, message } (key)}
                 <li data-role={message?.role ?? 'assistant'} class={{ 'reply-draft': !message }} aria-busy={message ? undefined : 'true'}
+                  id={message ? `chat-message-${message.id}` : undefined} tabindex="-1"
                   data-testid={message ? undefined : 'panel:chat-draft'}>
                   {#if !message && !conversations?.draft}
                     <p class="content">{t('conv.thinking')}</p>
@@ -650,8 +638,19 @@
                       onanswer={conversations?.replying ? undefined : sendAnswers}
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onundo={native ? undoChange : undefined}/></div>
-                    {#if message && native && voice.view}
-                      <div class="bubble-tools">
+                  {:else if resolutionOf(message.content)}
+                    <ResolutionCard resolution={resolutionOf(message.content)!} />
+                  {:else if answersOf(message.content)}
+                    <AnswerCard answers={answersOf(message.content)!} />
+                  {:else if /(^|\n) {0,3}(`{3,}|~{3,})/.test(message.content)}
+                    <div class="content md"><Markdown source={message.content} copyCode /></div>
+                  {:else}
+                    <p class="content">{message.content}</p>
+                  {/if}
+                  {#if message}
+                    <div class="bubble-tools">
+                      <CopyButton label={t('copy.message', { ordinal: message.ordinal })} text={() => conversationMessageMarkdown(message.content)} />
+                      {#if message.role === 'assistant' && native && voice.view}
                         <button type="button" class="icon-btn mini" data-testid="panel:message-play"
                           title={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
                           aria-label={voice.speakingId === message.id ? t('voice.stopSpeaking') : t('voice.play')}
@@ -659,18 +658,15 @@
                           onclick={() => voice.speakingId === message.id ? voice.stopSpeaking() : voice.speak(message.content, message.id)}>
                           <Icon name={voice.speakingId === message.id ? 'stop' : 'play'} size={14} />
                         </button>
-                      </div>
-                    {/if}
-                  {:else if resolutionOf(message.content)}
-                    <ResolutionCard resolution={resolutionOf(message.content)!} />
-                  {:else if answersOf(message.content)}
-                    <AnswerCard answers={answersOf(message.content)!} />
-                  {:else}
-                    <p class="content">{message.content}</p>
+                      {/if}
+                    </div>
                   {/if}
                 </li>
               {/each}
             </ul>
+            {#if conversations?.later}
+              <button type="button" class="earlier" onclick={() => conversations?.showLater()}>{t('conv.later')}</button>
+            {/if}
           {:else if conversations?.loadFailed}
             <div class="load-failed" role="alert" data-testid="panel:load-failed">
               <p>{t('conv.loadFailed')}</p>
@@ -682,7 +678,7 @@
         </div>
         {#if !following && conversations?.messages.length}
           <div class="to-latest"><button type="button" class="icon-btn" title={t('conv.latest')} aria-label={t('conv.latest')}
-            data-testid="panel:to-latest" onclick={() => { following = true; toBottom(); }}><Icon name="down" size={16} /></button></div>
+            data-testid="panel:to-latest" onclick={async () => { conversations?.showLatest(); following = true; await tick(); toBottom(); }}><Icon name="down" size={16} /></button></div>
         {/if}
 
         {#if conversations?.error}

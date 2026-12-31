@@ -1091,6 +1091,7 @@ mod tests {
             role,
             content,
             ordinal: 1,
+            created_at: None,
         };
         let cards = [
             card("a", "action", "[]"),
@@ -1137,6 +1138,7 @@ mod tests {
             role: MessageRole::User,
             content: "x".repeat(size),
             ordinal: n as u32,
+            created_at: None,
         };
         // Leídos hacia atrás: quedan los más nuevos, en orden cronológico.
         let older = (0..MAX_MESSAGES + 5).rev().map(|n| message(n, 1)).collect();

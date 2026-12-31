@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-conversation-markdown"
+description = "Enables the save_conversation_markdown command without any pre-configured scope."
+commands.allow = ["save_conversation_markdown"]
+
+[[permission]]
+identifier = "deny-save-conversation-markdown"
+description = "Denies the save_conversation_markdown command without any pre-configured scope."
+commands.deny = ["save_conversation_markdown"]

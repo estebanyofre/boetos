@@ -7,15 +7,19 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    fs,
+    io::{self, Write},
+    path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use boetos_tasks::{ApprovalLevel, Conversation, Message, MessageRole};
+use boetos_tasks::{ApprovalLevel, Conversation, ConversationMatch, Message, MessageRole};
 use boetos_tasks::{
     AttemptState, ConversationRepository, DeleteTasks, RepositoryError, SqliteRepository,
     TaskService,
 };
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::{
     contract::{CONVERSATION_MESSAGE_EVENT, ConversationIpcError, PANEL_LABEL},
@@ -55,7 +59,7 @@ pub fn setup(
     repository: Arc<SqliteRepository>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let tasks = app.state::<DesktopTasks>().service().clone();
-    let service = ConversationService::new(repository, tasks);
+    let service = ConversationService::new(repository.clone(), tasks);
     tauri::async_runtime::block_on(async {
         service
             .rebuild_links()
@@ -68,6 +72,7 @@ pub fn setup(
             .map_err(|_| "no se pudo completar la conversación al arrancar".to_owned())
     })?;
     app.manage(service);
+    app.manage(repository);
     Ok(())
 }
 
@@ -352,6 +357,91 @@ pub async fn list_conversations(
     service: State<'_, ConversationService>,
 ) -> Result<Vec<Conversation>, ConversationIpcError> {
     service.list().await
+}
+
+/// Renombra el chat sin cambiar sus mensajes ni su orden. El repositorio valida el título.
+#[tauri::command]
+pub async fn rename_conversation(
+    service: State<'_, ConversationService>,
+    conversation_id: String,
+    title: String,
+) -> Result<Conversation, ConversationIpcError> {
+    Ok(service
+        .repository
+        .rename_conversation(&conversation_id, &title)
+        .await?)
+}
+
+/// Busca texto literal en los títulos y mensajes. `offset` omite resultados y `limit` acota
+/// la página (máximo 101). Devuelve punteros, sin copiar el contenido de los mensajes.
+#[tauri::command]
+pub async fn search_conversations(
+    repository: State<'_, Arc<SqliteRepository>>,
+    query: String,
+    offset: u32,
+    limit: u32,
+) -> Result<Vec<ConversationMatch>, ConversationIpcError> {
+    Ok(repository
+        .search_conversations(&query, offset, limit)
+        .await?)
+}
+
+/// Guarda el Markdown ya preparado por el panel en la ruta elegida en el diálogo nativo.
+/// `dialog_title` es el rótulo localizado. Cancelar devuelve `false`; si falla el diálogo
+/// o la escritura, devuelve `storage`. No acepta rutas desde la UI.
+#[tauri::command]
+pub async fn save_conversation_markdown(
+    app: AppHandle,
+    window: WebviewWindow,
+    markdown: String,
+    dialog_title: String,
+) -> Result<bool, ConversationIpcError> {
+    if window.label() != PANEL_LABEL || dialog_title.chars().count() > 120 {
+        return Err(ConversationIpcError::InvalidInput);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(dialog_title)
+            .set_file_name("Boetos.md")
+            .add_filter("Markdown", &["md"])
+            .blocking_save_file()
+        else {
+            return Ok(false);
+        };
+        let path = path
+            .into_path()
+            .map_err(|_| ConversationIpcError::Storage)?;
+        write_markdown(&path, &markdown).map_err(|_| ConversationIpcError::Storage)?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| ConversationIpcError::Storage)?
+}
+
+/// Escribe junto al destino y lo reemplaza solo cuando el Markdown quedó entero en el disco.
+/// Propaga errores de E/S y conserva el archivo anterior si falla la escritura.
+fn write_markdown(path: &Path, markdown: &str) -> io::Result<()> {
+    let temporary = path.with_file_name(format!(".boetos-{}.tmp", uuid::Uuid::new_v4()));
+    let mut options = fs::File::options();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temporary)?;
+    let written = file
+        .write_all(markdown.as_bytes())
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let replaced = written.and_then(|()| fs::rename(&temporary, path));
+    if replaced.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    replaced
 }
 
 #[tauri::command]

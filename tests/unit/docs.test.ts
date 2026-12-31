@@ -90,7 +90,8 @@ test('todos los diagramas Mermaid tienen sintaxis válida', async () => {
 test('el DER tiene las tablas y las columnas que dejan las migraciones', () => {
   const db = new DatabaseSync(':memory:');
   for (const file of files('crates/boetos-tasks/migrations/*.sql').sort()) db.exec(read(file));
-  const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
+  // Los índices virtuales FTS y sus tablas internas se explican aparte en el DER.
+  const names = db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%'").all();
   const real = names.flatMap(({ name }) => db.prepare('SELECT type, name FROM pragma_table_info(?)').all(String(name))
     .map((column) => `${name}: ${column.type} ${column.name}`));
   const drawn = [...read('Docs/DER.md').matchAll(/^ {4}([A-Z_]+) \{\n([\s\S]*?)\n {4}\}$/gm)].flatMap(([, table, body]) =>
