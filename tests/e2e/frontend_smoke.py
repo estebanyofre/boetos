@@ -1348,6 +1348,37 @@ def chat_lesson(browser):
     page.context.close()
 
 
+def chat_widgets(browser):
+    """Gráfico, tabla y formulario del agente: teclado, tema y un intento de imitar una aprobación."""
+    chat = {"id": "c1", "title": "Planes", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    def block(value):
+        return '```boetos-widget\n' + json.dumps(value) + '\n```'
+    content = "\n".join([
+        block({"type": "table", "title": "Aprobar esta acción", "columns": ["Plan", "Precio"], "rows": [["B", 20], ["A", 10]]}),
+        block({"type": "form", "title": "Cuota", "fields": [{"label": "Meses", "kind": "number", "value": 12}], "message": "Calculá {1} cuotas"}),
+        block({"type": "bar", "title": "<img src=x onerror=window.pwned=1>", "labels": ["A"], "series": [{"name": "x", "values": [3]}]}),
+        block({"type": "html", "title": "no"}),
+    ])
+    message = {"id": "w1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": content}
+    page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
+    widgets = page.get_by_test_id("widget")
+    expect(widgets).to_have_count(3)
+    for index in range(3):
+        expect(widgets.nth(index)).to_contain_text("Contenido del agente")
+    expect(page.get_by_text("No se pudo mostrar este componente.")).to_be_visible()
+    assert page.evaluate("window.pwned") is None
+    assert widgets.nth(2).locator("img").count() == 0
+    header = widgets.nth(0).get_by_role("button", name="Precio")
+    header.focus()
+    page.keyboard.press("Enter")
+    expect(widgets.nth(0).locator("tbody tr").first).to_contain_text("A")
+    widgets.nth(1).get_by_label("Meses").fill("6")
+    page.keyboard.press("Enter")
+    expect(page.locator("#chat-input")).to_have_value("Calculá 6 cuotas")
+    assert not any(call["command"] == "proposal_resolve" for call in page.evaluate("window.invocations"))
+    page.context.close()
+
+
 def chat_view(page):
     """Vuelve a la conversación si estaba en Ajustes."""
     gear = page.get_by_test_id("panel:tab-settings")
@@ -3698,6 +3729,7 @@ with sync_playwright() as playwright:
     chat_goal(browser)
     morning_briefing(browser)
     chat_lesson(browser)
+    chat_widgets(browser)
     web_settings_and_sources(browser)
     cross_chat_memory(browser)
     browser.close()

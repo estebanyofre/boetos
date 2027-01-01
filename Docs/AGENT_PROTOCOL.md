@@ -194,3 +194,7 @@ Nada de esta sección existe todavía. Es la dirección acordada; se revisa ante
 ## Objetivos
 
 Un chat con objetivo encadena respuestas ([ADR-0032](adr/0032-objetivos-que-siguen-solos.md)). La primera vuelta envía «Objetivo: …» con las condiciones; las siguientes, «Seguí con el objetivo. Falta: …». Tras cada una se corre el comando de comprobación o se consulta a un comprobador sin herramientas, que recibe el objetivo, las condiciones, lo que faltaba y la última respuesta como datos, y contesta `{"met","progress","missing"}`. Una propuesta o pregunta pendiente pausa el objetivo.
+
+## Componentes
+
+En un chat, el contexto del agente suma la descripción del bloque `boetos-widget` ([ADR-0035](adr/0035-componentes-declarativos-en-el-chat.md)). No es una acción: viaja dentro del texto de la respuesta.

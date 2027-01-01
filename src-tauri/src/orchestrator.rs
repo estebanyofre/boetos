@@ -1198,6 +1198,9 @@ impl Orchestrator {
                 prompt.push_str(&format!("- {state}: {}\n", serde_json::json!(action)));
             }
         }
+        if chat.is_some() {
+            prompt.push_str(WIDGETS_PROMPT);
+        }
         if let Ok(projects) = self.0.db.projects().await
             && !projects.is_empty()
         {
@@ -2250,6 +2253,9 @@ impl Orchestrator {
         }
     }
 }
+
+/// Qué puede dibujar el chat; los topes los aplica `src/shared/widgets.ts`.
+const WIDGETS_PROMPT: &str = "\n## Componentes\nCuando ayude a comparar o calcular, podés incluir un bloque ```boetos-widget con un JSON (sin HTML): {\"type\":\"bar\"|\"line\"|\"pie\",\"title\",\"labels\":[],\"series\":[{\"name\",\"values\":[números]}]}, {\"type\":\"table\",\"title\",\"columns\":[],\"rows\":[[]]}, {\"type\":\"compare\",\"title\",\"items\":[{\"name\",\"points\":[],\"message\"}]} o {\"type\":\"form\",\"title\",\"fields\":[{\"label\",\"kind\":\"text\"|\"number\"|\"choice\"|\"range\",\"options\",\"min\",\"max\",\"value\"}],\"message\":\"texto con {1}, {2}\"}. message es lo que la persona podrá enviar. Acompañalo con una frase que diga lo mismo.\n";
 
 /// Incluye la carpeta e instrucciones del proyecto. `with_actions` añade la guía para
 /// operar en la carpeta solo cuando el modelo dispone de acciones.

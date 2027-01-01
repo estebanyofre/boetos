@@ -6,6 +6,7 @@
   import Btn from '../../src/shared/Btn.svelte';
   import Markdown from '../../src/shared/Markdown.svelte';
   import BriefingCards from '../../src/shared/BriefingCards.svelte';
+  import Widget from '../../src/shared/Widget.svelte';
   import WebSources from '../../src/shared/WebSources.svelte';
   import ChatMemorySources from '../../src/shared/ChatMemorySources.svelte';
   import type { ProposalStatus } from '../../src/shared/proposals';
@@ -17,7 +18,7 @@
   import { phoneDecidable } from './state.ts';
   import { t } from './texts.ts';
 
-  let { content, proposals, questions, showSources = false, onanswer, ondecide, onmemory }: {
+  let { content, proposals, questions, showSources = false, onanswer, ondecide, onmemory, onpropose }: {
     content: string;
     proposals: Map<string, ProposalStatus>;
     questions: Map<string, BlockStatus>;
@@ -28,6 +29,7 @@
     /** Ausente si no se puede decidir desde acá. */
     ondecide?: (card: string, decision: 'once' | 'reject') => void;
     onmemory?: (conversation: string, message: string) => void;
+    onpropose?: (message: string) => void;
   } = $props();
 
   let picks = $state<Record<string, Pick>>({});
@@ -102,6 +104,11 @@
       <strong>{segment.block.title}</strong>
       <p class="row-line">{segment.block.from} → {segment.block.to}</p>
     </div>
+  {:else if segment.kind === 'widget' && segment.widget}
+    <Widget widget={segment.widget} labels={{ agent: t('widget.agent'), use: t('widget.use') }} {onpropose} />
+  {:else if segment.kind === 'widget'}
+    <p class="muted">{t('widget.failed')}</p>
+    <pre class="proposal-value">{segment.source}</pre>
   {:else if segment.kind === 'lesson'}
     <div class="card"><strong>{segment.lesson.name}</strong><p class="row-line">{segment.lesson.instructions}</p></div>
   {:else if segment.kind === 'briefing'}

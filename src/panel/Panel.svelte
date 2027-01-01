@@ -719,6 +719,7 @@
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onmemory={pickConversation}
                       onfollow={(title) => { chat = t('briefing.about', { title }); chatField?.focus(); }}
+                      onpropose={(message) => { chat = message; chatField?.focus(); }}
                       onundo={native ? undoChange : undefined}
                       oncapture={native ? lookAtScreen : undefined}/></div>
                   {:else if resolutionOf(message.content)}

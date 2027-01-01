@@ -750,6 +750,7 @@
           {/if}
           <Rich content={message.content} {proposals} {questions} showSources={message.role === 'assistant'}
             onmemory={openMemorySource}
+            onpropose={(message) => { if (room) { room.text = message; field?.focus(); } }}
             onanswer={!responding && !incomplete ? (answers) => send(answers) : undefined}
             ondecide={!responding ? decide : undefined} />
           {#if conversation.canRead(message)}
