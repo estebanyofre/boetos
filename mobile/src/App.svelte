@@ -9,6 +9,7 @@
   import { prepareImage } from '../../src/shared/image';
   import Mascot from './Mascot.svelte';
   import { clearReminders, syncReminders } from './reminders.ts';
+  import Places from './Places.svelte';
   import Rich from './Rich.svelte';
   import { look, restoreTheme, syncTheme } from './theme.svelte.ts';
   import * as conversation from './state.ts';
@@ -113,6 +114,7 @@
       generation++;
       void stopVoice();
       void clearReminders();
+      void invoke('places_clear').catch(() => {});
       reminders = [];
       overview = emptyOverview;
       clearSession();
@@ -378,6 +380,7 @@
   }
 
   let picker: HTMLInputElement | undefined = $state();
+  let camera: HTMLInputElement | undefined = $state();
 
   /** Suma fotos al borrador: hasta 4, achicadas para que entren en un envío. */
   async function attach(files: File[]) {
@@ -548,6 +551,7 @@
     if (!window.confirm(t('forgetAsk'))) return;
     await invoke('forget');
     await clearReminders();
+    await invoke('places_clear').catch(() => {});
     generation++;
     reminders = [];
     overview = emptyOverview;
@@ -686,6 +690,7 @@
           </ul>
         </section>
       {/if}
+      <Places />
     </div>
     <Btn class="fab" icon="plus" label={t('newChat')} variant="solid" size={26} onclick={() => openChat(null)} />
   {:else if room}
@@ -784,6 +789,10 @@
       <input type="file" accept="image/*" multiple hidden bind:this={picker}
         onchange={(event) => { void attach([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ''; }} />
       <Btn type="button" icon="image" label={t('attachImage')} size={22} onclick={() => picker?.click()} />
+      <!-- `capture` abre la cámara: el permiso lo pide Android recién al tocar. -->
+      <input type="file" accept="image/*" capture="environment" hidden bind:this={camera}
+        onchange={(event) => { void attach([...(event.currentTarget.files ?? [])]); event.currentTarget.value = ''; }} />
+      <Btn type="button" icon="camera" label={t('takePhoto')} size={22} onclick={() => camera?.click()} />
       {#if responding}
         <Btn type="button" icon="stop" label={t('stop')} variant="solid" size={22} disabled={!current.chat} onclick={stop} />
       {:else if room.text.trim() || room.images.length}

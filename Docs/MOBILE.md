@@ -140,6 +140,10 @@ Al pedirle al agente «avisame a las 9», desde el teléfono o la PC, suena en l
 
 Debajo de los chats se listan los pendientes y los **perdidos** (los que la PC no pudo avisar) con su fecha y hora; desde ahí se cancela uno pendiente, con confirmación, o se descarta uno perdido ([ADR-0025](adr/0025-ver-y-cancelar-recordatorios.md)). En la PC la misma lista está en Actividad.
 
+## Lugares
+
+«Guardar dónde estoy» crea un lugar y sobre él se anotan avisos al llegar o al salir. Todo queda en el teléfono y lo comprueban las geocercas de Android, sin conexión ni servicios de Google ([ADR-0037](adr/0037-lugares-y-camara-en-el-telefono.md)). Radio mínimo: 150 m. La ubicación «todo el tiempo» se pide al crear el primer aviso.
+
 ## Qué puede y qué no
 
 | Desde el teléfono | Solo en la PC |

@@ -40,5 +40,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0034](0034-lecciones-de-los-chats.md) | Lecciones aprendidas de los chats | Propuesta | TK #212 |
 | [0035](0035-componentes-declarativos-en-el-chat.md) | Componentes declarativos en el chat | Propuesta | TK #213 |
 | [0036](0036-interrumpir-hablando.md) | Interrumpir hablando | Propuesta | TK #219 |
+| [0037](0037-lugares-y-camara-en-el-telefono.md) | Lugares y cámara en el teléfono | Propuesta | TK #215 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.
