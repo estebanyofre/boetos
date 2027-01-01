@@ -5,6 +5,8 @@
 
 use crate::clock::unix_now;
 use crate::contract::{ComputerLogView, ComputerView, ComputerWindowView};
+use crate::contract::{ObserveProposalView, ObserveView, ObservedView};
+use crate::observe::Observer;
 
 use std::sync::Arc;
 
@@ -439,6 +441,124 @@ pub async fn computer_set(
         .save_settings(crate::computer::ComputerSettings { enabled, programs })
         .map_err(|_| "storage")?;
     computer_view(&engine).await
+}
+
+/// Los pedidos escritos por la persona en sus chats, sin los excluidos de la memoria.
+async fn asked(engine: &Orchestrator) -> Vec<(u64, String)> {
+    engine.person_requests().await
+}
+
+async fn observe_view(observer: &Arc<Observer>, engine: &Orchestrator) -> Reply<ObserveView> {
+    let asked = asked(engine).await;
+    let observer = Arc::clone(observer);
+    tokio::task::spawn_blocking(move || {
+        let now = crate::clock::unix_now();
+        let settings = observer.settings();
+        let entries = observer.entries(now);
+        ObserveView {
+            supported: cfg!(target_os = "windows"),
+            enabled: settings.enabled,
+            paused: settings.paused,
+            screen_text: settings.screen_text,
+            excluded: settings.excluded,
+            total: u32::try_from(entries.len()).unwrap_or(u32::MAX),
+            recorded: entries
+                .into_iter()
+                .rev()
+                .take(100)
+                .map(|e| ObservedView {
+                    at: e.at,
+                    program: e.program,
+                    title: e.title,
+                    text: e.text,
+                })
+                .collect(),
+            proposals: observer
+                .proposals(now, &asked)
+                .into_iter()
+                .map(|p| ObserveProposalView {
+                    key: p.key,
+                    kind: p.kind.into(),
+                    steps: p.steps,
+                    times: p.times,
+                    when: p.when,
+                })
+                .collect(),
+        }
+    })
+    .await
+    .map_err(|_| "storage")
+}
+
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_get(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    observe_view(&observer, &engine).await
+}
+
+/// Lo elige solo la persona, desde el panel.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_set(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+    enabled: bool,
+    paused: bool,
+    screen_text: bool,
+    excluded: Vec<String>,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    let mut settings = observer.settings();
+    settings.enabled = enabled;
+    settings.paused = paused;
+    settings.screen_text = screen_text;
+    settings.excluded = excluded
+        .iter()
+        .map(|name| {
+            let name = name.trim().to_lowercase();
+            name.strip_suffix(".exe").unwrap_or(&name).to_owned()
+        })
+        .collect();
+    observer.save_settings(&settings).map_err(|_| "storage")?;
+    observe_view(&observer, &engine).await
+}
+
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_dismiss(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+    key: String,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    observer.dismiss(&key).map_err(|_| "storage")?;
+    observe_view(&observer, &engine).await
+}
+
+/// Borra lo anotado y apaga la función.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_clear(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    observer.clear().map_err(|_| "storage")?;
+    observe_view(&observer, &engine).await
 }
 
 /// Registro paso a paso de una ejecución.

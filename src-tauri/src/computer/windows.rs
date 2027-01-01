@@ -20,8 +20,8 @@ use windows_sys::Win32::{
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
         WindowsAndMessaging::{
-            EnumWindows, GetCursorPos, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-            IsIconic, IsWindowVisible,
+            EnumWindows, GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+            GetWindowThreadProcessId, IsIconic, IsWindowVisible,
         },
     },
 };
@@ -185,6 +185,11 @@ impl Screen for System {
         unsafe { EnumWindows(Some(collect), &mut handles as *mut _ as LPARAM) };
         // En el orden de las ventanas: la primera de un programa es la de adelante.
         handles.into_iter().filter_map(describe).collect()
+    }
+
+    fn foreground(&self) -> Option<Window> {
+        // SAFETY: Consulta sin requisitos; puede no haber ninguna.
+        describe(unsafe { GetForegroundWindow() } as isize)
     }
 
     fn elements(&self, window: &Window) -> Result<Vec<Element>, String> {

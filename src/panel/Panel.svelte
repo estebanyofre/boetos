@@ -377,6 +377,13 @@
     });
     const stopMotion = watchReducedMotion((value) => reduced = value);
     const stopMicRequest = watchStopListening(() => listener.stop());
+    // Una propuesta de automatización queda escrita en el chat: la persona decide si la envía.
+    const compose = (event: Event) => {
+      currentView = 'chat';
+      chat = (event as CustomEvent<string>).detail;
+      void tick().then(() => chatField?.focus());
+    };
+    window.addEventListener('boetos:compose', compose);
     // Push-to-talk (atajo global): mantener apretado dicta; al soltar, se envía lo dicho.
     const stopTalk = native
       ? listen<{ pressed: boolean }>('push_to_talk', ({ payload }) => {
@@ -402,6 +409,7 @@
       void stopInbox?.then((stop) => stop());
       void stopTalk?.then((stop) => stop());
       closed = true;
+      window.removeEventListener('boetos:compose', compose);
       listener.stop();
       stopSize();
       stopLanguage();

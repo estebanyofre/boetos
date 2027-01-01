@@ -227,6 +227,29 @@ export type ComputerView = {
  * `false` fuera de Windows.
  */
 supported: boolean, enabled: boolean, programs: Array<string>, open: Array<ComputerWindowView>, log: Array<ComputerLogView>, };
+export type ObservedView = {
+/**
+ * Segundos Unix.
+ */
+at: number, program: string, title: string, text: string, };
+export type ObserveProposalView = { key: string,
+/**
+ * `sequence` o `request`.
+ */
+kind: string, steps: Array<string>, times: number, when: number[], };
+export type ObserveView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean, paused: boolean, screen_text: boolean, excluded: Array<string>,
+/**
+ * Lo último anotado, del más nuevo al más viejo.
+ */
+recorded: Array<ObservedView>,
+/**
+ * Cuántas anotaciones hay en total.
+ */
+total: number, proposals: Array<ObserveProposalView>, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**

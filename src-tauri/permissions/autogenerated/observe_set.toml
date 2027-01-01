@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-observe-set"
+description = "Enables the observe_set command without any pre-configured scope."
+commands.allow = ["observe_set"]
+
+[[permission]]
+identifier = "deny-observe-set"
+description = "Denies the observe_set command without any pre-configured scope."
+commands.deny = ["observe_set"]

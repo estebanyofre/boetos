@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-observe-dismiss"
+description = "Enables the observe_dismiss command without any pre-configured scope."
+commands.allow = ["observe_dismiss"]
+
+[[permission]]
+identifier = "deny-observe-dismiss"
+description = "Denies the observe_dismiss command without any pre-configured scope."
+commands.deny = ["observe_dismiss"]

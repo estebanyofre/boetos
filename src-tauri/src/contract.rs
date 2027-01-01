@@ -1475,6 +1475,8 @@ pub const WORKFLOW_WAITING_EVENT: &str = "workflow_waiting";
 /// Al avatar: etapa de lo delegado desde un chat (`"planning"`, `"delegating"`,
 /// `"waiting_for_tool"`, `"consolidating"`) o `null` si no queda nada.
 pub const DELEGATION_STAGE_EVENT: &str = "delegation_stage";
+/// Al avatar: si en este momento se está observando.
+pub const OBSERVING_EVENT: &str = "observing";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]
@@ -1895,4 +1897,41 @@ pub struct ComputerLogView {
     pub program: String,
     pub what: String,
     pub result: String,
+}
+
+/// Descubrir qué automatizar (ADR-0039).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ObserveView {
+    /// `false` fuera de Windows.
+    pub supported: bool,
+    pub enabled: bool,
+    pub paused: bool,
+    pub screen_text: bool,
+    pub excluded: Vec<String>,
+    /// Lo último anotado, del más nuevo al más viejo.
+    pub recorded: Vec<ObservedView>,
+    /// Cuántas anotaciones hay en total.
+    pub total: u32,
+    pub proposals: Vec<ObserveProposalView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ObservedView {
+    /// Segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub program: String,
+    pub title: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ObserveProposalView {
+    pub key: String,
+    /// `sequence` o `request`.
+    pub kind: String,
+    pub steps: Vec<String>,
+    pub times: u32,
+    #[ts(type = "number[]")]
+    pub when: Vec<u64>,
 }

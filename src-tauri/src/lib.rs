@@ -30,6 +30,7 @@ mod mcp_error;
 mod mcp_ipc;
 mod memory_ipc;
 mod native;
+mod observe;
 mod orchestra_ipc;
 mod orchestrator;
 mod picker_ipc;

@@ -901,6 +901,17 @@ window.__TAURI_INTERNALS__ = {
         if (command === 'computer_set') Object.assign(pc, {enabled: args.enabled, programs: args.programs});
         return clone(pc);
       }
+      case 'observe_get':
+      case 'observe_set':
+      case 'observe_dismiss':
+      case 'observe_clear': {
+        const ob = window.backend.observe ??= {supported: true, enabled: false, paused: false, screen_text: false, excluded: [], recorded: [], total: 0,
+          proposals: [{key: 'a', kind: 'sequence', steps: ['excel · Gastos', 'erp · Carga'], times: 3, when: [1798700000]}]};
+        if (command === 'observe_set') Object.assign(ob, {enabled: args.enabled, paused: args.paused, screen_text: args.screenText, excluded: args.excluded});
+        if (command === 'observe_dismiss') ob.proposals = ob.proposals.filter((p) => p.key !== args.key);
+        if (command === 'observe_clear') ob.enabled = false;
+        return clone({...ob, proposals: ob.enabled ? ob.proposals : []});
+      }
       case 'risk_reviews':
         return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
       case 'ui_settings_get':
@@ -1299,6 +1310,12 @@ def risk_review(browser):
     page.get_by_test_id("computer-add").select_option("notepad")
     page.get_by_role("button", name="Autorizar").click()
     expect(page.get_by_role("button", name="Quitar notepad")).to_be_visible()
+    # Observación: apagada de fábrica; la propuesta queda escrita en el chat, no se envía sola.
+    page.get_by_test_id("observe-enabled").check()
+    proposal = page.get_by_test_id("observe-proposal")
+    expect(proposal).to_contain_text("3 veces")
+    proposal.get_by_role("button", name="Ver el pedido en el chat").click()
+    expect(page.locator("#chat-input")).to_have_value("Repetí 3 veces estos pasos: excel · Gastos → erp · Carga. Proponeme un workflow que lo automatice.")
     page.context.close()
 
 

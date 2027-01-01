@@ -125,7 +125,7 @@ red o no se puede leer la página, Boetos te avisa.
 
 **Usar la PC.** En Ajustes > Sistema encendé «Usar la PC» y autorizá los programas. Pedile por ejemplo «escribí esto en el Bloc de notas»: el avatar señala el elemento y, según el nivel del chat, te pregunta. Para cortar: Escape, mové el mouse o «Detener». No toca contraseñas, bancos, terminales ni avisos de Windows, y no se usa desde el teléfono.
 
-### Cuando Boetos te pregunta
+**Descubrir qué automatizar.** En Ajustes > Sistema encendé «Observar mi trabajo». Anota programa y título de ventana, cifrado y por 7 días, y te muestra lo que se repite. «Ver el pedido en el chat» lo deja escrito: lo enviás vos si querés. Se pausa desde la bandeja y «Borrar todo» la deja como nueva.\n\n### Cuando Boetos te pregunta
 
 Si le falta un dato para seguir, te muestra **de una a seis preguntas**, una por paso. Elegís una opción (o varias, si lo permite) o escribís la tuya en **Otra respuesta**. Podés usar el teclado: `1`–`9` elige, `Enter` sigue y `Alt+←/→` va y viene.
 

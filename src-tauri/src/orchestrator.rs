@@ -522,6 +522,13 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         let _ = std::fs::remove_file(dir.join("autonomy.flag"));
     }
     if let Ok(dir) = crate::data_dir::resolve(app) {
+        let observer = Arc::new(crate::observe::Observer::new(
+            &dir,
+            Arc::new(crate::computer::System),
+            crate::observe::protect,
+        ));
+        app.manage(Arc::clone(&observer));
+        crate::observe::start(app, observer);
         engine.set_computer(Arc::new(Computer::new(
             &dir,
             Arc::new(crate::computer::System),
@@ -693,6 +700,38 @@ impl Orchestrator {
 
     pub fn file_copies(&self) -> Option<Arc<FileCopies>> {
         self.0.copies.get().cloned()
+    }
+
+    /// Lo que la persona escribió en sus chats (sin los excluidos de la memoria), con su momento
+    /// en segundos Unix. Para detectar pedidos repetidos.
+    pub(crate) async fn person_requests(&self) -> Vec<(u64, String)> {
+        let db = &self.0.db;
+        let mut out = Vec::new();
+        for chat in db
+            .list_conversations()
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .take(50)
+        {
+            if db
+                .chat_memory_status(chat.id.clone())
+                .await
+                .map_or(true, |s| s.0)
+            {
+                continue;
+            }
+            let at = chrono::DateTime::parse_from_rfc3339(&chat.created_at)
+                .map_or(0, |at| at.timestamp().max(0) as u64);
+            for message in db.messages(&chat.id).await.unwrap_or_default() {
+                if message.role == boetos_tasks::MessageRole::User
+                    && !message.content.starts_with("```boetos-")
+                {
+                    out.push((at, message.content));
+                }
+            }
+        }
+        out
     }
 
     /// Usar la PC. Solo se puede fijar una vez.
