@@ -12,7 +12,7 @@ use boetos_tasks::{CatalogItem, CatalogKind, MAX_SKILL_CHARS, RepositoryError, S
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use uuid::Uuid;
 
-use crate::contract::{PANEL_LABEL, SkillAction, SkillView};
+use crate::contract::{PANEL_LABEL, SkillAction, SkillVersionView, SkillView};
 
 type Reply<T> = Result<T, &'static str>;
 
@@ -27,6 +27,12 @@ pub struct SkillService {
 pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(SkillService { db });
     Ok(())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Segunda barrera además de la capability: la etiqueta proviene de Tauri.
@@ -48,20 +54,30 @@ fn storage(error: RepositoryError) -> &'static str {
 
 impl SkillService {
     async fn views(&self) -> Reply<Vec<SkillView>> {
-        Ok(self
-            .db
-            .skills()
-            .await
-            .map_err(storage)?
-            .into_iter()
-            .map(|s| SkillView {
+        let mut views = Vec::new();
+        for s in self.db.skills().await.map_err(storage)? {
+            let versions = self
+                .db
+                .skill_versions(s.id.clone())
+                .await
+                .map_err(storage)?;
+            views.push(SkillView {
                 id: s.id,
                 name: s.name,
                 instructions: s.instructions,
                 origin: s.origin.as_str().into(),
                 approved: s.approved,
-            })
-            .collect())
+                archived: s.archived,
+                versions: versions
+                    .into_iter()
+                    .map(|v| SkillVersionView {
+                        version: v.version,
+                        instructions: v.instructions,
+                    })
+                    .collect(),
+            });
+        }
+        Ok(views)
     }
 
     /// Aplica la operación y devuelve las skills vigentes.
@@ -77,9 +93,7 @@ impl SkillService {
                 {
                     return Err("invalid");
                 }
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
+                let now = unix_now();
                 let item = CatalogItem {
                     id: format!("skill-{}", Uuid::new_v4()),
                     name,
@@ -94,6 +108,21 @@ impl SkillService {
             }
             SkillAction::Approve { id } => self.db.approve_skill(id).await.map_err(storage)?,
             SkillAction::Remove { id } => self.db.remove_skill(id).await.map_err(storage)?,
+            SkillAction::Edit { id, instructions } => self
+                .db
+                .edit_skill(id, instructions, unix_now())
+                .await
+                .map_err(storage)?,
+            SkillAction::Revert { id, version } => self
+                .db
+                .revert_skill(id, version, unix_now())
+                .await
+                .map_err(storage)?,
+            SkillAction::Restore { id } => self
+                .db
+                .set_skill_archived(id, false, unix_now())
+                .await
+                .map_err(storage)?,
         }
         self.views().await
     }

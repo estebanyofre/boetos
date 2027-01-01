@@ -66,6 +66,7 @@ fn main() {
         "goal_save",
         "goal_control",
         "briefing",
+        "lessons",
         "set_capture_exclusion",
         "get_file_changes",
         "get_file_change_diff",

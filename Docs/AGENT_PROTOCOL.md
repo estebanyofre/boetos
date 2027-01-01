@@ -37,6 +37,7 @@ El modelo recibe siempre el grupo básico y pide el resto con `load_actions` (`m
 - **Qué se corrige:** una acción ilegible, desconocida o con parámetros incorrectos, una llamada que el proveedor descartó (`MALFORMED_FUNCTION_CALL`) y una respuesta vacía. Hay hasta 2 rondas más seguidas, con la explicación de la falla en las instrucciones; no gastan vueltas y las acciones ya ejecutadas conservan su resultado. Red, cuota, credenciales, bloqueos de contenido y cancelación no se reintentan por esta vía.
 - **Qué se aprende:** la primera falla de una acción arma una lección en borrador que acompaña el reintento; la segunda refuerza la misma. Se guarda como skill («Cómo usar …») recién cuando el modelo logra armar esa acción; si no lo logra, se descarta. Si la skill ya existía de otro chat, se modifica. Queda activa en Automático o con «siempre» para `save_skill`; si no, pendiente, también al modificarse.
 - **Contenido:** el texto sale solo del catálogo. Nunca incluye lo que escribió el modelo ni contenido externo, porque una skill queda en todas las conversaciones. Una respuesta vacía no genera skill.
+- **Lecciones de chats** ([ADR-0034](adr/0034-lecciones-de-los-chats.md)): la excepción a lo anterior. Una consulta sin herramientas sobre los mensajes de la persona propone como mucho una, pendiente de aprobación; nunca de un chat con contenido externo.
 - `save_skill` con el nombre de una skill de un agente la reemplaza; las de la persona no se pueden cambiar así.
 
 ### Topes

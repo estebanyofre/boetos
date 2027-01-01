@@ -66,5 +66,6 @@ pub use sqlite::approval::*;
 pub use sqlite::chat_memory;
 pub use sqlite::gateway::*;
 pub use sqlite::goals::{Goal, GoalState};
+pub use sqlite::lessons::SkillVersion;
 pub use sqlite::skills::*;
 pub use tools::*;

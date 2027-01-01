@@ -102,6 +102,8 @@
       <strong>{segment.block.title}</strong>
       <p class="row-line">{segment.block.from} → {segment.block.to}</p>
     </div>
+  {:else if segment.kind === 'lesson'}
+    <div class="card"><strong>{segment.lesson.name}</strong><p class="row-line">{segment.lesson.instructions}</p></div>
   {:else if segment.kind === 'briefing'}
     <BriefingCards cards={segment.cards} tokens={segment.tokens} onopen={onmemory ? (chat) => onmemory(chat, '') : undefined}
       labels={{ useful: t('briefing.useful'), useless: t('briefing.useless'), follow: t('briefing.follow'), open: t('briefing.open'), tokens: t('briefing.used') }} />

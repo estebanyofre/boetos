@@ -29,6 +29,7 @@ pub mod approval;
 pub mod chat_memory;
 pub mod gateway;
 pub mod goals;
+pub mod lessons;
 pub mod limits;
 pub mod memories;
 pub mod orchestration;
@@ -75,6 +76,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0033_chat_answers.sql"),
     include_str!("../migrations/0034_chat_memory.sql"),
     include_str!("../migrations/0035_chat_goals.sql"),
+    include_str!("../migrations/0036_skill_lessons.sql"),
 ];
 const ACTIVE_SQL: &str = "SELECT id FROM attempt WHERE state IN ('queued','running','cancelling')";
 const ATTEMPTS_SQL: &str = "

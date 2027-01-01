@@ -1160,6 +1160,7 @@ impl Orchestrator {
         agent: &Agent,
         toolbox: &Toolbox,
         prior_effects: &[boetos_tasks::ChatEffect],
+        chat: Option<&str>,
     ) -> String {
         let mut prompt = if agent.system_prompt.trim().is_empty() {
             MAIN_PROMPT.to_owned()
@@ -1211,8 +1212,13 @@ impl Orchestrator {
             .skills_for(capability_profile(&agent.profile_id))
             .await
         {
+            let here = self.chat_project(chat).await.map(|p| p.id);
             let mut used = 0;
-            for skill in skills {
+            let mut shown = Vec::new();
+            for skill in skills.into_iter().filter(|s| {
+                (s.project_id.is_none() || s.project_id == here)
+                    && s.agent_id.as_ref().is_none_or(|id| *id == agent.id)
+            }) {
                 used += skill.instructions.chars().count();
                 if used > 30_000 {
                     break;
@@ -1221,7 +1227,9 @@ impl Orchestrator {
                     "\n## Skill: {}\n{}\n",
                     skill.name, skill.instructions
                 ));
+                shown.push(skill.id);
             }
+            shell::report(self.0.db.touch_skills(shown, unix_now()).await);
         }
         if let Ok(memories) = self.0.db.memories(None, None, 25, unix_now()).await
             && !memories.is_empty()
@@ -1632,7 +1640,9 @@ impl Orchestrator {
             }
             replies += 1;
             if instructions.is_empty() {
-                instructions = self.system_prompt(agent, &toolbox, prior_effects).await;
+                instructions = self
+                    .system_prompt(agent, &toolbox, prior_effects, conversation)
+                    .await;
                 if chat_answer.is_some() {
                     instructions.push_str(crate::chat_memory::DATA_RULE);
                 }

@@ -49,11 +49,15 @@ export type BlockSegment =
   | { kind: 'resolution'; resolution: Resolution }
   | { kind: 'capture'; reason: string }
   | { kind: 'briefing'; cards: BriefingCard[]; tokens: number }
+  | { kind: 'lesson'; lesson: Lesson }
   | { kind: 'chat-memory'; sources: ChatMemorySource[] }
   | { kind: 'sources'; urls: string[] };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory|briefing)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory|briefing|lesson)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
+
+/** Lo que se aprendió de un chat, como lo escribe el host (`lessons.rs`). */
+export type Lesson = { skill: string; name: string; instructions: string; previous: number | null; pending: boolean };
 
 /** Una tarjeta del resumen de la mañana, como la escribe el host (`briefing.rs`). */
 export type BriefingCard = { title: string; body: string; topic: string; origin: string; chat?: string };
@@ -86,6 +90,13 @@ function parse(kind: string, json: string): BlockSegment | undefined {
           })),
         },
       };
+    }
+    if (kind === 'lesson') {
+      const lesson = value as Lesson | null;
+      if (lesson && isText(lesson.skill) && isText(lesson.name) && isText(lesson.instructions)
+          && (lesson.previous === null || typeof lesson.previous === 'number') && typeof lesson.pending === 'boolean') {
+        return { kind: 'lesson', lesson };
+      }
     }
     if (kind === 'briefing') {
       const { cards, tokens } = (value ?? {}) as { cards?: BriefingCard[]; tokens?: unknown };
@@ -217,6 +228,7 @@ export function blocksAsText(content: string, includeSources = false): string {
     if (segment.kind === 'change') return [segment.block.title, segment.block.to].join(': ');
     if (segment.kind === 'resolution') return segment.resolution.text;
     if (segment.kind === 'capture') return segment.reason;
+    if (segment.kind === 'lesson') return `${segment.lesson.name}. ${segment.lesson.instructions}`;
     if (segment.kind === 'briefing') return segment.cards.map((card) => `${card.title}. ${card.body} (${card.origin})`).join('\n');
     if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
     if (segment.kind === 'sources') return includeSources ? segment.urls.map((url) => `- ${url}`).join('\n') : '';

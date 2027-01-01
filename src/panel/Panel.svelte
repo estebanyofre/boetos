@@ -10,6 +10,7 @@
   import ConversationHistory from './ConversationHistory.svelte';
   import ChatMemoryOptions from './ChatMemoryOptions.svelte';
   import GoalStrip from './GoalStrip.svelte';
+  import LearnButton from './LearnButton.svelte';
   import { conversationMessageMarkdown } from './conversation-markdown';
   import AnswerCard from './AnswerCard.svelte';
   import AttachmentStrip from './AttachmentStrip.svelte';
@@ -689,6 +690,7 @@
         {#if native && conversations?.selected}
           {#key conversations.selected}
             <ChatMemoryOptions conversationId={conversations.selected} />
+            <LearnButton conversationId={conversations.selected} />
             <GoalStrip conversationId={conversations.selected} onactive={(value) => (goalRunning = value)} />
           {/key}
         {/if}

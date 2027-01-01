@@ -1080,6 +1080,77 @@ pub enum SkillAction {
     Remove {
         id: String,
     },
+    /// La persona cambia el texto; el anterior se conserva.
+    Edit {
+        id: String,
+        instructions: String,
+    },
+    Revert {
+        id: String,
+        version: u32,
+    },
+    /// Vuelve a usar una archivada.
+    Restore {
+        id: String,
+    },
+}
+
+/// Un texto anterior de una skill.
+#[derive(Debug, Serialize, TS)]
+pub struct SkillVersionView {
+    pub version: u32,
+    pub instructions: String,
+}
+
+/// Cómo se aprende de los chats.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct LessonSettings {
+    /// Repasar los chats quietos sin que se lo pidan.
+    pub review: bool,
+    /// Aprender sin pedir aprobación.
+    pub auto_approve: bool,
+    /// Tope diario del repaso.
+    pub daily_tokens: u32,
+}
+
+impl Default for LessonSettings {
+    fn default() -> Self {
+        Self {
+            review: false,
+            auto_approve: false,
+            daily_tokens: 20_000,
+        }
+    }
+}
+
+/// Pedido del panel sobre las lecciones.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum LessonRequest {
+    Get,
+    Save {
+        settings: LessonSettings,
+    },
+    /// «Aprender de este chat».
+    Learn {
+        conversation_id: String,
+    },
+    Approve {
+        skill: String,
+    },
+    /// `previous` es la versión a recuperar; sin ella, la lección era nueva y se archiva.
+    Undo {
+        skill: String,
+        previous: Option<u32>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct LessonView {
+    pub settings: LessonSettings,
+    /// Tras `learn`: `saved`, `nothing`, `external` o `failed`.
+    pub result: Option<String>,
 }
 
 /// Skill instalada con su texto.
@@ -1092,6 +1163,9 @@ pub struct SkillView {
     pub origin: String,
     /// Sin aprobar no se inyecta en ningún contexto.
     pub approved: bool,
+    pub archived: bool,
+    /// Textos anteriores, del más nuevo al más viejo.
+    pub versions: Vec<SkillVersionView>,
 }
 /// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]

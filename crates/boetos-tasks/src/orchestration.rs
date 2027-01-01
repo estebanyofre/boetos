@@ -702,6 +702,7 @@ pub const QUESTIONS_FENCE: &str = "```boetos-questions";
 /// Apertura del bloque con las respuestas que el panel guarda en el mensaje de la persona.
 pub const ANSWERS_FENCE: &str = "```boetos-answers";
 /// Apertura del bloque con un pedido de captura de pantalla.
+pub const LESSON_FENCE: &str = "```boetos-lesson";
 pub const BRIEFING_FENCE: &str = "```boetos-briefing";
 pub const CAPTURE_FENCE: &str = "```boetos-capture";
 /// Id de la opción de texto libre, siempre la última de cada pregunta.
@@ -936,6 +937,11 @@ pub fn questions_fence(block: &QuestionBlock) -> String {
     format!("{QUESTIONS_FENCE}\n{json}\n```")
 }
 
+/// El bloque «Aprendí…»; solo lo escribe el anfitrión.
+pub fn lesson_fence(lesson: &serde_json::Value) -> String {
+    fenced(LESSON_FENCE, lesson)
+}
+
 /// El bloque de tarjetas del resumen de la mañana; solo lo escribe el anfitrión.
 pub fn briefing_fence(cards: &serde_json::Value) -> String {
     fenced(BRIEFING_FENCE, cards)
@@ -958,6 +964,7 @@ pub fn neutralize_reserved_fences(text: &str) -> String {
         .replace(ANSWERS_FENCE, "```text")
         .replace(CAPTURE_FENCE, "```text")
         .replace(BRIEFING_FENCE, "```text")
+        .replace(LESSON_FENCE, "```text")
         .replace(PROPOSAL_FENCE, "```text")
         .replace(CHANGE_FENCE, "```text")
         .replace(crate::FILES_FENCE, "```text")

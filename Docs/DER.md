@@ -187,6 +187,7 @@ erDiagram
 erDiagram
     CATALOG_ITEM ||--o| MCP_SERVER : item_id
     CATALOG_ITEM ||--o| SKILL : item_id
+    SKILL ||--o{ SKILL_VERSION : versions
     CATALOG_ITEM ||--o{ CATALOG_ASSIGNMENT : item_id
     PROFILE o|--o{ CATALOG_ASSIGNMENT : profile_id
     MCP_SERVER ||--o{ MCP_TOOL : item_id
@@ -294,6 +295,17 @@ erDiagram
       TEXT origin
       INTEGER approved
       INTEGER updated_at
+      INTEGER archived
+      INTEGER last_used
+      TEXT project_id
+      TEXT agent_id
+    }
+    SKILL_VERSION {
+      TEXT item_id PK, FK
+      INTEGER version PK
+      TEXT instructions
+      INTEGER approved
+      INTEGER created_at
     }
     TOOL_CALL {
       TEXT id PK
@@ -495,7 +507,7 @@ erDiagram
 
 - `profile` guarda solo permanentes y temporales (estos con prompt propio y vencimiento); los predefinidos (`predefined-rapido`, `predefined-profundo`) se derivan al arrancar y nunca se guardan. Un perfil combina proveedor, modelo y nivel de razonamiento. Los ids se liberan al borrar, sin transferir asignaciones al próximo titular (disparadores `profile_cleanup` y `profile_initial_permissions`).
 - `catalog_item` es un servidor MCP o una skill, con versión y marca de solo lectura. `catalog_assignment` es el par (perfil, ítem): selecciona una capacidad, no autoriza una ejecución, y no tiene clave foránea al perfil porque también alcanza a los predefinidos. Revocar borra el par al instante.
-- Las herramientas (`mcp_tool`) cuelgan de su servidor y no son ítems del catálogo. No se versionan: al redescubrir, un descriptor cambiado reemplaza al anterior y deja la herramienta deshabilitada; la trazabilidad queda en `tool_call.version`. Las skills tampoco se versionan: son texto, con origen y aprobación.
+- Las herramientas (`mcp_tool`) cuelgan de su servidor y no son ítems del catálogo. No se versionan: al redescubrir, un descriptor cambiado reemplaza al anterior y deja la herramienta deshabilitada; la trazabilidad queda en `tool_call.version`. Las skills guardan sus textos anteriores en `skill_version` (migración 0036), pueden archivarse y limitarse a un proyecto o a un agente ([ADR-0034](adr/0034-lecciones-de-los-chats.md)).
 - `tool_call` no tiene claves foráneas: la auditoría sobrevive a la baja del servidor o del perfil. Los disparadores `revoke_mcp_assignment`, `revoke_mcp_profile`, `disable_mcp_tool` y `remove_mcp_tool` marcan como `revoked` las llamadas pendientes o en curso.
 - `agent_run` guarda proveedor, modelo y consumo, pero no la versión del prompt.
 
@@ -512,6 +524,7 @@ erDiagram
 | `mcp_server.item_id` → `catalog_item` | `CASCADE` |
 | `mcp_tool.item_id` → `mcp_server` | `CASCADE` |
 | `skill.item_id` → `catalog_item` | `CASCADE` |
+| `skill_version.item_id` → `skill` | `CASCADE` |
 | `mcp_server_info`, `mcp_grant`, `mcp_skill_grant`, `workflow_tool_grant` (`item_id`) → `mcp_server` | `CASCADE` |
 | `workflow_tool_grant.workflow_id` → `workflow` | `CASCADE` |
 | `memory_link.from_id`, `memory_link.to_id` → `memory_item` | `CASCADE` (`memory_item.source_conversation_id` no tiene clave foránea) |

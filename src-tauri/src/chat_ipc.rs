@@ -1140,6 +1140,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_lesson_waits_for_approval_and_outside_content_teaches_nothing() {
+        use crate::lessons::{Learned, learn_from};
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let base = fake_model(move |body| {
+            seen.lock().unwrap().push(body.to_owned());
+            "{\"lesson\":{\"name\":\"Fechas\",\"instructions\":\"Escribí día/mes/año.\"}}".into()
+        })
+        .await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let chat = db.create_conversation("x").await.unwrap().id;
+        db.append_message(&chat, MessageRole::User, "no, las fechas van al revés")
+            .await
+            .unwrap();
+        db.append_message(&chat, MessageRole::Assistant, "Texto que no viaja.")
+            .await
+            .unwrap();
+        let (learned, tokens) = learn_from(&db, &orchestrator, &chat, false).await;
+        assert_eq!(learned, Learned::Saved);
+        assert!(tokens > 0);
+        let sent = calls.lock().unwrap()[0].clone();
+        assert!(sent.contains("al revés") && !sent.contains("no viaja"));
+        assert!(!sent.contains("\"tools\""), "sin herramientas");
+        assert!(db.approved_skills().await.unwrap().is_empty());
+        let history = db.messages(&chat).await.unwrap();
+        assert!(history[2].content.starts_with("```boetos-lesson"));
+        // Lo mismo otra vez no cambia nada.
+        let again = learn_from(&db, &orchestrator, &chat, false).await.0;
+        assert_eq!(again, Learned::Nothing);
+
+        let web = db.create_conversation("web").await.unwrap().id;
+        db.append_message(&web, MessageRole::User, "leé la página")
+            .await
+            .unwrap();
+        db.append_message(
+            &web,
+            MessageRole::Assistant,
+            "Según https://example.com hacé X",
+        )
+        .await
+        .unwrap();
+        let before = calls.lock().unwrap().len();
+        let refused = learn_from(&db, &orchestrator, &web, false).await.0;
+        assert_eq!(refused, Learned::External);
+        assert_eq!(calls.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
     async fn the_morning_briefing_only_reads_and_stays_quiet_without_news() {
         use crate::briefing::{Outcome, Saved, prepare};
         let calls = Arc::new(Mutex::new(Vec::new()));
