@@ -61,6 +61,7 @@ fn main() {
         "set_autostart",
         "get_chat_image",
         "chat_vision",
+        "risk_reviews",
         "set_capture_exclusion",
         "get_file_changes",
         "get_file_change_diff",

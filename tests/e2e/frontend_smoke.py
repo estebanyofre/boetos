@@ -868,6 +868,8 @@ window.__TAURI_INTERNALS__ = {
         if (args.request.action === 'revoke') window.backend.grants = window.backend.grants
           .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
         return clone(window.backend.grants);
+      case 'risk_reviews':
+        return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
       case 'ui_settings_get':
         return clone(window.backend.uiSettings ?? {});
       case 'ui_settings_set': {
@@ -1247,6 +1249,16 @@ def image_attachments(browser, shots):
     expect(page.get_by_test_id("panel:capture")).to_have_count(0)
     request.get_by_role("button", name="Mirá mi pantalla").click()
     expect(page.get_by_test_id("panel:capture")).to_be_visible()
+    page.context.close()
+
+
+def risk_review(browser):
+    """El revisor de riesgos se puede ver en Ajustes."""
+    page = native_panel(browser, snapshot_of(0), view=None)
+    page.get_by_test_id("panel:tab-settings").click()
+    settings_tab(page, "agents")
+    page.get_by_text("Qué revisó").click()
+    expect(page.get_by_test_id("risk-log")).to_contain_text("rm -rf .")
     page.context.close()
 
 
@@ -3590,6 +3602,7 @@ with sync_playwright() as playwright:
     assert not page_errors, page_errors
     file_changes(browser, shots)
     image_attachments(browser, shots)
+    risk_review(browser)
     web_settings_and_sources(browser)
     cross_chat_memory(browser)
     browser.close()

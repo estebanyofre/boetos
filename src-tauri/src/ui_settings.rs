@@ -21,6 +21,8 @@ use crate::{
 type Reply<T> = Result<T, &'static str>;
 
 /// Dirección de la instancia SearXNG; solo la persona puede elegirla o apagarla.
+/// Si lo dudoso del nivel Automático lo mira además un modelo; encendido si no se dijo nada.
+pub const RISK_MODEL_REVIEW: &str = "risk.model_review";
 pub const WEB_SEARCH_URL: &str = "web.search_url";
 /// Explicit permission to send recovered chat data to a non-loopback chat provider.
 pub const CHAT_MEMORY_CLOUD: &str = "chat_memory.allow_cloud";
@@ -185,15 +187,18 @@ pub fn ui_settings_set(
     if let Some(value) = patch.get(WEB_SEARCH_URL) {
         store.set_web(value)?;
     }
-    if let Some(value) = patch.get(CHAT_MEMORY_CLOUD) {
-        if !value.is_boolean() {
-            return Err("invalid");
+    for key in [CHAT_MEMORY_CLOUD, RISK_MODEL_REVIEW] {
+        if let Some(value) = patch.get(key) {
+            if !value.is_boolean() {
+                return Err("invalid");
+            }
+            store.set_person_choice(key, value.clone())?;
         }
-        store.set_person_choice(CHAT_MEMORY_CLOUD, value.clone())?;
     }
     for (key, value) in &patch {
         if key != WEB_SEARCH_URL
             && key != CHAT_MEMORY_CLOUD
+            && key != RISK_MODEL_REVIEW
             && let Err(reason) = store.set(key, value)
         {
             log_warn!("ajustes de interfaz: se ignoró «{key}»: {reason}");

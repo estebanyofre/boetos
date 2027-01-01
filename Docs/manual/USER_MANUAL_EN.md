@@ -117,6 +117,8 @@ network fails or a page cannot be read.
 
 **Look at my screen.** The screen button opens the system picker: choose a monitor or a window, crop if you like and see exactly what will be attached. Nothing is sent until you send the message, and Boetos windows are left out of the capture. When Boetos needs to see something, it asks with a button in the chat: it cannot capture on its own, not even in Automatic. You can also attach photos to a message from the phone.
 
+**Risk reviewer.** In Automatic, what looks dangerous (deleting a lot, changing permissions, sending data away) still asks for permission and says why. After three in a row the chat goes back to Semi-automatic. Settings shows what it reviewed and lets you turn off the model check. It can be wrong.
+
 ### When Boetos asks you questions
 
 If it needs something to go on, it shows you **one to six questions**, one per step. Pick an option (or several, when allowed) or write your own under **Other answer**. You can use the keyboard: `1`–`9` picks, `Enter` continues and `Alt+←/→` moves back and forth.

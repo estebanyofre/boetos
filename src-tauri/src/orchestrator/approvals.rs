@@ -31,6 +31,7 @@ impl Orchestrator {
     /// Devuelve el texto para el modelo y, si hay, un bloque para el mensaje con si espera a la
     /// persona. Sin un chat delante (`conversation` vacío), la tarjeta va al chat de la
     /// ejecución. `chat_answer` registra efectos antes de despacharlos.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn attempt(
         &self,
         action: Action,
@@ -39,6 +40,7 @@ impl Orchestrator {
         conversation: Option<&str>,
         cancel: &CancellationToken,
         chat_answer: Option<&ChatAnswerRun>,
+        brake: Option<&str>,
     ) -> (String, Option<(String, bool)>) {
         let route = action_route(&action);
         if conversation.is_none()
@@ -58,6 +60,10 @@ impl Orchestrator {
         // automatización corra en Automático: pudo pedirlo un texto ajeno.
         if conversation.is_none() && route.needs_card() && level == ApprovalLevel::Automatic {
             level = ApprovalLevel::SemiAutomatic;
+        }
+        // El revisor solo endurece: lo frenado pide permiso como en Manual.
+        if brake.is_some() {
+            level = ApprovalLevel::Manual;
         }
         let title = action_label(english(), &action);
         let reads = source_label(&action);
@@ -90,7 +96,10 @@ impl Orchestrator {
                 Ok(ticket) => ticket,
                 Err(why) => return (why.into(), None),
             };
-            let done = self.perform_host(action, profile, level, cancel).await;
+            let mut done = self.perform_host(action, profile, level, cancel).await;
+            if let (Some(reason), Some((fence, true))) = (brake, &mut done.1) {
+                *fence = risk::with_reason(std::mem::take(fence), reason);
+            }
             if let Some((fence, true)) = &done.1 {
                 let replace = if draft {
                     if done.0.is_ok() {
@@ -162,6 +171,10 @@ impl Orchestrator {
                     };
                     match self.hold(held) {
                         Some(fence) => {
+                            let fence = match brake {
+                                Some(reason) => risk::with_reason(fence, reason),
+                                None => fence,
+                            };
                             if let Err(why) = self
                                 .track_answer_card(tracked, &effect_label, &fence, None)
                                 .await

@@ -177,6 +177,7 @@ pub fn run() -> tauri::Result<()> {
             conversation_ipc::get_chat_image,
             set_capture_exclusion,
             crate::chat_ipc::chat_vision,
+            crate::chat_ipc::risk_reviews,
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
             conversation_ipc::set_conversation_approval,
