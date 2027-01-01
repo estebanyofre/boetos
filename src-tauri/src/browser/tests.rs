@@ -1,8 +1,3 @@
-use std::{
-    io::{Read as _, Write as _},
-    net::TcpListener,
-};
-
 use super::*;
 
 /// Una página en memoria: comprueba el origen como lo hace la real.
@@ -149,8 +144,10 @@ fn second_factor_captcha_payment_and_password_fields_are_left_to_the_person() {
 
 /// Un sitio local: `/` inicia sesión, `/fuera` manda el formulario a otro origen y `/marco` lo
 /// mete en un marco de otro origen. La respuesta repite la clave.
+#[cfg(target_os = "windows")]
 fn site() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {

@@ -25,6 +25,7 @@ pub(crate) mod cdp;
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 const FILE: &str = "browser.json";
 const CARD_TTL: Duration = Duration::from_secs(600);
 const MAX_SECRET: usize = 512;
@@ -135,6 +136,7 @@ fn decode(text: &str) -> Option<Zeroizing<String>> {
 }
 
 impl Browser {
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(crate) fn new(
         dir: &Path,
         credentials: Arc<CredentialStore>,

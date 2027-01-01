@@ -761,6 +761,7 @@ impl Orchestrator {
     }
 
     /// Navegador controlado. Solo se puede fijar una vez.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub(crate) fn set_browser(&self, browser: Arc<Browser>) {
         let _ = self.0.browser.set(browser);
     }
