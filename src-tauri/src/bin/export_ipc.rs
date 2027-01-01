@@ -29,7 +29,7 @@ use contract::{
 };
 use contract::{
     BriefingPreference, BriefingRequest, BriefingSettings, BriefingView, ChatMemoryView,
-    ConversationIpcError, GoalView,
+    ConversationIpcError, GoalView, LessonRequest, LessonSettings, LessonView, SkillVersionView,
 };
 use contract::{CatalogEntryView, CatalogMetricsView};
 use contract::{
@@ -85,6 +85,9 @@ fn main() -> io::Result<()> {
         contract::LimitsView::decl(&config),
         contract::HistoryCountView::decl(&config),
         contract::ReminderView::decl(&config),
+        contract::ComputerWindowView::decl(&config),
+        contract::ComputerLogView::decl(&config),
+        contract::ComputerView::decl(&config),
         contract::RunStepView::decl(&config),
         contract::TriggerView::decl(&config),
         contract::CronPreview::decl(&config),
@@ -179,6 +182,10 @@ fn main() -> io::Result<()> {
         BriefingPreference::decl(&config),
         BriefingRequest::decl(&config),
         BriefingView::decl(&config),
+        SkillVersionView::decl(&config),
+        LessonSettings::decl(&config),
+        LessonRequest::decl(&config),
+        LessonView::decl(&config),
         ConversationMatch::decl(&config),
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),

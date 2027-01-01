@@ -37,6 +37,7 @@ El modelo recibe siempre el grupo básico y pide el resto con `load_actions` (`m
 - **Qué se corrige:** una acción ilegible, desconocida o con parámetros incorrectos, una llamada que el proveedor descartó (`MALFORMED_FUNCTION_CALL`) y una respuesta vacía. Hay hasta 2 rondas más seguidas, con la explicación de la falla en las instrucciones; no gastan vueltas y las acciones ya ejecutadas conservan su resultado. Red, cuota, credenciales, bloqueos de contenido y cancelación no se reintentan por esta vía.
 - **Qué se aprende:** la primera falla de una acción arma una lección en borrador que acompaña el reintento; la segunda refuerza la misma. Se guarda como skill («Cómo usar …») recién cuando el modelo logra armar esa acción; si no lo logra, se descarta. Si la skill ya existía de otro chat, se modifica. Queda activa en Automático o con «siempre» para `save_skill`; si no, pendiente, también al modificarse.
 - **Contenido:** el texto sale solo del catálogo. Nunca incluye lo que escribió el modelo ni contenido externo, porque una skill queda en todas las conversaciones. Una respuesta vacía no genera skill.
+- **Lecciones de chats** ([ADR-0034](adr/0034-lecciones-de-los-chats.md)): la excepción a lo anterior. Una consulta sin herramientas sobre los mensajes de la persona propone como mucho una, pendiente de aprobación; nunca de un chat con contenido externo.
 - `save_skill` con el nombre de una skill de un agente la reemplaza; las de la persona no se pueden cambiar así.
 
 ### Topes
@@ -193,3 +194,7 @@ Nada de esta sección existe todavía. Es la dirección acordada; se revisa ante
 ## Objetivos
 
 Un chat con objetivo encadena respuestas ([ADR-0032](adr/0032-objetivos-que-siguen-solos.md)). La primera vuelta envía «Objetivo: …» con las condiciones; las siguientes, «Seguí con el objetivo. Falta: …». Tras cada una se corre el comando de comprobación o se consulta a un comprobador sin herramientas, que recibe el objetivo, las condiciones, lo que faltaba y la última respuesta como datos, y contesta `{"met","progress","missing"}`. Una propuesta o pregunta pendiente pausa el objetivo.
+
+## Componentes
+
+En un chat, el contexto del agente suma la descripción del bloque `boetos-widget` ([ADR-0035](adr/0035-componentes-declarativos-en-el-chat.md)). No es una acción: viaja dentro del texto de la respuesta.

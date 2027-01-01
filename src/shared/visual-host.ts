@@ -148,13 +148,13 @@ export function watchReducedMotion(update: (value: boolean) => void) {
 }
 
 /** Qué hace el agente en la respuesta del chat que se está dando. */
-export type ChatPhase = 'idle' | 'thinking' | 'writing' | 'tool';
+export type ChatPhase = 'idle' | 'thinking' | 'writing' | 'tool' | 'speaking';
 
 /**
  * Fase de una respuesta en curso a partir del borrador visible: vacío = razonando;
  * si lo último es la nota de una acción (`> ? …`) = usando una herramienta; si no, escribiendo.
  */
-export function chatPhaseOf(draft: string): Exclude<ChatPhase, 'idle'> {
+export function chatPhaseOf(draft: string): Exclude<ChatPhase, 'idle' | 'speaking'> {
   const text = draft.trimEnd();
   if (!text) return 'thinking';
   return text.slice(text.lastIndexOf('\n') + 1).startsWith('> \u2699') ? 'tool' : 'writing';

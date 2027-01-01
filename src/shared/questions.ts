@@ -9,6 +9,7 @@
  * host: `crates/boetos-tasks/src/orchestration.rs` (`QuestionBlock`).
  */
 
+import { parseWidget, widgetText, type Widget } from './widgets';
 import {
   asChange, asFiles, asProposal, asResolution,
   type ChangeBlock, type FilesBlock, type ProposalBlock, type ProposalStatus, type Resolution,
@@ -49,11 +50,16 @@ export type BlockSegment =
   | { kind: 'resolution'; resolution: Resolution }
   | { kind: 'capture'; reason: string }
   | { kind: 'briefing'; cards: BriefingCard[]; tokens: number }
+  | { kind: 'lesson'; lesson: Lesson }
+  | { kind: 'widget'; widget: Widget | null; source: string }
   | { kind: 'chat-memory'; sources: ChatMemorySource[] }
   | { kind: 'sources'; urls: string[] };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory|briefing)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory|briefing|lesson|widget)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
+
+/** Lo que se aprendió de un chat, como lo escribe el host (`lessons.rs`). */
+export type Lesson = { skill: string; name: string; instructions: string; previous: number | null; pending: boolean };
 
 /** Una tarjeta del resumen de la mañana, como la escribe el host (`briefing.rs`). */
 export type BriefingCard = { title: string; body: string; topic: string; origin: string; chat?: string };
@@ -74,6 +80,8 @@ function isAnswerBlock(value: unknown): value is AnswerBlock {
 }
 
 function parse(kind: string, json: string): BlockSegment | undefined {
+  // Lo escribe el agente: si no se entiende, se muestra con un aviso y su texto.
+  if (kind === 'widget') return { kind: 'widget', widget: parseWidget(json), source: json };
   try {
     const value: unknown = JSON.parse(json);
     if (kind === 'questions' && isQuestionBlock(value)) {
@@ -86,6 +94,13 @@ function parse(kind: string, json: string): BlockSegment | undefined {
           })),
         },
       };
+    }
+    if (kind === 'lesson') {
+      const lesson = value as Lesson | null;
+      if (lesson && isText(lesson.skill) && isText(lesson.name) && isText(lesson.instructions)
+          && (lesson.previous === null || typeof lesson.previous === 'number') && typeof lesson.pending === 'boolean') {
+        return { kind: 'lesson', lesson };
+      }
     }
     if (kind === 'briefing') {
       const { cards, tokens } = (value ?? {}) as { cards?: BriefingCard[]; tokens?: unknown };
@@ -217,6 +232,8 @@ export function blocksAsText(content: string, includeSources = false): string {
     if (segment.kind === 'change') return [segment.block.title, segment.block.to].join(': ');
     if (segment.kind === 'resolution') return segment.resolution.text;
     if (segment.kind === 'capture') return segment.reason;
+    if (segment.kind === 'widget') return segment.widget ? widgetText(segment.widget) : segment.source;
+    if (segment.kind === 'lesson') return `${segment.lesson.name}. ${segment.lesson.instructions}`;
     if (segment.kind === 'briefing') return segment.cards.map((card) => `${card.title}. ${card.body} (${card.origin})`).join('\n');
     if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
     if (segment.kind === 'sources') return includeSources ? segment.urls.map((url) => `- ${url}`).join('\n') : '';

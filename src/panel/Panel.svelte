@@ -10,6 +10,7 @@
   import ConversationHistory from './ConversationHistory.svelte';
   import ChatMemoryOptions from './ChatMemoryOptions.svelte';
   import GoalStrip from './GoalStrip.svelte';
+  import LearnButton from './LearnButton.svelte';
   import { conversationMessageMarkdown } from './conversation-markdown';
   import AnswerCard from './AnswerCard.svelte';
   import AttachmentStrip from './AttachmentStrip.svelte';
@@ -45,7 +46,7 @@
   import { nativeReviewApi, type ReviewApi } from './review-api';
   import { nativeTaskApi, type TaskApi } from './task-api';
   import { TaskSync } from './task-sync.svelte';
-  import { Listener, ackPhrase, listenPrefs, type ListenHooks } from './listen.svelte';
+  import { Listener, ackPhrase, listenPrefs, usingHeadphones, type ListenHooks } from './listen.svelte';
   import { VoiceController } from './voice.svelte';
   import { restorePanelSize, watchPanelSize } from './window-size';
   import { syncUiFromHost, watchAgent } from './ui-apply';
@@ -131,11 +132,32 @@
       if (!unseen && !voice.view?.config.speak_replies) return;
       if (message && !partial) {
         const pending = unseen && proposalsOf(message.content).length > 0;
-        void voice.speak(pending ? `${message.content}\n\n${t('voice.needsPanel')}` : message.content, message.id);
+        // Lo que ya se fue leyendo mientras llegaba no se repite.
+        void voice.follow(liveSpeech(done.conversationId), pending ? `${message.content}\n\n${t('voice.needsPanel')}` : message.content, true, message.id);
       } else if (unseen && error && error !== 'cancelled') {
         void voice.speak(t('voice.replyFailed', { reason: syncError(error) }));
       }
     });
+  });
+
+  /** Cuántas respuestas terminaron: cada una que llega se lee con su propia clave. */
+  let replies = 0;
+  const liveSpeech = (conversationId: string) => `live:${conversationId}:${replies}`;
+
+  /** Con lectura en voz alta, empieza con la primera frase sin esperar la respuesta completa. */
+  $effect(() => {
+    const id = conversations?.selected;
+    const draft = id && conversations?.replying ? conversations.draft : '';
+    if (!id || !draft) return;
+    untrack(() => {
+      if (voice.view?.config.speak_replies || (!visible && listener.handsFree)) void voice.follow(liveSpeech(id), draft, false);
+    });
+  });
+  $effect(() => {
+    if (conversations?.replying) return;
+    cutting = false;
+    // Al empezar la siguiente, la clave cambia.
+    return () => { replies++; };
   });
 
   /** Confirma el aviso de efectos antes de repetir la última respuesta del chat. */
@@ -151,6 +173,12 @@
   /** Margen tras terminar de hablar en el que aún puede quedar eco o audio en cola. */
   const ECHO_TAIL_MS = 900;
   let spokeAt = 0;
+  /** Si la salida es un auricular (se mira al abrir el micrófono). */
+  let headphones = false;
+  /** Se cortó la respuesta hablando: hasta que termine de cancelarse no cuenta como «ocupada». */
+  let cutting = false;
+  /** Lo último que se alcanzó a oír cuando la interrumpieron; viaja con el mensaje siguiente. */
+  let interruptedAt = '';
   const listener = new Listener();
   /** Lo que había escrito en el campo cuando empezó el mensaje dictado; lo dictado se agrega detrás. */
   let dictationBase = '';
@@ -175,6 +203,8 @@
     },
     text(value) { if (!detached) chat = [dictationBase, value].filter(Boolean).join(' '); },
     send(value) {
+      if (interruptedAt) value = `${t('voice.interrupted', { heard: interruptedAt })} ${value}`;
+      interruptedAt = '';
       if (detached) return void sendSpoken(value);
       chat = [dictationBase, value].filter(Boolean).join(' ');
       dictationBase = '';
@@ -195,7 +225,18 @@
     // micrófono podría captarla: no se escucha, para que no se dicte lo que dice la propia app.
     busy: () => {
       if (voice.speaking) spokeAt = Date.now();
-      return voice.speaking || Date.now() - spokeAt < ECHO_TAIL_MS || (conversations?.replying ?? false);
+      return voice.speaking || Date.now() - spokeAt < ECHO_TAIL_MS || ((conversations?.replying ?? false) && !cutting);
+    },
+    interruptible: () => voice.speaking && voice.speakingId !== ACK_ID
+      && (listenPrefs.interrupt === 'on' || (listenPrefs.interrupt === 'auto' && headphones)),
+    interrupt() {
+      interruptedAt = voice.heard();
+      voice.stopSpeaking();
+      spokeAt = 0;
+      if (conversations?.replying) {
+        cutting = true;
+        conversations.cancelReply();
+      }
     },
     engine: () => voice.view?.config.stt.engine ?? 'openai',
     language: () => (voice.view?.config.language === 'en' ? 'en-US' : 'es-AR'),
@@ -248,6 +289,8 @@
     if (listener.active) return listener.stop();
     await voice.load();
     await listener.listen(hooks);
+    // Los nombres de las salidas solo se ven con el micrófono ya permitido.
+    headphones = await usingHeadphones();
   }
 
   /** Cada chat conserva lo suyo: al cambiar se guarda lo escrito y vuelve lo que tenía el otro. */
@@ -378,13 +421,18 @@
   let goalRunning = $state(false);
   $effect(() => {
     if (!native) return;
-    setChatPhase(working !== undefined ? chatPhaseOf(working) : goalRunning ? 'thinking' : 'idle');
+    setChatPhase(voice.speaking ? 'speaking' : working !== undefined ? chatPhaseOf(working) : goalRunning ? 'thinking' : 'idle');
   });
   /** Cada fragmento nuevo hace «teclear» al avatar mientras escribe. */
   $effect(() => { if (native && working) publishDemoFragment(); });
 
   /** El avatar cambia a «escuchando» mientras el micrófono esté abierto. */
   $effect(() => { if (native) setListening(listener.active); });
+  $effect(() => {
+    const refresh = () => void usingHeadphones().then((value) => { headphones = value; });
+    navigator.mediaDevices?.addEventListener?.('devicechange', refresh);
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', refresh);
+  });
 
   /** La vista sigue lo último. Subir a leer la suelta; volver abajo, enviar o cambiar de chat la retoma. */
   let following = $state(true);
@@ -689,6 +737,7 @@
         {#if native && conversations?.selected}
           {#key conversations.selected}
             <ChatMemoryOptions conversationId={conversations.selected} />
+            <LearnButton conversationId={conversations.selected} />
             <GoalStrip conversationId={conversations.selected} onactive={(value) => (goalRunning = value)} />
           {/key}
         {/if}
@@ -717,6 +766,7 @@
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onmemory={pickConversation}
                       onfollow={(title) => { chat = t('briefing.about', { title }); chatField?.focus(); }}
+                      onpropose={(message) => { chat = message; chatField?.focus(); }}
                       onundo={native ? undoChange : undefined}
                       oncapture={native ? lookAtScreen : undefined}/></div>
                   {:else if resolutionOf(message.content)}

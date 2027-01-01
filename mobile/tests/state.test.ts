@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { backgroundLock, canRead, dictated, grouped, phoneDecidable, speakable, titleOf, applyMessagePage, mergeChatPage, done, failed, reminderChanges, LOCK_AFTER_MS, open, parkDrafts, progress, start, visibleDraft, selectRoom, sendMessage, type Chat, type Message, type ChatSession, type Progress } from '../src/state.ts';
+import { addPlaceReminder, MIN_RADIUS, noPlaces, removePlace, savePlace } from '../src/places.ts';
 
 const message = (id: string, ordinal: number, role = 'user', chat = 'c1'): Message =>
   ({ id, ordinal, role, chat, content: id, status: 'complete', error_code: null });
@@ -293,4 +294,25 @@ test('mientras la PC responde no se envía y el borrador queda', async () => {
   const never = () => assert.fail('no debía enviar');
   assert.equal(await sendMessage(session, room, { create: never, send: never }), undefined);
   assert.equal(room.text, 'otra cosa');
+});
+
+test('lugares: radio mínimo, sin posición no se guarda y borrar el lugar borra sus avisos', () => {
+  assert.deepEqual(savePlace(noPlaces, { name: 'Casa', radius: 10 }), noPlaces, 'permiso negado: sin posición no hay lugar');
+  let state = savePlace(noPlaces, { name: ' Casa ', radius: 10, at: { lat: 1, lon: 2 } });
+  assert.equal(state.places[0]!.name, 'Casa');
+  assert.equal(state.places[0]!.radius, MIN_RADIUS);
+  state = addPlaceReminder(state, state.places[0]!.id, 'pan', 'arrive');
+  assert.equal(state.reminders.length, 1);
+  assert.equal(addPlaceReminder(state, 99, 'pan', 'leave'), state);
+  state = savePlace(state, { id: state.places[0]!.id, name: 'Hogar', radius: 300 });
+  assert.deepEqual([state.places[0]!.name, state.places[0]!.radius, state.places[0]!.lat], ['Hogar', 300, 1]);
+  assert.deepEqual(removePlace(state, state.places[0]!.id), noPlaces);
+});
+
+test('un recordatorio ya avisado no cuenta como pendiente', () => {
+  let state = savePlace(noPlaces, { name: 'Casa', radius: 200, at: { lat: 1, lon: 2 } });
+  for (let i = 0; i < 50; i++) state = addPlaceReminder(state, 1, `n${i}`, 'arrive');
+  assert.equal(addPlaceReminder(state, 1, 'otro', 'arrive'), state, 'tope de pendientes');
+  state = { ...state, reminders: state.reminders.map((item) => (item.id === 1 ? { ...item, fired: true } : item)) };
+  assert.equal(addPlaceReminder(state, 1, 'otro', 'arrive').reminders.length, 51);
 });

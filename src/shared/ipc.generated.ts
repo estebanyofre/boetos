@@ -80,7 +80,7 @@ export type ChatFragment = { text: string,
  * Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
  */
 detail?: string, };
-export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
+export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, } | { "action": "edit", id: string, instructions: string, } | { "action": "revert", id: string, version: number, } | { "action": "restore", id: string, };
 export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, } | { "action": "reset_level", chat: string, };
 export type RemoteView = { enabled: boolean,
 /**
@@ -165,7 +165,11 @@ origin: string,
 /**
  * Sin aprobar no se inyecta en ningún contexto.
  */
-approved: boolean, };
+approved: boolean, archived: boolean,
+/**
+ * Textos anteriores, del más nuevo al más viejo.
+ */
+versions: Array<SkillVersionView>, };
 export type AgentView = { id: string, name: string, role: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean,
 /**
  * Perfil con el que corre; vacío, ninguno.
@@ -212,6 +216,17 @@ at: number,
  * Su hora pasó sin que se pudiera avisar.
  */
 lost: boolean, };
+export type ComputerWindowView = { program: string, title: string, };
+export type ComputerLogView = {
+/**
+ * Segundos Unix.
+ */
+at: number, program: string, what: string, result: string, };
+export type ComputerView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean, programs: Array<string>, open: Array<ComputerWindowView>, log: Array<ComputerLogView>, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**
@@ -554,6 +569,26 @@ export type BriefingView = { settings: BriefingSettings, preferences: Array<Brie
  * Tokens del último resumen.
  */
 tokens: number, };
+export type SkillVersionView = { version: number, instructions: string, };
+export type LessonSettings = {
+/**
+ * Repasar los chats quietos sin que se lo pidan.
+ */
+review: boolean,
+/**
+ * Aprender sin pedir aprobación.
+ */
+auto_approve: boolean,
+/**
+ * Tope diario del repaso.
+ */
+daily_tokens: number, };
+export type LessonRequest = { "op": "get" } | { "op": "save", settings: LessonSettings, } | { "op": "learn", conversation_id: string, } | { "op": "approve", skill: string, } | { "op": "undo", skill: string, previous: number | null, };
+export type LessonView = { settings: LessonSettings,
+/**
+ * Tras `learn`: `saved`, `nothing`, `external` o `failed`.
+ */
+result: string | null, };
 export type ConversationMatch = { conversation_id: string, title: string, message_id: string | null, ordinal: number | null, };
 export type FeedbackIpcError = "invalid_input" | "not_found" | "storage";
 export type CatalogMetricsView = { cases: number, schema_conformance: number | null, invented_confirmed_references: number, repair_rate: number | null, expected_file_coverage: number | null, required_topics_literal: number | null, forbidden_claims_found: number, language_match: number | null, judge_mean: number | null, judge_min: number | null, };

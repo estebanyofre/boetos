@@ -54,6 +54,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Nodo | Un paso de un workflow: una instancia de un componente con sus parámetros. Lee datos de lo que corre antes que él (`nodes.<id>.output`). |
 | Pausa | Paso `human.*` que detiene un run en `waiting_for_human` hasta que la persona responde en la ventana de workflows o vence el plazo. Sobrevive a un reinicio. |
 | Componente | Ficha del catálogo que define un tipo de nodo o de disparador (`flow.if`, `notify.toast`): esquema de parámetros, forma de la salida, ejemplo, riesgo y permisos que exige. Se identifica por `tipo@versión`. |
+| Mirada | Lectura de los elementos de una ventana autorizada; un clic o una escritura valen solo sobre la última ([ADR-0038](Docs/adr/0038-usar-la-pc.md)). |
 | Catálogo de componentes | Registro de componentes que el agente consulta con una búsqueda, en vez de recibirlos todos en el prompt. No es el catálogo de servidores MCP y skills. |
 | Puerto | Salida con nombre de un nodo (`true`/`false` de un `flow.if`, `each`/`done` de un `flow.for_each`). Una arista sale de un puerto. |
 | Sondeo | Disparador de workflow que mide algo cada cierto tiempo y sigue solo si el resultado cambió (`trigger.poll`). |
@@ -78,6 +79,8 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Revisor de riesgos | Lo que mira cada acción con efectos en Automático: reglas fijas y, para lo dudoso, un modelo sin herramientas. Solo endurece ([ADR-0031](Docs/adr/0031-revisor-de-riesgos.md)). |
 | Objetivo | Lo que un chat persigue vuelta tras vuelta hasta que una comprobación lo da por cumplido, con topes propios ([ADR-0032](Docs/adr/0032-objetivos-que-siguen-solos.md)). |
 | Resumen de la mañana | Hasta cinco tarjetas diarias armadas con lo local, en un chat fijado; solo lee ([ADR-0033](Docs/adr/0033-resumen-de-la-manana.md)). |
+| Lección | Una skill que salió de un chat: pendiente de aprobación, con versiones y limitada a un proyecto o agente ([ADR-0034](Docs/adr/0034-lecciones-de-los-chats.md)). |
+| Componente | Gráfico, tabla, comparación o formulario que el agente describe con datos y Boetos dibuja en el chat ([ADR-0035](Docs/adr/0035-componentes-declarativos-en-el-chat.md)). |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
 | Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
 | Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. No confundir con el resultado de una ejecución de agente, que es texto del modelo sin validar. |

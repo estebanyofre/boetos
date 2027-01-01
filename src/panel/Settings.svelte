@@ -22,6 +22,7 @@
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
   import RiskSettings from './RiskSettings.svelte';
+  import ComputerSettings from './ComputerSettings.svelte';
   import BriefingSettings from './BriefingSettings.svelte';
   import WebSettings from './WebSettings.svelte';
 
@@ -144,6 +145,7 @@
     {:else if tab === 'agents'}
       <AgentsTab />
       <RiskSettings />
+      <ComputerSettings />
     {:else if tab === 'memory'}
       <ChatMemorySettings />
       <MemoryTab {openConversation} />

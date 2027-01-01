@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-computer-get"
+description = "Enables the computer_get command without any pre-configured scope."
+commands.allow = ["computer_get"]
+
+[[permission]]
+identifier = "deny-computer-get"
+description = "Denies the computer_get command without any pre-configured scope."
+commands.deny = ["computer_get"]

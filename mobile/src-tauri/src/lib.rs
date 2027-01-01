@@ -1,6 +1,7 @@
 //! App del teléfono: el [`Client`] de `boetos-remote` detrás de comandos, con la llave privada
 //! guardada en el almacén de Android (ADR-0018). La parte web nunca ve la llave.
 
+mod places;
 mod vault;
 mod voice;
 
@@ -305,6 +306,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .manage(Session::default())
         .plugin(vault::init())
+        .plugin(places::init())
         .plugin(voice::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
@@ -325,6 +327,10 @@ pub fn run() {
             cancel,
             goal,
             route,
+            places::places_read,
+            places::places_locate,
+            places::places_sync,
+            places::places_clear,
             voice::listen,
             voice::stop_listening,
             voice::speak,

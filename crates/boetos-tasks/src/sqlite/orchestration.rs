@@ -880,7 +880,7 @@ impl SqliteRepository {
             .skills()
             .await?
             .into_iter()
-            .filter(|s| s.approved)
+            .filter(|s| s.approved && !s.archived)
             .collect())
     }
 }

@@ -4,6 +4,7 @@
 //! agentes proponen. Los identificadores los genera el host.
 
 use crate::clock::unix_now;
+use crate::contract::{ComputerLogView, ComputerView, ComputerWindowView};
 
 use std::sync::Arc;
 
@@ -373,6 +374,71 @@ pub async fn reminder_remove(
 ) -> Reply<()> {
     panel(window.label())?;
     engine.remove_reminder(id).await
+}
+
+/// Usar la PC: ajustes, ventanas abiertas y registro.
+async fn computer_view(engine: &Orchestrator) -> Reply<ComputerView> {
+    let computer = engine.computer().ok_or("storage")?;
+    tokio::task::spawn_blocking(move || {
+        let settings = computer.settings();
+        let mut open: Vec<ComputerWindowView> = Vec::new();
+        for window in computer.candidates() {
+            if !open.iter().any(|seen| seen.program == window.program) {
+                open.push(ComputerWindowView {
+                    program: window.program,
+                    title: window.title,
+                });
+            }
+        }
+        ComputerView {
+            supported: cfg!(target_os = "windows"),
+            enabled: settings.enabled,
+            programs: settings.programs,
+            open,
+            log: computer
+                .log()
+                .into_iter()
+                .map(|entry| ComputerLogView {
+                    at: entry.at,
+                    program: entry.program,
+                    what: entry.what,
+                    result: entry.result,
+                })
+                .collect(),
+        }
+    })
+    .await
+    .map_err(|_| "storage")
+}
+
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn computer_get(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+) -> Reply<ComputerView> {
+    panel(window.label())?;
+    computer_view(&engine).await
+}
+
+/// Enciende o apaga «Usar la PC» y fija los programas autorizados. Solo la persona, desde el panel.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn computer_set(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+    enabled: bool,
+    programs: Vec<String>,
+) -> Reply<ComputerView> {
+    panel(window.label())?;
+    let computer = engine.computer().ok_or("storage")?;
+    computer
+        .save_settings(crate::computer::ComputerSettings { enabled, programs })
+        .map_err(|_| "storage")?;
+    computer_view(&engine).await
 }
 
 /// Registro paso a paso de una ejecución.

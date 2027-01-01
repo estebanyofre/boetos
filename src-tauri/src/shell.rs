@@ -182,6 +182,7 @@ pub fn run() -> tauri::Result<()> {
             crate::goal::goal_save,
             crate::goal::goal_control,
             crate::briefing::briefing,
+            crate::lessons::lessons,
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
             conversation_ipc::set_conversation_approval,
@@ -231,6 +232,8 @@ pub fn run() -> tauri::Result<()> {
             orchestra_ipc::orchestra_run_steps,
             orchestra_ipc::reminder_list,
             orchestra_ipc::reminder_remove,
+            orchestra_ipc::computer_get,
+            orchestra_ipc::computer_set,
             orchestra_ipc::cron_preview,
             crate::local_triggers::workflow_webhook_token,
             crate::local_triggers::workflow_webhook_status,
@@ -390,6 +393,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
         orchestrator::setup(app.handle(), Arc::clone(&repository))?;
         crate::briefing::setup(app.handle())?;
+        crate::lessons::setup(app.handle())?;
         crate::workflow_ipc::setup(app.handle(), Arc::clone(&repository))?;
         let host = desktop_host::DesktopHost::setup(app.handle(), Arc::clone(&repository));
         app.state::<orchestrator::Orchestrator>().set_host(host);

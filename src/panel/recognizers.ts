@@ -16,6 +16,10 @@ export interface RecognizerEvents {
   error(code: string): void;
   /** `true` mientras la app habla o responde: lo que suene es ella y se descarta. */
   busy(): boolean;
+  /** `true` si, estando ocupada, la app deja que la voz de la persona la haga callar. */
+  interruptible?(): boolean;
+  /** Se oyó a la persona encima de la app: hay que callarse. Lo grabado se conserva. */
+  interrupt?(): void;
   /** Idioma BCP 47 (por ejemplo `es-AR`). */
   language(): string;
   /** `true` si conviene dar texto parcial mientras se habla. */
@@ -55,6 +59,12 @@ const LEVEL = 0.02;
 const POLL_MS = 100;
 const PARTIAL_EVERY_MS = 2500;
 const UTTERANCE_END_MS = 900;
+/** Voz sostenida que interrumpe: menos que esto es una tos, una tecla o un golpe. */
+const INTERRUPT_MS = 300;
+/** Pausa dentro de una palabra que no corta la voz sostenida. */
+const GAP_MS = 200;
+/** Audio previo que se guarda para no perder la primera palabra al interrumpir. */
+const PREROLL_MS = 600;
 
 /**
  * Cualquier motor registrado en el host: graba con el micrófono, detecta voz por
@@ -73,13 +83,17 @@ export class HostRecognizer implements SpeechRecognizer {
   #lastTranscribed = 0;
   #heard = false;
   #dirty = false;
+  /** Desde cuándo se oye voz encima de la app (0 = no se oye) y cuándo se oyó por última vez. */
+  #overSince = 0;
+  #overLast = 0;
+  #resetAt = 0;
   #inflight?: Promise<void>;
   #generation = 0;
 
   async start(events: RecognizerEvents): Promise<boolean> {
     this.#events = events;
     try {
-      this.#stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      this.#stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       // `ended` llega si se desconecta el micrófono, no al cerrarlo nosotros.
       this.#stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (this.#stream) events.error('mic_lost'); });
       this.#context = new AudioContext();
@@ -105,7 +119,8 @@ export class HostRecognizer implements SpeechRecognizer {
     }
     this.#chunks = [];
     this.#heard = this.#dirty = false;
-    this.#lastVoice = this.#lastTranscribed = Date.now();
+    this.#lastVoice = this.#lastTranscribed = this.#resetAt = Date.now();
+    this.#overSince = 0;
     const stream = this.#stream;
     if (!stream) return;
     const recorder = new MediaRecorder(stream);
@@ -161,7 +176,21 @@ export class HostRecognizer implements SpeechRecognizer {
     if (!events || !this.#recorder) return;
     const now = Date.now();
     if (events.busy()) {
-      this.reset();
+      if (!events.interruptible?.()) return this.reset();
+      if (this.#level() > LEVEL) {
+        this.#overSince ||= now;
+        this.#overLast = now;
+        if (now - this.#overSince < INTERRUPT_MS) return;
+        events.interrupt?.();
+        this.#overSince = 0;
+        this.#lastVoice = now;
+        this.#heard = this.#dirty = true;
+        events.voice();
+      } else if (now - this.#overLast > GAP_MS) {
+        this.#overSince = 0;
+        // En silencio se empieza de cero seguido: queda poco audio antes de la primera palabra.
+        if (now - this.#resetAt > PREROLL_MS) this.reset();
+      }
       return;
     }
     if (this.#level() > LEVEL) {

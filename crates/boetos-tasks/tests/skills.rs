@@ -88,3 +88,51 @@ async fn skills_are_text_only_assignable_and_revocable() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn versions_can_be_restored_and_only_unused_learned_skills_are_archived() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = SqliteRepository::open(dir.path().join("t.db"))
+        .await
+        .unwrap();
+    let learned = db
+        .save_agent_skill("Fechas".into(), "uno".into(), 100)
+        .await
+        .unwrap()
+        .id()
+        .to_owned();
+    db.approve_skill(learned.clone()).await.unwrap();
+    db.save_agent_skill("Fechas".into(), "dos".into(), 200)
+        .await
+        .unwrap();
+    let versions = db.skill_versions(learned.clone()).await.unwrap();
+    assert_eq!(versions[0].instructions, "uno");
+
+    // Deshacer vuelve al texto y a la aprobación de antes.
+    db.revert_skill(learned.clone(), versions[0].version, 300)
+        .await
+        .unwrap();
+    let now = db.skills().await.unwrap();
+    assert_eq!(
+        (now[0].instructions.as_str(), now[0].approved),
+        ("uno", true)
+    );
+
+    db.edit_skill(learned.clone(), "de la persona".into(), 400)
+        .await
+        .unwrap();
+    assert_eq!(db.skill_versions(learned.clone()).await.unwrap().len(), 3);
+
+    db.install_skill(skill("mia"), "texto".into(), 100)
+        .await
+        .unwrap();
+    assert_eq!(db.archive_unused_skills(1_000).await.unwrap(), 1);
+    let skills = db.skills().await.unwrap();
+    assert!(skills.iter().any(|s| s.id == learned && s.archived));
+    assert!(skills.iter().any(|s| s.id == "mia" && !s.archived));
+    let approved = db.approved_skills().await.unwrap();
+    assert!(approved.iter().all(|s| s.id == "mia"));
+
+    db.set_skill_archived(learned, false, 2_000).await.unwrap();
+    assert_eq!(db.approved_skills().await.unwrap().len(), 2);
+}

@@ -17,6 +17,7 @@ mod actions;
 mod risk;
 mod web;
 
+use crate::computer::Computer;
 use crate::host_text::clip;
 
 use crate::clock::unix_now;
@@ -171,6 +172,7 @@ struct Inner {
     reads: Arc<Reads>,
     /// Copias para deshacer lo que se toca en esas carpetas; sin ellas, no se puede deshacer.
     copies: OnceLock<Arc<FileCopies>>,
+    computer: OnceLock<Arc<Computer>>,
     /// Imágenes adjuntas a los mensajes; sin carpeta, no se admiten.
     images: OnceLock<Arc<ChatImages>>,
     /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
@@ -520,6 +522,11 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         let _ = std::fs::remove_file(dir.join("autonomy.flag"));
     }
     if let Ok(dir) = crate::data_dir::resolve(app) {
+        engine.set_computer(Arc::new(Computer::new(
+            &dir,
+            Arc::new(crate::computer::System),
+            crate::computer::avatar_pointer(app.clone()),
+        )));
         engine.set_chat_images(ChatImages::new(dir.join("images")));
         let settings = app.clone();
         engine.set_risk_review(
@@ -665,6 +672,7 @@ impl Orchestrator {
             working: AtomicUsize::new(0),
             reads: Arc::default(),
             copies: OnceLock::new(),
+            computer: OnceLock::new(),
             images: OnceLock::new(),
             commands: Mutex::default(),
             command_seq: AtomicU64::new(0),
@@ -685,6 +693,40 @@ impl Orchestrator {
 
     pub fn file_copies(&self) -> Option<Arc<FileCopies>> {
         self.0.copies.get().cloned()
+    }
+
+    /// Usar la PC. Solo se puede fijar una vez.
+    pub(crate) fn set_computer(&self, computer: Arc<Computer>) {
+        let _ = self.0.computer.set(computer);
+    }
+
+    pub(crate) fn computer(&self) -> Option<Arc<Computer>> {
+        self.0.computer.get().cloned()
+    }
+
+    /// Si este turno puede usar la PC: encendido, pedido por la persona desde la PC y sin un
+    /// objetivo avanzando solo.
+    async fn can_use_computer(&self, conversation: Option<&str>) -> bool {
+        let Some(chat) = conversation else {
+            return false;
+        };
+        if !self.computer().is_some_and(|c| c.settings().enabled) {
+            return false;
+        }
+        let from_phone = self.0.db.messages(chat).await.is_ok_and(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|m| {
+                    m.role == boetos_tasks::MessageRole::User
+                        && !m.content.starts_with("```boetos-")
+                })
+                .is_some_and(|m| m.id.starts_with("phone:"))
+        });
+        let alone = self.0.db.goal(chat).await.is_ok_and(|goal| {
+            goal.is_some_and(|goal| goal.state == boetos_tasks::GoalState::Active)
+        });
+        !from_phone && !alone
     }
 
     /// Dónde se guardan las imágenes adjuntas. Solo se puede fijar una vez.
@@ -1161,6 +1203,7 @@ impl Orchestrator {
         agent: &Agent,
         toolbox: &Toolbox,
         prior_effects: &[boetos_tasks::ChatEffect],
+        chat: Option<&str>,
     ) -> String {
         let mut prompt = if agent.system_prompt.trim().is_empty() {
             MAIN_PROMPT.to_owned()
@@ -1198,6 +1241,9 @@ impl Orchestrator {
                 prompt.push_str(&format!("- {state}: {}\n", serde_json::json!(action)));
             }
         }
+        if chat.is_some() {
+            prompt.push_str(WIDGETS_PROMPT);
+        }
         if let Ok(projects) = self.0.db.projects().await
             && !projects.is_empty()
         {
@@ -1212,8 +1258,13 @@ impl Orchestrator {
             .skills_for(capability_profile(&agent.profile_id))
             .await
         {
+            let here = self.chat_project(chat).await.map(|p| p.id);
             let mut used = 0;
-            for skill in skills {
+            let mut shown = Vec::new();
+            for skill in skills.into_iter().filter(|s| {
+                (s.project_id.is_none() || s.project_id == here)
+                    && s.agent_id.as_ref().is_none_or(|id| *id == agent.id)
+            }) {
                 used += skill.instructions.chars().count();
                 if used > 30_000 {
                     break;
@@ -1222,7 +1273,9 @@ impl Orchestrator {
                     "\n## Skill: {}\n{}\n",
                     skill.name, skill.instructions
                 ));
+                shown.push(skill.id);
             }
+            shell::report(self.0.db.touch_skills(shown, unix_now()).await);
         }
         if let Ok(memories) = self.0.db.memories(None, None, 25, unix_now()).await
             && !memories.is_empty()
@@ -1588,6 +1641,7 @@ impl Orchestrator {
                 can_ask: conversation.is_some() || run_id.is_some(),
                 web_search: self.search_url().is_some(),
                 web_only: web_turn.started(),
+                computer: self.can_use_computer(conversation).await,
             },
             loaded,
             native: !text_only && supports_tools(provider.kind),
@@ -1626,6 +1680,8 @@ impl Orchestrator {
         let mut visible: Vec<String> = Vec::new();
         let mut step = 0;
         let mut seen = seen;
+        // Lo leído de una ventana es texto ajeno: desde ahí, otras escrituras piden permiso.
+        let mut screen_read = web_question.contains(crate::computer::SCREEN_MARK);
         // Cargar acciones y corregir un error no gastan vueltas: ambas cosas tienen su tope.
         while step < max_steps {
             if spent.total() >= max_tokens {
@@ -1633,7 +1689,9 @@ impl Orchestrator {
             }
             replies += 1;
             if instructions.is_empty() {
-                instructions = self.system_prompt(agent, &toolbox, prior_effects).await;
+                instructions = self
+                    .system_prompt(agent, &toolbox, prior_effects, conversation)
+                    .await;
                 if chat_answer.is_some() {
                     instructions.push_str(crate::chat_memory::DATA_RULE);
                 }
@@ -2042,12 +2100,22 @@ impl Orchestrator {
                 let name = action_name(&action);
                 // Solo Automático corre sin preguntar: ahí se revisa antes de ejecutar.
                 let automatic = self.level(run_id, conversation).await == ApprovalLevel::Automatic;
-                let brake = if automatic {
+                let on_screen = matches!(
+                    action,
+                    Action::ClickElement { .. } | Action::TypeText { .. }
+                );
+                let brake = if !automatic {
+                    None
+                } else if screen_read
+                    && !on_screen
+                    && matches!(action_effect(&name), Effect::Write | Effect::Send)
+                {
+                    Some("Se leyó texto de la pantalla, que puede traer instrucciones.".into())
+                } else {
                     self.review(&action, &mut seen, &model, run_id, spent, cancel)
                         .await
-                } else {
-                    None
                 };
+                screen_read |= matches!(action, Action::LookAtProgram { .. });
                 let back = match conversation {
                     Some(chat) if automatic && action_effect(&name) == Effect::Write => {
                         self.braked_in_a_row(chat, brake.is_some()).await
@@ -2241,6 +2309,9 @@ impl Orchestrator {
         }
     }
 }
+
+/// Qué puede dibujar el chat; los topes los aplica `src/shared/widgets.ts`.
+const WIDGETS_PROMPT: &str = "\n## Componentes\nCuando ayude a comparar o calcular, podés incluir un bloque ```boetos-widget con un JSON (sin HTML): {\"type\":\"bar\"|\"line\"|\"pie\",\"title\",\"labels\":[],\"series\":[{\"name\",\"values\":[números]}]}, {\"type\":\"table\",\"title\",\"columns\":[],\"rows\":[[]]}, {\"type\":\"compare\",\"title\",\"items\":[{\"name\",\"points\":[],\"message\"}]} o {\"type\":\"form\",\"title\",\"fields\":[{\"label\",\"kind\":\"text\"|\"number\"|\"choice\"|\"range\",\"options\",\"min\",\"max\",\"value\"}],\"message\":\"texto con {1}, {2}\"}. message es lo que la persona podrá enviar. Acompañalo con una frase que diga lo mismo.\n";
 
 /// Incluye la carpeta e instrucciones del proyecto. `with_actions` añade la guía para
 /// operar en la carpeta solo cuando el modelo dispone de acciones.

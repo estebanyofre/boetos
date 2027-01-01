@@ -508,6 +508,13 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
             say!(en; "Cargar acciones ({})", "Load actions ({})", clip(group, 20))
         }
         Action::ListAgents => say!(en; "Listar agentes", "List agents"),
+        Action::LookAtProgram { program } => {
+            say!(en; "Mirar la ventana de {}", "Look at the window of {}", clip(program, 40))
+        }
+        Action::ClickElement { .. } => say!(en; "Hacer clic en un programa", "Click in a program"),
+        Action::TypeText { text, .. } => {
+            say!(en; "Escribir en un programa: {}", "Type in a program: {}", clip(text, 60))
+        }
         Action::ListRuns => say!(en; "Listar ejecuciones", "List runs"),
         Action::RunStatus { .. } => say!(en; "Consultar una ejecución", "Check a run"),
         Action::WaitRun { .. } => say!(en; "Esperar una ejecución", "Wait for a run"),

@@ -412,8 +412,12 @@ window.__TAURI_INTERNALS__ = {
           const at = skills.findIndex((s) => s.id === args.request.id);
           if (at < 0) throw 'not_found';
           skills.splice(at, 1);
+        } else if (args.request.action === 'edit') {
+          const skill = skills.find((s) => s.id === args.request.id);
+          skill.versions = [{version: 1, instructions: skill.instructions}];
+          skill.instructions = args.request.instructions;
         }
-        return clone(skills);
+        return clone(skills.map((s) => ({archived: false, versions: [], ...s})));
       }
       case 'reminder_list':
         window.backend.reminders ??= [
@@ -876,6 +880,12 @@ window.__TAURI_INTERNALS__ = {
         if (request.op === 'forget') view.preferences = view.preferences.filter((p) => p.topic !== request.topic);
         return clone(view);
       }
+      case 'lessons': {
+        const lessons = window.backend.lessons ??= {settings: {review: false, auto_approve: false, daily_tokens: 20000}, calls: []};
+        lessons.calls.push(args.request.op);
+        if (args.request.op === 'save') lessons.settings = args.request.settings;
+        return {settings: clone(lessons.settings), result: args.request.op === 'learn' ? 'nothing' : null};
+      }
       case 'goal_get':
         return clone(window.backend.goal ?? null);
       case 'goal_save':
@@ -884,6 +894,12 @@ window.__TAURI_INTERNALS__ = {
         if (command === 'goal_save') Object.assign(goal, {text: args.text, conditions: args.conditions});
         else goal.state = {start: 'active', pause: 'paused', cancel: 'cancelled'}[args.action];
         return clone(goal);
+      }
+      case 'computer_get':
+      case 'computer_set': {
+        const pc = window.backend.computer ??= {supported: true, enabled: false, programs: [], open: [{program: 'notepad', title: 'Sin título: Bloc de notas'}], log: []};
+        if (command === 'computer_set') Object.assign(pc, {enabled: args.enabled, programs: args.programs});
+        return clone(pc);
       }
       case 'risk_reviews':
         return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
@@ -1275,6 +1291,13 @@ def risk_review(browser):
     settings_tab(page, "agents")
     page.get_by_text("Qué revisó").click()
     expect(page.get_by_test_id("risk-log")).to_contain_text("rm -rf .")
+    # Usar la PC: apagado de fábrica y se autoriza por programa.
+    switch = page.get_by_test_id("computer-enabled")
+    expect(switch).not_to_be_checked()
+    switch.check()
+    page.get_by_test_id("computer-add").select_option("notepad")
+    page.get_by_role("button", name="Autorizar").click()
+    expect(page.get_by_role("button", name="Quitar notepad")).to_be_visible()
     page.context.close()
 
 
@@ -1316,6 +1339,56 @@ def morning_briefing(browser):
         page.get_by_test_id("briefing-preferences").get_by_role("button").click()
         expect(page.get_by_test_id("briefing-preferences")).to_have_count(0)
         page.context.close()
+
+
+def chat_lesson(browser):
+    """«Aprender de este chat» y la tarjeta «Aprendí…», que se puede aprobar y deshacer."""
+    chat = {"id": "c1", "title": "Fechas", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    block = '```boetos-lesson\n' + json.dumps({"skill": "s1", "name": "Fechas", "instructions": "Escribí día/mes/año.",
+        "previous": None, "pending": True}) + '\n```'
+    message = {"id": "l1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": block}
+    page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
+    page.get_by_role("button", name="Aprender de este chat").click()
+    expect(page.get_by_text("No hay nada nuevo para aprender.")).to_be_visible()
+    card = page.get_by_test_id("lesson-card")
+    expect(card).to_contain_text("Escribí día/mes/año.")
+    card.get_by_role("button", name="Aprobar").click()
+    expect(card).to_contain_text("Aprobada")
+    card.get_by_role("button", name="Deshacer").click()
+    expect(card).to_contain_text("Deshecha")
+    assert page.evaluate("window.backend.lessons.calls") == ["learn", "approve", "undo"]
+    page.context.close()
+
+
+def chat_widgets(browser):
+    """Gráfico, tabla y formulario del agente: teclado, tema y un intento de imitar una aprobación."""
+    chat = {"id": "c1", "title": "Planes", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    def block(value):
+        return '```boetos-widget\n' + json.dumps(value) + '\n```'
+    content = "\n".join([
+        block({"type": "table", "title": "Aprobar esta acción", "columns": ["Plan", "Precio"], "rows": [["B", 20], ["A", 10]]}),
+        block({"type": "form", "title": "Cuota", "fields": [{"label": "Meses", "kind": "number", "value": 12}], "message": "Calculá {1} cuotas"}),
+        block({"type": "bar", "title": "<img src=x onerror=window.pwned=1>", "labels": ["A"], "series": [{"name": "x", "values": [3]}]}),
+        block({"type": "html", "title": "no"}),
+    ])
+    message = {"id": "w1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": content}
+    page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
+    widgets = page.get_by_test_id("widget")
+    expect(widgets).to_have_count(3)
+    for index in range(3):
+        expect(widgets.nth(index)).to_contain_text("Contenido del agente")
+    expect(page.get_by_text("No se pudo mostrar este componente.")).to_be_visible()
+    assert page.evaluate("window.pwned") is None
+    assert widgets.nth(2).locator("img").count() == 0
+    header = widgets.nth(0).get_by_role("button", name="Precio")
+    header.focus()
+    page.keyboard.press("Enter")
+    expect(widgets.nth(0).locator("tbody tr").first).to_contain_text("A")
+    widgets.nth(1).get_by_label("Meses").fill("6")
+    page.keyboard.press("Enter")
+    expect(page.locator("#chat-input")).to_have_value("Calculá 6 cuotas")
+    assert not any(call["command"] == "proposal_resolve" for call in page.evaluate("window.invocations"))
+    page.context.close()
 
 
 def chat_view(page):
@@ -3083,6 +3156,12 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("skill-list")).to_contain_text("voseo")
     assert args_of(page, "skill_manage", 1)["request"]["action"] == "install"
     page.screenshot(path=shots / "skills-list.png")
+    # Se edita y el texto anterior queda como versión.
+    page.get_by_test_id("skill-edit").click()
+    page.get_by_test_id("skill-list").get_by_role("textbox").fill("Texto nuevo")
+    page.get_by_test_id("skill-edit-save").click()
+    expect(page.get_by_test_id("skill-list")).to_contain_text("Texto nuevo")
+    expect(page.get_by_test_id("skill-versions")).to_have_count(1)
     page.get_by_test_id("skill-remove").click()
     expect(page.get_by_test_id("confirm-yes")).to_be_visible()
     page.get_by_test_id("confirm-yes").click()
@@ -3661,6 +3740,8 @@ with sync_playwright() as playwright:
     risk_review(browser)
     chat_goal(browser)
     morning_briefing(browser)
+    chat_lesson(browser)
+    chat_widgets(browser)
     web_settings_and_sources(browser)
     cross_chat_memory(browser)
     browser.close()

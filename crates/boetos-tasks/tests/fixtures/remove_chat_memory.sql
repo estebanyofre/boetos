@@ -1,3 +1,8 @@
+DROP TABLE skill_version;
+ALTER TABLE skill DROP COLUMN archived;
+ALTER TABLE skill DROP COLUMN last_used;
+ALTER TABLE skill DROP COLUMN project_id;
+ALTER TABLE skill DROP COLUMN agent_id;
 DROP TABLE chat_goal;
 DROP TRIGGER chat_embedding_exclude;
 DROP TABLE chat_embedding;
