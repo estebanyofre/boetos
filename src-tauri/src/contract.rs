@@ -610,6 +610,46 @@ pub enum ConversationIpcError {
     Storage,
 }
 
+/// El objetivo de un chat como lo ve el panel.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct GoalView {
+    pub text: String,
+    pub conditions: String,
+    pub command: String,
+    pub checker: String,
+    pub max_turns: u32,
+    pub max_minutes: u32,
+    #[ts(type = "number")]
+    pub max_tokens: u64,
+    /// `active`, `paused`, `met`, `stopped` o `cancelled`.
+    pub state: String,
+    pub turns: u32,
+    #[ts(type = "number")]
+    pub seconds: u64,
+    #[ts(type = "number")]
+    pub tokens: u64,
+    pub note: String,
+}
+
+impl From<boetos_tasks::Goal> for GoalView {
+    fn from(goal: boetos_tasks::Goal) -> Self {
+        Self {
+            state: goal.state.as_str().into(),
+            text: goal.text,
+            conditions: goal.conditions,
+            command: goal.command,
+            checker: goal.checker,
+            max_turns: goal.max_turns,
+            max_minutes: goal.max_minutes,
+            max_tokens: goal.max_tokens,
+            turns: goal.turns,
+            seconds: goal.seconds,
+            tokens: goal.tokens,
+            note: goal.note,
+        }
+    }
+}
+
 /// Privacy choice and extractive digest for the selected chat (panel only).
 #[derive(Debug, Serialize, TS)]
 pub struct ChatMemoryView {

@@ -119,7 +119,7 @@ network fails or a page cannot be read.
 
 **Risk reviewer.** In Automatic, what looks dangerous (deleting a lot, changing permissions, sending data away) still asks for permission and says why. After three in a row the chat goes back to Semi-automatic. Settings shows what it reviewed and lets you turn off the model check. It can be wrong.
 
-### When Boetos asks you questions
+**Goals.** Above the chat, under “Goal”, write what you want and when it counts as done. In a project chat you can set a command that must pass. Boetos keeps going until it is met, hits a limit or gets stuck, and pauses if it needs your permission. Pause or cancel it from the PC or the phone.\n\n### When Boetos asks you questions
 
 If it needs something to go on, it shows you **one to six questions**, one per step. Pick an option (or several, when allowed) or write your own under **Other answer**. You can use the keyboard: `1`–`9` picks, `Enter` continues and `Alt+←/→` moves back and forth.
 

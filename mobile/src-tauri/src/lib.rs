@@ -176,9 +176,17 @@ async fn theme(session: State<'_, Session>) -> Reply<ThemeSummary> {
 /// Lee los últimos mensajes, o una página antes/después de un ordinal exclusivo.
 /// No hay plazo total: una lectura que avanza completa la página.
 async fn messages(
-    session: State<'_, Session>, chat: String, before: Option<u32>, after: Option<u32>,
+    session: State<'_, Session>,
+    chat: String,
+    before: Option<u32>,
+    after: Option<u32>,
 ) -> Reply<MessagePage> {
-    session.client().await?.messages(&chat, before, after).await.map_err(code)
+    session
+        .client()
+        .await?
+        .messages(&chat, before, after)
+        .await
+        .map_err(code)
 }
 
 /// Crea un chat en la PC con su nivel y su proyecto (vacío: ninguno).
@@ -279,6 +287,19 @@ async fn cancel(session: State<'_, Session>, chat: String) -> Reply<()> {
     within(REQUEST_TIMEOUT, session.client().await?.cancel(&chat)).await
 }
 
+#[tauri::command]
+async fn goal(
+    session: State<'_, Session>,
+    chat: String,
+    action: Option<String>,
+) -> Reply<Option<boetos_remote::GoalSummary>> {
+    within(
+        REQUEST_TIMEOUT,
+        session.client().await?.goal(&chat, action.as_deref()),
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -302,6 +323,7 @@ pub fn run() {
             send,
             resolve,
             cancel,
+            goal,
             route,
             voice::listen,
             voice::stop_listening,

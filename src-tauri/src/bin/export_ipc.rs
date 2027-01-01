@@ -33,7 +33,7 @@ use contract::{
     ProfileModelOptionView, ProfileView, ProfilesView, ReasoningLevelView, RevokedItemView,
     RevokedItemsView,
 };
-use contract::{ChatMemoryView, ConversationIpcError};
+use contract::{ChatMemoryView, ConversationIpcError, GoalView};
 use ts_rs::{Config, TS};
 
 fn main() -> io::Result<()> {
@@ -171,6 +171,7 @@ fn main() -> io::Result<()> {
         boetos_tasks::Message::decl(&config),
         ConversationIpcError::decl(&config),
         ChatMemoryView::decl(&config),
+        GoalView::decl(&config),
         ConversationMatch::decl(&config),
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),

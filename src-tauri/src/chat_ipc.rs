@@ -768,6 +768,10 @@ impl ChatService {
         })
     }
 
+    pub(crate) fn repository(&self) -> Arc<SqliteRepository> {
+        Arc::clone(&self.db)
+    }
+
     /// Detiene la respuesta en curso de ese chat, si la hay.
     pub(crate) fn cancel(&self, conversation_id: &str) {
         if let Ok(active) = self.active.lock()
@@ -866,7 +870,7 @@ pub async fn chat_vision(
 /// Ejecuta y guarda una respuesta de un chat ya reservado. `previous` identifica la
 /// versión y la confirmación; `cancel` detiene la ejecución y `fragments` recibe la vista
 /// provisional. Devuelve el mensaje persistido o un error de validación/almacenamiento.
-async fn run_answer(
+pub(crate) async fn run_answer(
     db: &SqliteRepository,
     orchestrator: &Orchestrator,
     conversation_id: &str,
@@ -990,6 +994,7 @@ async fn run_answer(
         }
         append(&mut partial);
     }
+    orchestrator.note_spent(conversation_id, spent.total());
     let message = persist_answer(db, &question, outcome, partial).await?;
     log_info!(
         "chat: respuesta de {} caracteres ({:?})",
@@ -1132,6 +1137,96 @@ mod tests {
                 .unwrap()
                 .contains("proyecto Tigre")
         );
+    }
+
+    #[tokio::test]
+    async fn a_goal_goes_on_until_the_checker_says_it_is_met() {
+        use boetos_tasks::{Goal, GoalState};
+        let checks = Arc::new(Mutex::new(0));
+        let count = Arc::clone(&checks);
+        let base = fake_model(move |body| {
+            if !body.contains("Sos un comprobador") {
+                return "Hecho una parte.".into();
+            }
+            let mut n = count.lock().unwrap();
+            *n += 1;
+            format!(
+                "{{\"met\":{},\"progress\":true,\"missing\":\"paso {n}\"}}",
+                *n == 3
+            )
+        })
+        .await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let chat = db.create_conversation("x").await.unwrap().id;
+        let goal = Goal {
+            text: "terminar".into(),
+            max_turns: 10,
+            max_minutes: 30,
+            max_tokens: 200_000,
+            state: GoalState::Active,
+            ..Goal::default()
+        };
+        db.save_goal(&chat, &goal).await.unwrap();
+        let cancel = CancellationToken::new();
+        crate::goal::drive(&db, &orchestrator, &chat, &cancel, &|_| {}).await;
+        let done = db.goal(&chat).await.unwrap().unwrap();
+        assert_eq!((done.state, done.turns), (GoalState::Met, 3));
+        assert!(done.tokens > 0);
+        let history = db.messages(&chat).await.unwrap();
+        assert!(history[0].content.starts_with("Objetivo: terminar"));
+        assert_eq!(history[2].content, "Seguí con el objetivo. Falta: paso 1");
+    }
+
+    #[tokio::test]
+    async fn a_goal_stops_without_progress_at_its_cap_or_when_it_needs_the_person() {
+        use boetos_tasks::{Goal, GoalState};
+        let ask = "```boetos-action\n{\"action\":\"ask_user\",\"questions\":[{\"question\":\"¿Cuál?\",\"options\":[{\"label\":\"A\"},{\"label\":\"B\"}]}]}\n```";
+        let base = fake_model(move |body| {
+            if body.contains("Sos un comprobador") {
+                "{\"met\":false,\"progress\":false,\"missing\":\"todo\"}".into()
+            } else if body.contains("ZZCONSULTAR") {
+                ask.into()
+            } else {
+                "Nada nuevo.".into()
+            }
+        })
+        .await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let cancel = CancellationToken::new();
+        for (text, max_turns, state, turns) in [
+            ("sin avance", 10, GoalState::Stopped, 2),
+            ("tope", 1, GoalState::Stopped, 1),
+            ("ZZCONSULTAR", 10, GoalState::Paused, 1),
+        ] {
+            let chat = db.create_conversation(text).await.unwrap().id;
+            let goal = Goal {
+                text: text.into(),
+                max_turns,
+                max_minutes: 30,
+                max_tokens: 200_000,
+                state: GoalState::Active,
+                ..Goal::default()
+            };
+            db.save_goal(&chat, &goal).await.unwrap();
+            crate::goal::drive(&db, &orchestrator, &chat, &cancel, &|_| {}).await;
+            let done = db.goal(&chat).await.unwrap().unwrap();
+            assert_eq!(
+                (done.state, done.turns),
+                (state, turns),
+                "{text}: {}",
+                done.note
+            );
+        }
+        // Lo que quedó activo al cerrar la app arranca pausado.
+        let chat = db.create_conversation("x").await.unwrap().id;
+        let active = Goal {
+            state: GoalState::Active,
+            ..Goal::default()
+        };
+        db.save_goal(&chat, &active).await.unwrap();
+        db.pause_goals().await.unwrap();
+        let paused = db.goal(&chat).await.unwrap().unwrap();
+        assert_eq!(paused.state, GoalState::Paused);
     }
 
     #[tokio::test]

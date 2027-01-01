@@ -19,6 +19,7 @@ mod export_case_ipc;
 mod feedback_ipc;
 mod file_changes_ipc;
 mod gesture;
+mod goal;
 mod host_text;
 mod limits_ipc;
 mod local_triggers;

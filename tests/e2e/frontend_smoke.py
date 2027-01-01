@@ -868,6 +868,15 @@ window.__TAURI_INTERNALS__ = {
         if (args.request.action === 'revoke') window.backend.grants = window.backend.grants
           .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
         return clone(window.backend.grants);
+      case 'goal_get':
+        return clone(window.backend.goal ?? null);
+      case 'goal_save':
+      case 'goal_control': {
+        const goal = window.backend.goal ??= {command: '', checker: '', max_turns: 10, max_minutes: 30, max_tokens: 200000, state: 'paused', turns: 0, seconds: 0, tokens: 0, note: ''};
+        if (command === 'goal_save') Object.assign(goal, {text: args.text, conditions: args.conditions});
+        else goal.state = {start: 'active', pause: 'paused', cancel: 'cancelled'}[args.action];
+        return clone(goal);
+      }
       case 'risk_reviews':
         return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
       case 'ui_settings_get':
@@ -1258,6 +1267,22 @@ def risk_review(browser):
     settings_tab(page, "agents")
     page.get_by_text("Qué revisó").click()
     expect(page.get_by_test_id("risk-log")).to_contain_text("rm -rf .")
+    page.context.close()
+
+
+def chat_goal(browser):
+    """Un objetivo se escribe, se pone en marcha, se pausa y se cancela desde el chat."""
+    chat = {"id": "c1", "title": "Pruebas", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": []}, view=None)
+    goal = page.get_by_test_id("goal")
+    goal.locator("summary").click()
+    goal.get_by_label("Qué querés lograr").fill("que pasen las pruebas")
+    goal.get_by_role("button", name="Empezar").click()
+    expect(goal.locator("summary")).to_contain_text("En curso")
+    goal.get_by_role("button", name="Pausar").click()
+    expect(goal.locator("summary")).to_contain_text("Pausado")
+    goal.get_by_role("button", name="Cancelar objetivo").click()
+    expect(goal.locator("summary")).to_contain_text("Cancelado")
     page.context.close()
 
 
@@ -3602,6 +3627,7 @@ with sync_playwright() as playwright:
     file_changes(browser, shots)
     image_attachments(browser, shots)
     risk_review(browser)
+    chat_goal(browser)
     web_settings_and_sources(browser)
     cross_chat_memory(browser)
     browser.close()

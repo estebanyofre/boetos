@@ -457,6 +457,28 @@
     }
   }
 
+  type Goal = { text: string; state: 'active' | 'paused' | 'met' | 'stopped' | 'cancelled'; turns: number; max_turns: number; note: string };
+  let goal = $state<{ chat: string; value: Goal } | null>(null);
+
+  /** Consulta o controla el objetivo del chat abierto. Una PC anterior no lo conoce: se ignora. */
+  async function readGoal(action: 'start' | 'pause' | 'cancel' | null = null) {
+    const chat = current.chat;
+    if (!chat) return;
+    try {
+      const value = await invoke<Goal | null>('goal', { chat, action });
+      goal = value ? { chat, value } : null;
+    } catch (failure) {
+      if (action) fail(failure);
+    }
+  }
+
+  $effect(() => {
+    if (!foreground || screen !== 'chat' || !current.chat) return;
+    void readGoal();
+    const timer = setInterval(() => void readGoal(), 5000);
+    return () => clearInterval(timer);
+  });
+
   async function stop() {
     if (current.chat) await invoke('cancel', { chat: current.chat }).catch(fail);
   }
@@ -693,6 +715,20 @@
         </select>
       </label>
     </div>
+    {#if goal && goal.chat === current.chat && goal.value.state !== 'cancelled'}
+      <div class="goal">
+        <p><strong>{t('goal')}: {t(`goal.${goal.value.state}`)}</strong> · {goal.value.turns}/{goal.value.max_turns} · {goal.value.text}</p>
+        {#if goal.value.note}<p class="notice">{goal.value.note}</p>{/if}
+        <div>
+          {#if goal.value.state === 'active'}
+            <button type="button" class="row" onclick={() => readGoal('pause')}>{t('goal.pause')}</button>
+          {:else if goal.value.state !== 'met'}
+            <button type="button" class="row" onclick={() => readGoal('start')}>{t('goal.resume')}</button>
+          {/if}
+          <button type="button" class="row" onclick={() => readGoal('cancel')}>{t('goal.cancel')}</button>
+        </div>
+      </div>
+    {/if}
     <div class="scroll" bind:this={log} role="log">
       {#if room.earlier}
         <button type="button" class="row" disabled={room.reading || current.sending}
