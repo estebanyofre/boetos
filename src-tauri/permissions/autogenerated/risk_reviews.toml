@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-risk-reviews"
+description = "Enables the risk_reviews command without any pre-configured scope."
+commands.allow = ["risk_reviews"]
+
+[[permission]]
+identifier = "deny-risk-reviews"
+description = "Denies the risk_reviews command without any pre-configured scope."
+commands.deny = ["risk_reviews"]

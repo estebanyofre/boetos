@@ -117,6 +117,8 @@ red o no se puede leer la página, Boetos te avisa.
 
 **Mirá mi pantalla.** El botón de la pantalla abre el selector del sistema: elegís un monitor o una ventana, recortás si querés y ves exactamente lo que se va a adjuntar. Nada se envía hasta que mandás el mensaje, y las ventanas de Boetos no salen en la captura. Si Boetos necesita ver algo, te lo pide con un botón en el chat: no puede capturar por su cuenta, tampoco en Automático. Desde el teléfono también podés adjuntar fotos al mensaje.
 
+**Revisor de riesgos.** En Automático, lo que parece peligroso (borrar mucho, cambiar permisos, enviar datos afuera) igual te pide permiso y dice por qué. Si pasa tres veces seguidas, el chat vuelve a Semiautomático. En Ajustes ves qué revisó y podés apagar la consulta al modelo. Puede equivocarse.
+
 ### Cuando Boetos te pregunta
 
 Si le falta un dato para seguir, te muestra **de una a seis preguntas**, una por paso. Elegís una opción (o varias, si lo permite) o escribís la tuya en **Otra respuesta**. Podés usar el teclado: `1`–`9` elige, `Enter` sigue y `Alt+←/→` va y viene.

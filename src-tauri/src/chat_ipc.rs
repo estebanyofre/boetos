@@ -839,6 +839,16 @@ fn with_attachments(orchestrator: &Orchestrator, conversation: &str, content: &s
     }
 }
 
+/// Lo que revisó el nivel Automático, lo más nuevo primero.
+#[tauri::command]
+pub fn risk_reviews(
+    window: WebviewWindow,
+    orchestrator: State<'_, Orchestrator>,
+) -> Reply<Vec<serde_json::Value>> {
+    panel(window.label())?;
+    Ok(orchestrator.risk_reviews())
+}
+
 /// Si el modelo del chat admite imágenes: `yes`, `no` o `unknown`, sin enviarle nada.
 #[tauri::command]
 pub async fn chat_vision(

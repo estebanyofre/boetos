@@ -14,6 +14,7 @@ mod approvals;
 mod triggers;
 
 mod actions;
+mod risk;
 mod web;
 
 use crate::host_text::clip;
@@ -135,6 +136,10 @@ struct Inner {
     models: OnceLock<ModelsFn>,
     search_url: OnceLock<web::SearchUrl>,
     chat_memory: OnceLock<crate::chat_memory::LocalMemory>,
+    /// Registro y revisor de riesgos del nivel Automático, y frenos seguidos por chat.
+    risk_log: OnceLock<std::path::PathBuf>,
+    risk_model: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    brakes: Mutex<HashMap<String, u8>>,
     memory_cloud: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     web_resumes: Mutex<HashMap<String, web::WebResume>>,
     #[cfg(test)]
@@ -514,6 +519,17 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     }
     if let Ok(dir) = crate::data_dir::resolve(app) {
         engine.set_chat_images(ChatImages::new(dir.join("images")));
+        let settings = app.clone();
+        engine.set_risk_review(
+            dir.join("risk-reviews.jsonl"),
+            Box::new(move || {
+                settings
+                    .state::<crate::ui_settings::UiSettings>()
+                    .get(crate::ui_settings::RISK_MODEL_REVIEW)
+                    .and_then(|value| value.as_bool())
+                    != Some(false)
+            }),
+        );
         match FileCopies::open(dir.join("undo"), CopyLimits::default()) {
             Ok(copies) => engine.set_file_copies(copies),
             Err(error) => log_warn!("no se podrá deshacer en archivos: {error}"),
@@ -620,6 +636,9 @@ impl Orchestrator {
             models: OnceLock::new(),
             search_url: OnceLock::new(),
             chat_memory: OnceLock::new(),
+            risk_log: OnceLock::new(),
+            risk_model: OnceLock::new(),
+            brakes: Mutex::default(),
             memory_cloud: OnceLock::new(),
             web_resumes: Mutex::default(),
             #[cfg(test)]
@@ -1575,6 +1594,7 @@ impl Orchestrator {
         let mut first_errors: Option<Vec<String>> = None;
         let mut learning = Learning::default();
         let mut instructions = String::new();
+        let seen = risk::Seen::new(&messages);
         // El primer turno es el de sistema; se completa en cada vuelta.
         let mut turns: Vec<ChatTurn> = std::iter::once(ChatMessage {
             role: ChatRole::System,
@@ -1589,6 +1609,7 @@ impl Orchestrator {
         }
         let mut visible: Vec<String> = Vec::new();
         let mut step = 0;
+        let mut seen = seen;
         // Cargar acciones y corregir un error no gastan vueltas: ambas cosas tienen su tope.
         while step < max_steps {
             if spent.total() >= max_tokens {
@@ -2002,9 +2023,38 @@ impl Orchestrator {
                 if let Some(id) = tool_of {
                     self.stage(|all| all.step(id, DelegationStage::WaitingForTool));
                 }
+                let name = action_name(&action);
+                // Solo Automático corre sin preguntar: ahí se revisa antes de ejecutar.
+                let automatic = self.level(run_id, conversation).await == ApprovalLevel::Automatic;
+                let brake = if automatic {
+                    self.review(&action, &mut seen, &model, run_id, spent, cancel)
+                        .await
+                } else {
+                    None
+                };
+                let back = match conversation {
+                    Some(chat) if automatic && action_effect(&name) == Effect::Write => {
+                        self.braked_in_a_row(chat, brake.is_some()).await
+                    }
+                    _ => None,
+                };
                 let (outcome, block) = self
-                    .attempt(action, agent, run_id, conversation, cancel, chat_answer)
+                    .attempt(
+                        action,
+                        agent,
+                        run_id,
+                        conversation,
+                        cancel,
+                        chat_answer,
+                        brake.as_deref(),
+                    )
                     .await;
+                seen.read(&name, &outcome);
+                if let Some(note) = back {
+                    let note = format!("> \u{2699} {note}");
+                    sink(&format!("\n\n{note}\n\n"));
+                    visible.push(note);
+                }
                 if let Some(id) = tool_of {
                     self.stage(|all| all.step(id, DelegationStage::Delegating));
                 }

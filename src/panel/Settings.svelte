@@ -21,6 +21,7 @@
   import SystemTab from './SystemTab.svelte';
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
+  import RiskSettings from './RiskSettings.svelte';
   import WebSettings from './WebSettings.svelte';
 
   export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles' | 'devices' | 'web';
@@ -141,6 +142,7 @@
       <Gallery {visible} {reduced} />
     {:else if tab === 'agents'}
       <AgentsTab />
+      <RiskSettings />
     {:else if tab === 'memory'}
       <ChatMemorySettings />
       <MemoryTab {openConversation} />
