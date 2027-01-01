@@ -127,6 +127,8 @@ red o no se puede leer la página, Boetos te avisa.
 
 **Descubrir qué automatizar.** En Ajustes > Sistema encendé «Observar mi trabajo». Anota programa y título de ventana, cifrado y por 7 días, y te muestra lo que se repite. «Ver el pedido en el chat» lo deja escrito: lo enviás vos si querés. Se pausa desde la bandeja y «Borrar todo» la deja como nueva.\n\n**Contactos.** En Ajustes > Sistema poné tu nombre y creá una invitación; la otra persona la pega y los dos comparan el código. De fábrica no puede hacer nada: habilitá sus mensajes o sus horarios. Todo lo que sale lo ves antes. Si su PC está apagada se reintenta. Podés cortar el vínculo cuando quieras.
 
+**Navegador de Boetos.** En Ajustes > Sistema permitilo. El agente abre páginas en un navegador aparte que ves. Si hace falta iniciar sesión, escribís usuario y clave en una tarjeta: quedan en Windows y el modelo no los ve. Segundo factor, CAPTCHA y pagos los hacés vos en la ventana.
+
 ### Cuando Boetos te pregunta
 
 Si le falta un dato para seguir, te muestra **de una a seis preguntas**, una por paso. Elegís una opción (o varias, si lo permite) o escribís la tuya en **Otra respuesta**. Podés usar el teclado: `1`–`9` elige, `Enter` sigue y `Alt+←/→` va y viene.

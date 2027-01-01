@@ -24,6 +24,23 @@ const NO_COPY: &str =
     "No se pudo guardar la copia para deshacer: no se hizo nada. Avisale a la persona.";
 
 impl Orchestrator {
+    /// El navegador bloquea: corre aparte.
+    async fn browse(&self, conversation: Option<&str>, action: Action) -> Result<String, String> {
+        const OFF: &str = "El navegador no está disponible.";
+        let browser = self.browser().ok_or(OFF)?;
+        let chat = conversation.unwrap_or_default().to_owned();
+        tokio::task::spawn_blocking(move || match action {
+            Action::OpenPage { url } => browser.open(&chat, &url),
+            Action::LookAtPage => browser.look(&chat),
+            Action::ClickPage { element } => browser.act(&chat, element, None),
+            Action::TypeInPage { element, text } => browser.act(&chat, element, Some(&text)),
+            Action::LoginPage => browser.login(&chat),
+            _ => Err(OFF.into()),
+        })
+        .await
+        .map_err(|_| OFF)?
+    }
+
     /// Envía lo que la persona aprobó en la tarjeta.
     async fn message_contact(
         &self,
@@ -532,6 +549,12 @@ impl Orchestrator {
                 self.use_element(conversation, &look, element, Some(&text), cancel)
                     .await?
             }
+            action @ (Action::OpenPage { .. }
+            | Action::LookAtPage
+            | Action::ClickPage { .. }
+            | Action::TypeInPage { .. }
+            | Action::LoginPage) => self.browse(conversation, action).await?,
+            Action::SaveLogin => "Eso solo se puede dentro de un chat.".into(),
             Action::MessageContact {
                 contact,
                 text,

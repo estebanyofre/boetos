@@ -533,6 +533,18 @@ pub enum Action {
         element: u32,
         text: String,
     },
+    /// Abre una dirección en el navegador controlado (ADR-0041).
+    OpenPage { url: String },
+    /// Vuelve a mirar la página abierta.
+    LookAtPage,
+    /// Clic en un elemento de la última mirada de la página.
+    ClickPage { element: u32 },
+    /// Escribe en un campo de la página; nunca en uno de contraseña.
+    TypeInPage { element: u32, text: String },
+    /// Completa la clave guardada del sitio abierto. Siempre con tarjeta.
+    LoginPage,
+    /// Deja una tarjeta para que la persona escriba y guarde la clave del sitio abierto.
+    SaveLogin,
     /// Manda un mensaje a un contacto (ADR-0040). Siempre con tarjeta, también en Automático.
     MessageContact {
         contact: String,
@@ -751,7 +763,8 @@ pub struct ProposalBlock {
     /// Identificador de la propuesta; la decisión lo cita.
     pub id: String,
     /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call`, `mcp_skill`, `action` o
-    /// `computer` (clic o escritura en un programa) o `contact` (mensaje a otra persona).
+    /// `computer` (clic o escritura en un programa), `contact` (mensaje a otra persona), `browser` (en el navegador
+    /// controlado) o `login` (guardar una clave).
     pub kind: String,
     pub title: String,
     pub rows: Vec<ProposalRow>,

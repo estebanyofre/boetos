@@ -520,6 +520,18 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         Action::MessageContact { contact, .. } => {
             say!(en; "Mandar un mensaje a {}", "Send a message to {}", clip(contact, 40))
         }
+        Action::OpenPage { url } => {
+            say!(en; "Abrir {}", "Open {}", clip(url, 60))
+        }
+        Action::LookAtPage => say!(en; "Mirar la página", "Look at the page"),
+        Action::ClickPage { .. } => say!(en; "Hacer clic en la página", "Click on the page"),
+        Action::TypeInPage { text, .. } => {
+            say!(en; "Escribir en la página: {}", "Type on the page: {}", clip(text, 60))
+        }
+        Action::LoginPage => {
+            say!(en; "Iniciar sesión con la clave guardada", "Log in with the saved password")
+        }
+        Action::SaveLogin => say!(en; "Guardar una clave", "Save a password"),
         Action::ListRuns => say!(en; "Listar ejecuciones", "List runs"),
         Action::RunStatus { .. } => say!(en; "Consultar una ejecución", "Check a run"),
         Action::WaitRun { .. } => say!(en; "Esperar una ejecución", "Wait for a run"),

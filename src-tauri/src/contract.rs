@@ -2014,3 +2014,33 @@ pub struct ContactMessageView {
     pub delivery: String,
     pub reason: String,
 }
+
+/// Lo que la persona hace con el navegador controlado (ADR-0041).
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum BrowserAction {
+    Get,
+    SetEnabled {
+        enabled: bool,
+    },
+    /// Abre la ventana para iniciar sesión a mano.
+    Show,
+    Forget {
+        origin: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct BrowserView {
+    /// `false` fuera de Windows.
+    pub supported: bool,
+    pub enabled: bool,
+    /// Sitios con clave guardada; la clave no se puede volver a ver.
+    pub logins: Vec<BrowserLoginView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct BrowserLoginView {
+    pub origin: String,
+    pub user: String,
+}

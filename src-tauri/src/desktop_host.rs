@@ -680,6 +680,27 @@ pub(crate) async fn resolve_proposal(
     if !["apply", "once", "always", "reject"].contains(&decision.as_str()) {
         return Err("invalid");
     }
+    // La clave que escribió la persona va de la tarjeta al almacén del SO, sin pasar por otro lado.
+    let field = |names: [&str; 2]| {
+        names
+            .iter()
+            .find_map(|n| secrets.get(*n))
+            .map(String::as_str)
+    };
+    if let Some(browser) = engine.browser()
+        && let Some(result) = browser.resolve_card(
+            &id,
+            chat,
+            decision != "reject",
+            field(["usuario", "user"]).zip(field(["contraseña", "password"])),
+        )
+    {
+        return result.map(|text| ProposalResult {
+            ok: true,
+            stopped: false,
+            text,
+        });
+    }
     if let Some(result) = engine.resolve_held_under(&id, &decision, chat, owner).await {
         return result.map(ProposalResult::from);
     }

@@ -227,6 +227,17 @@ export type ComputerView = {
  * `false` fuera de Windows.
  */
 supported: boolean, enabled: boolean, programs: Array<string>, open: Array<ComputerWindowView>, log: Array<ComputerLogView>, };
+export type BrowserAction = { "action": "get" } | { "action": "set_enabled", enabled: boolean, } | { "action": "show" } | { "action": "forget", origin: string, };
+export type BrowserLoginView = { origin: string, user: string, };
+export type BrowserView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean,
+/**
+ * Sitios con clave guardada; la clave no se puede volver a ver.
+ */
+logins: Array<BrowserLoginView>, };
 export type ContactAction = { "action": "get" } | { "action": "invite", name: string, } | { "action": "join", name: string, invite: string, } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel" } | { "action": "permit", id: string, messages: boolean, schedule: boolean, } | { "action": "send", id: string, text: string, options: Array<string>, } | { "action": "reply", id: string, request: string, choice: number | null, } | { "action": "remove", id: string, forget: boolean, };
 export type ContactView = { id: string, name: string, linked: boolean, can_message: boolean, can_schedule: boolean, };
 export type ContactMessageView = { contact: string, id: string, outgoing: boolean,

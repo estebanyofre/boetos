@@ -100,6 +100,7 @@ fn main() {
         "observe_dismiss",
         "observe_clear",
         "contacts_manage",
+        "browser_manage",
         "cron_preview",
         "workflow_list_models",
         "workflow_output_cap",

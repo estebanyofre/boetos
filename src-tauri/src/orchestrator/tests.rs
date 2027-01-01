@@ -3208,3 +3208,60 @@ async fn contacts_pair(
     }
     panic!("no se vincularon");
 }
+
+#[tokio::test]
+async fn a_saved_password_asks_even_in_automatic_and_never_reaches_the_model() {
+    let seen = Arc::new(std::sync::Mutex::new(String::new()));
+    let log = seen.clone();
+    // Entra directo a iniciar sesión: sin haber leído nada, la tarjeta sale igual.
+    let base = fake_model(move |body| {
+        log.lock().unwrap().push_str(body);
+        if body.contains("Resultado de tus acciones") {
+            "Quedó esperando tu permiso.".into()
+        } else {
+            "```boetos-action\n{\"action\":\"login_page\"}\n```".into()
+        }
+    })
+    .await;
+    let (engine, db, dir) = engine(base).await;
+    let fake = crate::browser::tests::Fake::default();
+    let filled = fake.filled.clone();
+    let browser = Arc::new(crate::browser::Browser::new(
+        &dir.0,
+        Arc::new(crate::credentials::CredentialStore::mock()),
+        "web-login".into(),
+        Box::new(fake),
+    ));
+    browser.set_enabled(true).unwrap();
+    engine.set_browser(browser.clone());
+    let chat = db.create_conversation("Web").await.unwrap();
+    db.set_conversation_approval(&chat.id, boetos_tasks::ApprovalLevel::Automatic)
+        .await
+        .unwrap();
+    browser.open(&chat.id, "https://sitio.example/").unwrap();
+    let (id, _) = browser.save_card(&chat.id).unwrap();
+    browser
+        .resolve_card(&id, &chat.id, true, Some(("ana", "muy-secreta")))
+        .unwrap()
+        .unwrap();
+    let main = engine.main_agent().await.unwrap();
+    let text = engine
+        .converse_in(
+            &main,
+            user("entrá a sitio.example"),
+            None,
+            Some(&chat.id),
+            &CancellationToken::new(),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+    assert!(text.contains("\"kind\":\"browser\""), "{text}");
+    assert!(text.contains("ana"), "la tarjeta dice quién: {text}");
+    assert!(
+        filled.lock().unwrap().is_empty(),
+        "sin permiso no se completa"
+    );
+    assert!(!text.contains("muy-secreta"));
+    assert!(!seen.lock().unwrap().contains("muy-secreta"));
+}

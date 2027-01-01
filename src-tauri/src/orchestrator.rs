@@ -17,6 +17,7 @@ mod actions;
 mod risk;
 mod web;
 
+use crate::browser::Browser;
 use crate::computer::Computer;
 use crate::contacts_ipc::ContactsService;
 use crate::host_text::clip;
@@ -175,6 +176,7 @@ struct Inner {
     copies: OnceLock<Arc<FileCopies>>,
     computer: OnceLock<Arc<Computer>>,
     contacts: OnceLock<Arc<ContactsService>>,
+    browser: OnceLock<Arc<Browser>>,
     /// Imágenes adjuntas a los mensajes; sin carpeta, no se admiten.
     images: OnceLock<Arc<ChatImages>>,
     /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
@@ -553,6 +555,22 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
             Err(error) => log_warn!("no se podrá deshacer en archivos: {error}"),
         }
     }
+    #[cfg(target_os = "windows")]
+    if let Ok(dir) = crate::data_dir::resolve(app) {
+        let redirected = std::env::var_os(crate::data_dir::ENV_VAR)
+            .filter(|value| !value.is_empty())
+            .map(|_| dir.as_path());
+        engine.set_browser(Arc::new(Browser::new(
+            &dir,
+            app.state::<crate::credential_ipc::DesktopCredentials>()
+                .store(),
+            crate::remote_ipc::key_reference("web-login", redirected),
+            Box::new(crate::browser::cdp::Edge::new(
+                dir.join("browser-profile"),
+                false,
+            )),
+        )));
+    }
     match crate::contacts_ipc::setup(app) {
         Ok(contacts) => engine.set_contacts(contacts),
         Err(error) => log_warn!("contactos no disponibles: {error}"),
@@ -687,6 +705,7 @@ impl Orchestrator {
             copies: OnceLock::new(),
             computer: OnceLock::new(),
             contacts: OnceLock::new(),
+            browser: OnceLock::new(),
             images: OnceLock::new(),
             commands: Mutex::default(),
             command_seq: AtomicU64::new(0),
@@ -741,6 +760,22 @@ impl Orchestrator {
         out
     }
 
+    /// Navegador controlado. Solo se puede fijar una vez.
+    pub(crate) fn set_browser(&self, browser: Arc<Browser>) {
+        let _ = self.0.browser.set(browser);
+    }
+
+    pub(crate) fn browser(&self) -> Option<Arc<Browser>> {
+        self.0.browser.get().cloned()
+    }
+
+    async fn can_use_browser(&self, conversation: Option<&str>) -> bool {
+        match (conversation, self.browser()) {
+            (Some(chat), Some(browser)) if browser.saved().enabled => self.at_the_desk(chat).await,
+            _ => false,
+        }
+    }
+
     /// Contactos. Solo se puede fijar una vez.
     pub(crate) fn set_contacts(&self, contacts: Arc<ContactsService>) {
         let _ = self.0.contacts.set(contacts);
@@ -775,6 +810,11 @@ impl Orchestrator {
         if !self.computer().is_some_and(|c| c.settings().enabled) {
             return false;
         }
+        self.at_the_desk(chat).await
+    }
+
+    /// El último pedido es de la persona desde la PC y no hay un objetivo avanzando solo.
+    async fn at_the_desk(&self, chat: &str) -> bool {
         let from_phone = self.0.db.messages(chat).await.is_ok_and(|messages| {
             messages
                 .iter()
@@ -1704,6 +1744,7 @@ impl Orchestrator {
                 web_only: web_turn.started(),
                 computer: self.can_use_computer(conversation).await,
                 contacts: self.has_contacts().await,
+                browser: self.can_use_browser(conversation).await,
             },
             loaded,
             native: !text_only && supports_tools(provider.kind),
@@ -2132,6 +2173,32 @@ impl Orchestrator {
                     results.push(clip(&outcome, MAX_RESULT_CHARS));
                     continue;
                 }
+                if let (Action::SaveLogin, Some(chat)) = (&action, conversation) {
+                    let outcome = if asked.is_some() {
+                        "Solo se atiende un pedido a la persona por respuesta.".to_owned()
+                    } else {
+                        match self.login_card(chat) {
+                            Ok(fence) => {
+                                sink(&format!("\n\n{fence}\n"));
+                                asked = Some(fence);
+                                "Tarjeta mostrada; esperá la decisión de la persona.".into()
+                            }
+                            Err(why) => why,
+                        }
+                    };
+                    self.record(run_id, StepKind::Result, &outcome).await;
+                    results.push(outcome);
+                    continue;
+                }
+                // Sin tarjeta para un inicio de sesión que no se va a poder hacer.
+                if let (Action::LoginPage, Some(chat), Some(browser)) =
+                    (&action, conversation, self.browser())
+                    && let Err(why) = browser.pending_login(chat)
+                {
+                    self.record(run_id, StepKind::Result, &why).await;
+                    results.push(why);
+                    continue;
+                }
                 if let (Action::RequestScreen { reason }, Some(_)) = (&action, conversation) {
                     let outcome = if asked.is_some() {
                         "Solo se atiende un pedido a la persona por respuesta."
@@ -2164,7 +2231,10 @@ impl Orchestrator {
                 let automatic = self.level(run_id, conversation).await == ApprovalLevel::Automatic;
                 let on_screen = matches!(
                     action,
-                    Action::ClickElement { .. } | Action::TypeText { .. }
+                    Action::ClickElement { .. }
+                        | Action::TypeText { .. }
+                        | Action::ClickPage { .. }
+                        | Action::TypeInPage { .. }
                 );
                 let brake = if !automatic {
                     None
@@ -2177,7 +2247,15 @@ impl Orchestrator {
                     self.review(&action, &mut seen, &model, run_id, spent, cancel)
                         .await
                 };
-                screen_read |= matches!(action, Action::LookAtProgram { .. });
+                screen_read |= matches!(
+                    action,
+                    Action::LookAtProgram { .. }
+                        | Action::OpenPage { .. }
+                        | Action::LookAtPage
+                        | Action::ClickPage { .. }
+                        | Action::TypeInPage { .. }
+                        | Action::LoginPage
+                );
                 let back = match conversation {
                     Some(chat) if automatic && action_effect(&name) == Effect::Write => {
                         self.braked_in_a_row(chat, brake.is_some()).await

@@ -44,5 +44,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0038](0038-usar-la-pc.md) | Usar la PC con clic y teclado | Propuesta | TK #207 |
 | [0039](0039-descubrir-que-automatizar.md) | Descubrir qué automatizar | Propuesta | TK #206 |
 | [0040](0040-contactos-entre-personas.md) | Contactos entre personas | Propuesta | TK #214 |
+| [0041](0041-navegador-controlado-y-claves.md) | Navegador controlado e inicio de sesión | Propuesta | TK #216 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.
