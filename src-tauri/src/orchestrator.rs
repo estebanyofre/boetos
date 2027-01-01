@@ -950,6 +950,8 @@ impl Orchestrator {
         result: Option<String>,
         error: Option<String>,
     ) -> Result<Option<Run>, RepositoryError> {
+        // Antes de guardar el cierre: quien ya la ve cerrada no puede ver su etapa.
+        self.stage(|all| all.finish(id));
         let closed = self
             .0
             .db
@@ -958,7 +960,6 @@ impl Orchestrator {
         if let Ok(mut live) = self.0.live.lock() {
             live.remove(id);
         }
-        self.stage(|all| all.finish(id));
         self.0.finished.notify_waiters();
         self.changed();
         closed
