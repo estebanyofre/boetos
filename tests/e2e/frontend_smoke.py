@@ -1255,7 +1255,6 @@ def image_attachments(browser, shots):
 def risk_review(browser):
     """El revisor de riesgos se puede ver en Ajustes."""
     page = native_panel(browser, snapshot_of(0), view=None)
-    page.get_by_test_id("panel:tab-settings").click()
     settings_tab(page, "agents")
     page.get_by_text("Qué revisó").click()
     expect(page.get_by_test_id("risk-log")).to_contain_text("rm -rf .")
