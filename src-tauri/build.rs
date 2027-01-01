@@ -93,6 +93,8 @@ fn main() {
         "orchestra_run_steps",
         "reminder_list",
         "reminder_remove",
+        "computer_get",
+        "computer_set",
         "cron_preview",
         "workflow_list_models",
         "workflow_output_cap",

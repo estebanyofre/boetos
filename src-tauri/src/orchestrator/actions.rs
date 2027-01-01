@@ -18,10 +18,31 @@ pub(super) fn source_label(action: &Action) -> Option<String> {
     }
 }
 
+const COMPUTER_OFF: &str = "Usar la PC no está disponible.";
+
 const NO_COPY: &str =
     "No se pudo guardar la copia para deshacer: no se hizo nada. Avisale a la persona.";
 
 impl Orchestrator {
+    async fn use_element(
+        &self,
+        conversation: Option<&str>,
+        look: &str,
+        element: u32,
+        text: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<String, String> {
+        let computer = self.computer().ok_or(COMPUTER_OFF)?;
+        let act = crate::computer::Act {
+            look,
+            element,
+            text,
+        };
+        computer
+            .act(conversation.unwrap_or_default(), act, cancel)
+            .await
+    }
+
     /// Busca un proyecto por nombre, sin distinguir mayúsculas.
     async fn find_project(&self, name: &str) -> Option<Project> {
         let needle = name.trim().to_lowercase();
@@ -470,6 +491,24 @@ impl Orchestrator {
             // Dentro de un chat la atiende `converse_in`; acá llega solo sin persona.
             Action::AskUser { .. } => {
                 "No hay nadie a quien preguntar en esta ejecución: seguí con supuestos razonables y decilos en tu resultado.".into()
+            }
+            Action::LookAtProgram { program } => {
+                let computer = self.computer().ok_or(COMPUTER_OFF)?;
+                computer
+                    .look(conversation.unwrap_or_default(), &program)
+                    .await?
+            }
+            Action::ClickElement { look, element } => {
+                self.use_element(conversation, &look, element, None, cancel)
+                    .await?
+            }
+            Action::TypeText {
+                look,
+                element,
+                text,
+            } => {
+                self.use_element(conversation, &look, element, Some(&text), cancel)
+                    .await?
             }
             Action::RequestScreen { .. } => {
                 "No hay nadie que pueda mostrarte la pantalla en esta ejecución.".into()

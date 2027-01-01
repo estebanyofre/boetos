@@ -123,6 +123,8 @@ network fails or a page cannot be read.
 
 **On the phone: photos and places.** Take a photo with the camera button in the chat. In the chat list, “Save where I am” creates a place; then choose “Remind me on arrival” or “on leaving”. They are not sent to the computer and work offline.
 
+**Using the PC.** In Settings > System turn on “Use the PC” and authorize programs. Ask for example “type this in Notepad”: the avatar points at the element and, depending on the chat level, asks. To stop: Escape, move the mouse or “Stop”. It never touches passwords, banks, terminals or Windows prompts, and it is not available from the phone.
+
 ### When Boetos asks you questions
 
 If it needs something to go on, it shows you **one to six questions**, one per step. Pick an option (or several, when allowed) or write your own under **Other answer**. You can use the keyboard: `1`–`9` picks, `Enter` continues and `Alt+←/→` moves back and forth.

@@ -895,6 +895,12 @@ window.__TAURI_INTERNALS__ = {
         else goal.state = {start: 'active', pause: 'paused', cancel: 'cancelled'}[args.action];
         return clone(goal);
       }
+      case 'computer_get':
+      case 'computer_set': {
+        const pc = window.backend.computer ??= {supported: true, enabled: false, programs: [], open: [{program: 'notepad', title: 'Sin título: Bloc de notas'}], log: []};
+        if (command === 'computer_set') Object.assign(pc, {enabled: args.enabled, programs: args.programs});
+        return clone(pc);
+      }
       case 'risk_reviews':
         return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
       case 'ui_settings_get':
@@ -1286,6 +1292,13 @@ def risk_review(browser):
     settings_tab(page, "agents")
     page.get_by_text("Qué revisó").click()
     expect(page.get_by_test_id("risk-log")).to_contain_text("rm -rf .")
+    # Usar la PC: apagado de fábrica y se autoriza por programa.
+    switch = page.get_by_test_id("computer-enabled")
+    expect(switch).not_to_be_checked()
+    switch.check()
+    page.get_by_test_id("computer-add").select_option("notepad")
+    page.get_by_role("button", name="Autorizar").click()
+    expect(page.get_by_role("button", name="Quitar notepad")).to_be_visible()
     page.context.close()
 
 

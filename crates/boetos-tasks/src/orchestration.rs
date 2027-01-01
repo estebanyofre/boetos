@@ -523,6 +523,16 @@ pub enum Action {
     /// Pide ver la pantalla y termina la vuelta: el anfitrión no captura nada, deja una tarjeta
     /// y la persona decide con su botón, también en Automático. Solo dentro de un chat.
     RequestScreen { reason: String },
+    /// Lee los elementos de la ventana de un programa autorizado (ADR-0038).
+    LookAtProgram { program: String },
+    /// Clic en el elemento de una mirada.
+    ClickElement { look: String, element: u32 },
+    /// Escribe en el elemento de una mirada.
+    TypeText {
+        look: String,
+        element: u32,
+        text: String,
+    },
     /// Lee ajustes de la app (todos si `ids` está vacío) con sus valores permitidos.
     GetSettings {
         #[serde(default)]
@@ -732,7 +742,8 @@ pub struct ProposalRow {
 pub struct ProposalBlock {
     /// Identificador de la propuesta; la decisión lo cita.
     pub id: String,
-    /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call` o `mcp_skill`.
+    /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call`, `mcp_skill`, `action` o
+    /// `computer` (clic o escritura en un programa).
     pub kind: String,
     pub title: String,
     pub rows: Vec<ProposalRow>,

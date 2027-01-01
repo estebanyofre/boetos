@@ -8,6 +8,7 @@ mod chat_ipc;
 mod chat_memory;
 mod chatgpt_ipc;
 mod clock;
+mod computer;
 mod contract;
 mod conversation_ipc;
 mod credential_ipc;

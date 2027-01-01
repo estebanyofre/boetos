@@ -1869,3 +1869,30 @@ pub enum ThemeAction {
     /// Vuelve a leer la carpeta tras agregar o editar temas.
     Reload,
 }
+
+/// Usar la PC (ADR-0038): lo elegido, las ventanas abiertas que se pueden autorizar y el registro.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ComputerView {
+    /// `false` fuera de Windows.
+    pub supported: bool,
+    pub enabled: bool,
+    pub programs: Vec<String>,
+    pub open: Vec<ComputerWindowView>,
+    pub log: Vec<ComputerLogView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ComputerWindowView {
+    pub program: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ComputerLogView {
+    /// Segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub program: String,
+    pub what: String,
+    pub result: String,
+}

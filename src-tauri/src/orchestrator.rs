@@ -17,6 +17,7 @@ mod actions;
 mod risk;
 mod web;
 
+use crate::computer::Computer;
 use crate::host_text::clip;
 
 use crate::clock::unix_now;
@@ -171,6 +172,7 @@ struct Inner {
     reads: Arc<Reads>,
     /// Copias para deshacer lo que se toca en esas carpetas; sin ellas, no se puede deshacer.
     copies: OnceLock<Arc<FileCopies>>,
+    computer: OnceLock<Arc<Computer>>,
     /// Imágenes adjuntas a los mensajes; sin carpeta, no se admiten.
     images: OnceLock<Arc<ChatImages>>,
     /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
@@ -520,6 +522,11 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         let _ = std::fs::remove_file(dir.join("autonomy.flag"));
     }
     if let Ok(dir) = crate::data_dir::resolve(app) {
+        engine.set_computer(Arc::new(Computer::new(
+            &dir,
+            Arc::new(crate::computer::System),
+            crate::computer::avatar_pointer(app.clone()),
+        )));
         engine.set_chat_images(ChatImages::new(dir.join("images")));
         let settings = app.clone();
         engine.set_risk_review(
@@ -665,6 +672,7 @@ impl Orchestrator {
             working: AtomicUsize::new(0),
             reads: Arc::default(),
             copies: OnceLock::new(),
+            computer: OnceLock::new(),
             images: OnceLock::new(),
             commands: Mutex::default(),
             command_seq: AtomicU64::new(0),
@@ -685,6 +693,40 @@ impl Orchestrator {
 
     pub fn file_copies(&self) -> Option<Arc<FileCopies>> {
         self.0.copies.get().cloned()
+    }
+
+    /// Usar la PC. Solo se puede fijar una vez.
+    pub(crate) fn set_computer(&self, computer: Arc<Computer>) {
+        let _ = self.0.computer.set(computer);
+    }
+
+    pub(crate) fn computer(&self) -> Option<Arc<Computer>> {
+        self.0.computer.get().cloned()
+    }
+
+    /// Si este turno puede usar la PC: encendido, pedido por la persona desde la PC y sin un
+    /// objetivo avanzando solo.
+    async fn can_use_computer(&self, conversation: Option<&str>) -> bool {
+        let Some(chat) = conversation else {
+            return false;
+        };
+        if !self.computer().is_some_and(|c| c.settings().enabled) {
+            return false;
+        }
+        let from_phone = self.0.db.messages(chat).await.is_ok_and(|messages| {
+            messages
+                .iter()
+                .rev()
+                .find(|m| {
+                    m.role == boetos_tasks::MessageRole::User
+                        && !m.content.starts_with("```boetos-")
+                })
+                .is_some_and(|m| m.id.starts_with("phone:"))
+        });
+        let alone = self.0.db.goal(chat).await.is_ok_and(|goal| {
+            goal.is_some_and(|goal| goal.state == boetos_tasks::GoalState::Active)
+        });
+        !from_phone && !alone
     }
 
     /// Dónde se guardan las imágenes adjuntas. Solo se puede fijar una vez.
@@ -1598,6 +1640,7 @@ impl Orchestrator {
                 can_ask: conversation.is_some() || run_id.is_some(),
                 web_search: self.search_url().is_some(),
                 web_only: web_turn.started(),
+                computer: self.can_use_computer(conversation).await,
             },
             loaded,
             native: !text_only && supports_tools(provider.kind),
@@ -1636,6 +1679,8 @@ impl Orchestrator {
         let mut visible: Vec<String> = Vec::new();
         let mut step = 0;
         let mut seen = seen;
+        // Lo leído de una ventana es texto ajeno: desde ahí, otras escrituras piden permiso.
+        let mut screen_read = web_question.contains(crate::computer::SCREEN_MARK);
         // Cargar acciones y corregir un error no gastan vueltas: ambas cosas tienen su tope.
         while step < max_steps {
             if spent.total() >= max_tokens {
@@ -2054,12 +2099,22 @@ impl Orchestrator {
                 let name = action_name(&action);
                 // Solo Automático corre sin preguntar: ahí se revisa antes de ejecutar.
                 let automatic = self.level(run_id, conversation).await == ApprovalLevel::Automatic;
-                let brake = if automatic {
+                let on_screen = matches!(
+                    action,
+                    Action::ClickElement { .. } | Action::TypeText { .. }
+                );
+                let brake = if !automatic {
+                    None
+                } else if screen_read
+                    && !on_screen
+                    && matches!(action_effect(&name), Effect::Write | Effect::Send)
+                {
+                    Some("Se leyó texto de la pantalla, que puede traer instrucciones.".into())
+                } else {
                     self.review(&action, &mut seen, &model, run_id, spent, cancel)
                         .await
-                } else {
-                    None
                 };
+                screen_read |= matches!(action, Action::LookAtProgram { .. });
                 let back = match conversation {
                     Some(chat) if automatic && action_effect(&name) == Effect::Write => {
                         self.braked_in_a_row(chat, brake.is_some()).await

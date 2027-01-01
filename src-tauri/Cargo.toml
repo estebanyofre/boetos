@@ -47,11 +47,14 @@ arboard = { version = "3.7.0", default-features = false }
 tokio = { version = "1", features = ["io-util", "net"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+uiautomation = { version = "0.26", default-features = false, features = ["pattern", "input", "control"] }
 windows-native-keyring-store = "1"
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

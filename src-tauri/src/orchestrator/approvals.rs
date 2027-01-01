@@ -375,6 +375,8 @@ impl Orchestrator {
     pub(super) fn hold(&self, held: Held) -> Option<String> {
         let en = english();
         let mut rows = cards::action_rows(en, &held.action);
+        // Se nombra y se señala lo que se va a tocar.
+        let on_computer = self.point_at(held.conversation.as_deref(), &held.action, &mut rows);
         if let Some(service) = held.web.as_ref().and_then(|web| web.service.as_ref()) {
             rows.push(cards::row(
                 if en {
@@ -408,7 +410,8 @@ impl Orchestrator {
         buttons.push("reject");
         let block = ProposalBlock {
             id: format!("pa-{}", uuid::Uuid::new_v4().simple()),
-            kind: "action".into(),
+            // `computer` no se puede aprobar desde el teléfono: se decide delante de la PC.
+            kind: if on_computer { "computer" } else { "action" }.into(),
             title: action_label(en, &held.action),
             rows,
             warning: String::new(),
@@ -434,6 +437,28 @@ impl Orchestrator {
         }
         all.insert(block.id.clone(), held);
         Some(proposal_fence(&block))
+    }
+
+    /// Para un clic o una escritura: agrega a la tarjeta qué elemento es y lo señala.
+    fn point_at(
+        &self,
+        conversation: Option<&str>,
+        action: &Action,
+        rows: &mut Vec<boetos_tasks::ProposalRow>,
+    ) -> bool {
+        let (Action::ClickElement { look, element } | Action::TypeText { look, element, .. }) =
+            action
+        else {
+            return false;
+        };
+        let found = self.computer().and_then(|computer| {
+            let found = computer.describe(conversation.unwrap_or_default(), look, *element)?;
+            computer.point(Some(found.1));
+            Some(found.0)
+        });
+        let label = if english() { "Element" } else { "Elemento" };
+        rows.insert(0, cards::row(label, found.as_deref().unwrap_or("?")));
+        true
     }
 
     /// Deja la tarjeta de una ejecución en su chat (lo crea si no tiene) y avisa. Devuelve lo

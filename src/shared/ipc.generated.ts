@@ -216,6 +216,17 @@ at: number,
  * Su hora pasó sin que se pudiera avisar.
  */
 lost: boolean, };
+export type ComputerWindowView = { program: string, title: string, };
+export type ComputerLogView = {
+/**
+ * Segundos Unix.
+ */
+at: number, program: string, what: string, result: string, };
+export type ComputerView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean, programs: Array<string>, open: Array<ComputerWindowView>, log: Array<ComputerLogView>, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**

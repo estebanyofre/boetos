@@ -123,6 +123,8 @@ red o no se puede leer la página, Boetos te avisa.
 
 **En el teléfono: fotos y lugares.** Sacá una foto desde el botón de cámara del chat. En la lista de chats, «Guardar dónde estoy» crea un lugar; después elegí «Recordame al llegar» o «al salir». No se envían a la computadora y funcionan sin conexión.
 
+**Usar la PC.** En Ajustes > Sistema encendé «Usar la PC» y autorizá los programas. Pedile por ejemplo «escribí esto en el Bloc de notas»: el avatar señala el elemento y, según el nivel del chat, te pregunta. Para cortar: Escape, mové el mouse o «Detener». No toca contraseñas, bancos, terminales ni avisos de Windows, y no se usa desde el teléfono.
+
 ### Cuando Boetos te pregunta
 
 Si le falta un dato para seguir, te muestra **de una a seis preguntas**, una por paso. Elegís una opción (o varias, si lo permite) o escribís la tuya en **Otra respuesta**. Podés usar el teclado: `1`–`9` elige, `Enter` sigue y `Alt+←/→` va y viene.
