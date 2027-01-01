@@ -702,6 +702,7 @@ pub const QUESTIONS_FENCE: &str = "```boetos-questions";
 /// Apertura del bloque con las respuestas que el panel guarda en el mensaje de la persona.
 pub const ANSWERS_FENCE: &str = "```boetos-answers";
 /// Apertura del bloque con un pedido de captura de pantalla.
+pub const BRIEFING_FENCE: &str = "```boetos-briefing";
 pub const CAPTURE_FENCE: &str = "```boetos-capture";
 /// Id de la opción de texto libre, siempre la última de cada pregunta.
 pub const FREE_OPTION_ID: &str = "other";
@@ -935,6 +936,11 @@ pub fn questions_fence(block: &QuestionBlock) -> String {
     format!("{QUESTIONS_FENCE}\n{json}\n```")
 }
 
+/// El bloque de tarjetas del resumen de la mañana; solo lo escribe el anfitrión.
+pub fn briefing_fence(cards: &serde_json::Value) -> String {
+    fenced(BRIEFING_FENCE, cards)
+}
+
 /// El bloque de un pedido de captura, como se guarda en el mensaje del asistente.
 pub fn capture_fence(reason: &str) -> String {
     let reason: String = reason.chars().take(300).collect();
@@ -951,6 +957,7 @@ pub fn neutralize_reserved_fences(text: &str) -> String {
     text.replace(QUESTIONS_FENCE, "```text")
         .replace(ANSWERS_FENCE, "```text")
         .replace(CAPTURE_FENCE, "```text")
+        .replace(BRIEFING_FENCE, "```text")
         .replace(PROPOSAL_FENCE, "```text")
         .replace(CHANGE_FENCE, "```text")
         .replace(crate::FILES_FENCE, "```text")

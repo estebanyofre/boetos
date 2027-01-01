@@ -69,6 +69,8 @@ texts! {
     WatchScanLimit: "No se pudo completar la lectura; se superó el tope de entradas", "The scan could not be completed; the entry limit was exceeded";
     WatchOverflow: "Eventos descartados porque se llenó la cola", "Events dropped because the queue was full";
     WatchInvalid: "Eventos descartados porque el workflow no pudo aceptarlos", "Events dropped because the workflow could not accept them";
+    BriefingTitle: "Resumen de la mañana", "Morning briefing";
+    BriefingReady: "Hay novedades para hoy.", "There is news for today.";
     SignInAgain: "Hay que iniciar sesión otra vez", "You need to sign in again";
     SignInAgainHow: "La sesión de un servidor MCP venció y un workflow no pudo usarlo. Pedile a Boetos en el chat que vuelva a iniciar sesión en:", "An MCP server session expired and a workflow could not use it. Ask Boetos in the chat to sign in again to:";
     AgentNeedsPermission: "Un agente necesita tu permiso", "An agent needs your permission";

@@ -119,7 +119,7 @@ red o no se puede leer la página, Boetos te avisa.
 
 **Revisor de riesgos.** En Automático, lo que parece peligroso (borrar mucho, cambiar permisos, enviar datos afuera) igual te pide permiso y dice por qué. Si pasa tres veces seguidas, el chat vuelve a Semiautomático. En Ajustes ves qué revisó y podés apagar la consulta al modelo. Puede equivocarse.
 
-**Objetivos.** Arriba del chat, en «Objetivo», escribí qué querés lograr y cuándo se da por cumplido. En un chat de proyecto podés poner un comando que tenga que pasar. Boetos sigue solo hasta cumplirlo, llegar a un tope o trabarse, y se pausa si necesita tu permiso. Lo pausás o cancelás desde la PC o el teléfono.\n\n### Cuando Boetos te pregunta
+**Objetivos.** Arriba del chat, en «Objetivo», escribí qué querés lograr y cuándo se da por cumplido. En un chat de proyecto podés poner un comando que tenga que pasar. Boetos sigue solo hasta cumplirlo, llegar a un tope o trabarse, y se pausa si necesita tu permiso. Lo pausás o cancelás desde la PC o el teléfono.\n\n**Resumen de la mañana.** Se enciende en Ajustes, en Automatizaciones: hora, días y de dónde sacar. Deja hasta cinco tarjetas en un chat fijado; marcá «Me sirve» o «No me sirve» y borrá esas preferencias cuando quieras. Solo lee. Lo que junta viaja a tu proveedor del chat.\n\n### Cuando Boetos te pregunta
 
 Si le falta un dato para seguir, te muestra **de una a seis preguntas**, una por paso. Elegís una opción (o varias, si lo permite) o escribís la tuya en **Otra respuesta**. Podés usar el teclado: `1`–`9` elige, `Enter` sigue y `Alt+←/→` va y viene.
 

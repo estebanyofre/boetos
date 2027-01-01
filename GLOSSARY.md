@@ -77,6 +77,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Imagen adjunta | PNG o JPEG que la persona suma a un mensaje. Se guarda sin metadatos y solo las del último mensaje se envían al modelo ([ADR-0028](Docs/adr/0028-imagenes-en-el-chat.md)). |
 | Revisor de riesgos | Lo que mira cada acción con efectos en Automático: reglas fijas y, para lo dudoso, un modelo sin herramientas. Solo endurece ([ADR-0031](Docs/adr/0031-revisor-de-riesgos.md)). |
 | Objetivo | Lo que un chat persigue vuelta tras vuelta hasta que una comprobación lo da por cumplido, con topes propios ([ADR-0032](Docs/adr/0032-objetivos-que-siguen-solos.md)). |
+| Resumen de la mañana | Hasta cinco tarjetas diarias armadas con lo local, en un chat fijado; solo lee ([ADR-0033](Docs/adr/0033-resumen-de-la-manana.md)). |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
 | Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
 | Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. No confundir con el resultado de una ejecución de agente, que es texto del modelo sin validar. |

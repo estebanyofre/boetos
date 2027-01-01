@@ -1140,6 +1140,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_morning_briefing_only_reads_and_stays_quiet_without_news() {
+        use crate::briefing::{Outcome, Saved, prepare};
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let base = fake_model(move |body| {
+            seen.lock().unwrap().push(body.to_owned());
+            if body.contains("pagar la luz") {
+                // Además de la tarjeta intenta una acción: no hay herramientas que la corran.
+                "```boetos-action\n{\"action\":\"forget\"}\n```\n[{\"item\":1,\"title\":\"La luz\",\"body\":\"Vence hoy\",\"topic\":\"pagos\"}]".into()
+            } else {
+                "[]".into()
+            }
+        })
+        .await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let mut saved = Saved::default();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let outcome = prepare(&db, &orchestrator, &mut saved, now).await;
+        assert_eq!(outcome, Outcome::Nothing);
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "sin ítems no gasta tokens"
+        );
+
+        db.create_reminder("pagar la luz".into(), now + 3600, now)
+            .await
+            .unwrap();
+        assert_eq!(
+            prepare(&db, &orchestrator, &mut saved, now).await,
+            Outcome::Posted
+        );
+        assert!(saved.tokens > 0);
+        let messages = db.messages(&saved.chat).await.unwrap();
+        assert!(messages[0].content.starts_with("```boetos-briefing"));
+        assert!(messages[0].content.contains("\"origin\":\"Recordatorio\""));
+        assert!(!messages[0].content.contains("boetos-action"));
+        assert_eq!(db.open_reminders().await.unwrap().len(), 1);
+
+        // Un tope chico deja los ítems afuera en vez de pasarse.
+        saved.settings.max_tokens = 1_600;
+        let before = calls.lock().unwrap().len();
+        assert_eq!(
+            prepare(&db, &orchestrator, &mut saved, now).await,
+            Outcome::Nothing
+        );
+        assert_eq!(calls.lock().unwrap().len(), before);
+    }
+
+    #[tokio::test]
     async fn a_goal_goes_on_until_the_checker_says_it_is_met() {
         use boetos_tasks::{Goal, GoalState};
         let checks = Arc::new(Mutex::new(0));

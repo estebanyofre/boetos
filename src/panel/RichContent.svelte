@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { invoke } from '@tauri-apps/api/core';
+  import BriefingCards from '../shared/BriefingCards.svelte';
   import Icon from '../shared/Icon.svelte';
   import Markdown from '../shared/Markdown.svelte';
   import WebSources from '../shared/WebSources.svelte';
   import ChatMemorySources from '../shared/ChatMemorySources.svelte';
-  import { splitBlocks, type AnswerBlock, type BlockStatus, type ChatMemorySource, type QuestionBlock } from '../shared/questions';
+  import { splitBlocks, type AnswerBlock, type BlockStatus, type BriefingCard, type ChatMemorySource, type QuestionBlock } from '../shared/questions';
   import type { ChangeBlock, FilesBlock, ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import ProposalCard from './ProposalCard.svelte';
   import WorkflowProposalCard from './WorkflowProposalCard.svelte';
@@ -19,7 +21,7 @@
    * descartó; `onanswer` envía las respuestas (devuelve `true` si salieron); `running` marca
    * el borrador en vivo: sus preguntas esperan a que termine, sus tarjetas ya se pueden decidir.
    */
-  let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo, oncapture, onmemory }: {
+  let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo, oncapture, onmemory, onfollow }: {
     source: string;
     running?: boolean;
     statusOf?: (blockId: string) => BlockStatus | undefined;
@@ -31,9 +33,11 @@
     /** El agente pide ver la pantalla: solo se captura si la persona toca el botón. */
     oncapture?: () => void;
     onmemory?: (chat: string, message: string) => void;
+    /** Seguir la conversación desde una tarjeta del resumen. */
+    onfollow?: (title: string) => void;
   } = $props();
 
-  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock } | { kind: 'capture'; reason: string } | { kind: 'sources'; urls: string[] } | { kind: 'chat-memory'; sources: ChatMemorySource[] };
+  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock } | { kind: 'capture'; reason: string } | { kind: 'briefing'; cards: BriefingCard[]; tokens: number } | { kind: 'sources'; urls: string[] } | { kind: 'chat-memory'; sources: ChatMemorySource[] };
   const segments = $derived(splitBlocks(source).flatMap((part): Part[] =>
     typeof part === 'string' ? splitToolNotes(part) : part.kind !== 'answers' && part.kind !== 'resolution' ? [part] : []));
 </script>
@@ -52,6 +56,11 @@
   {:else if segment.kind === 'proposal'}
     <ProposalCard block={segment.block} status={proposalOf?.(segment.block.id)}
       onresolve={onresolve ? (d, s, a) => onresolve(segment.block, d, s, a) : undefined} />
+  {:else if segment.kind === 'briefing'}
+    <BriefingCards cards={segment.cards} tokens={segment.tokens}
+      labels={{ useful: t('briefing.useful'), useless: t('briefing.useless'), follow: t('briefing.follow'), open: t('briefing.open'), tokens: t('briefing.used') }}
+      onreact={(topic, liked) => void invoke('briefing', { request: { op: 'react', topic, liked } }).catch(() => {})}
+      {onfollow} onopen={onmemory ? (chat) => onmemory(chat, '') : undefined} />
   {:else if segment.kind === 'capture'}
     <div class="capture-request" data-testid="panel:capture-request">
       <p><strong>{t('capture.request')}</strong> {segment.reason}</p>

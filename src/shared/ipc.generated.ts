@@ -534,6 +534,26 @@ export type GoalView = { text: string, conditions: string, command: string, chec
  * `active`, `paused`, `met`, `stopped` o `cancelled`.
  */
 state: string, turns: number, seconds: number, tokens: number, note: string, };
+export type BriefingSettings = { enabled: boolean,
+/**
+ * `HH:MM` en la hora local de la PC.
+ */
+time: string,
+/**
+ * De lunes a domingo.
+ */
+days: [boolean, boolean, boolean, boolean, boolean, boolean, boolean], reminders: boolean, chats: boolean, projects: boolean, automations: boolean,
+/**
+ * Tope de tokens de cada resumen.
+ */
+max_tokens: number, };
+export type BriefingPreference = { topic: string, liked: boolean, };
+export type BriefingRequest = { "op": "get" } | { "op": "save", settings: BriefingSettings, } | { "op": "react", topic: string, liked: boolean, } | { "op": "forget", topic: string, } | { "op": "run" };
+export type BriefingView = { settings: BriefingSettings, preferences: Array<BriefingPreference>,
+/**
+ * Tokens del último resumen.
+ */
+tokens: number, };
 export type ConversationMatch = { conversation_id: string, title: string, message_id: string | null, ordinal: number | null, };
 export type FeedbackIpcError = "invalid_input" | "not_found" | "storage";
 export type CatalogMetricsView = { cases: number, schema_conformance: number | null, invented_confirmed_references: number, repair_rate: number | null, expected_file_coverage: number | null, required_topics_literal: number | null, forbidden_claims_found: number, language_match: number | null, judge_mean: number | null, judge_min: number | null, };

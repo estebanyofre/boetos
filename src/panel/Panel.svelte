@@ -716,6 +716,7 @@
                       onanswer={incomplete || conversations?.replying ? undefined : sendAnswers}
                       {proposalOf} onresolve={native ? resolveProposal : undefined}
                       onmemory={pickConversation}
+                      onfollow={(title) => { chat = t('briefing.about', { title }); chatField?.focus(); }}
                       onundo={native ? undoChange : undefined}
                       oncapture={native ? lookAtScreen : undefined}/></div>
                   {:else if resolutionOf(message.content)}

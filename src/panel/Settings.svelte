@@ -22,6 +22,7 @@
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
   import RiskSettings from './RiskSettings.svelte';
+  import BriefingSettings from './BriefingSettings.svelte';
   import WebSettings from './WebSettings.svelte';
 
   export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles' | 'devices' | 'web';
@@ -150,6 +151,7 @@
       <ProjectsTab onchat={openProjectChat} />
     {:else if tab === 'triggers'}
       <TriggersTab />
+      <BriefingSettings />
     {:else if tab === 'profiles'}
       <Profiles />
     {:else if tab === 'devices'}

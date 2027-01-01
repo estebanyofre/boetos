@@ -48,11 +48,15 @@ export type BlockSegment =
   | { kind: 'files'; block: FilesBlock }
   | { kind: 'resolution'; resolution: Resolution }
   | { kind: 'capture'; reason: string }
+  | { kind: 'briefing'; cards: BriefingCard[]; tokens: number }
   | { kind: 'chat-memory'; sources: ChatMemorySource[] }
   | { kind: 'sources'; urls: string[] };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory|briefing)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
+
+/** Una tarjeta del resumen de la mañana, como la escribe el host (`briefing.rs`). */
+export type BriefingCard = { title: string; body: string; topic: string; origin: string; chat?: string };
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 
@@ -82,6 +86,14 @@ function parse(kind: string, json: string): BlockSegment | undefined {
           })),
         },
       };
+    }
+    if (kind === 'briefing') {
+      const { cards, tokens } = (value ?? {}) as { cards?: BriefingCard[]; tokens?: unknown };
+      if (Array.isArray(cards) && cards.length > 0 && cards.length <= 5 && typeof tokens === 'number'
+          && cards.every((card) => isText(card?.title) && isText(card.body) && isText(card.topic) && isText(card.origin)
+            && (card.chat === undefined || isText(card.chat)))) {
+        return { kind: 'briefing', cards, tokens };
+      }
     }
     if (kind === 'capture') {
       const reason = (value as { reason?: unknown } | null)?.reason;
@@ -205,6 +217,7 @@ export function blocksAsText(content: string, includeSources = false): string {
     if (segment.kind === 'change') return [segment.block.title, segment.block.to].join(': ');
     if (segment.kind === 'resolution') return segment.resolution.text;
     if (segment.kind === 'capture') return segment.reason;
+    if (segment.kind === 'briefing') return segment.cards.map((card) => `${card.title}. ${card.body} (${card.origin})`).join('\n');
     if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
     if (segment.kind === 'sources') return includeSources ? segment.urls.map((url) => `- ${url}`).join('\n') : '';
     if (segment.kind === 'chat-memory') return includeSources ? segment.sources.map((source) => {
