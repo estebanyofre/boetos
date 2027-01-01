@@ -10,9 +10,22 @@ export const listenPrefs = $state({
   silenceSeconds: 3,
   /** Frase que, en escucha activa, abre un mensaje nuevo. Vacía desactiva la escucha activa. */
   wakePhrase: 'hola boetos',
+  /** Hacer callar a la app hablando: `auto` solo con auriculares, `on` siempre, `off` nunca. */
+  interrupt: 'auto' as 'auto' | 'on' | 'off',
   /** Al oír la frase de activación, la app dice «te estoy escuchando» en el idioma de la voz. */
   ack: true,
 });
+
+/** `true` si la salida de audio por defecto parece ser un auricular (por su nombre). */
+export async function usingHeadphones(): Promise<boolean> {
+  try {
+    const outputs = (await navigator.mediaDevices.enumerateDevices()).filter((device) => device.kind === 'audiooutput');
+    const current = outputs.find((device) => device.deviceId === 'default') ?? outputs[0];
+    return /head(phone|set)|earbud|airpods|buds|auricular|cascos|casque/i.test(current?.label ?? '');
+  } catch {
+    return false;
+  }
+}
 
 /** Confirmación hablada de que se oyó la frase de activación, por idioma de la voz. */
 export function ackPhrase(language: string): string {
@@ -23,6 +36,7 @@ const STORAGE_KEY = 'boetos.listen';
 
 try {
   const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<typeof listenPrefs>;
+  if (stored.interrupt === 'on' || stored.interrupt === 'off') listenPrefs.interrupt = stored.interrupt;
   if (typeof stored.live === 'boolean') listenPrefs.live = stored.live;
   if (typeof stored.silenceSeconds === 'number') listenPrefs.silenceSeconds = Math.min(30, Math.max(0, stored.silenceSeconds));
   if (typeof stored.ack === 'boolean') listenPrefs.ack = stored.ack;
@@ -125,6 +139,10 @@ export interface ListenHooks {
   recovered?(): void;
   /** `true` mientras la app habla o responde: no se escucha para no oírse a sí misma. */
   busy(): boolean;
+  /** `true` si la voz de la persona puede hacer callar a la app ahora. */
+  interruptible?(): boolean;
+  /** Hacer callar a la app (y cortar la respuesta en curso). */
+  interrupt?(): void;
   /** Id del motor de voz a texto elegido en Ajustes › Voz (del host o del navegador). */
   engine(): string;
   /** Idioma BCP 47 (por ejemplo `es-AR`). */
@@ -262,6 +280,15 @@ export class Listener {
       voice: () => { this.#lastVoice = Date.now(); this.#heard = true; },
       error: (code) => { if (this.#recognizer === recognizer) this.#fail(code); },
       busy: () => hooks.busy(),
+      // Solo esperando la frase: dictando, lo que suena es la confirmación de la app.
+      interruptible: () => this.mode === 'wake' && (hooks.interruptible?.() ?? false),
+      interrupt: () => {
+        hooks.interrupt?.();
+        this.#wasBusy = false;
+        this.#session = '';
+        // No hace falta la frase: lo que se está diciendo ya es el mensaje.
+        this.#beginDictation(false);
+      },
       language: () => hooks.language(),
       live: () => listenPrefs.live,
     };

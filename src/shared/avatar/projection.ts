@@ -55,7 +55,7 @@ export function avatarProjection(update: (visual: Visual) => void) {
     let target = animationFor(activity);
     if (target === 'ready' && delegated) target = delegationAnimation[delegated];
     else if (target === 'ready' && chat !== 'idle') {
-      target = chat === 'thinking' ? 'thinking' : chat === 'writing' ? 'executing' : 'tooling';
+      target = chat === 'thinking' ? 'thinking' : chat === 'tool' ? 'tooling' : 'executing';
     }
     if (work.has(target)) {
       const stable = changedAt + (work.has(motion.pose) ? 150 : 300);

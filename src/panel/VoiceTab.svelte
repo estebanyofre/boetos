@@ -137,6 +137,14 @@
           <input type="checkbox" data-testid="voice-ack" bind:checked={listenPrefs.ack} onchange={saveListenPrefs} />
           {t('voice.ack')}
         </label>
+        <label>{t('voice.interrupt')}
+          <select data-testid="voice-interrupt" bind:value={listenPrefs.interrupt} onchange={saveListenPrefs}>
+            <option value="auto">{t('voice.interrupt.auto')}</option>
+            <option value="on">{t('voice.interrupt.on')}</option>
+            <option value="off">{t('voice.interrupt.off')}</option>
+          </select>
+          <small>{t('voice.interrupt.note')}</small>
+        </label>
         <label>{t('voice.wake')}
           <input data-testid="voice-wake" maxlength="60" bind:value={listenPrefs.wakePhrase} onchange={saveListenPrefs} autocomplete="off" spellcheck="false" />
         </label>

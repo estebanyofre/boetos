@@ -215,3 +215,7 @@ Boetos no lee tokens de otras aplicaciones ni los copia a SQLite, y no lanza age
 ### Incorporación de módulos
 
 Añadir otros proveedores cuando exista un segundo uso real y después de pasar la evaluación de calidad. Voz y modelos pesados se activan bajo demanda. El producto tiene un único Coordinador (agente), distinto del servicio de tareas (código), que puede reutilizar perfiles de subagentes o crear perfiles permanentes o temporales, con un catálogo compartido de herramientas y skills; ver [contratos de agentes](AGENT_PROTOCOL.md). MCP se reserva para herramientas. Evaluar Goose frente al flujo propio cuando existan necesidades de planificación y delegación comprobables; enriquecer el dominio antes de dividir el workspace en más crates.
+
+## Voz en el panel
+
+El panel lee las respuestas por frases mientras llegan (`voice.svelte.ts`) y, con auriculares, deja que la voz de la persona las corte ([ADR-0036](adr/0036-interrumpir-hablando.md)).

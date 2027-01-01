@@ -86,3 +86,57 @@ test('un dictado suelto sin voz se cierra solo', async (t) => {
   assert.equal(mic.open(), 0);
   assert.deepEqual(sent, []);
 });
+
+/** Analizador cuyo volumen decide la prueba, y reconocedor del host que graba de mentira. */
+async function speaking() {
+  const mic = microphone();
+  let level = 0;
+  let stopped = 0;
+  Object.assign(globalThis, {
+    AudioContext: class {
+      createAnalyser() { return { fftSize: 4, getFloatTimeDomainData: (samples: Float32Array) => samples.fill(level) }; }
+      createMediaStreamSource() { return { connect() {} }; }
+      async close() {}
+    },
+  });
+  let appSpeaks = true;
+  const { hooks } = panel();
+  hooks.busy = () => appSpeaks;
+  hooks.interruptible = () => appSpeaks;
+  hooks.interrupt = () => { appSpeaks = false; stopped++; };
+  const listener = new Listener();
+  const listening = listener.listen(hooks);
+  await mic.grant();
+  await listening;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  return {
+    listener, wait, hooks,
+    say: (value: number) => { level = value; },
+    talk: () => { appSpeaks = true; },
+    interrupted: () => stopped,
+  };
+}
+
+test('hablar sostenido encima la hace callar, dos veces; una tos no', async () => {
+  const app = await speaking();
+  app.say(0.2);
+  await app.wait(150);
+  app.say(0);
+  await app.wait(400);
+  assert.equal(app.interrupted(), 0, 'una tos no interrumpe');
+  app.say(0.2);
+  await app.wait(600);
+  assert.equal(app.interrupted(), 1);
+  assert.equal(app.listener.mode, 'dictate', 'lo dicho ya es el mensaje, sin la frase');
+  app.listener.stop();
+});
+
+test('sin permiso para interrumpir, como con parlantes, la voz encima se descarta', async () => {
+  const app = await speaking();
+  app.hooks.interruptible = () => false;
+  app.say(0.2);
+  await app.wait(600);
+  assert.equal(app.interrupted(), 0);
+  assert.equal(app.listener.mode, 'wake');
+  app.listener.stop();
+});
