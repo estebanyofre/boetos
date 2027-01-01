@@ -112,3 +112,6 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 }
 .composer textarea::placeholder { color: var(--muted); }
 .composer .icon-btn { width: 46px; height: 46px; min-width: 46px; padding: 0; border-radius: 50%; }
+  .goal { padding: 0 .75rem; flex: none; max-block-size: 9rem; overflow: auto; }
+  .goal p { margin: .25rem 0; overflow-wrap: anywhere; }
+  .goal div { display: flex; gap: .5rem; }

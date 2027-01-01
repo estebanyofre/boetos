@@ -12,8 +12,8 @@ use crate::{
     Network, Route,
     pairing::Offer,
     protocol::{
-        self, ALPN, ChatCursor, ChatSummary, MAX_FRAME, MessagePage, Overview, Reminder,
-        RemoteMessage, Request, Response, ThemeSummary,
+        self, ALPN, ChatCursor, ChatSummary, GoalSummary, MAX_FRAME, MessagePage, Overview,
+        Reminder, RemoteMessage, Request, Response, ThemeSummary,
     },
     server::Progress,
 };
@@ -353,6 +353,23 @@ impl Client {
         };
         match self.ask(request).await? {
             Response::Cancelled => Ok(()),
+            _ => Err(ClientError::Unreachable),
+        }
+    }
+
+    /// El objetivo del chat, tras aplicar `action` (`start`, `pause` o `cancel`) si viene.
+    /// `Refused("not_found")` si se pide una acción sin objetivo.
+    pub async fn goal(
+        &self,
+        chat: &str,
+        action: Option<&str>,
+    ) -> Result<Option<GoalSummary>, ClientError> {
+        let request = Request::Goal {
+            chat: chat.to_owned(),
+            action: action.map(str::to_owned),
+        };
+        match self.ask(request).await? {
+            Response::Goal { goal } => Ok(goal),
             _ => Err(ClientError::Unreachable),
         }
     }

@@ -9,6 +9,7 @@
   import CopyButton from '../shared/CopyButton.svelte';
   import ConversationHistory from './ConversationHistory.svelte';
   import ChatMemoryOptions from './ChatMemoryOptions.svelte';
+  import GoalStrip from './GoalStrip.svelte';
   import { conversationMessageMarkdown } from './conversation-markdown';
   import AnswerCard from './AnswerCard.svelte';
   import AttachmentStrip from './AttachmentStrip.svelte';
@@ -373,9 +374,11 @@
   /** Borrador del chat a la vista o, si ese no responde, el de otro que sí. */
   const working = $derived(conversations?.replying ? conversations.draft : Object.values(conversations?.drafts ?? {})[0]);
   /** El avatar refleja la respuesta: razonando, escribiendo o usando una herramienta. */
+  /** Un objetivo avanzando solo también mueve al avatar. */
+  let goalRunning = $state(false);
   $effect(() => {
     if (!native) return;
-    setChatPhase(working === undefined ? 'idle' : chatPhaseOf(working));
+    setChatPhase(working !== undefined ? chatPhaseOf(working) : goalRunning ? 'thinking' : 'idle');
   });
   /** Cada fragmento nuevo hace «teclear» al avatar mientras escribe. */
   $effect(() => { if (native && working) publishDemoFragment(); });
@@ -686,6 +689,7 @@
         {#if native && conversations?.selected}
           {#key conversations.selected}
             <ChatMemoryOptions conversationId={conversations.selected} />
+            <GoalStrip conversationId={conversations.selected} onactive={(value) => (goalRunning = value)} />
           {/key}
         {/if}
         <p class="sr-only" role="status" data-testid="panel:announce">{conversations?.replying ? t('conv.thinking') : announced}</p>

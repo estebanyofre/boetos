@@ -529,6 +529,11 @@ export type Message = { id: string, conversation_id: string,
 ordinal: number, role: MessageRole, content: string, created_at: string | null, status: MessageStatus, reply_to: string | null, error_code: string | null, };
 export type ConversationIpcError = "invalid_input" | "not_found" | "busy" | "storage";
 export type ChatMemoryView = { excluded: boolean, summary: string | null, };
+export type GoalView = { text: string, conditions: string, command: string, checker: string, max_turns: number, max_minutes: number, max_tokens: number,
+/**
+ * `active`, `paused`, `met`, `stopped` o `cancelled`.
+ */
+state: string, turns: number, seconds: number, tokens: number, note: string, };
 export type ConversationMatch = { conversation_id: string, title: string, message_id: string | null, ordinal: number | null, };
 export type FeedbackIpcError = "invalid_input" | "not_found" | "storage";
 export type CatalogMetricsView = { cases: number, schema_conformance: number | null, invented_confirmed_references: number, repair_rate: number | null, expected_file_coverage: number | null, required_topics_literal: number | null, forbidden_claims_found: number, language_match: number | null, judge_mean: number | null, judge_min: number | null, };

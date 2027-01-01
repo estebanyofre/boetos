@@ -76,6 +76,13 @@ pub(crate) enum Request {
     Cancel {
         chat: String,
     },
+    /// El objetivo de un chat; `action` es `start` (retomar), `pause` o `cancel`, o ninguna
+    /// para solo consultarlo (ADR-0032). Desde el teléfono no se crea ni se edita.
+    Goal {
+        chat: String,
+        #[serde(default)]
+        action: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -103,10 +110,25 @@ pub(crate) enum Response {
     },
     Cancelled,
     ReminderRemoved,
+    Goal {
+        goal: Option<GoalSummary>,
+    },
     /// `code` es un código estable para que la app lo traduzca.
     Error {
         code: String,
     },
+}
+
+/// El objetivo de un chat como lo ve el teléfono.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GoalSummary {
+    pub text: String,
+    /// `active`, `paused`, `met`, `stopped` o `cancelled`.
+    pub state: String,
+    pub turns: u32,
+    pub max_turns: u32,
+    /// Lo que falta o por qué se detuvo.
+    pub note: String,
 }
 
 /// Un chat en la lista.

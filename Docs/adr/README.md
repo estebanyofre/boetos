@@ -35,5 +35,6 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0029](0029-buscar-y-leer-la-web.md) | Buscar con SearXNG y leer páginas públicas | Propuesta | TK #220 |
 | [0030](0030-memoria-local-de-chats.md) | Memoria local de chats | Propuesta | TK #218 |
 | [0031](0031-revisor-de-riesgos.md) | Revisor de riesgos para el nivel Automático | Propuesta | TK #217 |
+| [0032](0032-objetivos-que-siguen-solos.md) | Objetivos que siguen hasta cumplirse | Propuesta | TK #210 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

@@ -14,8 +14,8 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boetos_provider::CancellationToken;
 use boetos_remote::{
-    ChatCursor, ChatSummary, Device, DeviceStore, MAX_FRAME, MessagePage, Network, Overview,
-    PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage,
+    ChatCursor, ChatSummary, Device, DeviceStore, GoalSummary, MAX_FRAME, MessagePage, Network,
+    Overview, PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage,
     RemoteMessageStatus, Route, Server, ThemeSummary,
 };
 use boetos_tasks::{
@@ -675,6 +675,25 @@ impl RemoteHost for Host {
         self.app.state::<ChatService>().cancel(chat);
         self.app.state::<Orchestrator>().stop_commands(chat);
         Ok(())
+    }
+
+    async fn goal(
+        &self,
+        device: &str,
+        chat: &str,
+        action: Option<&str>,
+    ) -> Result<Option<GoalSummary>, String> {
+        if let Some(action) = action {
+            crate::goal::control(&self.app, chat, action, self.phone(device)).await?;
+        }
+        let goal = self.db.goal(chat).await.map_err(|_| "storage")?;
+        Ok(goal.map(|goal| GoalSummary {
+            state: goal.state.as_str().into(),
+            text: goal.text,
+            turns: goal.turns,
+            max_turns: goal.max_turns,
+            note: goal.note,
+        }))
     }
 
     fn paired(&self, device: &str) {

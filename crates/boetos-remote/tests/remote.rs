@@ -214,6 +214,26 @@ impl RemoteHost for Host {
         Ok(())
     }
 
+    async fn goal(
+        &self,
+        _device: &str,
+        chat: &str,
+        action: Option<&str>,
+    ) -> Result<Option<boetos_remote::GoalSummary>, String> {
+        Ok((chat == "c1").then(|| boetos_remote::GoalSummary {
+            text: "terminar".into(),
+            state: if action == Some("pause") {
+                "paused"
+            } else {
+                "active"
+            }
+            .into(),
+            turns: 1,
+            max_turns: 10,
+            note: String::new(),
+        }))
+    }
+
     fn changed(&self) {}
 
     fn paired(&self, _device: &str) {}

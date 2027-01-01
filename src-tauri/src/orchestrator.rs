@@ -140,6 +140,8 @@ struct Inner {
     risk_log: OnceLock<std::path::PathBuf>,
     risk_model: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     brakes: Mutex<HashMap<String, u8>>,
+    /// Tokens de la última respuesta de cada chat, para los topes de un objetivo.
+    spent: Mutex<HashMap<String, u64>>,
     memory_cloud: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     web_resumes: Mutex<HashMap<String, web::WebResume>>,
     #[cfg(test)]
@@ -542,6 +544,8 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         })
     });
     app.manage(engine.clone());
+    let goals = Arc::clone(&engine.0.db);
+    tauri::async_runtime::spawn(async move { shell::report(goals.pause_goals().await) });
     let indexer = engine.clone();
     tauri::async_runtime::spawn(async move { indexer.index_chat_memory().await });
     let reminders = engine.clone();
@@ -639,6 +643,7 @@ impl Orchestrator {
             risk_log: OnceLock::new(),
             risk_model: OnceLock::new(),
             brakes: Mutex::default(),
+            spent: Mutex::default(),
             memory_cloud: OnceLock::new(),
             web_resumes: Mutex::default(),
             #[cfg(test)]
@@ -2098,6 +2103,24 @@ impl Orchestrator {
             step += u32::from(!failed && !only_loaded);
         }
         Err("max_steps")
+    }
+
+    pub(crate) fn note_spent(&self, chat: &str, tokens: u64) {
+        if let Ok(mut all) = self.0.spent.lock() {
+            all.insert(chat.to_owned(), tokens);
+        }
+    }
+
+    /// Los tokens de la última respuesta del chat, una sola vez.
+    pub(crate) fn take_spent(&self, chat: &str) -> u64 {
+        let all = self.0.spent.lock();
+        all.ok().and_then(|mut all| all.remove(chat)).unwrap_or(0)
+    }
+
+    /// La carpeta del proyecto del chat, si es de proyecto.
+    pub(crate) async fn chat_folder(&self, chat: &str) -> Option<std::path::PathBuf> {
+        let project = self.chat_project(Some(chat)).await?;
+        Some(project.path.into())
     }
 
     /// Anota una acción mal armada y prepara la corrección para el próximo intento: la

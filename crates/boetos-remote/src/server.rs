@@ -18,8 +18,9 @@ use crate::{
     Network, Route,
     pairing::{Offer, code},
     protocol::{
-        self, ALPN, ChatCursor, ChatSummary, MAX_SEND_IMAGE_CHARS, MAX_SEND_IMAGES, MAX_TEXT_BYTES,
-        MessagePage, OLD_ALPNS, Overview, Reminder, RemoteMessage, Request, Response, ThemeSummary,
+        self, ALPN, ChatCursor, ChatSummary, GoalSummary, MAX_SEND_IMAGE_CHARS, MAX_SEND_IMAGES,
+        MAX_TEXT_BYTES, MessagePage, OLD_ALPNS, Overview, Reminder, RemoteMessage, Request,
+        Response, ThemeSummary,
     },
 };
 
@@ -135,6 +136,14 @@ pub trait RemoteHost: Send + Sync + 'static {
 
     /// Detiene la respuesta en curso de un chat, si la hay.
     async fn cancel(&self, chat: &str) -> Result<(), String>;
+
+    /// Consulta o controla el objetivo de un chat ([`Request::Goal`] lista las acciones).
+    async fn goal(
+        &self,
+        device: &str,
+        chat: &str,
+        action: Option<&str>,
+    ) -> Result<Option<GoalSummary>, String>;
 
     /// Cambió la vinculación o la lista de aparatos.
     fn changed(&self);
@@ -607,6 +616,11 @@ async fn answer(
             .await
             .map(|chat| Response::Chat { chat }),
         Request::Cancel { chat } => inner.host.cancel(&chat).await.map(|()| Response::Cancelled),
+        Request::Goal { chat, action } => inner
+            .host
+            .goal(&device, &chat, action.as_deref())
+            .await
+            .map(|goal| Response::Goal { goal }),
         Request::Send {
             chat,
             text,

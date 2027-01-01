@@ -162,16 +162,40 @@ impl Orchestrator {
         spent: &mut ModelUsage,
         cancel: &CancellationToken,
     ) -> bool {
-        let Ok(provider) = (self.0.provider)().await else {
-            return false;
-        };
         let question = serde_json::json!({
             "pedido": clip(&seen.asked, REVIEW_CLIP),
             "accion": clip(&serde_json::to_string(action).unwrap_or_default(), REVIEW_CLIP),
             "leyo_contenido_externo": !seen.external.is_empty(),
         })
         .to_string();
-        let turns: Vec<ChatTurn> = [(ChatRole::System, REVIEWER), (ChatRole::User, &question)]
+        let Some((text, usage)) = self.ask_aside(model, REVIEWER, &question, cancel).await else {
+            return false;
+        };
+        self.spend(
+            run_id,
+            spent,
+            Some(usage),
+            (usage.input_tokens, usage.output_tokens),
+        )
+        .await;
+        text.trim() == "ALLOW"
+    }
+
+    /// Una consulta aparte, sin herramientas ni historial, y lo que consumió. `model` vacío es
+    /// el del chat. `None` si falla o tarda.
+    pub(crate) async fn ask_aside(
+        &self,
+        model: &str,
+        system: &str,
+        question: &str,
+        cancel: &CancellationToken,
+    ) -> Option<(String, TokenUsage)> {
+        let provider = (self.0.provider)().await.ok()?;
+        let model = match model {
+            "" => provider.model.as_str(),
+            model => model,
+        };
+        let turns: Vec<ChatTurn> = [(ChatRole::System, system), (ChatRole::User, question)]
             .into_iter()
             .map(|(role, content)| {
                 ChatTurn::from(ChatMessage {
@@ -195,14 +219,15 @@ impl Orchestrator {
             &mut quiet,
             &mut diag,
         );
-        let Ok(Ok(reply)) = tokio::time::timeout(REVIEW_TIMEOUT, asked).await else {
-            return false;
-        };
-        let sent = estimate(REVIEWER.len() + question.len());
-        let received = estimate(reply.text.len());
-        self.spend(run_id, spent, reply.usage, (sent, received))
-            .await;
-        reply.text.trim() == "ALLOW"
+        let reply = tokio::time::timeout(REVIEW_TIMEOUT, asked)
+            .await
+            .ok()?
+            .ok()?;
+        let usage = reply.usage.unwrap_or(TokenUsage {
+            input_tokens: estimate(system.len() + question.len()),
+            output_tokens: estimate(reply.text.len()),
+        });
+        Some((reply.text, usage))
     }
 
     /// Cuenta los frenos seguidos de un chat; al tercero lo vuelve a Semiautomático y devuelve

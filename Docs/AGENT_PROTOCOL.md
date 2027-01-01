@@ -189,3 +189,7 @@ Nada de esta sección existe todavía. Es la dirección acordada; se revisa ante
 - **Agentes temporales.** Que el Coordinador arme uno para una sola tarea, sin que quede en el catálogo.
 - **Configuración reproducible.** Guardar con cada ejecución la versión de las instrucciones usadas.
 - **Capacidades por subtarea.** Skills y herramientas asignadas por agente, con el mínimo necesario.
+
+## Objetivos
+
+Un chat con objetivo encadena respuestas ([ADR-0032](adr/0032-objetivos-que-siguen-solos.md)). La primera vuelta envía «Objetivo: …» con las condiciones; las siguientes, «Seguí con el objetivo. Falta: …». Tras cada una se corre el comando de comprobación o se consulta a un comprobador sin herramientas, que recibe el objetivo, las condiciones, lo que faltaba y la última respuesta como datos, y contesta `{"met","progress","missing"}`. Una propuesta o pregunta pendiente pausa el objetivo.
