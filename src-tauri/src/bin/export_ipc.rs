@@ -17,7 +17,6 @@ use boetos_tasks::{
     TaskResult,
 };
 use contract::AvatarScaleEvent;
-use contract::ConversationIpcError;
 use contract::ExportCaseIpcError;
 use contract::ExportFileInfo;
 use contract::FeedbackIpcError;
@@ -34,6 +33,7 @@ use contract::{
     ProfileModelOptionView, ProfileView, ProfilesView, ReasoningLevelView, RevokedItemView,
     RevokedItemsView,
 };
+use contract::{ChatMemoryView, ConversationIpcError};
 use ts_rs::{Config, TS};
 
 fn main() -> io::Result<()> {
@@ -170,6 +170,7 @@ fn main() -> io::Result<()> {
         boetos_tasks::MessageStatus::decl(&config),
         boetos_tasks::Message::decl(&config),
         ConversationIpcError::decl(&config),
+        ChatMemoryView::decl(&config),
         ConversationMatch::decl(&config),
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),

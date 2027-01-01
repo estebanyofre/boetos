@@ -2,7 +2,8 @@
   import Icon from '../shared/Icon.svelte';
   import Markdown from '../shared/Markdown.svelte';
   import WebSources from '../shared/WebSources.svelte';
-  import { splitBlocks, type AnswerBlock, type BlockStatus, type QuestionBlock } from '../shared/questions';
+  import ChatMemorySources from '../shared/ChatMemorySources.svelte';
+  import { splitBlocks, type AnswerBlock, type BlockStatus, type ChatMemorySource, type QuestionBlock } from '../shared/questions';
   import type { ChangeBlock, FilesBlock, ProposalBlock, ProposalButton, ProposalStatus } from '../shared/proposals';
   import ProposalCard from './ProposalCard.svelte';
   import WorkflowProposalCard from './WorkflowProposalCard.svelte';
@@ -18,7 +19,7 @@
    * descartó; `onanswer` envía las respuestas (devuelve `true` si salieron); `running` marca
    * el borrador en vivo: sus preguntas esperan a que termine, sus tarjetas ya se pueden decidir.
    */
-  let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo, oncapture }: {
+  let { source, running = false, statusOf, onanswer, proposalOf, onresolve, onundo, oncapture, onmemory }: {
     source: string;
     running?: boolean;
     statusOf?: (blockId: string) => BlockStatus | undefined;
@@ -29,9 +30,10 @@
     onundo?: (changeId: string) => Promise<boolean> | boolean;
     /** El agente pide ver la pantalla: solo se captura si la persona toca el botón. */
     oncapture?: () => void;
+    onmemory?: (chat: string, message: string) => void;
   } = $props();
 
-  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock } | { kind: 'capture'; reason: string } | { kind: 'sources'; urls: string[] };
+  type Part = Segment | { kind: 'questions'; block: QuestionBlock } | { kind: 'proposal'; block: ProposalBlock } | { kind: 'change'; block: ChangeBlock } | { kind: 'files'; block: FilesBlock } | { kind: 'capture'; reason: string } | { kind: 'sources'; urls: string[] } | { kind: 'chat-memory'; sources: ChatMemorySource[] };
   const segments = $derived(splitBlocks(source).flatMap((part): Part[] =>
     typeof part === 'string' ? splitToolNotes(part) : part.kind !== 'answers' && part.kind !== 'resolution' ? [part] : []));
 </script>
@@ -61,6 +63,9 @@
     <ChangeCard block={segment.block} onundo={running ? undefined : onundo} />
   {:else if segment.kind === 'sources'}
     <WebSources urls={segment.urls} title={t('web.sources')} />
+  {:else if segment.kind === 'chat-memory'}
+    <ChatMemorySources sources={segment.sources} label={t('chatMemory.sources')}
+      external={t('chatMemory.external')} unknownDate={t('chatMemory.unknownDate')} onopen={onmemory} />
   {:else}
     <div class="md"><Markdown source={segment.text} copyCode={!running}/></div>
   {/if}

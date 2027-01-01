@@ -1,7 +1,240 @@
+use boetos_tasks::chat_memory::{DIMENSIONS, Vector};
 use boetos_tasks::{
     ConversationRepository, DeleteTasks, ErrorCode, EventType, MemoryRepository, MessageRole,
     RepositoryError, SqliteRepository, StartTaskInput, TaskStore, Transition,
 };
+use std::time::{Duration, Instant};
+
+/// Gives the real repository enough time on a loaded CI worker; the shell
+/// separately enforces its smaller first-token deadline.
+fn recall_deadline() -> Instant {
+    Instant::now() + Duration::from_secs(2)
+}
+
+/// A normalized fixture representing a synonym relation without model files.
+fn synonym_vector() -> Vector {
+    let mut vector = [0.0; DIMENSIONS];
+    vector[4] = 1.0;
+    vector
+}
+
+/// Regression of word fallback, synonym ranking, known dates, and no invented match.
+#[tokio::test]
+async fn chat_memory_combines_words_and_vectors_with_original_dates() {
+    let (dir, db, old, message) = indexed_chat().await;
+    let current = db.create_conversation("A new chat").await.unwrap();
+    let third = db.create_conversation("Old bike").await.unwrap();
+    let bike = db
+        .append_message(
+            &third.id,
+            MessageRole::User,
+            "I bought a second-hand bicycle.",
+        )
+        .await
+        .unwrap();
+    rusqlite::Connection::open(dir.path().join("tasks.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE message SET created_at = '2025-12-25T00:00:00Z' WHERE id = ?",
+            [&message],
+        )
+        .unwrap();
+    let lexical = db
+        .recall_chats(
+            "¿Cuándo te dije lo de Córdoba?",
+            current.id.clone(),
+            None,
+            recall_deadline(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lexical[0].conversation_id, old);
+    assert_eq!(lexical[0].message_id, message);
+    assert_eq!(
+        lexical[0].created_at.as_deref(),
+        Some("2025-12-25T00:00:00Z")
+    );
+    assert!(!lexical[0].external);
+    assert!(
+        db.recall_chats(
+            "Which used bike did we pick?",
+            current.id.clone(),
+            None,
+            recall_deadline()
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    db.save_chat_embeddings(vec![(bike.id.clone(), synonym_vector())])
+        .await
+        .unwrap();
+    let hybrid = db
+        .recall_chats(
+            "Which used bike did we pick?",
+            current.id.clone(),
+            Some(synonym_vector()),
+            recall_deadline(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(hybrid[0].message_id, bike.id);
+    assert!(
+        db.recall_chats(
+            "¿Había dicho algo del eclipse?",
+            current.id,
+            Some([0.0; DIMENSIONS]),
+            recall_deadline()
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+}
+
+/// Excluding either side prevents recall; stale background writes cannot
+/// recreate rows after exclusion or deletion, and FTS still serves history.
+#[tokio::test]
+async fn chat_memory_exclusion_and_deletion_are_atomic() {
+    let (dir, db, old, message) = indexed_chat().await;
+    let current = db.create_conversation("Otro chat").await.unwrap();
+    db.save_chat_embeddings(vec![(message.clone(), synonym_vector())])
+        .await
+        .unwrap();
+    db.set_chat_memory_excluded(current.id.clone(), true)
+        .await
+        .unwrap();
+    assert!(
+        db.recall_chats(
+            "Córdoba",
+            current.id.clone(),
+            Some(synonym_vector()),
+            recall_deadline()
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    db.set_chat_memory_excluded(current.id.clone(), false)
+        .await
+        .unwrap();
+    db.set_chat_memory_excluded(old.clone(), true)
+        .await
+        .unwrap();
+    db.save_chat_embeddings(vec![(message.clone(), synonym_vector())])
+        .await
+        .unwrap();
+    assert!(
+        !db.search_conversations("Córdoba", 0, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(db.pending_chat_embeddings().await.unwrap().is_empty());
+    let sql = rusqlite::Connection::open(dir.path().join("tasks.sqlite")).unwrap();
+    assert_eq!(
+        sql.query_row("SELECT COUNT(*) FROM chat_embedding", [], |row| row
+            .get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+    db.set_chat_memory_excluded(old.clone(), false)
+        .await
+        .unwrap();
+    db.save_chat_embeddings(vec![(message.clone(), synonym_vector())])
+        .await
+        .unwrap();
+    db.delete_conversation(&old, DeleteTasks::Detach)
+        .await
+        .unwrap();
+    db.save_chat_embeddings(vec![(message, synonym_vector())])
+        .await
+        .unwrap();
+    assert!(
+        db.recall_chats(
+            "Córdoba",
+            current.id,
+            Some(synonym_vector()),
+            recall_deadline()
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    assert_eq!(
+        sql.query_row("SELECT COUNT(*) FROM chat_embedding", [], |row| row
+            .get::<_, u32>(0))
+            .unwrap(),
+        0
+    );
+}
+
+/// Rebuilds an external-content FTS index with lost entries from the actual
+/// messages, even when a MATCH query itself succeeds but finds nothing.
+#[tokio::test]
+async fn chat_memory_repairs_missing_fts_entries() {
+    let (dir, db, _, message) = indexed_chat().await;
+    let current = db.create_conversation("Otro chat").await.unwrap();
+    rusqlite::Connection::open(dir.path().join("tasks.sqlite"))
+        .unwrap()
+        .execute(
+            "INSERT INTO message_fts(message_fts) VALUES ('delete-all')",
+            [],
+        )
+        .unwrap();
+    assert!(
+        db.recall_chats("Córdoba", current.id.clone(), None, recall_deadline())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    db.repair_chat_search().await.unwrap();
+    assert_eq!(
+        db.recall_chats("Córdoba", current.id, None, recall_deadline())
+            .await
+            .unwrap()[0]
+            .message_id,
+        message
+    );
+}
+
+/// The lexical fallback ignores generic question words and shows the hit
+/// itself, even when the fact is well past the start of a long message.
+#[tokio::test]
+async fn chat_memory_returns_the_matching_passage_without_filler_hits() {
+    let (_dir, db, old, _) = indexed_chat().await;
+    let current = db.create_conversation("Nuevo").await.unwrap();
+    let contents = format!(
+        "{} Guardé la copia del pasaporte.",
+        "Introducción larga. ".repeat(80)
+    );
+    let source = db
+        .append_message(&old, MessageRole::User, &contents)
+        .await
+        .unwrap();
+    let found = db
+        .recall_chats(
+            "¿Recordás lo dicho del pasaporte?",
+            current.id.clone(),
+            None,
+            recall_deadline(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found[0].message_id, source.id);
+    assert!(found[0].excerpt.contains("pasaporte"));
+    assert!(
+        db.recall_chats(
+            "¿Qué habíamos dicho sobre la cotización del dólar?",
+            current.id,
+            None,
+            recall_deadline()
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+}
 
 /// Crea un índice aislado con acentos en título y cuerpo y un mensaje interno.
 async fn indexed_chat() -> (tempfile::TempDir, SqliteRepository, String, String) {

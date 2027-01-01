@@ -54,6 +54,8 @@ No están copiadas en el repositorio: se descargan según `package-lock.json` y 
 
 Los instaladores de Windows y el APK de Android (en `assets/`) incluyen `THIRD_PARTY_LICENSES.txt`, con el texto de la licencia de cada componente que viaja en la app. Lo genera [third-party-licenses.mjs](scripts/third-party-licenses.mjs) al empaquetar; los componentes que no figuran como paquete (iconos, WebView2, biblioteca estándar de Rust, bibliotecas de Android) se agregan ahí a mano.
 
+El modelo opcional de memoria de chats, [static-similarity-mrl-multilingual-v1-d256-int8](https://huggingface.co/taskyon/static-similarity-mrl-multilingual-v1-d256-int8), usa Apache-2.0. Sus pesos se descargan al activarlo; no se empaquetan en el instalador ni en Android.
+
 ## Arte
 
 El [arte conceptual de los personajes](Docs/assets/personajes-concepto.png) se generó con IA; no quedó registrada la herramienta.

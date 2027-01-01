@@ -266,6 +266,10 @@ Preguntale por un proyecto y te cuenta su **estado de git** y qué **archivos ca
 
 ## 10. Memoria
 
+**Memoria de chats.** Si querés recuperar algo que dijiste antes, podés preguntar «¿Recordás lo que te dije sobre el viaje?». La búsqueda por palabras funciona en la computadora sin descargar nada. **Ajustes › Memoria › Descargar y activar búsqueda por significado** agrega un modelo de unos 30 MB, que luego funciona sin conexión. Puede encontrar paráfrasis, pero no siempre encuentra el dato. En **Recuerdos consultados** podés ver de qué chat salió la coincidencia y su fecha; en la PC podés abrir el mensaje de origen. Desde el teléfono se abre el chat si está en la lista cargada.
+
+En **Memoria de este chat** podés ver el resumen del comienzo cuando la charla supera la ventana reciente, o excluir el chat de la memoria entre chats. Borrarlo elimina sus entradas de búsqueda y su resumen; las respuestas ya escritas se conservan. Si usás un proveedor de chat externo, los extractos y resúmenes solo se le envían si marcás el permiso en **Ajustes › Memoria**.
+
 **Ajustes › Memoria.** Lo que Boetos recuerda entre conversaciones. Cada recuerdo tiene:
 
 - una **categoría** (preferencia, dato, persona, proyecto, decisión, procedimiento, otro);

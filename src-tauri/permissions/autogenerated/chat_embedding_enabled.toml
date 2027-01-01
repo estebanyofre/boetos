@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-embedding-enabled"
+description = "Enables the chat_embedding_enabled command without any pre-configured scope."
+commands.allow = ["chat_embedding_enabled"]
+
+[[permission]]
+identifier = "deny-chat-embedding-enabled"
+description = "Denies the chat_embedding_enabled command without any pre-configured scope."
+commands.deny = ["chat_embedding_enabled"]

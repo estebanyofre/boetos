@@ -6,6 +6,7 @@
   import Btn from '../../src/shared/Btn.svelte';
   import Markdown from '../../src/shared/Markdown.svelte';
   import WebSources from '../../src/shared/WebSources.svelte';
+  import ChatMemorySources from '../../src/shared/ChatMemorySources.svelte';
   import type { ProposalStatus } from '../../src/shared/proposals';
   import {
     answersMessage, buildAnswers, isAnswered, splitBlocks, splitImages,
@@ -15,7 +16,7 @@
   import { phoneDecidable } from './state.ts';
   import { t } from './texts.ts';
 
-  let { content, proposals, questions, showSources = false, onanswer, ondecide }: {
+  let { content, proposals, questions, showSources = false, onanswer, ondecide, onmemory }: {
     content: string;
     proposals: Map<string, ProposalStatus>;
     questions: Map<string, BlockStatus>;
@@ -25,6 +26,7 @@
     onanswer?: (message: string) => void;
     /** Ausente si no se puede decidir desde acá. */
     ondecide?: (card: string, decision: 'once' | 'reject') => void;
+    onmemory?: (conversation: string, message: string) => void;
   } = $props();
 
   let picks = $state<Record<string, Pick>>({});
@@ -103,6 +105,11 @@
     <div class="card"><strong>{segment.reason}</strong><p class="muted">{t('captureOnComputer')}</p></div>
   {:else if segment.kind === 'sources'}
     {#if showSources}<WebSources urls={segment.urls} title={t('web.sources')} />{/if}
+  {:else if segment.kind === 'chat-memory'}
+    {#if showSources}
+      <ChatMemorySources sources={segment.sources} label={t('chatMemory.sources')} external={t('chatMemory.external')}
+        unknownDate={t('chatMemory.unknownDate')} onopen={onmemory} />
+    {/if}
   {:else if segment.kind === 'files'}
     <div class="card">
       {#each segment.block.files as file (file.path)}<p class="row-line">{file.path}{file.folder ? '/' : ''}</p>{/each}

@@ -279,6 +279,9 @@ async fn runs_from_before_the_usage_columns_keep_working() {
     let id = run(&db, None, None, 10, Some(20)).await;
     drop(db);
     raw(&dir)
+        .execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+        .unwrap();
+    raw(&dir)
         .execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
         .unwrap();
     raw(&dir)

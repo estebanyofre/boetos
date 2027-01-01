@@ -28,9 +28,11 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 futures-util = "0.3"
 keyring-core = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "sync", "time", "rt"] }
 ts-rs = "12"
+unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 tauri-plugin-notification = "2"

@@ -266,6 +266,10 @@ Ask about a project and Boetos tells you its **git status** and which **files ch
 
 ## 10. Memory
 
+**Chat memory.** To recover something you said earlier, try “Do you remember what I told you about the trip?” Keyword search runs on your computer with no download. **Settings › Memory › Download and enable semantic search** adds an approximately 30 MB model that then works offline. It can find paraphrases, though it may miss a match. **Recalled sources** shows the original chat and its date. On the desktop you can open the source message; on the phone you can open the chat if it is in the loaded list.
+
+Open **Memory for this chat** to inspect a summary of the beginning once the chat exceeds the recent window, or to exclude it from cross-chat memory. Deleting a chat removes its search entries and summary; answers already written remain. An external chat provider only receives excerpts and summaries if you explicitly allow it in **Settings › Memory**.
+
 **Settings › Memory.** What Boetos remembers between conversations. Each memory has:
 
 - a **category** (preference, fact, person, project, decision, procedure, other);

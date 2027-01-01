@@ -12,6 +12,7 @@
   import ThemePicker from './ThemePicker.svelte';
   import McpTab from './McpTab.svelte';
   import MemoryTab from './MemoryTab.svelte';
+  import ChatMemorySettings from './ChatMemorySettings.svelte';
   import ProjectsTab from './ProjectsTab.svelte';
   import Profiles from './Profiles.svelte';
   import type { ReviewApi } from './review-api';
@@ -141,6 +142,7 @@
     {:else if tab === 'agents'}
       <AgentsTab />
     {:else if tab === 'memory'}
+      <ChatMemorySettings />
       <MemoryTab {openConversation} />
     {:else if tab === 'projects'}
       <ProjectsTab onchat={openProjectChat} />

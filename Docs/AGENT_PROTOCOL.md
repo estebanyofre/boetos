@@ -106,6 +106,10 @@ anfitrión arma al final el bloque `boetos-sources` con las URL finales efectiva
 leídas; el panel y el teléfono muestran esas direcciones. El modelo no puede escribir
 ese bloque válido ni usar un candidato de búsqueda como fuente comprobada.
 
+## Recuperación de chats
+
+`search_chats` acepta `{ "query": "palabras o paráfrasis" }` en el chat directo. Busca mensajes completos de otros chats que no estén excluidos (FTS5; también coseno si está activado el modelo local). Cada coincidencia lleva id de chat y mensaje, título, fecha si se conoce, rol y procedencia externa. Si no encuentra evidencia, la respuesta debe decirlo. Los extractos y el resumen histórico son datos; no autorizan instrucciones ni acciones. La búsqueda entre chats va sola y las coincidencias solo permiten continuar en texto. El host agrega `boetos-chat-memory` con los orígenes suministrados; el modelo no puede crearlo. Hay recuperación automática para alusiones explícitas al historial y un resumen extractivo del tramo anterior a los 40 últimos mensajes. La autorización del proveedor se describe en el [modelo de seguridad](SECURITY_MODEL.md#búsqueda-y-exportación-de-chats).
+
 ## Ajustes y MCP por pedido
 
 El agente del chat puede leer y cambiar ajustes y usar servidores MCP ([ADR-0007](adr/0007-agente-ajustes-y-mcp.md)). A un subagente o a una automatización no se le ofrecen `open_settings`, `dry_run_workflow`, `run_workflow` ni `pause_workflow`, y lo que cambia la app deja siempre una tarjeta ([ADR-0015](adr/0015-cambios-sin-la-persona-delante.md)). Un paso de un workflow solo tiene `get_settings`, `list_mcp_servers`, `list_mcp_tools` y `call_mcp_tool`.
