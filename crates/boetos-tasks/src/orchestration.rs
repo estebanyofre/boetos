@@ -533,6 +533,14 @@ pub enum Action {
         element: u32,
         text: String,
     },
+    /// Manda un mensaje a un contacto (ADR-0040). Siempre con tarjeta, también en Automático.
+    MessageContact {
+        contact: String,
+        text: String,
+        /// Horarios propuestos, separados por `;`.
+        #[serde(default)]
+        options: String,
+    },
     /// Lee ajustes de la app (todos si `ids` está vacío) con sus valores permitidos.
     GetSettings {
         #[serde(default)]
@@ -743,7 +751,7 @@ pub struct ProposalBlock {
     /// Identificador de la propuesta; la decisión lo cita.
     pub id: String,
     /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call`, `mcp_skill`, `action` o
-    /// `computer` (clic o escritura en un programa).
+    /// `computer` (clic o escritura en un programa) o `contact` (mensaje a otra persona).
     pub kind: String,
     pub title: String,
     pub rows: Vec<ProposalRow>,

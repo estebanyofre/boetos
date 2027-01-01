@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-contacts-manage"
+description = "Enables the contacts_manage command without any pre-configured scope."
+commands.allow = ["contacts_manage"]
+
+[[permission]]
+identifier = "deny-contacts-manage"
+description = "Denies the contacts_manage command without any pre-configured scope."
+commands.deny = ["contacts_manage"]

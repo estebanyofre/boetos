@@ -24,6 +24,28 @@ const NO_COPY: &str =
     "No se pudo guardar la copia para deshacer: no se hizo nada. Avisale a la persona.";
 
 impl Orchestrator {
+    /// Envía lo que la persona aprobó en la tarjeta.
+    async fn message_contact(
+        &self,
+        name: &str,
+        text: &str,
+        options: &str,
+    ) -> Result<String, String> {
+        const FAILED: &str = "No se pudo enviar: revisá el contacto, el largo o el tope por hora.";
+        let service = self.contacts().ok_or(FAILED)?;
+        let id = service.find(name).await.ok_or(FAILED)?;
+        let options = options.split(';').map(str::to_owned).collect();
+        service
+            .manage(crate::contract::ContactAction::Send {
+                id,
+                text: text.to_owned(),
+                options,
+            })
+            .await
+            .map_err(|_| FAILED)?;
+        Ok("Mensaje en camino; si la otra PC está apagada se reintenta. La respuesta la lee la persona en Ajustes.".into())
+    }
+
     async fn use_element(
         &self,
         conversation: Option<&str>,
@@ -510,6 +532,11 @@ impl Orchestrator {
                 self.use_element(conversation, &look, element, Some(&text), cancel)
                     .await?
             }
+            Action::MessageContact {
+                contact,
+                text,
+                options,
+            } => self.message_contact(&contact, &text, &options).await?,
             Action::RequestScreen { .. } => {
                 "No hay nadie que pueda mostrarte la pantalla en esta ejecución.".into()
             }

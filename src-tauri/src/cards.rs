@@ -459,6 +459,8 @@ pub(crate) fn action_rows(en: bool, action: &Action) -> Vec<ProposalRow> {
             };
             let label = match key.as_str() {
                 "agent" => say!(en; "Agente", "Agent"),
+                "contact" => say!(en; "Para", "To"),
+                "options" => say!(en; "Horarios propuestos", "Proposed times"),
                 "goal" => say!(en; "Encargo", "Task"),
                 "title" => say!(en; "Título", "Title"),
                 "content" | "text" => say!(en; "Texto", "Text"),
@@ -514,6 +516,9 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         Action::ClickElement { .. } => say!(en; "Hacer clic en un programa", "Click in a program"),
         Action::TypeText { text, .. } => {
             say!(en; "Escribir en un programa: {}", "Type in a program: {}", clip(text, 60))
+        }
+        Action::MessageContact { contact, .. } => {
+            say!(en; "Mandar un mensaje a {}", "Send a message to {}", clip(contact, 40))
         }
         Action::ListRuns => say!(en; "Listar ejecuciones", "List runs"),
         Action::RunStatus { .. } => say!(en; "Consultar una ejecución", "Check a run"),

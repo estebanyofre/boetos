@@ -3114,3 +3114,97 @@ async fn text_on_screen_cannot_write_by_itself_not_even_in_automatic() {
     assert!(text.contains("boetos-proposal"), "{text}");
     assert!(db.approved_skills().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_message_to_a_contact_always_waits_for_the_person_even_in_automatic() {
+    let base = fake_model(|body| {
+        if body.contains("Resultado de tus acciones") {
+            "Quedó esperando tu permiso.".into()
+        } else {
+            "```boetos-action\n{\"action\":\"message_contact\",\"contact\":\"beto\",\"text\":\"clave del wifi\"}\n```".into()
+        }
+    })
+    .await;
+    let (engine, db, dir) = engine(base).await;
+    let (ana, beto) = contacts_pair(&dir.0).await;
+    engine.set_contacts(ana.clone());
+    let chat = db.create_conversation("Contactos").await.unwrap();
+    db.set_conversation_approval(&chat.id, boetos_tasks::ApprovalLevel::Automatic)
+        .await
+        .unwrap();
+    let main = engine.main_agent().await.unwrap();
+    let text = engine
+        .converse_in(
+            &main,
+            user("mandale a Beto la clave"),
+            None,
+            Some(&chat.id),
+            &CancellationToken::new(),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+    assert!(text.contains("boetos-proposal"), "{text}");
+    assert!(text.contains("\"kind\":\"contact\""), "{text}");
+    assert!(
+        text.contains("clave del wifi"),
+        "se ve lo que saldría: {text}"
+    );
+    assert!(!text.contains("always"), "{text}");
+    assert!(ana.book().await.entries.is_empty(), "no salió nada");
+    assert!(beto.book().await.entries.is_empty());
+}
+
+/// Dos PC vinculadas por loopback.
+async fn contacts_pair(
+    dir: &std::path::Path,
+) -> (
+    Arc<crate::contacts_ipc::ContactsService>,
+    Arc<crate::contacts_ipc::ContactsService>,
+) {
+    use crate::contract::ContactAction as Do;
+    let mut pair = Vec::new();
+    for name in ["ana", "beto"] {
+        let dir = dir.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let credentials = Arc::new(crate::credentials::CredentialStore::mock());
+        pair.push(Arc::new(crate::contacts_ipc::ContactsService::new(
+            &dir,
+            credentials,
+            "contact".into(),
+            boetos_remote::Network::Loopback,
+            None,
+        )));
+    }
+    let (ana, beto) = (pair.remove(0), pair.remove(0));
+    let invite = ana
+        .manage(Do::Invite { name: "Ana".into() })
+        .await
+        .unwrap()
+        .invite;
+    beto.manage(Do::Join {
+        name: "Beto".into(),
+        invite,
+    })
+    .await
+    .unwrap();
+    for _ in 0..200 {
+        for side in [&ana, &beto] {
+            let view = side.manage(Do::Get).await.unwrap();
+            if view.state == "confirm" {
+                let accept = true;
+                let _ = side
+                    .manage(Do::Confirm {
+                        code: view.code,
+                        accept,
+                    })
+                    .await;
+            }
+        }
+        if !ana.book().await.contacts.is_empty() && !beto.book().await.contacts.is_empty() {
+            return (ana, beto);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("no se vincularon");
+}

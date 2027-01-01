@@ -912,6 +912,14 @@ window.__TAURI_INTERNALS__ = {
         if (command === 'observe_clear') ob.enabled = false;
         return clone({...ob, proposals: ob.enabled ? ob.proposals : []});
       }
+      case 'contacts_manage': {
+        const book = window.backend.contacts ??= {name: '', state: 'idle', invite: '', peer: '', code: '',
+          contacts: [{id: 'b', name: 'Beto', linked: true, can_message: false, can_schedule: false}], messages: []};
+        const q = args.request;
+        if (q.action === 'permit') Object.assign(book.contacts[0], {can_message: q.messages, can_schedule: q.schedule});
+        if (q.action === 'send') book.messages.push({contact: q.id, id: 'm1', outgoing: true, at: 1798700000, text: q.text, options: q.options, reply_to: null, choice: null, delivery: 'pending', reason: ''});
+        return clone(book);
+      }
       case 'risk_reviews':
         return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
       case 'ui_settings_get':
@@ -1310,6 +1318,17 @@ def risk_review(browser):
     page.get_by_test_id("computer-add").select_option("notepad")
     page.get_by_role("button", name="Autorizar").click()
     expect(page.get_by_role("button", name="Quitar notepad")).to_be_visible()
+    # Contactos: sin permisos de fábrica y nada sale sin mostrar antes el texto exacto.
+    person = page.get_by_test_id("contacts-person")
+    expect(page.get_by_test_id("contacts-messages")).not_to_be_checked()
+    person.locator("summary").click()
+    page.get_by_test_id("contacts-text").fill("¿Nos vemos?")
+    page.get_by_test_id("contacts-options").fill("lunes 10\nmartes 15")
+    page.get_by_test_id("contacts-review").click()
+    expect(page.get_by_test_id("contacts-preview")).to_contain_text("martes 15")
+    expect(page.get_by_test_id("contacts-message")).to_have_count(0)
+    page.get_by_test_id("contacts-send").click()
+    expect(page.get_by_test_id("contacts-message")).to_contain_text("¿Nos vemos?")
     # Observación: apagada de fábrica; la propuesta queda escrita en el chat, no se envía sola.
     page.get_by_test_id("observe-enabled").check()
     proposal = page.get_by_test_id("observe-proposal")

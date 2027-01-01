@@ -23,6 +23,7 @@
   import TriggersTab from './TriggersTab.svelte';
   import RiskSettings from './RiskSettings.svelte';
   import ComputerSettings from './ComputerSettings.svelte';
+  import ContactsSettings from './ContactsSettings.svelte';
   import ObservationSettings from './ObservationSettings.svelte';
   import BriefingSettings from './BriefingSettings.svelte';
   import WebSettings from './WebSettings.svelte';
@@ -148,6 +149,7 @@
       <RiskSettings />
       <ComputerSettings />
       <ObservationSettings />
+      <ContactsSettings />
     {:else if tab === 'memory'}
       <ChatMemorySettings />
       <MemoryTab {openConversation} />

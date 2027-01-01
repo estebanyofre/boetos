@@ -18,6 +18,7 @@ mod risk;
 mod web;
 
 use crate::computer::Computer;
+use crate::contacts_ipc::ContactsService;
 use crate::host_text::clip;
 
 use crate::clock::unix_now;
@@ -173,6 +174,7 @@ struct Inner {
     /// Copias para deshacer lo que se toca en esas carpetas; sin ellas, no se puede deshacer.
     copies: OnceLock<Arc<FileCopies>>,
     computer: OnceLock<Arc<Computer>>,
+    contacts: OnceLock<Arc<ContactsService>>,
     /// Imágenes adjuntas a los mensajes; sin carpeta, no se admiten.
     images: OnceLock<Arc<ChatImages>>,
     /// Comandos de proyecto corriendo: número de orden → (chat, cómo detenerlo).
@@ -551,6 +553,10 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
             Err(error) => log_warn!("no se podrá deshacer en archivos: {error}"),
         }
     }
+    match crate::contacts_ipc::setup(app) {
+        Ok(contacts) => engine.set_contacts(contacts),
+        Err(error) => log_warn!("contactos no disponibles: {error}"),
+    }
     engine.set_stage_sink({
         let app = app.clone();
         Box::new(move |stage| {
@@ -680,6 +686,7 @@ impl Orchestrator {
             reads: Arc::default(),
             copies: OnceLock::new(),
             computer: OnceLock::new(),
+            contacts: OnceLock::new(),
             images: OnceLock::new(),
             commands: Mutex::default(),
             command_seq: AtomicU64::new(0),
@@ -732,6 +739,22 @@ impl Orchestrator {
             }
         }
         out
+    }
+
+    /// Contactos. Solo se puede fijar una vez.
+    pub(crate) fn set_contacts(&self, contacts: Arc<ContactsService>) {
+        let _ = self.0.contacts.set(contacts);
+    }
+
+    pub(crate) fn contacts(&self) -> Option<Arc<ContactsService>> {
+        self.0.contacts.get().cloned()
+    }
+
+    async fn has_contacts(&self) -> bool {
+        match self.contacts() {
+            Some(service) => service.book().await.contacts.iter().any(|c| c.linked),
+            None => false,
+        }
     }
 
     /// Usar la PC. Solo se puede fijar una vez.
@@ -1680,6 +1703,7 @@ impl Orchestrator {
                 web_search: self.search_url().is_some(),
                 web_only: web_turn.started(),
                 computer: self.can_use_computer(conversation).await,
+                contacts: self.has_contacts().await,
             },
             loaded,
             native: !text_only && supports_tools(provider.kind),

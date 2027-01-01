@@ -1477,6 +1477,8 @@ pub const WORKFLOW_WAITING_EVENT: &str = "workflow_waiting";
 pub const DELEGATION_STAGE_EVENT: &str = "delegation_stage";
 /// Al avatar: si en este momento se está observando.
 pub const OBSERVING_EVENT: &str = "observing";
+/// Al panel: cambió algo de los contactos.
+pub const CONTACTS_CHANGED_EVENT: &str = "contacts_changed";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]
@@ -1934,4 +1936,81 @@ pub struct ObserveProposalView {
     pub times: u32,
     #[ts(type = "number[]")]
     pub when: Vec<u64>,
+}
+
+/// Lo que la persona hace con sus contactos (ADR-0040).
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ContactAction {
+    Get,
+    Invite {
+        name: String,
+    },
+    Join {
+        name: String,
+        invite: String,
+    },
+    Confirm {
+        code: String,
+        accept: bool,
+    },
+    Cancel,
+    Permit {
+        id: String,
+        messages: bool,
+        schedule: bool,
+    },
+    Send {
+        id: String,
+        text: String,
+        options: Vec<String>,
+    },
+    Reply {
+        id: String,
+        request: String,
+        choice: Option<u32>,
+    },
+    Remove {
+        id: String,
+        forget: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ContactsView {
+    pub name: String,
+    /// `idle`, `invited`, `confirm`, `waiting` o `failed`.
+    pub state: String,
+    pub invite: String,
+    /// Nombre de quien quiere vincularse, si se sabe.
+    pub peer: String,
+    pub code: String,
+    pub contacts: Vec<ContactView>,
+    pub messages: Vec<ContactMessageView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ContactView {
+    pub id: String,
+    pub name: String,
+    pub linked: bool,
+    pub can_message: bool,
+    pub can_schedule: bool,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ContactMessageView {
+    pub contact: String,
+    pub id: String,
+    pub outgoing: bool,
+    /// Segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub text: String,
+    pub options: Vec<String>,
+    pub reply_to: Option<String>,
+    pub choice: Option<u32>,
+    /// `pending`, `delivered`, `received` o `refused`.
+    pub delivery: String,
+    pub reason: String,
 }
