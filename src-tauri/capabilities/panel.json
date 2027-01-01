@@ -71,6 +71,7 @@
     "allow-goal-get",
     "allow-goal-save",
     "allow-goal-control",
+    "allow-briefing",
     "allow-set-capture-exclusion",
     "allow-get-file-changes",
     "allow-get-file-change-diff",

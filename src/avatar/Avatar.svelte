@@ -184,6 +184,8 @@
       ? listen<DelegationStage | null>('delegation_stage', ({ payload }) => projection.delegation(payload))
       : undefined;
     const stopVanish = native ? listen('avatar_vanish', () => runFx('vanish', 900)) : undefined;
+    // El resumen de la mañana: una mirada, sin abrir nada.
+    const stopBriefing = native ? listen('briefing_ready', () => projection.wake()) : undefined;
     let lastPose: string | undefined;
     stopSounds = $effect.root(() => {
       $effect(() => {
@@ -210,6 +212,7 @@
       stopListening();
       stopWake();
       void stopVanish?.then((stop) => stop());
+      void stopBriefing?.then((stop) => stop());
       void stopWaiting?.then((stop) => stop());
       void stopDelegation?.then((stop) => stop());
       stopSounds?.();

@@ -1077,6 +1077,16 @@ impl Orchestrator {
         Some(chat.id)
     }
 
+    /// Publica en un chat un texto armado por el anfitrión y avisa al panel de que hay algo
+    /// nuevo. `false` si no se pudo guardar.
+    pub(crate) async fn publish(&self, conversation: &str, text: &str) -> bool {
+        let stored = self.post(conversation, text).await;
+        if stored {
+            (self.0.inbox)(Some(conversation.to_owned()), None);
+        }
+        stored
+    }
+
     /// Agrega un mensaje del asistente a un chat y lo muestra si está abierto. `false` si no se
     /// pudo guardar.
     async fn post(&self, conversation: &str, text: &str) -> bool {

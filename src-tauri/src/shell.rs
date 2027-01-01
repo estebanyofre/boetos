@@ -181,6 +181,7 @@ pub fn run() -> tauri::Result<()> {
             crate::goal::goal_get,
             crate::goal::goal_save,
             crate::goal::goal_control,
+            crate::briefing::briefing,
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
             conversation_ipc::set_conversation_approval,
@@ -388,6 +389,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     log::stage("orquestación", || {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
         orchestrator::setup(app.handle(), Arc::clone(&repository))?;
+        crate::briefing::setup(app.handle())?;
         crate::workflow_ipc::setup(app.handle(), Arc::clone(&repository))?;
         let host = desktop_host::DesktopHost::setup(app.handle(), Arc::clone(&repository));
         app.state::<orchestrator::Orchestrator>().set_host(host);

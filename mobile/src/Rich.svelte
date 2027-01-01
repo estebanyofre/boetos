@@ -5,6 +5,7 @@
    */
   import Btn from '../../src/shared/Btn.svelte';
   import Markdown from '../../src/shared/Markdown.svelte';
+  import BriefingCards from '../../src/shared/BriefingCards.svelte';
   import WebSources from '../../src/shared/WebSources.svelte';
   import ChatMemorySources from '../../src/shared/ChatMemorySources.svelte';
   import type { ProposalStatus } from '../../src/shared/proposals';
@@ -101,6 +102,9 @@
       <strong>{segment.block.title}</strong>
       <p class="row-line">{segment.block.from} → {segment.block.to}</p>
     </div>
+  {:else if segment.kind === 'briefing'}
+    <BriefingCards cards={segment.cards} tokens={segment.tokens} onopen={onmemory ? (chat) => onmemory(chat, '') : undefined}
+      labels={{ useful: t('briefing.useful'), useless: t('briefing.useless'), follow: t('briefing.follow'), open: t('briefing.open'), tokens: t('briefing.used') }} />
   {:else if segment.kind === 'capture'}
     <div class="card"><strong>{segment.reason}</strong><p class="muted">{t('captureOnComputer')}</p></div>
   {:else if segment.kind === 'sources'}

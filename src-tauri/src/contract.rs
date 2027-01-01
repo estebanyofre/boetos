@@ -610,6 +610,66 @@ pub enum ConversationIpcError {
     Storage,
 }
 
+/// Lo que la persona fija.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct BriefingSettings {
+    pub enabled: bool,
+    /// `HH:MM` en la hora local de la PC.
+    pub time: String,
+    /// De lunes a domingo.
+    pub days: [bool; 7],
+    pub reminders: bool,
+    pub chats: bool,
+    pub projects: bool,
+    pub automations: bool,
+    /// Tope de tokens de cada resumen.
+    pub max_tokens: u32,
+}
+
+impl Default for BriefingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            time: "08:00".into(),
+            days: [true; 7],
+            reminders: true,
+            chats: true,
+            projects: true,
+            automations: true,
+            max_tokens: 20_000,
+        }
+    }
+}
+
+/// Una reacción guardada: qué temas sirven y cuáles no.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BriefingPreference {
+    pub topic: String,
+    pub liked: bool,
+}
+
+/// Pedido del panel sobre el resumen de la mañana.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BriefingRequest {
+    Get,
+    Save { settings: BriefingSettings },
+    React { topic: String, liked: bool },
+    Forget { topic: String },
+    Run,
+}
+
+/// Cómo está el resumen de la mañana.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct BriefingView {
+    pub settings: BriefingSettings,
+    pub preferences: Vec<BriefingPreference>,
+    /// Tokens del último resumen.
+    #[ts(type = "number")]
+    pub tokens: u64,
+}
+
 /// El objetivo de un chat como lo ve el panel.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct GoalView {

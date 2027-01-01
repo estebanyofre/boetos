@@ -190,6 +190,19 @@ impl Orchestrator {
         question: &str,
         cancel: &CancellationToken,
     ) -> Option<(String, TokenUsage)> {
+        self.ask_aside_within(model, system, question, REVIEW_TIMEOUT, cancel)
+            .await
+    }
+
+    /// Como [`ask_aside`](Self::ask_aside), con otra espera máxima.
+    pub(crate) async fn ask_aside_within(
+        &self,
+        model: &str,
+        system: &str,
+        question: &str,
+        wait: std::time::Duration,
+        cancel: &CancellationToken,
+    ) -> Option<(String, TokenUsage)> {
         let provider = (self.0.provider)().await.ok()?;
         let model = match model {
             "" => provider.model.as_str(),
@@ -219,10 +232,7 @@ impl Orchestrator {
             &mut quiet,
             &mut diag,
         );
-        let reply = tokio::time::timeout(REVIEW_TIMEOUT, asked)
-            .await
-            .ok()?
-            .ok()?;
+        let reply = tokio::time::timeout(wait, asked).await.ok()?.ok()?;
         let usage = reply.usage.unwrap_or(TokenUsage {
             input_tokens: estimate(system.len() + question.len()),
             output_tokens: estimate(reply.text.len()),

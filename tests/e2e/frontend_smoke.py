@@ -868,6 +868,14 @@ window.__TAURI_INTERNALS__ = {
         if (args.request.action === 'revoke') window.backend.grants = window.backend.grants
           .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
         return clone(window.backend.grants);
+      case 'briefing': {
+        const view = window.backend.briefing ??= {settings: {enabled: false, time: '08:00', days: [true,true,true,true,true,true,true], reminders: true, chats: true, projects: true, automations: true, max_tokens: 20000}, preferences: [], tokens: 0};
+        const request = args.request;
+        if (request.op === 'save') view.settings = request.settings;
+        if (request.op === 'react') view.preferences.push({topic: request.topic, liked: request.liked});
+        if (request.op === 'forget') view.preferences = view.preferences.filter((p) => p.topic !== request.topic);
+        return clone(view);
+      }
       case 'goal_get':
         return clone(window.backend.goal ?? null);
       case 'goal_save':
@@ -1285,6 +1293,30 @@ def chat_goal(browser):
     goal.get_by_role("button", name="Cancelar objetivo").click()
     expect(goal.locator("summary")).to_contain_text("Cancelado")
     page.context.close()
+
+
+def morning_briefing(browser):
+    """Las tarjetas del resumen en los dos idiomas, las reacciones y sus preferencias."""
+    chat = {"id": "c1", "title": "Resumen", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    block = '```boetos-briefing\n' + json.dumps({"tokens": 321, "cards": [
+        {"title": "La luz", "body": "Vence hoy", "topic": "pagos", "origin": "Recordatorio"}]}) + '\n```'
+    message = {"id": "b1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": block}
+    for language, useless, follow, draft in (("es", "No me sirve", "Seguir", "Sobre «La luz»: "), ("en", "Not useful", "Follow up", "About “La luz”: ")):
+        page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
+        if language == "en":
+            settings_tab(page, "system")
+            page.get_by_role("combobox", name="Idioma").select_option("en")
+            page.get_by_test_id("panel:tab-settings").click()
+        cards = page.get_by_test_id("briefing-cards")
+        expect(cards).to_contain_text("Recordatorio")
+        cards.get_by_role("button", name=useless).click()
+        cards.get_by_role("button", name=follow).click()
+        expect(page.locator("#chat-input")).to_have_value(draft)
+        settings_tab(page, "triggers")
+        expect(page.get_by_test_id("briefing-preferences")).to_contain_text("pagos")
+        page.get_by_test_id("briefing-preferences").get_by_role("button").click()
+        expect(page.get_by_test_id("briefing-preferences")).to_have_count(0)
+        page.context.close()
 
 
 def chat_view(page):
@@ -3629,6 +3661,7 @@ with sync_playwright() as playwright:
     image_attachments(browser, shots)
     risk_review(browser)
     chat_goal(browser)
+    morning_briefing(browser)
     web_settings_and_sources(browser)
     cross_chat_memory(browser)
     browser.close()

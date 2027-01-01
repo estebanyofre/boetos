@@ -27,13 +27,16 @@ use contract::{
     OmissionReasonView, OmissionView, OutputModeSetting, ReviewGroupView, ReviewIpcError,
     ReviewPlanView, ShellSnapshot, TaskIpcError, WindowVisibility,
 };
+use contract::{
+    BriefingPreference, BriefingRequest, BriefingSettings, BriefingView, ChatMemoryView,
+    ConversationIpcError, GoalView,
+};
 use contract::{CatalogEntryView, CatalogMetricsView};
 use contract::{
     CatalogItemView, CatalogKindView, ProfileInput, ProfileIpcError, ProfileKindView,
     ProfileModelOptionView, ProfileView, ProfilesView, ReasoningLevelView, RevokedItemView,
     RevokedItemsView,
 };
-use contract::{ChatMemoryView, ConversationIpcError, GoalView};
 use ts_rs::{Config, TS};
 
 fn main() -> io::Result<()> {
@@ -172,6 +175,10 @@ fn main() -> io::Result<()> {
         ConversationIpcError::decl(&config),
         ChatMemoryView::decl(&config),
         GoalView::decl(&config),
+        BriefingSettings::decl(&config),
+        BriefingPreference::decl(&config),
+        BriefingRequest::decl(&config),
+        BriefingView::decl(&config),
         ConversationMatch::decl(&config),
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),
