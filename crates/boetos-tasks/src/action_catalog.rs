@@ -37,10 +37,13 @@ pub enum ActionGroup {
     Workflows,
     /// Usar programas de la PC con clic y teclado.
     Computer,
+    /// Mensajes a contactos.
+    Contacts,
 }
 
 /// Grupos que se cargan a pedido, en el orden en que se le presentan al modelo.
-const LOADABLE: [ActionGroup; 8] = [
+const LOADABLE: [ActionGroup; 9] = [
+    ActionGroup::Contacts,
     ActionGroup::Computer,
     ActionGroup::Mcp,
     ActionGroup::Workflows,
@@ -64,6 +67,7 @@ impl ActionGroup {
             Self::Mcp => "mcp",
             Self::Workflows => "workflows",
             Self::Computer => "computer",
+            Self::Contacts => "contacts",
         }
     }
 
@@ -77,6 +81,7 @@ impl ActionGroup {
         match self {
             Self::Core => "lo básico",
             Self::Computer => "usar programas abiertos: mirar su ventana, hacer clic y escribir",
+            Self::Contacts => "mandar mensajes a personas vinculadas",
             Self::Memory => "borrar y relacionar recuerdos, y ver de qué chat salieron",
             Self::Agents => "encargar tareas a subagentes y seguir sus ejecuciones",
             Self::Projects => "ver el estado de las carpetas de trabajo registradas",
@@ -105,6 +110,7 @@ impl ActionGroup {
                 "bloc de notas",
                 "notepad",
             ],
+            Self::Contacts => &["mandale", "contacto", "contact"],
             Self::Memory => &["olvida", "forget", "recuerdos"],
             Self::Agents => &["subagente", "subagent", "delega", "agentes"],
             Self::Projects => &["proyecto", "project"],
@@ -157,6 +163,8 @@ pub struct ActionScope {
     pub web_only: bool,
     /// «Usar la PC» está encendido y la pidió la persona desde la PC.
     pub computer: bool,
+    /// Hay al menos una persona vinculada.
+    pub contacts: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -169,6 +177,7 @@ enum Needs {
     Project,
     Search,
     Computer,
+    Contacts,
 }
 
 /// Dónde se atiende una acción y qué contexto necesita para ejecutarse.
@@ -180,6 +189,8 @@ pub enum ActionRoute {
     ProjectFolder,
     /// Clic y teclado en programas: solo en un chat, con la persona delante.
     Computer,
+    /// Un envío a otra persona: solo en un chat y siempre con tarjeta.
+    Contact,
     /// Búsqueda o lectura web en un chat, con presupuesto propio.
     Web,
     /// La atiende el anfitrión; puede ejecutarse sin chat ni ejecución registrada.
@@ -199,7 +210,7 @@ impl ActionRoute {
     pub fn is_host(self) -> bool {
         !matches!(
             self,
-            Self::Orchestrator | Self::ProjectFolder | Self::Computer | Self::Web
+            Self::Orchestrator | Self::ProjectFolder | Self::Computer | Self::Contact | Self::Web
         )
     }
 
@@ -207,7 +218,7 @@ impl ActionRoute {
     pub fn needs_chat(self) -> bool {
         matches!(
             self,
-            Self::ProjectFolder | Self::Computer | Self::HostInChat | Self::Web
+            Self::ProjectFolder | Self::Computer | Self::Contact | Self::HostInChat | Self::Web
         )
     }
 
@@ -226,6 +237,7 @@ impl ActionRoute {
 pub fn action_route(action: &Action) -> ActionRoute {
     match action {
         Action::WebSearch { .. } | Action::ReadPage { .. } => ActionRoute::Web,
+        Action::MessageContact { .. } => ActionRoute::Contact,
         Action::LookAtProgram { .. } | Action::ClickElement { .. } | Action::TypeText { .. } => {
             ActionRoute::Computer
         }
@@ -359,6 +371,7 @@ const GROUPS: &[&str] = &[
     "agents",
     "memory",
     "computer",
+    "contacts",
 ];
 
 /// Qué causa la acción `name`; una desconocida cuenta como escritura.
@@ -373,6 +386,23 @@ pub fn action_effect(name: &str) -> Effect {
 }
 
 static ACTIONS: &[Spec] = &[
+    Spec {
+        name: "message_contact",
+        group: ActionGroup::Contacts,
+        needs: Needs::Contacts,
+        effect: Effect::Send,
+        help: "Manda un mensaje a una persona vinculada. La persona ve el texto exacto y decide; no escribas nada que no te haya pedido compartir.",
+        params: &[
+            req("contact", Kind::Text, "Nombre del contacto."),
+            req("text", Kind::Text, "Texto que le llega."),
+            opt(
+                "options",
+                Kind::Text,
+                "Para acordar un horario: opciones separadas por ;.",
+            ),
+        ],
+        example: r#"{"contact":"Ana","text":"¿Nos vemos?","options":"lunes 10;martes 15"}"#,
+    },
     // ---- Usar la PC ----
     Spec {
         name: "look_at_program",
@@ -1338,6 +1368,7 @@ fn offered(
                 Needs::Nothing => true,
                 Needs::Chat => scope.in_chat,
                 Needs::Computer => scope.computer && scope.in_chat,
+                Needs::Contacts => scope.contacts && scope.in_chat,
                 Needs::Card => scope.can_ask,
                 Needs::Delegation => scope.can_delegate,
                 Needs::Project => scope.in_project,
@@ -1693,6 +1724,7 @@ mod tests {
         web_search: true,
         web_only: false,
         computer: true,
+        contacts: true,
     };
 
     fn all() -> BTreeSet<ActionGroup> {
@@ -1821,6 +1853,7 @@ mod tests {
             web_search: false,
             web_only: false,
             computer: true,
+            contacts: true,
         };
         let run = names(sub, &all());
         for offered in [

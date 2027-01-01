@@ -48,6 +48,7 @@ texts! {
     AvatarSize: "Tamaño del avatar", "Avatar size";
     CancelReview: "Cancelar la revisión en curso", "Cancel the review in progress";
     Exit: "Salir de Boetos", "Quit Boetos";
+    ToggleObserve: "Pausar o retomar la observación", "Pause or resume observing";
     Review: "Revisión de cambios", "Change review";
     Idle: "Listo", "Ready";
     Queued: "En cola", "Queued";

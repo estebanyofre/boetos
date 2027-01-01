@@ -35,7 +35,7 @@
 
 <section class="pcard" class:done={!!resolved} data-testid="proposal:card" data-kind={block.kind}>
   <header>
-    <Icon name={block.kind.startsWith('mcp') ? 'terminal' : block.kind === 'workflow' ? 'workflow' : block.kind === 'action' || block.kind === 'computer' ? 'shield' : 'settings'} size={14} />
+    <Icon name={block.kind.startsWith('mcp') ? 'terminal' : block.kind === 'workflow' ? 'workflow' : block.kind === 'action' || block.kind === 'computer' || block.kind === 'contact' ? 'shield' : 'settings'} size={14} />
     <strong>{block.title}</strong>
   </header>
   <dl>

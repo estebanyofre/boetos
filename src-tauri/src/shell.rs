@@ -90,6 +90,7 @@ pub(crate) fn label(id: &str) -> Option<Text> {
         SIZES_MENU => Text::AvatarSize,
         "cancel-task" => Text::CancelReview,
         "exit" => Text::Exit,
+        "toggle-observe" => Text::ToggleObserve,
         _ => return None,
     })
 }
@@ -234,6 +235,11 @@ pub fn run() -> tauri::Result<()> {
             orchestra_ipc::reminder_remove,
             orchestra_ipc::computer_get,
             orchestra_ipc::computer_set,
+            orchestra_ipc::observe_get,
+            orchestra_ipc::observe_set,
+            orchestra_ipc::observe_dismiss,
+            orchestra_ipc::observe_clear,
+            crate::contacts_ipc::contacts_manage,
             orchestra_ipc::cron_preview,
             crate::local_triggers::workflow_webhook_token,
             crate::local_triggers::workflow_webhook_status,
@@ -638,6 +644,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let places = places_menu(app)?;
     let sizes = size_menu(app)?;
     let status = MenuItem::with_id(app, "demo-status", Text::Review.get(), false, None::<&str>)?;
+    let observe = item(app, "toggle-observe")?;
     let exit = item(app, "exit")?;
     let cancel = MenuItem::with_id(
         app,
@@ -656,6 +663,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &sizes,
             &status,
             &cancel,
+            &observe,
             &PredefinedMenuItem::separator(app)?,
             &exit,
         ],
@@ -822,6 +830,14 @@ fn menu_action(app: &AppHandle, id: &str) -> Result<(), String> {
             });
         }
         "exit" => app.exit(0),
+        "toggle-observe" => {
+            let observer = app.state::<std::sync::Arc<crate::observe::Observer>>();
+            let mut settings = observer.settings();
+            settings.paused = !settings.paused;
+            observer
+                .save_settings(&settings)
+                .map_err(|e| e.to_string())?;
+        }
         _ => {}
     }
     Ok(())

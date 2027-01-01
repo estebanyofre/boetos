@@ -227,6 +227,49 @@ export type ComputerView = {
  * `false` fuera de Windows.
  */
 supported: boolean, enabled: boolean, programs: Array<string>, open: Array<ComputerWindowView>, log: Array<ComputerLogView>, };
+export type ContactAction = { "action": "get" } | { "action": "invite", name: string, } | { "action": "join", name: string, invite: string, } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel" } | { "action": "permit", id: string, messages: boolean, schedule: boolean, } | { "action": "send", id: string, text: string, options: Array<string>, } | { "action": "reply", id: string, request: string, choice: number | null, } | { "action": "remove", id: string, forget: boolean, };
+export type ContactView = { id: string, name: string, linked: boolean, can_message: boolean, can_schedule: boolean, };
+export type ContactMessageView = { contact: string, id: string, outgoing: boolean,
+/**
+ * Segundos Unix.
+ */
+at: number, text: string, options: Array<string>, reply_to: string | null, choice: number | null,
+/**
+ * `pending`, `delivered`, `received` o `refused`.
+ */
+delivery: string, reason: string, };
+export type ContactsView = { name: string,
+/**
+ * `idle`, `invited`, `confirm`, `waiting` o `failed`.
+ */
+state: string, invite: string,
+/**
+ * Nombre de quien quiere vincularse, si se sabe.
+ */
+peer: string, code: string, contacts: Array<ContactView>, messages: Array<ContactMessageView>, };
+export type ObservedView = {
+/**
+ * Segundos Unix.
+ */
+at: number, program: string, title: string, text: string, };
+export type ObserveProposalView = { key: string,
+/**
+ * `sequence` o `request`.
+ */
+kind: string, steps: Array<string>, times: number, when: number[], };
+export type ObserveView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean, paused: boolean, screen_text: boolean, excluded: Array<string>,
+/**
+ * Lo último anotado, del más nuevo al más viejo.
+ */
+recorded: Array<ObservedView>,
+/**
+ * Cuántas anotaciones hay en total.
+ */
+total: number, proposals: Array<ObserveProposalView>, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**

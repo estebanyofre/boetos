@@ -62,7 +62,8 @@ impl Orchestrator {
             level = ApprovalLevel::SemiAutomatic;
         }
         // El revisor solo endurece: lo frenado pide permiso como en Manual.
-        if brake.is_some() {
+        // Lo que sale hacia otra persona se ve siempre antes, también en Automático.
+        if brake.is_some() || route == ActionRoute::Contact {
             level = ApprovalLevel::Manual;
         }
         let title = action_label(english(), &action);
@@ -290,6 +291,17 @@ impl Orchestrator {
 
     /// Por qué una acción no se puede hacer, antes de molestar a la persona con una tarjeta.
     async fn refusal(&self, action: &Action, caller: &Agent) -> Option<String> {
+        if let Action::MessageContact { contact, .. } = action {
+            let known = match self.contacts() {
+                Some(service) => service.find(contact).await.is_some(),
+                None => false,
+            };
+            if !known {
+                return Some(format!(
+                    "No hay un contacto vinculado que se llame «{contact}»."
+                ));
+            }
+        }
         let named = match action {
             Action::Delegate { .. } | Action::CancelRun { .. } | Action::CreateAgent { .. }
                 if !caller.can_delegate =>
@@ -410,8 +422,13 @@ impl Orchestrator {
         buttons.push("reject");
         let block = ProposalBlock {
             id: format!("pa-{}", uuid::Uuid::new_v4().simple()),
-            // `computer` no se puede aprobar desde el teléfono: se decide delante de la PC.
-            kind: if on_computer { "computer" } else { "action" }.into(),
+            // Ni `computer` ni `contact` se aprueban desde el teléfono: se deciden en la PC.
+            kind: match &held.action {
+                Action::MessageContact { .. } => "contact",
+                _ if on_computer => "computer",
+                _ => "action",
+            }
+            .into(),
             title: action_label(en, &held.action),
             rows,
             warning: String::new(),

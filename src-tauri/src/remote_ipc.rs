@@ -165,13 +165,13 @@ impl DeviceStore for FileStore {
 
 /// Referencia de la llave. Con datos redirigidos (`BOETOS_DATA_DIR`) es otra, para que una
 /// prueba no use ni reemplace la llave real.
-fn key_reference(redirected: Option<&Path>) -> String {
+pub(crate) fn key_reference(name: &str, redirected: Option<&Path>) -> String {
     match redirected {
-        None => KEY_REFERENCE.to_owned(),
+        None => name.to_owned(),
         Some(dir) => {
             let digest = Sha256::digest(dir.to_string_lossy().as_bytes());
             let suffix: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
-            format!("{KEY_REFERENCE}-{suffix}")
+            format!("{name}-{suffix}")
         }
     }
 }
@@ -193,7 +193,7 @@ fn unhex(text: &str) -> Option<[u8; 32]> {
 
 /// La llave de esta PC; la crea la primera vez. Una guardada que no se entiende es un error: con
 /// otra, los celulares vinculados dejarían de encontrarla sin aviso.
-fn node_key(store: &CredentialStore, reference: &str) -> Reply<[u8; 32]> {
+pub(crate) fn node_key(store: &CredentialStore, reference: &str) -> Reply<[u8; 32]> {
     match store.get(reference).map_err(|_| "credentials")? {
         Some(secret) => unhex(secret.expose()).ok_or("credentials"),
         None => {
@@ -737,7 +737,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     let service = RemoteService {
         store: Arc::clone(&store),
         credentials: app.state::<DesktopCredentials>().store(),
-        reference: key_reference(redirected),
+        reference: key_reference(KEY_REFERENCE, redirected),
         host: Arc::new(Host {
             app: app.clone(),
             db,
@@ -997,8 +997,8 @@ mod tests {
         assert_eq!(node_key(&store, KEY_REFERENCE).unwrap(), first);
         store.set(KEY_REFERENCE, "no-es-una-llave").unwrap();
         assert_eq!(node_key(&store, KEY_REFERENCE), Err("credentials"));
-        assert_eq!(key_reference(None), KEY_REFERENCE);
-        let other = key_reference(Some(Path::new("C:/prueba")));
+        assert_eq!(key_reference(KEY_REFERENCE, None), KEY_REFERENCE);
+        let other = key_reference(KEY_REFERENCE, Some(Path::new("C:/prueba")));
         assert_ne!(other, KEY_REFERENCE);
         assert!(node_key(&store, &other).is_ok());
     }

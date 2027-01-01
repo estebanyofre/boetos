@@ -141,6 +141,10 @@ pub(crate) struct Element {
 /// Lo que Boetos necesita del sistema. Las llamadas pueden tardar: van fuera del hilo de la app.
 pub(crate) trait Screen: Send + Sync {
     fn windows(&self) -> Vec<Window>;
+    /// La ventana con la que está la persona.
+    fn foreground(&self) -> Option<Window> {
+        None
+    }
     fn elements(&self, window: &Window) -> Result<Vec<Element>, String>;
     fn click(&self, window: &Window, key: &[i32]) -> Result<(), String>;
     fn type_text(&self, window: &Window, key: &[i32], text: &str) -> Result<(), String>;
@@ -196,7 +200,7 @@ fn program_name(name: &str) -> String {
     name.strip_suffix(".exe").unwrap_or(&name).to_owned()
 }
 
-fn excluded(window: &Window) -> bool {
+pub(crate) fn excluded(window: &Window) -> bool {
     let program = window.program.replace([' ', '-', '_'], "");
     let title = window.title.to_lowercase();
     EXCLUDED.iter().any(|name| program.starts_with(name))

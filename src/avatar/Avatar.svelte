@@ -32,6 +32,8 @@
   let surface: HTMLDivElement;
   let visual = $state(ready);
   let visible = $state(false);
+  /** Se está observando para proponer automatizaciones. */
+  let observing = $state(false);
   let mic = $state(false);
   let micBadge: HTMLButtonElement | undefined = $state();
   /** Margen clicable alrededor de la insignia (px lógicos): con el avatar chico es muy pequeña. */
@@ -183,6 +185,7 @@
     const stopDelegation = native
       ? listen<DelegationStage | null>('delegation_stage', ({ payload }) => projection.delegation(payload))
       : undefined;
+    const stopObserving = native ? listen<boolean>('observing', ({ payload }) => { observing = payload; }) : undefined;
     const stopVanish = native ? listen('avatar_vanish', () => runFx('vanish', 900)) : undefined;
     // El resumen de la mañana: una mirada, sin abrir nada.
     const stopBriefing = native ? listen('briefing_ready', () => projection.wake()) : undefined;
@@ -213,6 +216,7 @@
       stopWake();
       void stopVanish?.then((stop) => stop());
       void stopBriefing?.then((stop) => stop());
+      void stopObserving?.then((stop) => stop());
       void stopWaiting?.then((stop) => stop());
       void stopDelegation?.then((stop) => stop());
       stopSounds?.();
@@ -244,6 +248,9 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (native pointer surface; keyboard uses tray and shortcut) -->
   <div class="pointer-surface" onpointerdown={pointerDown} onpointermove={pointerMove}
     onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
+  {#if observing}
+    <span class="observing" role="status" data-testid="avatar-observing" aria-label={t('avatar.observing')} title={t('avatar.observing')}>👁</span>
+  {/if}
   {#if mic}
     <!-- Va encima de la superficie del puntero: su clic no abre el panel ni agarra al avatar. -->
     <button type="button" class="mic-badge" data-testid="avatar-mic" aria-label={t('avatar.mic.active')}
@@ -259,6 +266,7 @@
 </div>
 
 <style>
+  .observing { position: absolute; left: 6%; top: 6%; font-size: .8rem; pointer-events: none; }
   :global(html), :global(body), :global(#app) { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
   .surface { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; }
   .mic-badge { position: absolute; bottom: 12%; right: 24%; display: grid; place-items: center; box-sizing: border-box; width: max(14%, 16px); aspect-ratio: 1; padding: 0; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; cursor: pointer; }

@@ -370,7 +370,7 @@ impl Briefing {
 }
 
 /// Presentación, pantalla completa o «No molestar»: no se avisa. El chat queda igual.
-fn do_not_disturb() -> bool {
+pub(crate) fn do_not_disturb() -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Shell::{
