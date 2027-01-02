@@ -112,8 +112,12 @@ h1:focus { outline: none; }
 .reply-draft .content { opacity: .9; }
 .bubble-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 2px 0 0 4px; }
 .reply-status { color: var(--muted); font-size: .82em; }
-.reply-version { color: var(--ink); background: transparent; border: 1px solid var(--outline); border-radius: 5px; padding: 2px 6px; }
+.reply-version { color: var(--ink); background: transparent; border: 1px solid var(--outline); border-radius: 5px; padding: 2px 8px; font-size: .82em; }
 .reply-version:disabled { opacity: .5; }
+.reply-failure { max-width: 60ch; padding: 8px 12px; color: #ffdc91; background: var(--field); border-left: 2px solid #ffdc91; border-radius: 4px 10px 10px 4px; }
+.reply-failure:has(+ .content) { margin-bottom: 6px; }
+.reply-failure > p { margin: 0; }
+.reply-failure .error-detail { margin: 6px 0 0; }
 .icon-btn.mini { width: 26px; height: 26px; border-radius: 6px; }
 .conv-list .pin[aria-pressed='true'] { color: var(--aqua); }
 .conv-list .pin[aria-pressed='false'] { opacity: .55; }
@@ -125,7 +129,8 @@ h1:focus { outline: none; }
   border: 1px solid var(--outline); background: var(--surface); border-radius: 14px;
 }
 .composer:has(+ .chat-approval) { margin-bottom: 6px; }
-.chat-approval { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 14px 10px; }
+.chat-approval { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; margin: 0 14px 10px; }
+.chat-approval > .approval { flex: 1 1 230px; }
 .composer:focus-within { border-color: var(--aqua); }
 .composer textarea {
   flex: 1; min-width: 0; resize: none; color: var(--ink); border: 0; outline: 0; background: transparent;

@@ -29,6 +29,7 @@
     brand: { d: ['M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z'], fill: true },
     cloud: { d: ['M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9z'] },
     review: { d: ['M6 9v12', 'M18 15V8a2 2 0 0 0-2-2h-5', 'm13 3-3 3 3 3'], circles: [[6, 6, 3], [18, 18, 3]] },
+    target: { d: [], circles: [[12, 12, 10], [12, 12, 6], [12, 12, 2]] },
     smile: { d: ['M8 14s1.5 2 4 2 4-2 4-2', 'M9 9h.01', 'M15 9h.01'], circles: [[12, 12, 10]] },
     users: { d: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M22 21v-2a4 4 0 0 0-3-3.9', 'M16 3.1a4 4 0 0 1 0 7.8'], circles: [[9, 7, 4]] },
     qr: { d: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h2v2h-2z', 'M18 18h2v2h-2z', 'M20 14v.01', 'M14 20v.01'] },
@@ -69,5 +70,5 @@
   fill={'fill' in shape && shape.fill ? 'currentColor' : 'none'} stroke="currentColor"
   stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   {#each shape.d as path (path)}<path d={path} />{/each}
-  {#if 'circles' in shape}{#each shape.circles as [cx, cy, r] (`${cx},${cy}`)}<circle {cx} {cy} {r} />{/each}{/if}
+  {#if 'circles' in shape}{#each shape.circles as [cx, cy, r] (`${cx},${cy},${r}`)}<circle {cx} {cy} {r} />{/each}{/if}
 </svg>
