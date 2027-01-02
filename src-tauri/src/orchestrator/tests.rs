@@ -2152,6 +2152,22 @@ async fn an_empty_reply_is_asked_again_without_learning() {
     assert!(db.skills().await.unwrap().is_empty());
 }
 
+/// Quien contesta vacío dos veces recibe el último pedido sin funciones, para que solo escriba.
+#[tokio::test]
+async fn the_last_try_after_empty_replies_only_asks_for_text() {
+    let empty = || parts(serde_json::json!([]));
+    let (engine, _db, _dir, seen, _) =
+        gemini(vec![empty(), empty(), says("¿En qué carpeta está?")]).await;
+    assert_eq!(
+        ask(&engine, "revisá mis finanzas").await.unwrap(),
+        "¿En qué carpeta está?"
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(seen[1].get("tools").is_some() && seen[2].get("tools").is_none());
+    assert!(system_of(&seen[2]).contains("## Solo texto"));
+}
+
 #[tokio::test]
 async fn a_model_without_functions_goes_on_with_text_blocks() {
     let (engine, db, _dir, seen, log) = gemini(vec![

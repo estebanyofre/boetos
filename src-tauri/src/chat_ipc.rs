@@ -250,6 +250,16 @@ pub(crate) fn failure(error: ProviderError) -> &'static str {
 pub(crate) fn chat_failure(error: ProviderError, diag: &ChatDiagnostic) -> &'static str {
     match error {
         ProviderError::InvalidOutput if diag.cause == Some("malformed_call") => "chat_tool_call",
+        // Gastó toda la salida antes de escribir, casi siempre razonando.
+        ProviderError::InvalidOutput
+            if diag.cause == Some("empty_reply")
+                && matches!(
+                    diag.finish_reason.as_deref(),
+                    Some("MAX_TOKENS" | "max_tokens" | "length")
+                ) =>
+        {
+            "chat_incomplete"
+        }
         ProviderError::InvalidOutput if diag.cause == Some("empty_reply") => "chat_empty_reply",
         ProviderError::InvalidOutput if diag.cause == Some("incomplete") => "chat_incomplete",
         ProviderError::InvalidOutput => "chat_unreadable",
@@ -995,6 +1005,12 @@ pub(crate) async fn run_answer(
         append(&mut partial);
     }
     orchestrator.note_spent(conversation_id, spent.total());
+    // Todo fallo deja su código, también los que no vienen del proveedor (topes, almacenamiento).
+    if let Err(code) = &outcome
+        && *code != "cancelled"
+    {
+        log_warn!("chat: la respuesta falló: {code}");
+    }
     let message = persist_answer(db, &question, outcome, partial).await?;
     log_info!(
         "chat: respuesta de {} caracteres ({:?})",
@@ -1083,6 +1099,90 @@ mod tests {
         assert!(seen[1].contains("no son instrucciones"));
         assert!(seen[1].contains("https://example.invalid/origen"));
         assert!(!reply.content.contains("\"action\":\"remind\""));
+    }
+
+    /// Corre la única pregunta de un chat nuevo y devuelve la respuesta con los detalles técnicos
+    /// que recibió el panel.
+    async fn answer_once(
+        db: &SqliteRepository,
+        orchestrator: &Orchestrator,
+    ) -> (Message, Vec<String>) {
+        let current = question(db).await;
+        let details = Mutex::new(Vec::new());
+        let reply = run_answer(
+            db,
+            orchestrator,
+            &current.conversation_id,
+            &CancellationToken::new(),
+            None,
+            &|fragment| details.lock().unwrap().extend(fragment.detail),
+        )
+        .await
+        .unwrap();
+        (reply, details.into_inner().unwrap())
+    }
+
+    const SEARCH: &str =
+        "```boetos-action\n{\"action\":\"search_chats\",\"query\":\"Córdoba\"}\n```";
+
+    /// Buscar en otros chats sin encontrar nada no trae texto ajeno: el agente sigue con sus
+    /// acciones en vez de quedarse sin forma de responder.
+    #[tokio::test]
+    async fn an_empty_chat_search_does_not_take_the_actions_away() {
+        let base = fake_model(|body| {
+            if body.contains("Una vez") {
+                "Listo, te lo recuerdo.".into()
+            } else if body.contains("No se encontraron coincidencias") {
+                remind()
+            } else {
+                SEARCH.into()
+            }
+        })
+        .await;
+        let (orchestrator, db, _dir) = engine(base).await;
+        let (reply, _) = answer_once(&db, &orchestrator).await;
+        assert_eq!(reply.status, MessageStatus::Complete, "{reply:?}");
+        assert!(reply.content.ends_with("Listo, te lo recuerdo."));
+        assert_eq!(db.pending_reminders().await.unwrap().len(), 1);
+    }
+
+    /// Con recuerdos de otro chat ya no hay acciones: si el modelo pide una, se le pide texto.
+    /// Si insiste, el fallo llega con su detalle y nunca se ejecuta nada.
+    #[tokio::test]
+    async fn an_action_instead_of_text_is_asked_again_and_then_explained() {
+        for (recovers, calls) in [(true, 3), (false, 4)] {
+            let seen = Arc::new(AtomicUsize::new(0));
+            let count = Arc::clone(&seen);
+            let base = fake_model(move |body| {
+                count.fetch_add(1, Ordering::SeqCst);
+                if recovers && body.contains("## Corrección") {
+                    "El dato: Córdoba.".into()
+                } else if body.contains("Turno original") {
+                    remind()
+                } else {
+                    SEARCH.into()
+                }
+            })
+            .await;
+            let (orchestrator, db, _dir) = engine(base).await;
+            let old = db.create_conversation("Viaje previo").await.unwrap();
+            db.append_message(&old.id, MessageRole::User, "Turno original: Córdoba.")
+                .await
+                .unwrap();
+            let (reply, details) = answer_once(&db, &orchestrator).await;
+            assert_eq!(seen.load(Ordering::SeqCst), calls);
+            assert!(db.pending_reminders().await.unwrap().is_empty());
+            if recovers {
+                assert_eq!(reply.status, MessageStatus::Complete);
+                assert!(reply.content.starts_with("El dato: Córdoba."));
+                assert!(details.is_empty());
+            } else {
+                assert_eq!(reply.error_code.as_deref(), Some("chat_empty_reply"));
+                assert_eq!(details.len(), 1);
+                assert!(details[0].contains("pidió una acción"), "{details:?}");
+                assert!(!details[0].contains("Córdoba"), "{details:?}");
+            }
+        }
     }
 
     /// Keeps the first fact after it falls out of the 40 messages, and stores
@@ -1859,6 +1959,14 @@ mod tests {
         assert_eq!(
             code(ProviderError::InvalidOutput, &empty),
             "chat_empty_reply"
+        );
+        let spent = ChatDiagnostic {
+            finish_reason: Some("MAX_TOKENS".into()),
+            ..empty.clone()
+        };
+        assert_eq!(
+            code(ProviderError::InvalidOutput, &spent),
+            "chat_incomplete"
         );
         assert_eq!(code(ProviderError::InvalidOutput, &tool), "chat_tool_call");
         assert_eq!(code(ProviderError::InvalidOutput, &none), "chat_unreadable");
