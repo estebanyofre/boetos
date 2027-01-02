@@ -1180,13 +1180,14 @@ def cross_chat_memory(browser):
     sources.get_by_role("button", name="Viaje de mayo").click()
     expect(page.locator("#chat-message-original")).to_be_focused()
     page.evaluate("window.backend.chatMemory = { old: { excluded: false, summary: 'Decisión al comienzo' } }")
-    page.get_by_text("Memoria de este chat", exact=True).click()
+    page.get_by_test_id("chat-memory").click()
     expect(page.get_by_text("Decisión al comienzo")).to_be_visible()
-    exclude = page.get_by_role("checkbox", name="Excluir este chat de la memoria entre chats")
+    exclude = page.get_by_role("checkbox", name="No usar este chat en otros")
     expect(exclude).not_to_be_checked()
     exclude.click()
     expect(exclude).to_be_checked()
     assert args_of(page, "set_chat_memory_excluded") == {"conversationId": "old", "excluded": True}
+    page.get_by_test_id("chat-memory-close").click()
 
     settings_tab(page, "memory")
     cloud = page.get_by_role("checkbox", name="Permitir que el proveedor de chat externo", exact=False)
@@ -1348,20 +1349,74 @@ def risk_review(browser):
     page.context.close()
 
 
-def chat_goal(browser):
-    """Un objetivo se escribe, se pone en marcha, se pausa y se cancela desde el chat."""
+def chat_goal(browser, shots):
+    """Un objetivo se escribe, se pone en marcha, se pausa y se cancela desde la barra del chat."""
     chat = {"id": "c1", "title": "Pruebas", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
     page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": []}, view=None)
     goal = page.get_by_test_id("goal")
-    goal.locator("summary").click()
-    goal.get_by_label("Qué querés lograr").fill("que pasen las pruebas")
-    goal.get_by_role("button", name="Empezar").click()
-    expect(goal.locator("summary")).to_contain_text("En curso")
-    goal.get_by_role("button", name="Pausar").click()
-    expect(goal.locator("summary")).to_contain_text("Pausado")
-    goal.get_by_role("button", name="Cancelar objetivo").click()
-    expect(goal.locator("summary")).to_contain_text("Cancelado")
+    dialog = page.get_by_test_id("goal-dialog")
+    # Nada fijo arriba: la conversación empieza donde empieza el chat.
+    assert page.evaluate("document.querySelector('.messages-scroll').getBoundingClientRect().top - document.querySelector('.chat').getBoundingClientRect().top") < 2
+    expect(dialog).to_be_hidden()
+    goal.click()
+    expect(dialog).to_contain_text("hasta lograr lo que le pidas")
+    text = dialog.get_by_label("Qué querés lograr")
+    expect(text).to_be_focused()
+    start = dialog.get_by_role("button", name="Empezar")
+    expect(start).to_be_disabled()
+    text.fill("que pasen las pruebas")
+    dialog.locator("summary").click()
+    expect(dialog.get_by_label("Comando que tiene que pasar")).to_have_count(0)
+    turns = dialog.get_by_label("Vueltas (hasta 50)")
+    turns.fill("99")
+    expect(dialog.get_by_role("alert")).to_contain_text("Revisá el objetivo y los topes")
+    expect(start).to_be_disabled()
+    turns.fill("10")
+    page.wait_for_timeout(250)
+    page.screenshot(path=shots / "chat-goal.png")
+    # Cerrar sin guardar no pierde lo escrito, con Escape o con un clic afuera.
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(goal).to_be_focused()
+    goal.click()
+    page.mouse.click(4, 4)
+    expect(dialog).to_be_hidden()
+    goal.click()
+    expect(text).to_have_value("que pasen las pruebas")
+    start.click()
+    expect(goal).to_contain_text("En curso")
+    dialog.get_by_role("button", name="Pausar").click()
+    expect(goal).to_contain_text("Pausado")
+    dialog.get_by_role("button", name="Cancelar objetivo").click()
+    expect(goal).to_have_text("Objetivo")
     page.context.close()
+
+
+def failed_reply_says_why(browser, shots):
+    """Una respuesta que falló sin texto dice el motivo en su lugar, también al abrir el chat de nuevo."""
+    chat = {"id": "c1", "title": "Gastos", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    messages = [{"id": "q", "conversation_id": "c1", "ordinal": 1, "role": "user", "content": "Un pedido", "status": "complete"},
+                *({"id": f"a{n}", "conversation_id": "c1", "ordinal": 1 + n, "role": "assistant", "content": "", "status": "failed",
+                   "reply_to": "q", "error_code": "chat_empty_reply"} for n in (1, 2))]
+    for width in (900, 320):
+        page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": messages}, view=None)
+        page.set_viewport_size({"width": width, "height": 640})
+        reply = page.locator(".messages > li").last
+        expect(reply.get_by_test_id("panel:reply-failure")).to_contain_text("El modelo devolvió una respuesta vacía")
+        expect(reply.locator(".content")).to_have_count(0)
+        expect(page.get_by_text("El modelo devolvió una respuesta vacía")).to_have_count(1)
+        expect(reply).to_contain_text("Versión 2 de 2")
+        expect(reply.get_by_role("button", name="Versión siguiente")).to_be_disabled()
+        assert page.evaluate("document.querySelector('.chat-approval').scrollWidth <= document.querySelector('.chat-approval').clientWidth")
+        page.screenshot(path=shots / f"chat-failed-{width}.png")
+        page.get_by_test_id("chat-memory").click()
+        expect(page.get_by_test_id("chat-memory-dialog")).to_be_visible()
+        page.wait_for_timeout(250)
+        page.screenshot(path=shots / f"chat-memory-{width}.png")
+        page.get_by_test_id("chat-memory-close").click()
+        reply.get_by_role("button", name="Cambiar de modelo").click()
+        expect(page.get_by_test_id("settings-tab-provider")).to_have_attribute("aria-selected", "true")
+        page.context.close()
 
 
 def morning_briefing(browser):
@@ -1389,14 +1444,16 @@ def morning_briefing(browser):
 
 
 def chat_lesson(browser):
-    """«Aprender de este chat» y la tarjeta «Aprendí…», que se puede aprobar y deshacer."""
+    """«Aprender de este chat», en Memoria, y la tarjeta «Aprendí…», que se puede aprobar y deshacer."""
     chat = {"id": "c1", "title": "Fechas", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
     block = '```boetos-lesson\n' + json.dumps({"skill": "s1", "name": "Fechas", "instructions": "Escribí día/mes/año.",
         "previous": None, "pending": True}) + '\n```'
     message = {"id": "l1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": block}
     page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
-    page.get_by_role("button", name="Aprender de este chat").click()
+    page.get_by_test_id("chat-memory").click()
+    page.get_by_role("button", name="Buscar una lección").click()
     expect(page.get_by_text("No hay nada nuevo para aprender.")).to_be_visible()
+    page.get_by_test_id("chat-memory-close").click()
     card = page.get_by_test_id("lesson-card")
     expect(card).to_contain_text("Escribí día/mes/año.")
     card.get_by_role("button", name="Aprobar").click()
@@ -2609,12 +2666,13 @@ with sync_playwright() as playwright:
     page.wait_for_timeout(100)
     assert abs(reading.bounding_box()["y"] - top) < 3, (top, reading.bounding_box())
     # Volver arriba en cada cuadro, también mientras se agrega una tanda, no la deja detenida.
+    # Hasta el primero y no una cantidad fija de cuadros: un equipo lento agrega de a un mensaje.
     page.reload(wait_until="networkidle")
     expect(rows).to_have_count(30)
     page.evaluate("""() => new Promise((done) => {
-      let left = 12;
-      const box = document.querySelector('.messages-scroll');
-      const top = () => { box.scrollTop = 0; if (left--) requestAnimationFrame(top); else done(); };
+      const box = document.querySelector('.messages-scroll'), limit = performance.now() + 60000;
+      const more = () => document.querySelector('[data-testid="panel:earlier"]') && performance.now() < limit;
+      const top = () => { box.scrollTop = 0; if (more()) requestAnimationFrame(top); else done(); };
       top();
     })""")
     expect(rows).to_have_count(80)
@@ -3785,7 +3843,8 @@ with sync_playwright() as playwright:
     file_changes(browser, shots)
     image_attachments(browser, shots)
     risk_review(browser)
-    chat_goal(browser)
+    chat_goal(browser, shots)
+    failed_reply_says_why(browser, shots)
     morning_briefing(browser)
     chat_lesson(browser)
     chat_widgets(browser)

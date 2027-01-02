@@ -321,7 +321,31 @@ struct Learning {
     draft: Option<(Option<String>, Lesson)>,
 }
 
+/// Se suma a las instrucciones cuando esta respuesta ya no admite acciones.
+const TEXT_ONLY_RULE: &str = "\n## Solo texto\nEn esta respuesta ya no hay acciones: no pidas \
+ninguna ni escribas bloques de acción. Contestale a la persona con lo que sabés y, si no alcanza, \
+preguntale qué falta: por ejemplo, en qué archivo, carpeta o servicio está lo que pide.\n";
+
 impl Learning {
+    /// Anota una respuesta sin texto para la persona y prepara el pedido de otra. `dropped`:
+    /// traía una acción que ya no se atiende. Devuelve `false` si no quedan intentos.
+    fn ask_for_text(&mut self, dropped: bool) -> bool {
+        self.failures += 1;
+        self.detail = if dropped {
+            "pediste una acción y ya no hay acciones disponibles. Contestale a la persona con texto."
+        } else {
+            "llegó vacía. Pedí la próxima acción o contestale a la persona con texto. Si el pedido es amplio o no sabés dónde buscar, preguntale en qué archivo, carpeta o servicio está."
+        }
+        .into();
+        self.failures <= MAX_CORRECTIONS
+    }
+
+    /// El próximo intento es el último. Si el modelo viene respondiendo vacío, va sin acciones:
+    /// elegir entre actuar y contestar es lo que a algunos modelos los deja en blanco.
+    fn last_try(&self) -> bool {
+        self.failures == MAX_CORRECTIONS
+    }
+
     /// Texto que se suma a las instrucciones del próximo intento.
     fn correction(&self) -> String {
         let mut out = String::new();
@@ -1544,6 +1568,14 @@ impl Orchestrator {
         }
     }
 
+    /// Guarda el detalle técnico de un fallo para `chat_reply`: en el chat no hay un registro de
+    /// pasos donde leerlo. Una ejecución (`run_id`) ya lo tiene en el suyo y no guarda nada.
+    fn keep_failure(&self, run_id: Option<&str>, conversation: Option<&str>, detail: String) {
+        if let (None, Some(chat), Ok(mut failed)) = (run_id, conversation, self.0.failed.lock()) {
+            failed.insert(chat.to_owned(), detail);
+        }
+    }
+
     /// Retira el detalle técnico del último fallo del modelo al responder en ese chat, si lo hubo.
     pub fn take_failure(&self, conversation: &str) -> Option<String> {
         self.0.failed.lock().ok()?.remove(conversation)
@@ -1783,6 +1815,8 @@ impl Orchestrator {
             turns.push(ChatTurn::results(web_turn.resume_report(), &[], &[]));
         }
         let mut visible: Vec<String> = Vec::new();
+        // Ya se buscó en otros chats durante esta respuesta.
+        let mut searched = false;
         let mut step = 0;
         let mut seen = seen;
         // Lo leído de una ventana es texto ajeno: desde ahí, otras escrituras piden permiso.
@@ -1804,7 +1838,11 @@ impl Orchestrator {
                     instructions.push_str(&result_instructions(task));
                 }
             }
-            turns[0].message.content = format!("{instructions}{}", learning.correction());
+            turns[0].message.content = format!(
+                "{instructions}{}{}",
+                if text_only { TEXT_ONLY_RULE } else { "" },
+                learning.correction()
+            );
             let mut filter = FenceFilter::default();
             let mut shown = false;
             if !visible.is_empty() {
@@ -1891,9 +1929,9 @@ impl Orchestrator {
                                     .await
                             }
                             Some("empty_reply") => {
-                                learning.failures += 1;
-                                learning.detail = "llegó vacía. Pedí la próxima acción o contestale a la persona con texto.".into();
-                                learning.failures <= MAX_CORRECTIONS
+                                let again = learning.ask_for_text(false);
+                                text_only |= task.is_none() && learning.last_try();
+                                again
                             }
                             _ => false,
                         };
@@ -1907,12 +1945,7 @@ impl Orchestrator {
                         sink(&rest);
                     }
                     provider.rejected(error).await;
-                    // En el chat no hay un registro de pasos donde leerlo: se guarda para `chat_reply`.
-                    if let (None, Some(chat), Ok(mut failed)) =
-                        (run_id, conversation, self.0.failed.lock())
-                    {
-                        failed.insert(chat.to_owned(), detail);
-                    }
+                    self.keep_failure(run_id, conversation, detail);
                     return Err(account_code(provider.kind, chat_failure(error, &diag)));
                 }
             };
@@ -1928,10 +1961,34 @@ impl Orchestrator {
             if !parsed.text.is_empty() {
                 visible.push(neutralize_reserved_fences(&parsed.text));
             }
-            if text_only {
+            let requested = !reply.calls.is_empty()
+                || !parsed.actions.is_empty()
+                || !parsed.problems.is_empty();
+            // Sin texto ni acciones que atender, la persona no se entera de nada: se pide de nuevo.
+            // Con esquema, de la respuesta vacía se ocupa la validación.
+            if parsed.text.is_empty() && task.is_none() && (text_only || !requested) {
+                let detail = format!(
+                    "respuesta sin texto ({}) {:?}/{model} paso={step} correcciones={}: {diag}",
+                    if requested {
+                        "pidió una acción que ya no se atiende"
+                    } else {
+                        "llegó en blanco"
+                    },
+                    provider.kind,
+                    learning.failures,
+                );
+                log_warn!("orquestación: {} ({})", detail, agent.name);
+                self.record(run_id, StepKind::Note, &detail).await;
+                if learning.ask_for_text(requested) && !cancel.is_cancelled() {
+                    text_only |= learning.last_try();
+                    continue;
+                }
                 if visible.is_empty() {
+                    self.keep_failure(run_id, conversation, detail);
                     return Err("chat_empty_reply");
                 }
+            }
+            if text_only {
                 crate::chat_memory::cite(&recalled, &mut visible, sink);
                 return Ok(visible.join("\n\n"));
             }
@@ -2072,10 +2129,16 @@ impl Orchestrator {
                 let route = action_route(&action);
                 if memory_batch {
                     only_loaded = false;
-                    text_only |= matches!(action, Action::SearchChats { .. });
+                    // Lo que cierra las acciones es haber leído texto de otro chat. Una búsqueda sin
+                    // permiso o sin resultados no trajo nada; insistir o mezclarla, sí las cierra.
+                    if matches!(action, Action::SearchChats { .. }) {
+                        text_only |= std::mem::replace(&mut searched, true)
+                            || web_batch
+                            || web_turn.started();
+                    }
                     let report = match (action, conversation) {
                         (Action::SearchChats { .. }, _) if !memory_allowed => {
-                            "La persona no autorizó enviar historial recuperado a este proveedor."
+                            "La persona no autorizó enviar historial recuperado a este proveedor. No vuelvas a buscar en otros chats: seguí sin eso. Si hacía falta, decile que puede permitirlo en Ajustes › Memoria."
                                 .into()
                         }
                         (Action::SearchChats { .. }, _)
@@ -2087,7 +2150,7 @@ impl Orchestrator {
                         (Action::SearchChats { query }, Some(chat)) if chat_answer.is_some() => {
                             memory_called = true;
                             recalled = self.recall_chats(&query, chat).await;
-                            text_only = true;
+                            text_only |= !recalled.is_empty();
                             crate::chat_memory::report(&recalled)
                         }
                         _ => "La búsqueda de chats debe ir sola y en una respuesta de chat.".into(),

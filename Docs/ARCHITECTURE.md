@@ -168,7 +168,7 @@ El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la
 
 | Código | Causa | Qué ve la persona |
 |---|---|---|
-| `chat_empty_reply` | El modelo no escribió nada, tampoco en los 2 intentos extra | Reformular o cambiar de modelo |
+| `chat_empty_reply` | El modelo no escribió nada, tampoco en los 2 intentos extra (el último, sin acciones) | Reintentar, decir dónde están los datos o cambiar de modelo |
 | `chat_tool_call` | El modelo armó mal una acción (p. ej. `MALFORMED_FUNCTION_CALL`, haya o no texto antes) y no la corrigió en 3 intentos | Pedirlo en partes más chicas o cambiar de modelo |
 | `run_timeout` / `run_tokens` | Pasó el tiempo o los tokens máximos de Ajustes › General; también se detiene lo que delegó | Subir el tope o achicar el pedido |
 | `repeated_action` | Pidió tres veces seguidas la misma acción, se le avisó e insistió. Esperar o consultar algo en curso no cuenta | Pedirlo de otra forma |

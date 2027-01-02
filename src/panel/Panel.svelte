@@ -8,9 +8,8 @@
   import Markdown from '../shared/Markdown.svelte';
   import CopyButton from '../shared/CopyButton.svelte';
   import ConversationHistory from './ConversationHistory.svelte';
-  import ChatMemoryOptions from './ChatMemoryOptions.svelte';
-  import GoalStrip from './GoalStrip.svelte';
-  import LearnButton from './LearnButton.svelte';
+  import ChatMemoryDialog from './ChatMemoryDialog.svelte';
+  import GoalDialog from './GoalDialog.svelte';
   import { conversationMessageMarkdown } from './conversation-markdown';
   import AnswerCard from './AnswerCard.svelte';
   import AttachmentStrip from './AttachmentStrip.svelte';
@@ -126,7 +125,7 @@
       if (!conversations || done.conversationId !== conversations.selected) return;
       const { message, error } = done;
       const partial = message?.status === 'stopped' || message?.status === 'failed';
-      announced = partial ? t(message.status === 'stopped' ? 'conv.stopped' : 'conv.failed')
+      announced = partial ? [t(message.status === 'stopped' ? 'conv.stopped' : 'conv.failed'), message.status === 'failed' && error && syncError(error)].filter(Boolean).join('. ')
         : message ? splitBlocks(message.content).filter((part) => typeof part === 'string').join(' ') : '';
       const unseen = !visible && listener.handsFree;
       if (!unseen && !voice.view?.config.speak_replies) return;
@@ -311,6 +310,11 @@
       unsent.delete(next);
       chatOf = next;
     });
+  });
+  /** El último mensaje falló y su burbuja ya dice por qué: no hace falta repetirlo al pie. */
+  const explained = $derived.by(() => {
+    const last = conversations?.messages.at(-1);
+    return last?.status === 'failed' && !!last.error_code && last.error_code === conversations?.error && !conversations.later ? last.id : undefined;
   });
   const syncError = (code: string) => lookup(`error.${code}`, undefined, t('error.unknown'));
 
@@ -742,13 +746,6 @@
         ondragover={(event) => { if (native && event.dataTransfer?.types.includes('Files')) event.preventDefault(); }}
         ondrop={(event) => attachFrom(event, event.dataTransfer)}>
         <WorkflowPauses />
-        {#if native && conversations?.selected}
-          {#key conversations.selected}
-            <ChatMemoryOptions conversationId={conversations.selected} />
-            <LearnButton conversationId={conversations.selected} />
-            <GoalStrip conversationId={conversations.selected} onactive={(value) => (goalRunning = value)} />
-          {/key}
-        {/if}
         <p class="sr-only" role="status" data-testid="panel:announce">{conversations?.replying ? t('conv.thinking') : announced}</p>
         <div class="messages-scroll" bind:this={scroller} onscroll={scrolled}>
           {#if conversations?.messages.length || conversations?.replying}
@@ -765,9 +762,22 @@
                     <p class="reply-status" data-testid="panel:reply-status">
                       {t(message.status === 'stopped' ? 'conv.stopped' : 'conv.failed')}
                     </p>
+                    {#if message.status === 'failed'}
+                      <div class="reply-failure" data-testid="panel:reply-failure">
+                        <p>{syncError(message.error_code ?? 'unknown')}</p>
+                        {#if native && ['chat_empty_reply', 'chat_tool_call', 'chat_incomplete', 'chat_blocked'].includes(message.error_code ?? '')}
+                          <button type="button" class="link" onclick={() => openSettingsTab('provider')}>{t('conv.changeModel')}</button>
+                        {/if}
+                        {#if message.id === explained && conversations?.errorDetail}
+                          <details class="error-detail" data-testid="panel:error-detail"><summary>{t('conv.errorDetail')}</summary><code>{conversations.errorDetail}</code></details>
+                        {/if}
+                      </div>
+                    {/if}
                   {/if}
                   {#if !message && !conversations?.draft}
                     <p class="content">{t('conv.thinking')}</p>
+                  {:else if message && incomplete && !message.content.trim()}
+                    <!-- No llegó a escribir nada: alcanza con lo de arriba. -->
                   {:else if !message || message.role === 'assistant'}
                     <div class="content md"><RichContent source={message?.content ?? conversations?.draft ?? ''} running={!message} statusOf={(id) => blockStatus.get(id)}
                       onanswer={incomplete || conversations?.replying ? undefined : sendAnswers}
@@ -806,11 +816,11 @@
                         </button>
                       {/if}
                       {#if version}
-                        <button type="button" class="reply-version" disabled={version.index === 0}
-                          onclick={() => conversations?.showVersion(version.ids[version.index - 1])}>{t('conv.previousVersion')}</button>
+                        <Btn icon="back" label={t('conv.previousVersion')} size={14} class="mini" type="button" disabled={version.index === 0}
+                          onclick={() => conversations?.showVersion(version.ids[version.index - 1])} />
                         <span class="reply-status" aria-live="polite">{t('conv.version', { current: version.index + 1, total: version.ids.length })}</span>
-                        <button type="button" class="reply-version" disabled={version.index === version.ids.length - 1}
-                          onclick={() => conversations?.showVersion(version.ids[version.index + 1])}>{t('conv.nextVersion')}</button>
+                        <Btn icon="forward" label={t('conv.nextVersion')} size={14} class="mini" type="button" disabled={version.index === version.ids.length - 1}
+                          onclick={() => conversations?.showVersion(version.ids[version.index + 1])} />
                       {/if}
                       {#if repeatable && (message.id === repeatable.id || (repeatable.reply_to && message.reply_to === repeatable.reply_to))}
                         <button type="button" class="reply-version" data-testid="panel:reply-repeat"
@@ -840,7 +850,7 @@
             data-testid="panel:to-latest" onclick={async () => { conversations?.showLatest(); following = true; await tick(); toBottom(); }}><Icon name="down" size={16} /></button></div>
         {/if}
 
-        {#if conversations?.error}
+        {#if conversations?.error && !explained}
           <p class="host-error inline" role="alert">{syncError(conversations.error)}</p>
           {#if conversations.errorDetail}
             <details class="error-detail" data-testid="panel:error-detail"><summary>{t('conv.errorDetail')}</summary><code>{conversations.errorDetail}</code></details>
@@ -908,6 +918,12 @@
           <div class="chat-approval">
             <ProjectSelect value={conversations?.project ?? null} projects={orchestra.view?.projects ?? []} testid="panel:project"
               onchange={(project) => void conversations?.setProject(project)} />
+            {#if conversations?.selected}
+              {#key conversations.selected}
+                <GoalDialog conversationId={conversations.selected} project={!!conversations.project} onactive={(value) => (goalRunning = value)} />
+                <ChatMemoryDialog conversationId={conversations.selected} />
+              {/key}
+            {/if}
             <ApprovalSelect value={approval} hint testid="panel:approval" onchange={(level) => void conversations?.setApproval(level)} />
           </div>
         {/if}
