@@ -2609,12 +2609,13 @@ with sync_playwright() as playwright:
     page.wait_for_timeout(100)
     assert abs(reading.bounding_box()["y"] - top) < 3, (top, reading.bounding_box())
     # Volver arriba en cada cuadro, también mientras se agrega una tanda, no la deja detenida.
+    # Hasta el primero y no una cantidad fija de cuadros: un equipo lento agrega de a un mensaje.
     page.reload(wait_until="networkidle")
     expect(rows).to_have_count(30)
     page.evaluate("""() => new Promise((done) => {
-      let left = 12;
-      const box = document.querySelector('.messages-scroll');
-      const top = () => { box.scrollTop = 0; if (left--) requestAnimationFrame(top); else done(); };
+      const box = document.querySelector('.messages-scroll'), limit = performance.now() + 60000;
+      const more = () => document.querySelector('[data-testid="panel:earlier"]') && performance.now() < limit;
+      const top = () => { box.scrollTop = 0; if (more()) requestAnimationFrame(top); else done(); };
       top();
     })""")
     expect(rows).to_have_count(80)
