@@ -1,8 +1,101 @@
 use boetos_tasks::{
-    ActivityReader, Attempt, AttemptState, RepositoryError, SqliteRepository, Stage,
-    StartTaskInput, Task, TaskRepository, TaskResult, Transition,
+    ActivityReader, Attempt, AttemptState, ConversationRepository, MessageStatus, RepositoryError,
+    SqliteRepository, Stage, StartTaskInput, Task, TaskRepository, TaskResult, Transition,
 };
 use rusqlite::Connection;
+
+#[tokio::test]
+async fn upgrading_from_32_links_only_identifiable_chat_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    drop(SqliteRepository::open(&path).await.unwrap());
+    {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+            .unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
+            .unwrap();
+        db.execute_batch(
+            "INSERT INTO conversation(id,title,created_at) VALUES ('chat','Viejo','2026-01-01T00:00:00Z');
+             INSERT INTO message(id,conversation_id,ordinal,role,content) VALUES
+               ('ask','chat',1,'user','Una pregunta'),('answer','chat',2,'assistant','Una respuesta'),
+               ('notice','chat',3,'assistant','Terminó una tarea');
+             INSERT INTO message_usage VALUES ('answer','local','model',1,2,0);",
+        ).unwrap();
+    }
+    let db = SqliteRepository::open(&path).await.unwrap();
+    let messages = db.messages("chat").await.unwrap();
+    assert!(
+        messages
+            .iter()
+            .all(|message| message.status == MessageStatus::Complete)
+    );
+    assert_eq!(messages[1].reply_to.as_deref(), Some("ask"));
+    assert_eq!(messages[2].reply_to, None);
+    let context = db.answer_context("chat", 40).await.unwrap();
+    assert_eq!(context.latest, Some(messages[1].clone()));
+    assert_eq!(context.effects.len(), 1);
+    assert!(!context.effects[0].confirmed);
+}
+
+#[tokio::test]
+async fn upgrading_from_31_indexes_existing_chats_and_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    drop(SqliteRepository::open(&path).await.unwrap());
+    {
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+            .unwrap();
+        db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
+            .unwrap();
+        db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
+            .unwrap();
+        db.execute_batch(
+            "INSERT INTO conversation (id,title,created_at) VALUES ('viejo','Clásico','2020-01-01T00:00:00Z');
+             INSERT INTO message (id,conversation_id,ordinal,role,content)
+             VALUES ('mensaje','viejo',1,'assistant','Antes de la migración');",
+        ).unwrap();
+    }
+    let db = SqliteRepository::open(&path).await.unwrap();
+    let title = db.search_conversations("clasico", 0, 10).await.unwrap();
+    let messages = db.search_conversations("migracion", 0, 10).await.unwrap();
+    assert_eq!(title.len(), 1);
+    assert_eq!(title[0].conversation_id, "viejo");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].message_id.as_deref(), Some("mensaje"));
+    assert_eq!(db.messages("viejo").await.unwrap()[0].created_at, None);
+}
+
+/// Devuelve `db` a las columnas de planificación de la versión 28 para probar la migración real.
+fn remove_schedule_admission(db: &Connection) {
+    db.execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
+        .unwrap();
+    db.execute_batch(
+        "DROP TABLE workflow_llm_charge;
+         DROP INDEX task_by_creation;
+         ALTER TABLE agent_trigger DROP COLUMN pending_at;
+         ALTER TABLE agent_trigger DROP COLUMN pending_until;
+         ALTER TABLE agent_trigger DROP COLUMN pending_reason;
+         ALTER TABLE agent_trigger DROP COLUMN last_skip_at;
+         ALTER TABLE agent_trigger DROP COLUMN last_skip_reason;
+         ALTER TABLE workflow_trigger_state DROP COLUMN pending_at;
+         ALTER TABLE workflow_trigger_state DROP COLUMN pending_until;
+         ALTER TABLE workflow_trigger_state DROP COLUMN pending_reason;
+         ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_at;
+         ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_reason;
+         DROP INDEX reminder_pending;
+         ALTER TABLE reminder DROP COLUMN claimed_at;
+         ALTER TABLE reminder DROP COLUMN lost_at;
+         CREATE INDEX reminder_pending ON reminder(at) WHERE fired_at IS NULL;
+         PRAGMA user_version=28;",
+    )
+    .unwrap();
+}
 
 #[tokio::test]
 async fn v5_catalog_survives_without_becoming_executable() {
@@ -71,6 +164,83 @@ async fn opening_a_database_with_a_newer_schema_is_rejected() {
         .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
         .unwrap();
     assert_eq!(version, 99);
+}
+
+/// La migración reconstruye el origen a más de un nivel y reconoce una delegación desde chat.
+#[tokio::test]
+async fn v27_run_lineage_is_backfilled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    repo.ensure_main_agent("Boetos".into(), "p".into(), 1)
+        .await
+        .unwrap();
+    drop(repo);
+    {
+        let old = Connection::open(&path).unwrap();
+        remove_schedule_admission(&old);
+        old.execute_batch(
+            "ALTER TABLE agent_run DROP COLUMN root_source;
+             PRAGMA user_version=27;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'hook', id, NULL, 'hook', 'raíz', 'completed', 2 FROM agent;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'child', id, 'hook', 'delegate', 'hija', 'completed', 3 FROM agent;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'grandchild', id, 'child', 'delegate', 'nieta', 'failed', 4 FROM agent;
+             INSERT INTO agent_run(id,agent_id,parent_run_id,source,goal,state,created_at)
+               SELECT 'chat', id, NULL, 'delegate', 'chat', 'completed', 5 FROM agent;",
+        )
+        .unwrap();
+    }
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    for (id, source) in [("grandchild", "hook"), ("chat", "chat")] {
+        assert_eq!(
+            repo.run(id.into()).await.unwrap().root_source.as_str(),
+            source
+        );
+    }
+}
+
+/// El cursor anterior queda intacto y no se inventan vencimientos observados al migrar.
+#[tokio::test]
+async fn v28_schedules_update_without_fabricating_pending_occurrences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    repo.ensure_main_agent("Boetos".into(), "p".into(), 1)
+        .await
+        .unwrap();
+    drop(repo);
+    {
+        let db = Connection::open(&path).unwrap();
+        remove_schedule_admission(&db);
+        db.execute_batch(
+            "INSERT INTO agent_trigger(id,kind,name,agent_id,prompt,cron,enabled,approved,origin,created_at,next_run_at,last_run_at)
+                 SELECT 's','schedule','plan',id,'p','* * * * *',1,1,'user',1,120,60 FROM agent;
+             INSERT INTO workflow(id,name,status,origin,current_version,created_at,updated_at)
+                 VALUES('w','plan','active','user',1,1,1);
+             INSERT INTO workflow_trigger_state(workflow_id,trigger_id,version,next_fire_at,poll)
+                 VALUES('w','t',1,120,'{}');",
+        ).unwrap();
+    }
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    let agent = repo.triggers().await.unwrap().pop().unwrap();
+    assert_eq!(
+        (
+            agent.last_run_at,
+            agent.next_run_at,
+            agent.pending_at,
+            agent.last_skip_at
+        ),
+        (Some(60), Some(120), None, None)
+    );
+    use boetos_workflows::engine::scheduler::SchedulerStore;
+    let state = repo.load_trigger("w", "t").await.unwrap().unwrap();
+    assert_eq!(
+        (state.next_fire_at, state.pending_at, state.last_skip_at),
+        (Some(120), None, None)
+    );
 }
 
 #[tokio::test]
@@ -149,7 +319,7 @@ async fn upgrading_a_version_1_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 26);
+    assert_eq!(version, 36);
 }
 
 #[tokio::test]
@@ -188,7 +358,7 @@ async fn upgrading_a_version_2_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 26);
+    assert_eq!(version, 36);
 }
 
 #[tokio::test]
@@ -228,7 +398,7 @@ async fn upgrading_a_version_3_database_keeps_its_history() {
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 26);
+    assert_eq!(version, 36);
 }
 
 #[tokio::test]
@@ -327,7 +497,7 @@ async fn upgrading_a_version_4_database_keeps_its_history_and_delegation_stages(
         .unwrap()
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 26);
+    assert_eq!(version, 36);
 }
 
 /// Finds an attempt by its stable number instead of relying on list order.

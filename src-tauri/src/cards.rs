@@ -4,6 +4,8 @@
 //! Los datos (comandos, direcciones, argumentos, textos del servidor o del agente) van tal cual;
 //! solo se traduce lo que escribe Boetos. Lo que se le responde al modelo no sale de acá.
 
+use crate::host_text::clip;
+
 use boetos_tasks::{Action, McpSandbox, McpServerDefinition, ProposalRow};
 use boetos_workflows::{Risk, WorkflowSummaryText};
 use serde_json::Value;
@@ -33,14 +35,6 @@ pub(crate) fn row(label: impl Into<String>, value: impl Into<String>) -> Proposa
         label: label.into(),
         value: value.into(),
     }
-}
-
-fn clip(text: &str, max: usize) -> String {
-    let mut out: String = text.chars().take(max).collect();
-    if text.chars().count() > max {
-        out.push('…');
-    }
-    out
 }
 
 /// Filas que comparten varias tarjetas.
@@ -465,6 +459,8 @@ pub(crate) fn action_rows(en: bool, action: &Action) -> Vec<ProposalRow> {
             };
             let label = match key.as_str() {
                 "agent" => say!(en; "Agente", "Agent"),
+                "contact" => say!(en; "Para", "To"),
+                "options" => say!(en; "Horarios propuestos", "Proposed times"),
                 "goal" => say!(en; "Encargo", "Task"),
                 "title" => say!(en; "Título", "Title"),
                 "content" | "text" => say!(en; "Texto", "Text"),
@@ -514,6 +510,28 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
             say!(en; "Cargar acciones ({})", "Load actions ({})", clip(group, 20))
         }
         Action::ListAgents => say!(en; "Listar agentes", "List agents"),
+        Action::LookAtProgram { program } => {
+            say!(en; "Mirar la ventana de {}", "Look at the window of {}", clip(program, 40))
+        }
+        Action::ClickElement { .. } => say!(en; "Hacer clic en un programa", "Click in a program"),
+        Action::TypeText { text, .. } => {
+            say!(en; "Escribir en un programa: {}", "Type in a program: {}", clip(text, 60))
+        }
+        Action::MessageContact { contact, .. } => {
+            say!(en; "Mandar un mensaje a {}", "Send a message to {}", clip(contact, 40))
+        }
+        Action::OpenPage { url } => {
+            say!(en; "Abrir {}", "Open {}", clip(url, 60))
+        }
+        Action::LookAtPage => say!(en; "Mirar la página", "Look at the page"),
+        Action::ClickPage { .. } => say!(en; "Hacer clic en la página", "Click on the page"),
+        Action::TypeInPage { text, .. } => {
+            say!(en; "Escribir en la página: {}", "Type on the page: {}", clip(text, 60))
+        }
+        Action::LoginPage => {
+            say!(en; "Iniciar sesión con la clave guardada", "Log in with the saved password")
+        }
+        Action::SaveLogin => say!(en; "Guardar una clave", "Save a password"),
         Action::ListRuns => say!(en; "Listar ejecuciones", "List runs"),
         Action::RunStatus { .. } => say!(en; "Consultar una ejecución", "Check a run"),
         Action::WaitRun { .. } => say!(en; "Esperar una ejecución", "Wait for a run"),
@@ -543,6 +561,9 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
             say!(en; "Buscar «{query}» en el proyecto", "Search the project for “{query}”")
         }
         Action::ReadFile { path, .. } => say!(en; "Leer {path}", "Read {path}"),
+        Action::ReadPage { .. } => say!(en; "Leer página web", "Read web page"),
+        Action::WebSearch { .. } => say!(en; "Buscar en SearXNG", "Search with SearXNG"),
+        Action::SearchChats { .. } => say!(en; "Buscar en chats", "Search chats"),
         Action::WriteFile { path, .. } => say!(en; "Escribir {path}", "Write {path}"),
         Action::EditFile { path, .. } => say!(en; "Editar {path}", "Edit {path}"),
         Action::RunCommand { command, .. } => {
@@ -645,6 +666,7 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
         Action::MemorySource { .. } => {
             say!(en; "Ver el origen de un recuerdo", "View where a memory came from")
         }
+        Action::RequestScreen { .. } => say!(en; "Pedir ver la pantalla", "Ask to see your screen"),
         Action::AskUser { questions } => match questions.len() {
             1 => say!(en; "Preguntar a la persona", "Ask you a question"),
             n => say!(en; "Hacer {} preguntas a la persona", "Ask you {} questions", n),
@@ -655,6 +677,25 @@ pub(crate) fn action_label(en: bool, action: &Action) -> String {
 /// Quién pide la acción, cuando no es el agente del chat.
 pub(crate) fn asker_row(en: bool, agent: &str) -> ProposalRow {
     row(say!(en; "Lo pide", "Requested by"), agent)
+}
+
+/// Qué se va a poder deshacer de un comando; `uncovered` son los archivos que no se copian.
+pub(crate) fn undo_row(en: bool, uncovered: usize) -> ProposalRow {
+    let mut value = say!(
+        en;
+        "solo los archivos de la carpeta; no la red, bases de datos ni carpetas generadas",
+        "only files in the folder; not network, databases or generated folders"
+    )
+    .to_owned();
+    if uncovered > 0 {
+        value.push_str(&say!(
+            en;
+            ". Sin copia: {} archivo(s) demasiado grandes",
+            ". No copy: {} file(s), too large",
+            uncovered
+        ));
+    }
+    row(say!(en; "Se puede deshacer", "Can be undone"), &value)
 }
 
 /// Si escribir crea el archivo o reemplaza uno, y cuántas líneas tenía ese.

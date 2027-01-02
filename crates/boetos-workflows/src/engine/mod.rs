@@ -20,6 +20,7 @@ mod exec;
 mod files;
 pub mod host;
 mod human;
+mod llm;
 mod nodes;
 pub mod scheduler;
 pub mod store;
@@ -30,7 +31,7 @@ use std::{
     panic::AssertUnwindSafe,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -43,8 +44,10 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-pub use host::{HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, NodeHost};
-pub use store::{MemoryRunStore, RunRecord, RunState, RunStore, StepRecord, StepState, Usage};
+pub use host::{HttpReply, HttpRequest, LlmFailure, LlmReply, LlmRequest, McpReply, NodeHost};
+pub use store::{
+    MemoryRunStore, RunRecord, RunState, RunStore, StepRecord, StepState, TokenRequest, Usage,
+};
 
 use crate::{
     catalog::Catalog,
@@ -68,6 +71,8 @@ pub struct EngineLimits {
     pub max_runs_per_day: u32,
     /// Tokens por workflow en las últimas 24 horas.
     pub max_tokens_per_day: u64,
+    /// Model requests in flight across all workflows (minimum one).
+    pub max_parallel_llm: usize,
 }
 
 impl Default for EngineLimits {
@@ -78,6 +83,7 @@ impl Default for EngineLimits {
             max_steps: 5_000,
             max_runs_per_day: 500,
             max_tokens_per_day: 500_000,
+            max_parallel_llm: 4,
         }
     }
 }
@@ -151,8 +157,24 @@ pub enum EngineError {
     InvalidInputs(String),
     #[error("la app se está cerrando")]
     Closing,
+    #[error("un límite del workflow impide admitir el disparo")]
+    Deferred,
     #[error(transparent)]
     Store(#[from] StoreError),
+}
+
+/// Identidad del pendiente que tiene que confirmarse al registrar el run.
+struct ScheduledStart<'a> {
+    store: &'a dyn scheduler::SchedulerStore,
+    trigger_id: &'a str,
+    at: u64,
+}
+
+/// Los disparos que conserva el planificador esperan cupo sin crear runs ignorados.
+enum Admission<'a> {
+    Standard,
+    FileWatch,
+    Scheduled(ScheduledStart<'a>),
 }
 
 struct Queued {
@@ -215,7 +237,7 @@ pub(crate) struct Inner {
     pub(crate) limits: EngineLimits,
     pub(crate) expr: Expressions,
     slots: Mutex<HashMap<String, Slot>>,
-    llm_gate: Mutex<()>,
+    pub(crate) llm: Arc<llm::LlmState>,
     /// Serializa leer y escribir el estado en `flow.throttle` y `data.dedupe`.
     pub(crate) state_gate: Mutex<()>,
     /// Eventos de la app, para los nodos `flow.wait_for_event` en espera.
@@ -326,6 +348,7 @@ impl Engine {
     ) -> Self {
         let (events, _) = broadcast::channel(256);
         let (finished, finished_rx) = mpsc::unbounded_channel();
+        let llm = Arc::new(llm::LlmState::new(limits.max_parallel_llm));
         Self {
             inner: Arc::new(Inner {
                 workflows,
@@ -335,7 +358,7 @@ impl Engine {
                 limits,
                 expr: Expressions::new(),
                 slots: Mutex::new(HashMap::new()),
-                llm_gate: Mutex::new(()),
+                llm,
                 state_gate: Mutex::new(()),
                 app_events: broadcast::channel(64).0,
                 pending: std::sync::Mutex::default(),
@@ -479,7 +502,9 @@ impl Engine {
     pub async fn run_until_blocked(&self, request: StartRequest) -> Result<RunRecord, EngineError> {
         let mut events = self.subscribe();
         let lost = || EngineError::Store(StoreError::Storage("el run se perdió".into()));
-        let (outcome, done) = self.start_inner(request, true, None, None).await?;
+        let (outcome, done) = self
+            .start_inner(request, true, None, None, Admission::Standard)
+            .await?;
         let run_id = match outcome {
             StartOutcome::Ignored { run } => return Ok(*run),
             StartOutcome::Started { run_id } | StartOutcome::Queued { run_id } => run_id,
@@ -521,7 +546,10 @@ impl Engine {
     /// Ver [`EngineError`]. Una ejecución en seco no consume la concurrencia ni
     /// los topes diarios y puede hacerse sobre un borrador.
     pub async fn start(&self, request: StartRequest) -> Result<StartOutcome, EngineError> {
-        Ok(self.start_inner(request, false, None, None).await?.0)
+        Ok(self
+            .start_inner(request, false, None, None, Admission::Standard)
+            .await?
+            .0)
     }
 
     /// Como [`Engine::start`], pero espera a que el run termine y lo devuelve.
@@ -559,6 +587,85 @@ impl Engine {
         .await
     }
 
+    /// Admite el vencimiento Unix `at` del `trigger_id` para esta versión activa.
+    /// Devuelve el canal del run ya registrado. `Deferred` si lo bloqueó un límite;
+    /// un error de almacenamiento deja pendiente el vencimiento para otro tick.
+    pub(crate) async fn start_scheduled(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        store: &dyn scheduler::SchedulerStore,
+        trigger_id: &str,
+        at: u64,
+    ) -> Result<oneshot::Receiver<RunRecord>, EngineError> {
+        self.start_when_allowed(
+            workflow_id,
+            version,
+            trigger,
+            Admission::Scheduled(ScheduledStart {
+                store,
+                trigger_id,
+                at,
+            }),
+        )
+        .await
+    }
+
+    /// Admite el cambio de carpeta de `trigger` para la `version` activa de `workflow_id`.
+    /// Devuelve el canal del run registrado, o `Deferred` si el vigilante debe conservar el evento.
+    pub(crate) async fn start_file_watch(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+    ) -> Result<oneshot::Receiver<RunRecord>, EngineError> {
+        self.start_when_allowed(workflow_id, version, trigger, Admission::FileWatch)
+            .await
+    }
+
+    /// Admite un disparo retenido afuera del motor y devuelve su canal de finalización.
+    async fn start_when_allowed(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        admission: Admission<'_>,
+    ) -> Result<oneshot::Receiver<RunRecord>, EngineError> {
+        let request = StartRequest {
+            workflow_id: workflow_id.into(),
+            trigger,
+            ..Default::default()
+        };
+        let (_, done) = self
+            .start_inner(request, true, Some(version), None, admission)
+            .await?;
+        done.ok_or_else(|| EngineError::Store(StoreError::Storage("sin canal de resultado".into())))
+    }
+
+    /// Registra `message` en la traza de la carpeta como un run omitido, sin ejecutar nodos
+    /// ni emitir hooks de finalización. Requiere que siga activa la `version` del workflow.
+    pub(crate) async fn note_file_watch(
+        &self,
+        workflow_id: &str,
+        version: u32,
+        trigger: Value,
+        message: &str,
+    ) -> Result<(), EngineError> {
+        let request = StartRequest {
+            workflow_id: workflow_id.into(),
+            trigger,
+            ..Default::default()
+        };
+        let mut run = self.prepare(request, Some(version)).await?.run;
+        run.state = RunState::Ignored;
+        run.ended_at = Some(run.started_at);
+        run.error = Some(message.into());
+        self.inner.runs.create_run(&run).await?;
+        self.inner.emit(&run.workflow_id, &run.id);
+        Ok(())
+    }
+
     /// Como [`Engine::run_automatic`], pero el run recibe además las
     /// `inputs` dadas (el cuerpo validado de un webhook).
     pub(crate) async fn run_automatic_with_inputs(
@@ -588,7 +695,7 @@ impl Engine {
         probe: Option<exec::Probe>,
     ) -> Result<RunRecord, EngineError> {
         let (outcome, done) = self
-            .start_inner(request, true, active_version, probe)
+            .start_inner(request, true, active_version, probe, Admission::Standard)
             .await?;
         match (outcome, done) {
             (StartOutcome::Ignored { run }, _) => Ok(*run),
@@ -676,12 +783,15 @@ impl Engine {
         }
     }
 
+    /// Admite un request sobre sus cupos. `admission` distingue los disparos que
+    /// pueden esperar cupo y los vencimientos que se confirman junto al run.
     async fn start_inner(
         &self,
         request: StartRequest,
         want_result: bool,
         active_version: Option<u32>,
         probe: Option<exec::Probe>,
+        admission: Admission<'_>,
     ) -> Result<(StartOutcome, Option<oneshot::Receiver<RunRecord>>), EngineError> {
         let inner = &self.inner;
         let mut prepared = self.prepare(request, active_version).await?;
@@ -720,6 +830,9 @@ impl Engine {
         if usage.runs >= inner.limits.max_runs_per_day
             || usage.tokens >= inner.limits.max_tokens_per_day
         {
+            if !matches!(admission, Admission::Standard) {
+                return Err(EngineError::Deferred);
+            }
             let reason = if usage.runs >= inner.limits.max_runs_per_day {
                 format!("tope diario de {} runs", inner.limits.max_runs_per_day)
             } else {
@@ -757,7 +870,7 @@ impl Engine {
 
         match decision {
             Decision::Run => {
-                inner.runs.create_run(&prepared.run).await?;
+                self.record_start(&prepared.run, admission).await?;
                 if concurrency.mode == ConcurrencyMode::Restart {
                     for (_, active) in &slot.active {
                         active.cancel();
@@ -769,13 +882,41 @@ impl Engine {
             }
             Decision::Queue => {
                 prepared.run.state = RunState::Queued;
-                inner.runs.create_run(&prepared.run).await?;
+                self.record_start(&prepared.run, admission).await?;
                 inner.emit(&workflow_id, &run_id);
                 slot.queue.push_back(Queued { prepared, done });
                 Ok((StartOutcome::Queued { run_id }, receiver))
             }
+            Decision::Ignore(_) if !matches!(admission, Admission::Standard) => {
+                Err(EngineError::Deferred)
+            }
             Decision::Ignore(reason) => self.ignore(prepared, reason, done, receiver).await,
         }
+    }
+
+    /// Registra el run antes de ejecutarlo. Un vencimiento ya consumido devuelve `NotApproved`.
+    async fn record_start(
+        &self,
+        run: &RunRecord,
+        admission: Admission<'_>,
+    ) -> Result<(), EngineError> {
+        if let Admission::Scheduled(pending) = admission {
+            if !pending
+                .store
+                .admit_trigger(
+                    self.inner.runs.as_ref(),
+                    run,
+                    pending.trigger_id,
+                    pending.at,
+                )
+                .await?
+            {
+                return Err(EngineError::NotApproved);
+            }
+        } else {
+            self.inner.runs.create_run(run).await?;
+        }
+        Ok(())
     }
 
     /// Registra (si el workflow pide avisos) un disparo que no entró.
@@ -1067,7 +1208,6 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         state_lock: Mutex::new(()),
         waiting_since,
         parked: holds_permit.then(|| exec::Parked::new(Arc::clone(&inner.parked))),
-        tokens: AtomicU64::new(run.tokens),
         workflow_id: def.id.clone(),
         token_budget: def.permissions.llm.max_tokens_per_run,
         seq: AtomicU32::new(first_seq),
@@ -1099,7 +1239,6 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         // La espera se abandonó sin respuesta: que no quede abierta en la traza.
         close_waiting(&inner, &run.id).await;
     }
-    run.tokens = shared.tokens.load(std::sync::atomic::Ordering::Relaxed);
     run.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     run.ended_at = Some(now_secs());
     match result {
@@ -1133,6 +1272,9 @@ async fn execute(inner: Arc<Inner>, prepared: Prepared, cancel: CancellationToke
         }
     }
     let _ = inner.runs.update_run(&run).await;
+    if let Ok(Some(saved)) = inner.runs.get_run(&run.id).await {
+        run.tokens = saved.tokens;
+    }
     inner.emit(&run.workflow_id, &run.id);
     inner.announce(&run);
     run

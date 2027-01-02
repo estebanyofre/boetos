@@ -1,10 +1,22 @@
 // Estado del chat del panel (TK #96): cada respuesta, borrador y error es de su conversación.
-import { resolutionOf } from '../../src/shared/questions.ts';
+import { blocksAsText, resolutionOf, splitBlocks } from '../../src/shared/questions.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ConversationApi } from '../../src/panel/conversation-api.ts';
 import { ConversationSync, PAGE, STEP } from '../../src/panel/conversations.svelte.ts';
 import type { Conversation, Message } from '../../src/shared/ipc.generated.ts';
+import { conversationMessageMarkdown } from '../../src/panel/conversation-markdown.ts';
+
+test('las citas web usan solo bloques de fuentes válidos y se copian sin leerlas en voz alta', () => {
+  const url = 'https://fake.invalid/leida';
+  const fence = '```boetos-sources\n' + JSON.stringify([url]) + '\n```';
+  const content = 'Listo.\n\n' + fence;
+  assert.deepEqual(splitBlocks(fence), [{ kind: 'sources', urls: [url] }]);
+  assert.equal(blocksAsText(content).trim(), 'Listo.');
+  assert.match(conversationMessageMarkdown(content), /- https:\/\/fake\.invalid\/leida/);
+  const invalid = fence.replace(url, 'file:///tmp/no');
+  assert.deepEqual(splitBlocks(invalid), [invalid]);
+});
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -21,6 +33,9 @@ function host(ids: string[]) {
   };
   const api: ConversationApi = {
     list: async () => ids.map((id) => ({ id, title: id, created_at: '', pinned: false, approval: 'manual' }) as Conversation),
+    async rename() { throw 'storage'; },
+    async search() { return []; },
+    async saveMarkdown() { return false; },
     async messages(id) {
       await state.gate;
       if (state.broken) throw 'storage';
@@ -48,6 +63,154 @@ async function opened(ids = ['a', 'b']) {
   await sync.start();
   return { ...backend, sync };
 }
+
+test('renombrar recorta el título, rechaza el vacío y actualiza solo la fila guardada', async () => {
+  const { api, sync } = await opened();
+  const calls: string[][] = [];
+  api.rename = async (id, title) => {
+    calls.push([id, title]);
+    return { ...sync.items[1], title };
+  };
+  assert.equal(await sync.rename('b', ' \n\t '), 'invalid_input');
+  assert.equal(await sync.rename('b', 'x'.repeat(201)), 'invalid_input');
+  assert.deepEqual(calls, []);
+  assert.equal(await sync.rename('b', '  Reunión  '), undefined);
+  assert.deepEqual(calls, [['b', 'Reunión']]);
+  assert.deepEqual(sync.items.map(({ id, title }) => [id, title]), [['a', 'a'], ['b', 'Reunión']]);
+  assert.equal(sync.selected, 'a');
+});
+
+test('exporta todo el historial con autor y fecha, sin bloques internos, claves ni ids de propuesta', async () => {
+  const { api, sync, add } = await opened();
+  const archived = add('a', 'user', '**Reunión**');
+  archived.created_at = '2026-12-31T12:00:00Z';
+  add('a', 'system', 'dato-interno');
+  const card = '```boetos-proposal\n{"id":"id-propuesta","kind":"action","title":"Preparar informe","rows":[{"label":"Token","value":"valor-secreto"}],"secrets":["API_KEY"],"buttons":["once"]}\n```';
+  const diagram = '```mermaid\nflowchart TD\n A --> B\n```';
+  add('a', 'assistant', `${card}\n\n${diagram}\n\n~~~boetos-unknown\r\nclave-interna\r\n~~~`);
+  for (let n = 0; n < PAGE; n++) add('a', 'user', 'Otro mensaje');
+  const sent: string[] = [];
+  api.saveMarkdown = async (text) => { sent.push(text); return true; };
+  assert.equal(await sync.exportMarkdown({ ...sync.items[0], title: 'Equipo', created_at: '2026-12-31T11:00:00Z' }), true);
+  assert.match(sent[0], /^# Equipo\n\nConversación creada: 2026-12-31T11:00:00Z/);
+  assert.match(sent[0], /## Usuario · 2026-12-31T12:00:00Z\n\n\*\*Reunión\*\*/);
+  assert.match(sent[0], /## Boetos · Fecha desconocida/);
+  assert.ok(sent[0].includes('Preparar informe'));
+  assert.ok(sent[0].includes(diagram));
+  assert.doesNotMatch(sent[0], /boetos-|id-propuesta|valor-secreto|API_KEY|clave-interna|dato-interno/);
+  api.saveMarkdown = async () => false;
+  assert.equal(await sync.exportMarkdown(sync.items[0]), false);
+});
+
+test('un mensaje con imágenes se copia con su cantidad y sin el bloque interno', () => {
+  const block = '```boetos-images\n{"images":[{"id":"a1","mime":"image/png"}]}\n```';
+  const copied = conversationMessageMarkdown(`mirá\n\n${block}`);
+  assert.match(copied, /^mirá[\s\S]*\[img × 1\]/);
+  assert.doesNotMatch(copied, /boetos|a1/);
+  assert.match(conversationMessageMarkdown(block), /\[img × 1\]/);
+});
+
+test('copiar el mensaje conserva el Markdown ordinario y omite una tarjeta truncada', () => {
+  const markdown = '**Código**\r\n\r\n````text\r\n```boetos-change\r\n````\r\n';
+  assert.equal(conversationMessageMarkdown(markdown), markdown);
+  assert.equal(conversationMessageMarkdown(`${markdown}\r\n\`\`\`boetos-change\r\nid-secreto`), `${markdown}\r\n`);
+});
+
+test('saltar a una coincidencia antigua abre una ventana acotada', async () => {
+  const { api, add } = await opened();
+  const oldest = add('a', 'user', 'Reunión');
+  for (let n = 0; n < 100; n++) add('a', 'user', 'Más reciente');
+  const sync = new ConversationSync(api);
+  await sync.start();
+  assert.equal(sync.showMatch(oldest.id), true);
+  assert.equal(sync.shown[0].id, oldest.id);
+  assert.equal(sync.shown.length, PAGE);
+  assert.equal(sync.later, 101 - PAGE);
+  sync.showLatest();
+  assert.equal(sync.later, 0);
+  assert.equal(sync.shown.at(-1)?.ordinal, 101);
+});
+
+test('el parcial detenido reemplaza al borrador y conserva su estado al volver al chat', async () => {
+  const { api, add, sync, stored } = await opened();
+  api.reply = async (id, write) => {
+    write('A medio escribir');
+    return Object.assign(add(id, 'assistant', 'A medio escribir'), {
+      status: 'stopped' as const,
+      reply_to: stored[id][0].id,
+    });
+  };
+  await sync.send('Una pregunta');
+  await settled();
+  assert.equal(sync.draft, '');
+  assert.equal(sync.rows.at(-1)?.message?.status, 'stopped');
+  assert.equal(sync.error, undefined);
+  await sync.select('b');
+  await sync.select('a');
+  assert.equal(sync.repeatable?.content, 'A medio escribir');
+  assert.equal(sync.repeatable?.status, 'stopped');
+});
+
+test('repetir una respuesta fallida no vuelve a agregar la pregunta y deja elegir sus versiones', async () => {
+  const { api, add, sync, stored } = await opened();
+  const calls: (string | undefined)[] = [];
+  api.reply = async (id, _write, detail, previous) => {
+    calls.push(previous);
+    if (!previous) detail('detalle de red');
+    return Object.assign(add(id, 'assistant', previous ? 'Otra versión' : 'Texto incompleto'), {
+      status: previous ? 'complete' as const : 'failed' as const,
+      reply_to: stored[id][0].id,
+      error_code: previous ? null : 'chat_unavailable',
+    });
+  };
+  await sync.send('Una pregunta');
+  await settled();
+  const failed = sync.repeatable!;
+  assert.equal(failed.status, 'failed');
+  assert.equal(sync.error, 'chat_unavailable');
+  assert.equal(sync.errorDetail, 'detalle de red');
+  await sync.repeat(failed);
+  assert.equal(sync.error, undefined);
+  assert.deepEqual(calls, [undefined, failed.id]);
+  assert.equal(stored.a.filter((message) => message.role === 'user').length, 1);
+  const latest = sync.repeatable!;
+  assert.equal(sync.rows.length, 2);
+  assert.deepEqual(sync.rows.at(-1)?.version, { index: 1, ids: [failed.id, latest.id] });
+  sync.showVersion(failed.id);
+  assert.equal(sync.rows.at(-1)?.message?.content, 'Texto incompleto');
+  sync.showVersion(latest.id);
+  assert.equal(sync.rows.at(-1)?.message?.content, 'Otra versión');
+  assert.equal(sync.showMatch(failed.id), true);
+  assert.equal(sync.rows.at(-1)?.message?.id, failed.id);
+});
+
+test('el pedido de aviso no cuenta como otro intento y solo se reenvía si se confirma', async () => {
+  const { api, add, sync } = await opened();
+  const user = add('a', 'user', 'Una pregunta');
+  const prior = Object.assign(add('a', 'assistant', 'Ya hice un cambio'), {
+    reply_to: user.id,
+    status: 'complete' as const,
+  });
+  await sync.select('b');
+  await sync.select('a');
+  const calls: boolean[] = [];
+  api.reply = async (id, _write, _detail, previous, confirmed) => {
+    assert.equal(previous, prior.id);
+    calls.push(confirmed === true);
+    if (!confirmed) throw 'repeat_confirmation_required';
+    return Object.assign(add(id, 'assistant', 'Otra versión'), {
+      reply_to: user.id,
+      status: 'complete' as const,
+    });
+  };
+  assert.equal(await sync.repeat(prior), true);
+  assert.equal(sync.error, undefined);
+  assert.equal(sync.finished, undefined);
+  assert.equal(sync.repeatable?.id, prior.id);
+  assert.equal(await sync.repeat(prior, true), false);
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(sync.rows.at(-1)?.message?.content, 'Otra versión');
+});
 
 test('una respuesta sigue en su chat aunque se pase a otro', async () => {
   const { sync, open, state } = await opened();

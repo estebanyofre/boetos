@@ -4,7 +4,6 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write as _,
-    sync::atomic::Ordering,
 };
 
 use serde_json::{Value, json};
@@ -13,7 +12,7 @@ use sha2::{Digest, Sha256};
 use super::{
     exec::{Ctx, RunShared},
     files,
-    host::{HttpRequest, LlmRequest, check_domain},
+    host::{HttpRequest, check_domain},
     util,
 };
 use crate::{engine::Inner, model::Workflow};
@@ -53,11 +52,11 @@ impl Done {
     }
 }
 
-fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
 }
 
-fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(super) fn need<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
     text(params, key).ok_or_else(|| format!("falta el parámetro de texto `{key}`"))
 }
 
@@ -228,7 +227,6 @@ pub(super) async fn run(
             Ok(Done::of(json!({"message": message, "level": level}))
                 .note(format!("[{level}] {message}")))
         }
-        "llm.call" => llm_node(env, params, key).await,
         kind if kind.starts_with("file.") => file_node(env, kind, params).await,
         "mcp.call" | "mcp.query" => mcp_node(env, kind, params, key).await,
         "mcp.read_resource" => {
@@ -448,94 +446,6 @@ fn regex_node(params: &Value) -> Result<Done, String> {
     Ok(Done::of(output))
 }
 
-async fn llm_node(env: &Env<'_>, params: &Value, key: &str) -> Result<Done, String> {
-    // La consulta del consumo, la llamada y su registro no pueden cruzarse
-    // con otra llamada. También abarca las ramas y los sub-workflows.
-    let _gate = env.inner.llm_gate.lock().await;
-    let budget = env
-        .def
-        .permissions
-        .llm
-        .max_tokens_per_run
-        .min(env.shared.token_budget);
-    let used = env.shared.tokens.load(Ordering::Relaxed);
-    if used >= budget {
-        return Err(format!(
-            "se agotó el presupuesto de {budget} tokens del run"
-        ));
-    }
-    let day_ago = super::now_secs().saturating_sub(24 * 3600);
-    let usage = env
-        .inner
-        .runs
-        .usage_since(&env.shared.workflow_id, day_ago)
-        .await
-        .map_err(|_| "no se pudo leer el consumo diario")?;
-    let daily_remaining = env
-        .inner
-        .limits
-        .max_tokens_per_day
-        .saturating_sub(usage.tokens);
-    if daily_remaining == 0 {
-        return Err("se agotó el tope diario de tokens".into());
-    }
-    let remaining = (budget - used).min(daily_remaining);
-    let max_tokens = params
-        .get("max_tokens")
-        .and_then(Value::as_u64)
-        .map_or(remaining, |asked| asked.min(remaining));
-    let schema = params.get("output_schema").cloned();
-    let request = LlmRequest {
-        prompt: need(params, "prompt")?.to_owned(),
-        system: text(params, "system").map(str::to_owned),
-        model: text(params, "model").map(str::to_owned),
-        max_tokens: Some(u32::try_from(max_tokens).unwrap_or(u32::MAX)),
-        output_schema: schema.clone(),
-    };
-    let reply = env.inner.host.llm(key, request).await?;
-    let tokens = reply.input_tokens.saturating_add(reply.output_tokens);
-    let total = used.saturating_add(tokens);
-    env.shared.tokens.store(total, Ordering::Relaxed);
-    env.inner
-        .runs
-        .set_tokens(&env.shared.run_id, total)
-        .await
-        .map_err(|_| "no se pudo guardar el consumo")?;
-    if total > budget {
-        return Err(format!(
-            "la respuesta superó el presupuesto de {budget} tokens del run"
-        ));
-    }
-    if tokens > daily_remaining {
-        return Err("la respuesta superó el tope diario de tokens".into());
-    }
-    let output = match schema {
-        Some(schema) => {
-            let value = parse_model_json(&reply.text)?;
-            let validator = jsonschema::validator_for(&schema)
-                .map_err(|error| format!("`output_schema` no es válido: {error}"))?;
-            let errors: Vec<String> = validator
-                .iter_errors(&value)
-                .map(|error| error.to_string())
-                .collect();
-            if !errors.is_empty() {
-                return Err(format!(
-                    "la respuesta del modelo no cumple el esquema: {}",
-                    errors.join("; ")
-                ));
-            }
-            value
-        }
-        None => json!({"text": reply.text}),
-    };
-    Ok(Done {
-        output,
-        tokens,
-        untrusted: true,
-        note: None,
-    })
-}
-
 /// Recorta un texto para un mensaje de error.
 fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -718,7 +628,7 @@ async fn rss_node(env: &Env<'_>, params: &Value, key: &str) -> Result<Done, Stri
 }
 
 /// El JSON de una respuesta, aunque venga dentro de un bloque ```json.
-fn parse_model_json(raw: &str) -> Result<Value, String> {
+pub(super) fn parse_model_json(raw: &str) -> Result<Value, String> {
     let trimmed = raw.trim();
     let unfenced = trimmed
         .strip_prefix("```json")

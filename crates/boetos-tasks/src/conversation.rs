@@ -28,6 +28,19 @@ pub enum MessageRole {
     System,
 }
 
+/// Estado final de una respuesta del chat; los mensajes que no son respuestas son completos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageStatus {
+    #[default]
+    Complete,
+    Stopped,
+    Failed,
+}
+
+/// Mensaje guardado. `created_at` es UTC o ausente si se guardó antes de registrar su fecha.
+/// Las versiones de una respuesta comparten la pregunta original en `reply_to`.
+/// `error_code` es la clave localizable del fallo, sin detalle técnico ni datos del proveedor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct Message {
     pub id: String,
@@ -36,6 +49,43 @@ pub struct Message {
     pub ordinal: u32,
     pub role: MessageRole,
     pub content: String,
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub status: MessageStatus,
+    #[serde(default)]
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub error_code: Option<String>,
+}
+
+/// Versión por guardar; un fallo conserva el texto visible y su código localizable.
+pub enum AnswerStatus<'a> {
+    Complete,
+    Stopped,
+    Failed(&'a str),
+}
+
+/// Efecto confirmado o incierto que pudo dejar una versión de la respuesta.
+pub struct ChatEffect {
+    pub action: String,
+    pub confirmed: bool,
+}
+
+/// Pregunta, última versión, efectos de todos sus intentos y contexto anterior para el modelo.
+pub struct AnswerContext {
+    pub question: Message,
+    pub latest: Option<Message>,
+    pub history: Vec<Message>,
+    pub effects: Vec<ChatEffect>,
+}
+
+/// Origen de una coincidencia léxica. Sin mensaje, la coincidencia es por el título.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ConversationMatch {
+    pub conversation_id: String,
+    pub title: String,
+    pub message_id: Option<String>,
+    pub ordinal: Option<u32>,
 }
 
 /// What deleting a conversation does with the tasks it originated (DATA-01).
@@ -63,6 +113,13 @@ pub trait ConversationRepository: Send + Sync {
     async fn create_conversation(&self, title: &str) -> Result<Conversation, RepositoryError>;
     /// Pinned first, then newest first.
     async fn list_conversations(&self) -> Result<Vec<Conversation>, RepositoryError>;
+    /// Guarda el título recortado (1 a 200 caracteres) y devuelve el chat actualizado.
+    /// `InvalidInput` si el título no es válido, `NotFound` si no existe el chat.
+    async fn rename_conversation(
+        &self,
+        conversation_id: &str,
+        title: &str,
+    ) -> Result<Conversation, RepositoryError>;
     /// Pins or unpins a conversation and returns it; NotFound if it does not exist.
     async fn set_conversation_pinned(
         &self,
@@ -85,6 +142,13 @@ pub trait ConversationRepository: Send + Sync {
     ) -> Result<Conversation, RepositoryError>;
     /// Messages by ascending ordinal; `NotFound` if the conversation does not exist.
     async fn messages(&self, conversation_id: &str) -> Result<Vec<Message>, RepositoryError>;
+    /// Reads at most `limit` latest messages of the chat in ascending ordinal order.
+    /// Zero returns an empty list; a nonexistent conversation returns `NotFound`.
+    async fn recent_messages(
+        &self,
+        conversation_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Message>, RepositoryError>;
     /// Assigns the next ordinal atomically.
     async fn append_message(
         &self,

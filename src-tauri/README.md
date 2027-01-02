@@ -6,7 +6,12 @@
 también abre el panel y la ventana de [Workflows](../Docs/WORKFLOWS.md), y permite
 mover el avatar.
 
-Los atajos aceptan las combinaciones de Tauri (`⌘` en lugar de `Ctrl` en macOS):
+Los tres atajos se cambian en **Ajustes > General > Atajos de teclado** y se guardan en
+`shortcuts.json`, en el directorio de datos. Rige la variable de entorno; si no está, lo guardado
+y, si no, el valor de fábrica. Un valor vacío deja la acción sin atajo. Los comandos y el registro
+viven en `src/shortcuts.rs`; el agente no puede cambiarlos.
+
+Las variables aceptan las combinaciones de Tauri (`⌘` en lugar de `Ctrl` en macOS):
 
 | Variable | Por defecto | Qué hace |
 |---|---|---|

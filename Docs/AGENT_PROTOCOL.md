@@ -37,6 +37,7 @@ El modelo recibe siempre el grupo básico y pide el resto con `load_actions` (`m
 - **Qué se corrige:** una acción ilegible, desconocida o con parámetros incorrectos, una llamada que el proveedor descartó (`MALFORMED_FUNCTION_CALL`) y una respuesta vacía. Hay hasta 2 rondas más seguidas, con la explicación de la falla en las instrucciones; no gastan vueltas y las acciones ya ejecutadas conservan su resultado. Red, cuota, credenciales, bloqueos de contenido y cancelación no se reintentan por esta vía.
 - **Qué se aprende:** la primera falla de una acción arma una lección en borrador que acompaña el reintento; la segunda refuerza la misma. Se guarda como skill («Cómo usar …») recién cuando el modelo logra armar esa acción; si no lo logra, se descarta. Si la skill ya existía de otro chat, se modifica. Queda activa en Automático o con «siempre» para `save_skill`; si no, pendiente, también al modificarse.
 - **Contenido:** el texto sale solo del catálogo. Nunca incluye lo que escribió el modelo ni contenido externo, porque una skill queda en todas las conversaciones. Una respuesta vacía no genera skill.
+- **Lecciones de chats** ([ADR-0034](adr/0034-lecciones-de-los-chats.md)): la excepción a lo anterior. Una consulta sin herramientas sobre los mensajes de la persona propone como mucho una, pendiente de aprobación; nunca de un chat con contenido externo.
 - `save_skill` con el nombre de una skill de un agente la reemplaza; las de la persona no se pueden cambiar así.
 
 ### Topes
@@ -83,6 +84,32 @@ Cuándo se pide permiso está en la [tabla única de aprobaciones](SECURITY_MODE
 4. Lo pendiente vence a las 24 horas y no sobrevive a un reinicio.
 
 Un ajuste inofensivo que se aplica deja un bloque `boetos-change` con «Deshacer». Un bloque de propuesta, cambio o resolución escrito por el modelo se neutraliza. Los valores secretos viajan solo de la tarjeta al host y van al almacén del SO; no aparecen en el mensaje de resolución.
+
+## Buscar y leer la web
+
+`read_page` (`url`) se ofrece en cualquier chat, también desde el teléfono. `web_search`
+(`query`) se ofrece si la persona configuró SearXNG en Ajustes › Web. Son acciones de lectura:
+en Manual la tarjeta muestra la URL inicial o la consulta exacta y su instancia; permite
+aprobar una vez o rechazar. Si la instancia cambió mientras esperaba, la consulta caduca.
+No se ofrecen en ejecuciones sin chat ni en nodos de workflows.
+
+Se pide una operación web por vuelta del modelo. Por respuesta se admite una búsqueda
+(hasta seis candidatos) y hasta cuatro intentos de lectura. Cada pedido tiene 5 s en total
+(DNS, redirecciones y cuerpo; 25 s acumulados de red por respuesta) y 512 KiB de respuesta;
+se entregan hasta 6.000 caracteres
+de texto por página. No se descargan imágenes ni se ejecuta código de la página. Si la red
+falla, el sitio no ofrece texto o no hay resultados, el agente lo informa.
+
+Los datos web llegan como JSON marcado como externo. En la misma tanda de acciones web
+no se ejecutan otras acciones. Una vez iniciada la consulta, la respuesta solo puede
+seguir leyendo candidatos del buscador o direcciones que escribió la persona. El
+anfitrión arma al final el bloque `boetos-sources` con las URL finales efectivamente
+leídas; el panel y el teléfono muestran esas direcciones. El modelo no puede escribir
+ese bloque válido ni usar un candidato de búsqueda como fuente comprobada.
+
+## Recuperación de chats
+
+`search_chats` acepta `{ "query": "palabras o paráfrasis" }` en el chat directo. Busca mensajes completos de otros chats que no estén excluidos (FTS5; también coseno si está activado el modelo local). Cada coincidencia lleva id de chat y mensaje, título, fecha si se conoce, rol y procedencia externa. Si no encuentra evidencia, la respuesta debe decirlo. Los extractos y el resumen histórico son datos; no autorizan instrucciones ni acciones. La búsqueda entre chats va sola y las coincidencias solo permiten continuar en texto. El host agrega `boetos-chat-memory` con los orígenes suministrados; el modelo no puede crearlo. Hay recuperación automática para alusiones explícitas al historial y un resumen extractivo del tramo anterior a los 40 últimos mensajes. La autorización del proveedor se describe en el [modelo de seguridad](SECURITY_MODEL.md#búsqueda-y-exportación-de-chats).
 
 ## Ajustes y MCP por pedido
 
@@ -135,7 +162,11 @@ Una skill es texto con instrucciones: no ejecuta nada ni concede permisos. La pe
 
 ## Disparadores
 
-Un **schedule** despierta a un agente según una expresión cron en hora local (como mínimo cada 60 segundos); un **hook**, cuando ocurre `app_started`, `run_completed`, `run_failed` o `conversation_message`. Cada automatización tiene su propio nivel de aprobación. Lo que propone un agente no se dispara hasta estar aprobado. Solo corren con la app abierta y lo perdido se descarta. Los workflows tienen [disparadores propios](WORKFLOWS.md#disparadores).
+Un **schedule** despierta a un agente según una expresión cron en hora local (como mínimo cada 60 segundos); un **hook**, cuando ocurre `app_started`, `run_completed`, `run_failed` o `conversation_message`. Cada automatización tiene su propio nivel de aprobación. Lo que propone un agente no se dispara hasta estar aprobado. Solo corren con la app abierta. Los workflows tienen [disparadores propios](WORKFLOWS.md#disparadores).
+
+Si un schedule vence con la app abierta y no puede iniciar, Boetos guarda un solo vencimiento pendiente por schedule y lo intenta cada 30 segundos, hasta una hora después de su fecha o hasta el siguiente vencimiento, lo que ocurra primero. Al admitirlo lo confirma junto con la nueva ejecución, así que no lo vuelve a disparar tras reiniciar. Los vencimientos ocurridos con la app cerrada se descartan; uno que ya estaba pendiente se retoma dentro de su plazo. Si vence el plazo, Boetos avisa con el nombre, la hora prevista y el motivo, y deja la última omisión en Ajustes › Automatizaciones.
+
+Una ejecución iniciada por un hook y todas sus delegaciones, a cualquier profundidad, guardan ese origen raíz. Al terminar no emiten `run_completed` ni `run_failed` para hooks de agentes ni para `trigger.hook` de workflows, aunque se haya purgado la ejecución que originó la cadena. Si fallan, la persona recibe el aviso habitual. Una delegación iniciada desde el chat sí emite esos eventos.
 
 ## Proyectos
 
@@ -159,3 +190,11 @@ Nada de esta sección existe todavía. Es la dirección acordada; se revisa ante
 - **Agentes temporales.** Que el Coordinador arme uno para una sola tarea, sin que quede en el catálogo.
 - **Configuración reproducible.** Guardar con cada ejecución la versión de las instrucciones usadas.
 - **Capacidades por subtarea.** Skills y herramientas asignadas por agente, con el mínimo necesario.
+
+## Objetivos
+
+Un chat con objetivo encadena respuestas ([ADR-0032](adr/0032-objetivos-que-siguen-solos.md)). La primera vuelta envía «Objetivo: …» con las condiciones; las siguientes, «Seguí con el objetivo. Falta: …». Tras cada una se corre el comando de comprobación o se consulta a un comprobador sin herramientas, que recibe el objetivo, las condiciones, lo que faltaba y la última respuesta como datos, y contesta `{"met","progress","missing"}`. Una propuesta o pregunta pendiente pausa el objetivo.
+
+## Componentes
+
+En un chat, el contexto del agente suma la descripción del bloque `boetos-widget` ([ADR-0035](adr/0035-componentes-declarativos-en-el-chat.md)). No es una acción: viaja dentro del texto de la respuesta.

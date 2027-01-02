@@ -6,6 +6,7 @@
 //! guardan por un [`DeviceStore`].
 
 mod client;
+mod contact;
 mod pairing;
 mod protocol;
 mod server;
@@ -13,9 +14,15 @@ mod server;
 use iroh::endpoint::presets;
 
 pub use client::{Client, ClientError};
+pub use contact::{
+    Book, BookStore, Contact, Contacts, Delivery, Entry, Envelope, Linking, MAX_CONTACT_TEXT,
+    MAX_OPTIONS, PER_HOUR,
+};
 pub use pairing::{Offer, OfferError, pairing_code};
 pub use protocol::{
-    ChatSummary, MAX_TEXT_BYTES, Overview, ProjectSummary, Reminder, RemoteMessage, ThemeSummary,
+    ChatCursor, ChatSummary, GoalSummary, MAX_FRAME, MAX_SEND_IMAGE_CHARS, MAX_SEND_IMAGES,
+    MAX_TEXT_BYTES, MessagePage, Overview, ProjectSummary, Reminder, RemoteMessage,
+    RemoteMessageStatus, ThemeSummary,
 };
 pub use server::{Device, DeviceStore, PairingStatus, Progress, RemoteHost, Server};
 

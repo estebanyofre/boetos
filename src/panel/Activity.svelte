@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
+  import Reminders from './Reminders.svelte';
   import { locale, lookup, t } from '../shared/i18n.svelte';
   import type { ProfilesView, RunStepView, RunView } from '../shared/ipc.generated';
   import { act, clock, orchestra, runSteps, startOrchestra, tokens } from './orchestra.svelte';
@@ -56,6 +57,8 @@
       disabled={!goal.trim() || !agents.length} />
   </form>
   {#if orchestra.error}<p role="alert">{lookup(`orchestra.${orchestra.error}`, {}, t('profiles.error'))}</p>{/if}
+
+  <Reminders />
 
   {#each [{ key: 'live', list: live, title: t('activity.live') }, { key: 'recent', list: recent, title: t('activity.recent') }] as group (group.key)}
     <h2>{group.title} <small>{group.list.length}</small></h2>

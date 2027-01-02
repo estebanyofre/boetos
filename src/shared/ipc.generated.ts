@@ -80,7 +80,7 @@ export type ChatFragment = { text: string,
  * Solo si la respuesta falló: el motivo técnico, sin contenido de la conversación.
  */
 detail?: string, };
-export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, };
+export type SkillAction = { "action": "list" } | { "action": "install", name: string, instructions: string, } | { "action": "approve", id: string, } | { "action": "remove", id: string, } | { "action": "edit", id: string, instructions: string, } | { "action": "revert", id: string, version: number, } | { "action": "restore", id: string, };
 export type RemoteAction = { "action": "get" } | { "action": "enable", enabled: boolean, } | { "action": "pair" } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel_pairing" } | { "action": "forget", id: string, } | { "action": "reset_level", chat: string, };
 export type RemoteView = { enabled: boolean,
 /**
@@ -165,7 +165,11 @@ origin: string,
 /**
  * Sin aprobar no se inyecta en ningún contexto.
  */
-approved: boolean, };
+approved: boolean, archived: boolean,
+/**
+ * Textos anteriores, del más nuevo al más viejo.
+ */
+versions: Array<SkillVersionView>, };
 export type AgentView = { id: string, name: string, role: string, system_prompt: string, model: string, max_steps: number, can_delegate: boolean,
 /**
  * Perfil con el que corre; vacío, ninguno.
@@ -202,7 +206,81 @@ max_tokens: number,
  * De 7 a 3650; `null` conserva todo.
  */
 keep_days: number | null, };
-export type HistoryCountView = { tasks: number, runs: number, tool_calls: number, workflow_runs: number, };
+export type HistoryCountView = { tasks: number, runs: number, tool_calls: number, workflow_runs: number, reminders: number, };
+export type ReminderView = { id: number, text: string,
+/**
+ * Cuándo sonaba o va a sonar, en segundos Unix.
+ */
+at: number,
+/**
+ * Su hora pasó sin que se pudiera avisar.
+ */
+lost: boolean, };
+export type ComputerWindowView = { program: string, title: string, };
+export type ComputerLogView = {
+/**
+ * Segundos Unix.
+ */
+at: number, program: string, what: string, result: string, };
+export type ComputerView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean, programs: Array<string>, open: Array<ComputerWindowView>, log: Array<ComputerLogView>, };
+export type BrowserAction = { "action": "get" } | { "action": "set_enabled", enabled: boolean, } | { "action": "show" } | { "action": "forget", origin: string, };
+export type BrowserLoginView = { origin: string, user: string, };
+export type BrowserView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean,
+/**
+ * Sitios con clave guardada; la clave no se puede volver a ver.
+ */
+logins: Array<BrowserLoginView>, };
+export type ContactAction = { "action": "get" } | { "action": "invite", name: string, } | { "action": "join", name: string, invite: string, } | { "action": "confirm", code: string, accept: boolean, } | { "action": "cancel" } | { "action": "permit", id: string, messages: boolean, schedule: boolean, } | { "action": "send", id: string, text: string, options: Array<string>, } | { "action": "reply", id: string, request: string, choice: number | null, } | { "action": "remove", id: string, forget: boolean, };
+export type ContactView = { id: string, name: string, linked: boolean, can_message: boolean, can_schedule: boolean, };
+export type ContactMessageView = { contact: string, id: string, outgoing: boolean,
+/**
+ * Segundos Unix.
+ */
+at: number, text: string, options: Array<string>, reply_to: string | null, choice: number | null,
+/**
+ * `pending`, `delivered`, `received` o `refused`.
+ */
+delivery: string, reason: string, };
+export type ContactsView = { name: string,
+/**
+ * `idle`, `invited`, `confirm`, `waiting` o `failed`.
+ */
+state: string, invite: string,
+/**
+ * Nombre de quien quiere vincularse, si se sabe.
+ */
+peer: string, code: string, contacts: Array<ContactView>, messages: Array<ContactMessageView>, };
+export type ObservedView = {
+/**
+ * Segundos Unix.
+ */
+at: number, program: string, title: string, text: string, };
+export type ObserveProposalView = { key: string,
+/**
+ * `sequence` o `request`.
+ */
+kind: string, steps: Array<string>, times: number, when: number[], };
+export type ObserveView = {
+/**
+ * `false` fuera de Windows.
+ */
+supported: boolean, enabled: boolean, paused: boolean, screen_text: boolean, excluded: Array<string>,
+/**
+ * Lo último anotado, del más nuevo al más viejo.
+ */
+recorded: Array<ObservedView>,
+/**
+ * Cuántas anotaciones hay en total.
+ */
+total: number, proposals: Array<ObserveProposalView>, };
 export type RunStepView = { ordinal: number, kind: string, text: string, created_at: number, };
 export type TriggerView = { id: string, kind: string, name: string, agent_id: string, agent_name: string, prompt: string,
 /**
@@ -212,7 +290,11 @@ cron: string | null,
 /**
  * Con qué nivel de aprobación corre.
  */
-approval: ApprovalLevel, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null, };
+approval: ApprovalLevel, event: string | null, enabled: boolean, approved: boolean, origin: string, next_run_at: number | null, last_run_at: number | null,
+/**
+ * Hora Unix y motivo del último schedule omitido, si hubo uno.
+ */
+last_skip_at: number | null, last_skip_reason: string | null, };
 export type CronPreview = {
 /**
  * Se pudo leer (5 o 6 campos válidos).
@@ -284,11 +366,12 @@ export type WorkflowAction = { "action": "list" } | { "action": "get", id: strin
 grant_mcp?: boolean, } | { "action": "activate", id: string, } | { "action": "pause", id: string, } | { "action": "delete", id: string, } | { "action": "describe", id: string, } | { "action": "catalog" } | { "action": "templates" } | { "action": "search", query: string, category: string | null, } | { "action": "validate", definition: Workflow, };
 export type WorkflowSummaryView = { triggers: Array<string>, reads: Array<string>, writes: Array<string>, sends: Array<string>, risk: Risk, cost: string, permissions: Array<string>, };
 export type WorkflowProposalView = { definition: Workflow, summary: WorkflowSummaryView, };
+export type WorkflowLatestRun = { state: RunState, started_at: number, };
 export type WorkflowView = { "kind": "list", workflows: Array<WorkflowSummary>,
 /**
  * Disparadores de la versión vigente, por id de workflow, para la lista.
  */
-triggers: { [key in string]: Array<TriggerDef> }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>,
+triggers: { [key in string]: Array<TriggerDef> }, last_runs: { [key in string]: WorkflowLatestRun }, } | { "kind": "definition", record: WorkflowRecord, } | { "kind": "detail", record: WorkflowRecord, issues: Array<Issue>, summary: WorkflowSummaryView, versions: Array<WorkflowVersionInfo>,
 /**
  * Cambio que propuso el agente y espera en una tarjeta del chat; todavía no se guardó.
  */
@@ -407,7 +490,8 @@ export type Task = { id: string, objective: string, created_at: string,
  * Ascending attempt number. The last attempt determines the task state.
  */
 attempts: Array<Attempt>, };
-export type ActivitySnapshot = { schema_version: number, cursor: number, tasks: Array<Task>, };
+export type TaskHistoryCursor = { created_at: string, id: string, };
+export type ActivitySnapshot = { schema_version: number, cursor: number, tasks: Array<Task>, history_before?: TaskHistoryCursor, };
 export type ActivityEvent = { seq: number, schema_version: number, task_id: string, attempt_id: string, event_type: EventType, state: AttemptState, stage: Stage | null, message_key: string, message_args: JsonValue, created_at: string, };
 export type StreamChunk = { task_id: string, attempt_id: string, text: string, };
 export type TaskIpcError = "request_conflict" | "busy" | "shutting_down" | "not_found" | "invalid_input" | "retry_input_mismatch" | "storage";
@@ -415,6 +499,15 @@ export type CredentialStatus = { saved: boolean, };
 export type CredentialIpcError = "invalid_reference" | "invalid_secret" | "secret_too_long" | "unavailable";
 export type OutputModeSetting = "json_schema" | "json_text";
 export type LanguageSetting = "es" | "en";
+export type FileChangeKind = "created" | "modified" | "deleted";
+export type FileChangeView = { path: string, change: FileChangeKind, folder: boolean, unsaved: boolean, };
+export type FileSetState = "applied" | "undoing" | "undone" | "redoing";
+export type FileSetView = { id: string, state: FileSetState, command: boolean, files: Array<FileChangeView>, };
+export type FileConflictMode = "ask" | "keep" | "overwrite";
+export type FileRestoreView = { set: FileSetView, conflicts: Array<string>, failed: Array<string>, };
+export type ShortcutAction = "panel" | "move" | "talk";
+export type ShortcutSource = "default" | "custom" | "env";
+export type ShortcutView = { action: ShortcutAction, accelerator: string, source: ShortcutSource, registered: boolean, };
 export type AppSettings = {
 /**
  * Identificador estable `[a-z0-9_-]`; también es la referencia de credencial.
@@ -497,12 +590,60 @@ approval: ApprovalLevel,
  */
 project_id: string | null, };
 export type MessageRole = "user" | "assistant" | "system";
+export type MessageStatus = "complete" | "stopped" | "failed";
 export type Message = { id: string, conversation_id: string,
 /**
  * Starts at 1 and grows by one within a conversation.
  */
-ordinal: number, role: MessageRole, content: string, };
+ordinal: number, role: MessageRole, content: string, created_at: string | null, status: MessageStatus, reply_to: string | null, error_code: string | null, };
 export type ConversationIpcError = "invalid_input" | "not_found" | "busy" | "storage";
+export type ChatMemoryView = { excluded: boolean, summary: string | null, };
+export type GoalView = { text: string, conditions: string, command: string, checker: string, max_turns: number, max_minutes: number, max_tokens: number,
+/**
+ * `active`, `paused`, `met`, `stopped` o `cancelled`.
+ */
+state: string, turns: number, seconds: number, tokens: number, note: string, };
+export type BriefingSettings = { enabled: boolean,
+/**
+ * `HH:MM` en la hora local de la PC.
+ */
+time: string,
+/**
+ * De lunes a domingo.
+ */
+days: [boolean, boolean, boolean, boolean, boolean, boolean, boolean], reminders: boolean, chats: boolean, projects: boolean, automations: boolean,
+/**
+ * Tope de tokens de cada resumen.
+ */
+max_tokens: number, };
+export type BriefingPreference = { topic: string, liked: boolean, };
+export type BriefingRequest = { "op": "get" } | { "op": "save", settings: BriefingSettings, } | { "op": "react", topic: string, liked: boolean, } | { "op": "forget", topic: string, } | { "op": "run" };
+export type BriefingView = { settings: BriefingSettings, preferences: Array<BriefingPreference>,
+/**
+ * Tokens del último resumen.
+ */
+tokens: number, };
+export type SkillVersionView = { version: number, instructions: string, };
+export type LessonSettings = {
+/**
+ * Repasar los chats quietos sin que se lo pidan.
+ */
+review: boolean,
+/**
+ * Aprender sin pedir aprobación.
+ */
+auto_approve: boolean,
+/**
+ * Tope diario del repaso.
+ */
+daily_tokens: number, };
+export type LessonRequest = { "op": "get" } | { "op": "save", settings: LessonSettings, } | { "op": "learn", conversation_id: string, } | { "op": "approve", skill: string, } | { "op": "undo", skill: string, previous: number | null, };
+export type LessonView = { settings: LessonSettings,
+/**
+ * Tras `learn`: `saved`, `nothing`, `external` o `failed`.
+ */
+result: string | null, };
+export type ConversationMatch = { conversation_id: string, title: string, message_id: string | null, ordinal: number | null, };
 export type FeedbackIpcError = "invalid_input" | "not_found" | "storage";
 export type CatalogMetricsView = { cases: number, schema_conformance: number | null, invented_confirmed_references: number, repair_rate: number | null, expected_file_coverage: number | null, required_topics_literal: number | null, forbidden_claims_found: number, language_match: number | null, judge_mean: number | null, judge_min: number | null, };
 export type CatalogEntryView = { provider_id: string, model: string, context_window: number, output_mode: OutputModeSetting, prompt_version: string, max_completion_tokens: number,

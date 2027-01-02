@@ -11,7 +11,8 @@
    * fija su `transform-origin` en el propio dibujo.
    */
   import { onDestroy } from 'svelte';
-  import { animation, type AnimationId } from '../avatar/catalog';
+  import type { AnimationId } from '../avatar/catalog';
+  import { t } from '../i18n.svelte';
   import { animatePose } from '../avatar/svg-motion';
   import { motionStyle } from '../motion';
 
@@ -114,7 +115,7 @@
   onDestroy(() => stop());
 </script>
 
-<div bind:this={host} class="theme-character" role="img" aria-label={animation(pose).label}
+<div bind:this={host} class="theme-character" role="img" aria-label={t(`avatar.pose.${pose}.label`)}
   data-pose={pose} style={motionStyle}></div>
 
 <style>

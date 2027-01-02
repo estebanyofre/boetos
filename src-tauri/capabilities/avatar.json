@@ -9,6 +9,7 @@
     "allow-get-shell-snapshot",
     "allow-workflow-waiting",
     "allow-get-active-theme",
+    "allow-get-language",
     "allow-set-avatar-hit-mask",
     "allow-begin-gesture",
     "allow-show-avatar-menu",

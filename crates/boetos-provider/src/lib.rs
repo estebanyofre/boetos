@@ -17,6 +17,7 @@ mod openai;
 mod prompt;
 mod recorded;
 mod sse;
+pub mod web;
 
 use std::{fmt, time::Instant};
 
@@ -25,8 +26,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use chat::{
-    ChatDiagnostic, ChatMessage, ChatReply, ChatRole, ChatTurn, Effort, ToolCall, ToolSpec, chat,
-    chat_bounded, chat_diagnosed, chat_with_tools, supports_tools,
+    ChatDiagnostic, ChatImage, ChatMessage, ChatReply, ChatRole, ChatTurn, Effort, ToolCall,
+    ToolSpec, chat, chat_bounded, chat_diagnosed, chat_with_tools, supports_tools,
 };
 pub use coordinator::{
     AgentCall, AgentExecutor, CallKind, CallMetrics, ReviewConfig, ReviewCoordinator, ReviewError,
@@ -35,7 +36,7 @@ pub use coordinator::{
 pub use judge::{
     JUDGE_PROMPT_VERSION, JudgeInput, JudgeProvider, Judgement, RecordedJudge, parse_judgement,
 };
-pub use models::{ModelEntry, ProviderKind, list_models};
+pub use models::{ModelEntry, ProviderKind, list_models, vision_support};
 pub use openai::{OpenAiCompatible, OpenAiConfig};
 pub use prompt::PROMPT_VERSION;
 pub use recorded::{RecordedProvider, Recording, RecordingStep, RecordingTurn};

@@ -1,7 +1,10 @@
 use boetos_tasks::SqliteRepository;
 use boetos_workflows::{
-    SaveWorkflow, Workflow, WorkflowOrigin, WorkflowStore,
-    engine::{RunRecord, RunState, RunStore, StepRecord, StepState},
+    SaveWorkflow, Workflow, WorkflowOrigin, WorkflowStatus, WorkflowStore,
+    engine::{
+        RunRecord, RunState, RunStore, StepRecord, StepState,
+        scheduler::{PollState, SchedulerStore, TriggerState},
+    },
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -53,6 +56,71 @@ fn run(id: &str, workflow: &str, state: RunState, started_at: u64) -> RunRecord 
         tokens: 0,
         resumed_from: None,
     }
+}
+
+/// La inserción y el consumo del pendiente se revierten juntos con cualquier error.
+#[tokio::test]
+async fn scheduled_workflow_admission_survives_a_failed_insert_and_a_restart() {
+    let (_dir, repo, path) = open_with(&["wf"]).await;
+    repo.set_status("wf", WorkflowStatus::Approved, 2)
+        .await
+        .unwrap();
+    repo.set_status("wf", WorkflowStatus::Active, 3)
+        .await
+        .unwrap();
+    repo.save_trigger(
+        "wf",
+        "t",
+        &TriggerState {
+            version: 1,
+            next_fire_at: Some(180),
+            last_measurement_at: None,
+            measurements: 0,
+            last_error: None,
+            poll: PollState::default(),
+            pending_at: Some(120),
+            pending_until: Some(180),
+            pending_reason: None,
+            last_skip_at: None,
+            last_skip_reason: None,
+        },
+    )
+    .await
+    .unwrap();
+    {
+        let sql = Connection::open(&path).unwrap();
+        sql.execute_batch(
+            "CREATE TRIGGER abort_run BEFORE INSERT ON workflow_run
+            BEGIN SELECT RAISE(ABORT,'prueba'); END;",
+        )
+        .unwrap();
+        assert!(
+            repo.admit_trigger(&repo, &run("fallo", "wf", RunState::Running, 120), "t", 120)
+                .await
+                .is_err()
+        );
+        sql.execute_batch("DROP TRIGGER abort_run;").unwrap();
+    }
+    drop(repo);
+    let repo = SqliteRepository::open(&path).await.unwrap();
+    let pending = repo.load_trigger("wf", "t").await.unwrap().unwrap();
+    assert_eq!(pending.pending_at, Some(120));
+    let one = run("uno", "wf", RunState::Running, 130);
+    let two = run("dos", "wf", RunState::Running, 131);
+    let (one, two) = tokio::join!(
+        repo.admit_trigger(&repo, &one, "t", 120),
+        repo.admit_trigger(&repo, &two, "t", 120)
+    );
+    assert_ne!(one.unwrap(), two.unwrap());
+    assert_eq!(repo.list_runs("wf", 10).await.unwrap().len(), 1);
+    assert_eq!(
+        repo.load_trigger("wf", "t")
+            .await
+            .unwrap()
+            .unwrap()
+            .pending_at,
+        None
+    );
 }
 
 fn step(run_id: &str, seq: u32, path: &str) -> StepRecord {
@@ -148,6 +216,12 @@ async fn runs_list_newest_first_and_respect_the_limit() {
         .map(|r| r.id)
         .collect();
     assert_eq!(ids, ["r2", "r3"]);
+    RunStore::create_run(&repo, &run("same-second", "wf", RunState::Failed, 30))
+        .await
+        .unwrap();
+    let latest = repo.latest_run_states().await.unwrap();
+    assert_eq!(latest["wf"], (RunState::Failed, 30));
+    assert_eq!(latest["otro"], (RunState::Completed, 99));
 }
 
 #[tokio::test]
@@ -201,6 +275,51 @@ async fn usage_counts_real_runs_only_inside_the_window() {
     }
     let usage = repo.usage_since("wf", 50).await.unwrap();
     assert_eq!((usage.runs, usage.tokens), (1, 10));
+}
+
+#[tokio::test]
+async fn reservations_survive_reopen_and_meter_the_time_of_the_call() {
+    use boetos_workflows::engine::TokenRequest;
+
+    let (_dir, repo, path) = open_with(&["wf"]).await;
+    let mut paused = run("long", "wf", RunState::WaitingForHuman, 1);
+    paused.tokens = 3;
+    RunStore::create_run(&repo, &paused).await.unwrap();
+    let next = run("next", "wf", RunState::Running, 100_000);
+    RunStore::create_run(&repo, &next).await.unwrap();
+    let request = TokenRequest {
+        key: "first".into(),
+        run_id: paused.id.clone(),
+        at: 100_000,
+        input: 5,
+        max_output: 30,
+        min_output: 1,
+        run_limit: 50,
+        daily_limit: 50,
+    };
+    assert_eq!(
+        repo.reserve_tokens(request.clone()).await.unwrap().unwrap(),
+        30
+    );
+    assert_eq!(repo.usage_since("wf", 10_000).await.unwrap().tokens, 35);
+    drop(repo);
+
+    let repo = SqliteRepository::open(path).await.unwrap();
+    let another = TokenRequest {
+        key: "second".into(),
+        run_id: next.id.clone(),
+        ..request
+    };
+    assert_eq!(repo.reserve_tokens(another).await.unwrap().unwrap(), 10);
+    assert_eq!(repo.usage_since("wf", 10_000).await.unwrap().tokens, 50);
+    assert_eq!(repo.usage_since("wf", 100_001).await.unwrap().tokens, 0);
+    paused.state = RunState::Cancelled;
+    repo.update_run(&paused).await.unwrap();
+    assert_eq!(repo.get_run(&paused.id).await.unwrap().unwrap().tokens, 38);
+    repo.settle_tokens("second", 7).await.unwrap();
+    repo.settle_tokens("second", 7).await.unwrap();
+    assert_eq!(repo.usage_since("wf", 10_000).await.unwrap().tokens, 42);
+    assert_eq!(repo.get_run(&next.id).await.unwrap().unwrap().tokens, 7);
 }
 
 #[tokio::test]

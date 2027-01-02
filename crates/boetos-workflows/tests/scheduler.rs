@@ -67,8 +67,14 @@ impl NodeHost for Host {
         Ok(())
     }
 
-    async fn llm(&self, _key: &str, _request: LlmRequest) -> Result<LlmReply, String> {
-        Err("sin modelo en las pruebas".into())
+    async fn llm(
+        &self,
+        _key: &str,
+        _request: LlmRequest,
+    ) -> Result<LlmReply, boetos_workflows::engine::LlmFailure> {
+        Err(boetos_workflows::engine::LlmFailure::NotSent(
+            "sin modelo en las pruebas".into(),
+        ))
     }
 
     async fn mcp_call(
@@ -382,6 +388,95 @@ async fn an_interval_waits_one_period_and_then_counts_from_the_last_run() {
     // Tras una hora apagado vuelve a disparar una sola vez, no sesenta.
     h.tick(start + HOUR).await;
     assert_eq!(h.runs_of("cada_minuto").await.len(), 2);
+}
+
+/// Consume el único cupo horario con un hook a `at` (segundos Unix).
+async fn occupy_hourly_slot(h: &Harness, at: u64) {
+    h.add(
+        "cupo",
+        json!([{"id": "h", "type": "trigger.hook", "params": {"event": "app_started"}}]),
+        json!([notify("n", "cupo")]),
+        json!([]),
+    )
+    .await;
+    h.activate("cupo").await;
+    h.clock.store(at, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        h.scheduler
+            .hook("app_started", None, "", &[])
+            .await
+            .unwrap(),
+        1
+    );
+    h.settle().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cron_retries_its_pending_occurrence_when_the_hourly_cap_frees_up() {
+    let h = Harness::new(SchedulerConfig {
+        runs_per_hour: 1,
+        ..SchedulerConfig::default()
+    });
+    let due = nine_am();
+    occupy_hourly_slot(&h, due - HOUR + 10).await;
+    h.add(
+        "diario",
+        json!([{"id": "t", "type": "trigger.schedule", "params": {"cron": "0 9 * * *", "catchup": "skip"}}]),
+        json!([notify("n", "diario")]),
+        json!([]),
+    ).await;
+    h.activate("diario").await;
+    h.tick(due - 30).await;
+    h.tick(due).await;
+    let pending = h.cursor("diario", "t").await.unwrap();
+    assert_eq!(pending.pending_at, Some(due));
+    assert_eq!(pending.pending_reason.as_deref(), Some("hour_limit"));
+    assert!(h.runs_of("diario").await.is_empty());
+
+    h.tick(due + 10).await;
+    h.tick(due + 20).await;
+    assert_eq!(scheduled(&h.runs_of("diario").await), [due]);
+    assert_eq!(h.cursor("diario", "t").await.unwrap().pending_at, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interval_reports_the_expired_occurrence_and_keeps_only_the_next_one() {
+    let mut h = Harness::new(SchedulerConfig {
+        runs_per_hour: 1,
+        ..SchedulerConfig::default()
+    });
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&log);
+    h.scheduler = h
+        .scheduler
+        .clone()
+        .on_schedule_missed(move |name, at, reason| {
+            seen.lock()
+                .unwrap()
+                .push((name.to_owned(), at, reason.to_owned()));
+        });
+    let start = nine_am();
+    occupy_hourly_slot(&h, start).await;
+    h.add(
+        "intervalo",
+        json!([{"id": "i", "type": "trigger.interval", "params": {"every": "1m"}}]),
+        json!([notify("n", "intervalo")]),
+        json!([]),
+    )
+    .await;
+    h.activate("intervalo").await;
+    h.tick(start).await;
+    h.tick(start + MINUTE).await;
+    h.tick(start + 2 * MINUTE).await;
+    h.tick(start + 2 * MINUTE + 10).await;
+    let cursor = h.cursor("intervalo", "i").await.unwrap();
+    assert_eq!(cursor.last_skip_at, Some(start + MINUTE));
+    assert_eq!(cursor.pending_at, Some(start + 2 * MINUTE));
+    assert_eq!(
+        log.lock().unwrap().as_slice(),
+        &[("intervalo · i".into(), start + MINUTE, "hour_limit".into())]
+    );
+    assert!(h.runs_of("intervalo").await.is_empty());
 }
 
 /// El caso del correo: la sonda lee un contador del estado y solo avisa si cambió.
@@ -1049,6 +1144,101 @@ async fn a_file_watch_event_fires_and_its_spec_is_listed_for_the_watcher() {
         .await
         .unwrap();
     assert_eq!(outcome, FireOutcome::NotFound);
+}
+
+/// Un evento bloqueado por tope se puede retener; uno de un workflow pausado ya no corresponde.
+#[tokio::test(start_paused = true)]
+async fn a_file_watch_distinguishes_capacity_from_an_inactive_workflow() {
+    let h = Harness::new(SchedulerConfig {
+        runs_per_hour: 1,
+        ..SchedulerConfig::default()
+    });
+    save_definition(&h, json!({
+        "schema": "boetos.workflow/v1", "id": "vigia", "name": "Vigía",
+        "permissions": {"fs": {"read": ["C:/vigilada"], "write": []}},
+        "triggers": [{"id": "carpeta", "type": "trigger.file_watch", "params": {"path": "C:/vigilada"}}],
+        "nodes": [notify("avisar", "cambió")], "edges": []
+    })).await;
+    h.activate("vigia").await;
+    let spec = h.scheduler.watch_triggers().await.unwrap().remove(0);
+    assert_eq!(
+        h.scheduler
+            .file_watch_for(&spec, "created", "C:/vigilada/primero.txt")
+            .await
+            .unwrap(),
+        FireOutcome::Fired
+    );
+    h.settle().await;
+    let without_capacity = h
+        .scheduler
+        .file_watch_for(&spec, "created", "C:/vigilada/otro.txt")
+        .await
+        .unwrap();
+    h.scheduler.set_paused(true).await.unwrap();
+    assert_eq!(
+        h.scheduler
+            .file_watch_for(&spec, "created", "C:/vigilada/otro.txt")
+            .await
+            .unwrap(),
+        FireOutcome::Paused
+    );
+    h.scheduler.set_paused(false).await.unwrap();
+    h.scheduler
+        .set_status("vigia", WorkflowStatus::Paused, 4)
+        .await
+        .unwrap();
+    let inactive = h
+        .scheduler
+        .file_watch_for(&spec, "created", "C:/vigilada/otro.txt")
+        .await
+        .unwrap();
+    assert_eq!(without_capacity, FireOutcome::AtCapacity);
+    assert_eq!(inactive, FireOutcome::Skipped);
+    assert_eq!(h.runs_of("vigia").await.len(), 1);
+}
+
+/// Aunque sobre cupo global, `single` rechaza una segunda admisión hasta que termine la primera.
+#[tokio::test]
+async fn a_file_watch_reports_workflow_concurrency_before_claiming_it_fired() {
+    let h = Harness::new(SchedulerConfig::default());
+    save_definition(&h, json!({
+        "schema": "boetos.workflow/v1", "id": "vigia", "name": "Vigía",
+        "permissions": {"fs": {"read": ["C:/vigilada"], "write": []}},
+        "triggers": [{"id": "carpeta", "type": "trigger.file_watch", "params": {"path": "C:/vigilada"}}],
+        "nodes": [{"id": "espera", "type": "flow.wait_for_event", "params": {"event":"run_completed", "timeout":"1m"}}],
+        "edges": []
+    })).await;
+    h.activate("vigia").await;
+    let (event, a, b) = ("created", "C:/vigilada/a.txt", "C:/vigilada/b.txt");
+    assert_eq!(
+        h.scheduler
+            .file_watch("vigia", "carpeta", event, a)
+            .await
+            .unwrap(),
+        FireOutcome::Fired
+    );
+    assert_eq!(
+        h.scheduler
+            .file_watch("vigia", "carpeta", event, b)
+            .await
+            .unwrap(),
+        FireOutcome::AtCapacity
+    );
+    let runs = h.runs_of("vigia").await;
+    assert_eq!(runs.len(), 1);
+    assert!(h.engine.cancel(&runs[0].id).await);
+    h.settle().await;
+    assert_eq!(
+        h.scheduler
+            .file_watch("vigia", "carpeta", event, b)
+            .await
+            .unwrap(),
+        FireOutcome::Fired
+    );
+    let runs = h.runs_of("vigia").await;
+    assert_eq!(runs.len(), 2);
+    assert!(h.engine.cancel(&runs[0].id).await);
+    h.settle().await;
 }
 
 #[tokio::test]

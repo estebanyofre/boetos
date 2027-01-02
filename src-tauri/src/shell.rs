@@ -16,14 +16,13 @@ use tauri::{
     menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
 };
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::{
-    autostart_ipc, chat_ipc, chatgpt_ipc,
+    autostart_ipc, chat_ipc, chat_memory, chatgpt_ipc,
     contract::{
         AVATAR_LABEL, AVATAR_VANISH_EVENT, AvatarPoint, DEMO_ACTIVITY_EVENT, DemoActivity,
         DemoState, GestureVelocity, HitRegion, PANEL_LABEL, PUSH_TO_TALK_EVENT, SCHEMA_VERSION,
-        ShellSnapshot, WINDOW_VISIBILITY_EVENT, WindowVisibility,
+        ShellSnapshot, ShortcutAction, WINDOW_VISIBILITY_EVENT, WindowVisibility,
     },
     conversation_ipc,
     credential_ipc::{self, DesktopCredentials},
@@ -62,10 +61,6 @@ pub(crate) fn with_audio_policy<'a, R: tauri::Runtime, M: Manager<R>>(
         builder
     }
 }
-const PANEL_SHORTCUT: &str = "CommandOrControl+Shift+Space";
-const MOVE_SHORTCUT: &str = "CommandOrControl+Shift+Alt+Space";
-/// Mantener apretado para dictar (push-to-talk); al soltar, el mensaje se envía.
-const TALK_SHORTCUT: &str = "CommandOrControl+Shift+M";
 /// Destinos del submenú «Mover avatar», en orden; el texto lo da [`label`].
 pub const PLACES: [&str; 6] = [
     "top-left",
@@ -95,6 +90,7 @@ pub(crate) fn label(id: &str) -> Option<Text> {
         SIZES_MENU => Text::AvatarSize,
         "cancel-task" => Text::CancelReview,
         "exit" => Text::Exit,
+        "toggle-observe" => Text::ToggleObserve,
         _ => return None,
     })
 }
@@ -169,9 +165,25 @@ pub fn run() -> tauri::Result<()> {
             review_ipc::prepare_review,
             review_ipc::discard_review_plan,
             conversation_ipc::list_conversations,
+            conversation_ipc::rename_conversation,
+            conversation_ipc::search_conversations,
+            chat_memory::get_chat_memory,
+            chat_memory::set_chat_memory_excluded,
+            chat_memory::chat_embedding_enabled,
+            chat_memory::set_chat_embedding,
+            conversation_ipc::save_conversation_markdown,
             conversation_ipc::get_messages,
             conversation_ipc::create_conversation,
             conversation_ipc::append_message,
+            conversation_ipc::get_chat_image,
+            set_capture_exclusion,
+            crate::chat_ipc::chat_vision,
+            crate::chat_ipc::risk_reviews,
+            crate::goal::goal_get,
+            crate::goal::goal_save,
+            crate::goal::goal_control,
+            crate::briefing::briefing,
+            crate::lessons::lessons,
             conversation_ipc::delete_conversation,
             conversation_ipc::set_conversation_pinned,
             conversation_ipc::set_conversation_approval,
@@ -185,6 +197,7 @@ pub fn run() -> tauri::Result<()> {
             chat_ipc::workflow_list_models,
             chat_ipc::workflow_output_cap,
             chat_ipc::chat_reply,
+            chat_ipc::chat_repeat,
             chat_ipc::chat_cancel,
             picker_ipc::pick_path,
             chatgpt_ipc::chatgpt_get,
@@ -197,6 +210,12 @@ pub fn run() -> tauri::Result<()> {
             crate::remote_ipc::remote_manage,
             autostart_ipc::get_autostart,
             autostart_ipc::set_autostart,
+            crate::shortcuts::get_shortcuts,
+            crate::shortcuts::set_shortcut,
+            crate::shortcuts::capture_shortcut,
+            crate::file_changes_ipc::get_file_changes,
+            crate::file_changes_ipc::get_file_change_diff,
+            crate::file_changes_ipc::restore_file_changes,
             theme_ipc::get_active_theme,
             theme_ipc::theme_manage,
             memory_ipc::memory_manage,
@@ -212,6 +231,16 @@ pub fn run() -> tauri::Result<()> {
             crate::limits_ipc::preview_retention,
             orchestra_ipc::orchestra_manage,
             orchestra_ipc::orchestra_run_steps,
+            orchestra_ipc::reminder_list,
+            orchestra_ipc::reminder_remove,
+            orchestra_ipc::computer_get,
+            orchestra_ipc::computer_set,
+            orchestra_ipc::observe_get,
+            orchestra_ipc::observe_set,
+            orchestra_ipc::observe_dismiss,
+            orchestra_ipc::observe_clear,
+            crate::contacts_ipc::contacts_manage,
+            crate::browser::browser_manage,
             orchestra_ipc::cron_preview,
             crate::local_triggers::workflow_webhook_token,
             crate::local_triggers::workflow_webhook_status,
@@ -367,9 +396,11 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     crate::limits_ipc::setup(app.handle(), Arc::clone(&repository));
     theme_ipc::setup(app.handle())?;
     ui_settings::setup(app.handle())?;
-    log::stage("orquestaci�n", || {
+    log::stage("orquestación", || {
         orchestra_ipc::setup(app.handle(), Arc::clone(&repository))?;
         orchestrator::setup(app.handle(), Arc::clone(&repository))?;
+        crate::briefing::setup(app.handle())?;
+        crate::lessons::setup(app.handle())?;
         crate::workflow_ipc::setup(app.handle(), Arc::clone(&repository))?;
         let host = desktop_host::DesktopHost::setup(app.handle(), Arc::clone(&repository));
         app.state::<orchestrator::Orchestrator>().set_host(host);
@@ -442,42 +473,30 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         build_panel(app.handle())?;
     }
 
-    let panel_shortcut =
-        env::var("BOETOS_PANEL_SHORTCUT").unwrap_or_else(|_| PANEL_SHORTCUT.into());
-    let move_shortcut = env::var("BOETOS_MOVE_SHORTCUT").unwrap_or_else(|_| MOVE_SHORTCUT.into());
-    report(
-        app.global_shortcut()
-            .on_shortcut(panel_shortcut.as_str(), |app, _, event| {
-                if event.state() == ShortcutState::Pressed {
-                    report(open_panel(app));
-                }
-            }),
-    );
-    let talk_shortcut = env::var("BOETOS_TALK_SHORTCUT").unwrap_or_else(|_| TALK_SHORTCUT.into());
-    // Push-to-talk: el panel (aunque esté oculto) empieza a dictar al apretar y envía al soltar.
-    report(
-        app.global_shortcut()
-            .on_shortcut(talk_shortcut.as_str(), |app, _, event| {
-                let pressed = event.state() == ShortcutState::Pressed;
-                report(app.emit_to(
-                    PANEL_LABEL,
-                    PUSH_TO_TALK_EVENT,
-                    serde_json::json!({ "pressed": pressed }),
-                ));
-            }),
-    );
-    report(
-        app.global_shortcut()
-            .on_shortcut(move_shortcut.as_str(), |app, _, event| {
-                if event.state() == ShortcutState::Pressed {
-                    let app_handle = app.clone();
-                    report(app.run_on_main_thread(move || {
-                        report(move_avatar(&app_handle, Destination::Center))
-                    }));
-                }
-            }),
-    );
+    crate::shortcuts::setup(app.handle())?;
     Ok(())
+}
+
+/// Lo que hace cada atajo global al apretarlo y, para dictar, al soltarlo.
+pub(crate) fn shortcut(app: &AppHandle, action: ShortcutAction, pressed: bool) {
+    match action {
+        ShortcutAction::Panel if pressed => report(open_panel(app)),
+        // Push-to-talk: el panel (aunque esté oculto) empieza a dictar al apretar y envía al soltar.
+        ShortcutAction::Talk => report(app.emit_to(
+            PANEL_LABEL,
+            PUSH_TO_TALK_EVENT,
+            serde_json::json!({ "pressed": pressed }),
+        )),
+        ShortcutAction::Move if pressed => {
+            let app_handle = app.clone();
+            report(
+                app.run_on_main_thread(move || {
+                    report(move_avatar(&app_handle, Destination::Center))
+                }),
+            );
+        }
+        _ => {}
+    }
 }
 
 fn env_flag(name: &str) -> bool {
@@ -520,6 +539,8 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     .on_navigation(allow_desktop_navigation)
     .on_page_load(trace_page_load)
     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    // Sin el manejador nativo, la página recibe los archivos que se arrastran (imágenes).
+    .disable_drag_drop_handler()
     // La escucha activa sigue con el panel oculto. Solo lo aplica macOS 14+; en Windows la
     // ventana oculta no se frena (medido en el TK #80).
     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
@@ -544,6 +565,10 @@ fn build_panel(app: &AppHandle) -> tauri::Result<WebviewWindow> {
             report(hide_panel_window(&window));
         }
         WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+            // Sin foco no hay quién capture: los atajos vuelven aunque el panel no avise.
+            if matches!(event, WindowEvent::Focused(false)) {
+                crate::shortcuts::resume(window.app_handle());
+            }
             report(
                 panel_is_visible(&window)
                     .and_then(|visible| set_panel_visibility(&window, visible)),
@@ -620,6 +645,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let places = places_menu(app)?;
     let sizes = size_menu(app)?;
     let status = MenuItem::with_id(app, "demo-status", Text::Review.get(), false, None::<&str>)?;
+    let observe = item(app, "toggle-observe")?;
     let exit = item(app, "exit")?;
     let cancel = MenuItem::with_id(
         app,
@@ -638,6 +664,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &sizes,
             &status,
             &cancel,
+            &observe,
             &PredefinedMenuItem::separator(app)?,
             &exit,
         ],
@@ -804,6 +831,14 @@ fn menu_action(app: &AppHandle, id: &str) -> Result<(), String> {
             });
         }
         "exit" => app.exit(0),
+        "toggle-observe" => {
+            let observer = app.state::<std::sync::Arc<crate::observe::Observer>>();
+            let mut settings = observer.settings();
+            settings.paused = !settings.paused;
+            observer
+                .save_settings(&settings)
+                .map_err(|e| e.to_string())?;
+        }
         _ => {}
     }
     Ok(())
@@ -834,6 +869,28 @@ async fn on_main<T: Send + 'static>(
         .recv()
         .await
         .ok_or_else(|| "El host cerró la ventana".to_owned())?
+}
+
+/// Saca las ventanas de Boetos de las capturas de pantalla mientras dura una, y las repone.
+///
+/// # Errores
+/// `denied` fuera del panel; `unavailable` si el sistema no deja excluirlas: no se captura.
+#[tauri::command]
+fn set_capture_exclusion(
+    window: WebviewWindow,
+    app: AppHandle,
+    active: bool,
+) -> Result<(), &'static str> {
+    if window.label() != PANEL_LABEL {
+        return Err("denied");
+    }
+    let mut done = Ok(());
+    for other in app.webview_windows().values() {
+        if other.set_content_protected(active).is_err() {
+            done = Err("unavailable");
+        }
+    }
+    done
 }
 
 #[tauri::command]

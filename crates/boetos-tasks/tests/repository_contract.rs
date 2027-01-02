@@ -1,7 +1,73 @@
 use boetos_tasks::{
-    AttemptState, EventType, MemoryRepository, RepositoryError, SqliteRepository, Stage,
-    StartTaskInput, TaskResult, TaskStore, Transition,
+    ActivityReader, AttemptState, EventType, MemoryRepository, RepositoryError, SqliteRepository,
+    Stage, StartTaskInput, TaskRepository, TaskResult, TaskStore, Transition,
 };
+
+#[tokio::test]
+async fn sqlite_activity_keeps_an_old_live_task_and_pages_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tasks.sqlite");
+    let store = SqliteRepository::open(&path).await.unwrap();
+    let input = StartTaskInput::new("Synthetic task");
+    let mut ids = Vec::new();
+    for index in 0..(boetos_tasks::TASK_HISTORY_PAGE_SIZE + 12) {
+        let created = store
+            .register(&format!("task-{index}"), &input)
+            .await
+            .unwrap()
+            .ids;
+        store
+            .transition(&created.attempt_id, Transition::Run)
+            .await
+            .unwrap();
+        store
+            .transition(
+                &created.attempt_id,
+                Transition::Complete(TaskResult::summary("Done")),
+            )
+            .await
+            .unwrap();
+        ids.push(created.task_id);
+    }
+    // Give the oldest task a retry and force timestamp ties among the remaining tasks.
+    let sql = rusqlite::Connection::open(path).unwrap();
+    sql.execute("UPDATE task SET created_at = '2026-07-01T00:00:00Z'", [])
+        .unwrap();
+    sql.execute(
+        "UPDATE task SET created_at = '2026-01-01T00:00:00Z' WHERE id = ?",
+        [&ids[0]],
+    )
+    .unwrap();
+    let live = store.retry(&ids[0], &input).await.unwrap();
+    let snapshot = store.snapshot().await.unwrap();
+    assert_eq!(
+        snapshot.tasks.len(),
+        boetos_tasks::TASK_HISTORY_PAGE_SIZE + 1
+    );
+    assert_eq!(snapshot.tasks.last().unwrap().id, ids[0]);
+    assert_eq!(snapshot.tasks.last().unwrap().attempts.len(), 2);
+    assert_eq!(snapshot.cursor, live.event.unwrap().seq);
+    let before = snapshot.history_before.unwrap();
+    // A page still works if the task at its exclusive boundary has been removed.
+    let deletion = store.delete_task(&before.id).await.unwrap();
+    let older = store.task_history_before(before).await.unwrap();
+    assert_eq!(older.tasks.len(), 12);
+    assert_eq!(older.cursor, deletion.seq);
+    assert!(older.history_before.is_none());
+    assert!(
+        older
+            .tasks
+            .windows(2)
+            .all(|pair| pair[0].id > pair[1].id || pair[1].id == ids[0])
+    );
+    let all: std::collections::HashSet<_> = snapshot
+        .tasks
+        .iter()
+        .chain(&older.tasks)
+        .map(|task| &task.id)
+        .collect();
+    assert_eq!(all.len(), ids.len());
+}
 
 #[tokio::test]
 async fn memory_matches_repository_contract() {

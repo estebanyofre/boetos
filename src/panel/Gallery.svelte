@@ -62,7 +62,7 @@
       <label for="gallery-animation">{t('gallery.animation')}</label>
       <select id="gallery-animation" bind:value={selected}>
         {#each animationIds as id (id)}
-          <option value={id}>{animation(id).label}</option>
+          <option value={id}>{t(`avatar.pose.${id}.label`)}</option>
         {/each}
       </select>
       <div class="preview-variants">
@@ -83,12 +83,12 @@
     </div>
     <div class="animation-details">
       <code>{selected}</code>
-      <h2>{item.label}</h2>
-      <p>{item.description}</p>
+      <h2>{t(`avatar.pose.${selected}.label`)}</h2>
+      <p>{t(`avatar.pose.${selected}.description`)}</p>
       <dl>
-        <div><dt>{t('gallery.trigger')}</dt><dd>{item.trigger}</dd></div>
-        <div><dt>{t('gallery.segments')}</dt><dd>{item.segments}</dd></div>
-        <div><dt>{t('gallery.reducedMotion')}</dt><dd>{item.reduced}</dd></div>
+        <div><dt>{t('gallery.trigger')}</dt><dd>{t(`avatar.pose.${selected}.trigger`)}</dd></div>
+        <div><dt>{t('gallery.segments')}</dt><dd>{t(`avatar.pose.${selected}.segments`)}</dd></div>
+        <div><dt>{t('gallery.reducedMotion')}</dt><dd>{t(`avatar.pose.${selected}.reduced`)}</dd></div>
         {#if item.fallback}<div><dt>{t('gallery.fallback')}</dt><dd><code>{item.fallback}</code></dd></div>{/if}
       </dl>
     </div>

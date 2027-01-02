@@ -3,10 +3,12 @@
 //! La persona puede todo lo que puede un agente y además aprobar lo que los
 //! agentes proponen. Los identificadores los genera el host.
 
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use crate::clock::unix_now;
+use crate::contract::{ComputerLogView, ComputerView, ComputerWindowView};
+use crate::contract::{ObserveProposalView, ObserveView, ObservedView};
+use crate::observe::Observer;
+
+use std::sync::Arc;
 
 use boetos_tasks::{
     Agent, AgentDraft, Origin, Project, RepositoryError, Run, RunAuthority, RunSource, RunStep,
@@ -17,7 +19,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use crate::{
     contract::{
         ActionGrantView, AgentInput, AgentView, OrchestraAction, OrchestraView, PANEL_LABEL,
-        ProjectView, RunStepView, RunView, TriggerInput, TriggerView,
+        ProjectView, ReminderView, RunStepView, RunView, TriggerInput, TriggerView,
     },
     orchestrator::Orchestrator,
 };
@@ -54,12 +56,6 @@ fn storage(error: RepositoryError) -> &'static str {
         RepositoryError::RequestConflict => "conflict",
         _ => "storage",
     }
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 fn agent_view(a: Agent) -> AgentView {
@@ -121,6 +117,8 @@ fn trigger_view(t: Trigger) -> TriggerView {
         origin: t.origin.as_str().into(),
         next_run_at: t.next_run_at,
         last_run_at: t.last_run_at,
+        last_skip_at: t.last_skip_at,
+        last_skip_reason: t.last_skip_reason,
     }
 }
 
@@ -221,8 +219,8 @@ impl OrchestraService {
             OrchestraAction::SaveAgent { agent } => {
                 let data = draft(&agent);
                 match agent.id {
-                    Some(id) => self.db.update_agent(id, data, now()).await.map(|_| ()),
-                    None => self.db.create_agent(data, now()).await.map(|_| ()),
+                    Some(id) => self.db.update_agent(id, data, unix_now()).await.map(|_| ()),
+                    None => self.db.create_agent(data, unix_now()).await.map(|_| ()),
                 }
                 .map_err(storage)?;
             }
@@ -231,7 +229,7 @@ impl OrchestraService {
             }
             OrchestraAction::CreateTrigger { trigger } => {
                 self.db
-                    .create_trigger(trigger_draft(trigger)?, Origin::User, now())
+                    .create_trigger(trigger_draft(trigger)?, Origin::User, unix_now())
                     .await
                     .map_err(storage)?;
             }
@@ -241,7 +239,7 @@ impl OrchestraService {
                 approve,
             } => {
                 self.db
-                    .set_trigger(id, enabled, approve, now())
+                    .set_trigger(id, enabled, approve, unix_now())
                     .await
                     .map_err(storage)?;
             }
@@ -268,7 +266,7 @@ impl OrchestraService {
             OrchestraAction::AddProject { name, path } => {
                 let canonical = project_path(&path).ok_or("invalid_path")?;
                 self.db
-                    .create_project(name, display_path(&canonical), now())
+                    .create_project(name, display_path(&canonical), unix_now())
                     .await
                     .map_err(storage)?;
             }
@@ -312,9 +310,7 @@ pub fn cron_preview(
             next: Vec::new(),
         });
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    let now = unix_now();
     let too_frequent = schedule
         .min_gap_secs(now, 64)
         .is_some_and(|gap| gap < boetos_tasks::MIN_INTERVAL_SECS);
@@ -343,6 +339,226 @@ pub async fn orchestra_manage(
 ) -> Reply<OrchestraView> {
     panel(window.label())?;
     service.manage(&engine, request).await
+}
+
+/// Recordatorios pendientes y perdidos.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn reminder_list(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+) -> Reply<Vec<ReminderView>> {
+    panel(window.label())?;
+    Ok(engine
+        .reminders()
+        .await?
+        .into_iter()
+        .map(|r| ReminderView {
+            id: r.id,
+            text: r.text,
+            at: r.at,
+            lost: r.lost,
+        })
+        .collect())
+}
+
+/// Cancela un recordatorio pendiente o descarta uno perdido.
+///
+/// # Errores
+/// `denied` fuera del panel; `not_found` si ya no está; `storage`.
+#[tauri::command]
+pub async fn reminder_remove(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+    id: u32,
+) -> Reply<()> {
+    panel(window.label())?;
+    engine.remove_reminder(id).await
+}
+
+/// Usar la PC: ajustes, ventanas abiertas y registro.
+async fn computer_view(engine: &Orchestrator) -> Reply<ComputerView> {
+    let computer = engine.computer().ok_or("storage")?;
+    tokio::task::spawn_blocking(move || {
+        let settings = computer.settings();
+        let mut open: Vec<ComputerWindowView> = Vec::new();
+        for window in computer.candidates() {
+            if !open.iter().any(|seen| seen.program == window.program) {
+                open.push(ComputerWindowView {
+                    program: window.program,
+                    title: window.title,
+                });
+            }
+        }
+        ComputerView {
+            supported: cfg!(target_os = "windows"),
+            enabled: settings.enabled,
+            programs: settings.programs,
+            open,
+            log: computer
+                .log()
+                .into_iter()
+                .map(|entry| ComputerLogView {
+                    at: entry.at,
+                    program: entry.program,
+                    what: entry.what,
+                    result: entry.result,
+                })
+                .collect(),
+        }
+    })
+    .await
+    .map_err(|_| "storage")
+}
+
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn computer_get(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+) -> Reply<ComputerView> {
+    panel(window.label())?;
+    computer_view(&engine).await
+}
+
+/// Enciende o apaga «Usar la PC» y fija los programas autorizados. Solo la persona, desde el panel.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn computer_set(
+    window: WebviewWindow,
+    engine: State<'_, Orchestrator>,
+    enabled: bool,
+    programs: Vec<String>,
+) -> Reply<ComputerView> {
+    panel(window.label())?;
+    let computer = engine.computer().ok_or("storage")?;
+    computer
+        .save_settings(crate::computer::ComputerSettings { enabled, programs })
+        .map_err(|_| "storage")?;
+    computer_view(&engine).await
+}
+
+/// Los pedidos escritos por la persona en sus chats, sin los excluidos de la memoria.
+async fn asked(engine: &Orchestrator) -> Vec<(u64, String)> {
+    engine.person_requests().await
+}
+
+async fn observe_view(observer: &Arc<Observer>, engine: &Orchestrator) -> Reply<ObserveView> {
+    let asked = asked(engine).await;
+    let observer = Arc::clone(observer);
+    tokio::task::spawn_blocking(move || {
+        let now = crate::clock::unix_now();
+        let settings = observer.settings();
+        let entries = observer.entries(now);
+        ObserveView {
+            supported: cfg!(target_os = "windows"),
+            enabled: settings.enabled,
+            paused: settings.paused,
+            screen_text: settings.screen_text,
+            excluded: settings.excluded,
+            total: u32::try_from(entries.len()).unwrap_or(u32::MAX),
+            recorded: entries
+                .into_iter()
+                .rev()
+                .take(100)
+                .map(|e| ObservedView {
+                    at: e.at,
+                    program: e.program,
+                    title: e.title,
+                    text: e.text,
+                })
+                .collect(),
+            proposals: observer
+                .proposals(now, &asked)
+                .into_iter()
+                .map(|p| ObserveProposalView {
+                    key: p.key,
+                    kind: p.kind.into(),
+                    steps: p.steps,
+                    times: p.times,
+                    when: p.when,
+                })
+                .collect(),
+        }
+    })
+    .await
+    .map_err(|_| "storage")
+}
+
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_get(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    observe_view(&observer, &engine).await
+}
+
+/// Lo elige solo la persona, desde el panel.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_set(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+    enabled: bool,
+    paused: bool,
+    screen_text: bool,
+    excluded: Vec<String>,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    let mut settings = observer.settings();
+    settings.enabled = enabled;
+    settings.paused = paused;
+    settings.screen_text = screen_text;
+    settings.excluded = excluded
+        .iter()
+        .map(|name| {
+            let name = name.trim().to_lowercase();
+            name.strip_suffix(".exe").unwrap_or(&name).to_owned()
+        })
+        .collect();
+    observer.save_settings(&settings).map_err(|_| "storage")?;
+    observe_view(&observer, &engine).await
+}
+
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_dismiss(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+    key: String,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    observer.dismiss(&key).map_err(|_| "storage")?;
+    observe_view(&observer, &engine).await
+}
+
+/// Borra lo anotado y apaga la función.
+///
+/// # Errores
+/// `denied` fuera del panel; `storage`.
+#[tauri::command]
+pub async fn observe_clear(
+    window: WebviewWindow,
+    observer: State<'_, Arc<Observer>>,
+    engine: State<'_, Orchestrator>,
+) -> Reply<ObserveView> {
+    panel(window.label())?;
+    observer.clear().map_err(|_| "storage")?;
+    observe_view(&observer, &engine).await
 }
 
 /// Registro paso a paso de una ejecución.

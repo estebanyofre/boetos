@@ -58,6 +58,58 @@ impl ProviderKind {
     }
 }
 
+/// Si el modelo admite imágenes, por lo que se sabe sin enviarle una. Ollama lo declara; para
+/// las APIs oficiales se decide por la familia del nombre. `None`: no se sabe.
+pub async fn vision_support(
+    kind: ProviderKind,
+    base_url: Option<&str>,
+    model: &str,
+) -> Option<bool> {
+    let starts = |all: &[&str]| all.iter().any(|prefix| model.starts_with(prefix));
+    match kind {
+        ProviderKind::OpenAi | ProviderKind::ChatGpt => {
+            if model == "gpt-4" || starts(&["gpt-3.5", "o1-mini", "o3-mini", "gpt-4-0"]) {
+                Some(false)
+            } else {
+                starts(&[
+                    "gpt-4o",
+                    "gpt-4.1",
+                    "gpt-4-turbo",
+                    "gpt-5",
+                    "gpt-6",
+                    "o1",
+                    "o3",
+                    "o4",
+                ])
+                .then_some(true)
+            }
+        }
+        ProviderKind::Anthropic => {
+            if starts(&["claude-2", "claude-instant"]) {
+                Some(false)
+            } else {
+                starts(&["claude-"]).then_some(true)
+            }
+        }
+        ProviderKind::Gemini => starts(&["gemini-"]).then_some(true),
+        ProviderKind::Compatible => None,
+        ProviderKind::Ollama => {
+            let base = base_url.or(kind.default_base_url())?;
+            let url = join(&validate(base).ok()?.0, "/api/show").ok()?;
+            let response = client(TIMEOUT)
+                .ok()?
+                .post(url)
+                .json(&serde_json::json!({ "model": model }))
+                .send()
+                .await
+                .ok()?;
+            let body: Value = serde_json::from_slice(&read_body(response).await.ok()?).ok()?;
+            let capabilities = body["capabilities"].as_array()?;
+            Some(capabilities.iter().any(|c| c == "vision"))
+        }
+    }
+}
+
 /// Un modelo que el proveedor declara disponible.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelEntry {

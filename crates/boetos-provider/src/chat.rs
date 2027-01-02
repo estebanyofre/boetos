@@ -46,6 +46,42 @@ pub struct ChatMessage {
     pub role: ChatRole,
     /// Texto del turno.
     pub content: String,
+    /// Imágenes que acompañan el texto; solo las manda la persona.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ChatImage>,
+}
+
+/// Una imagen ya lista para enviar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatImage {
+    /// `image/png` o `image/jpeg`.
+    pub mime: String,
+    /// Contenido en base64.
+    pub data: String,
+}
+
+/// El `content` de un turno: el texto solo, o las imágenes seguidas del texto.
+fn content(message: &ChatMessage, image: impl Fn(&ChatImage) -> Value, text_type: &str) -> Value {
+    if message.images.is_empty() {
+        return json!(message.content);
+    }
+    let mut parts: Vec<Value> = message.images.iter().map(image).collect();
+    parts.push(json!({"type": text_type, "text": message.content}));
+    Value::Array(parts)
+}
+
+fn data_url(image: &ChatImage) -> String {
+    format!("data:{};base64,{}", image.mime, image.data)
+}
+
+fn gemini_parts(message: &ChatMessage) -> Vec<Value> {
+    let mut parts: Vec<Value> = message
+        .images
+        .iter()
+        .map(|i| json!({"inlineData": {"mimeType": i.mime, "data": i.data}}))
+        .collect();
+    parts.push(json!({"text": message.content}));
+    parts
 }
 
 /// Respuesta completa una vez cerrado el stream.
@@ -112,6 +148,7 @@ impl ChatTurn {
             message: ChatMessage {
                 role: ChatRole::Assistant,
                 content,
+                images: Vec::new(),
             },
             native: reply.native.clone(),
         }
@@ -136,6 +173,7 @@ impl ChatTurn {
             message: ChatMessage {
                 role: ChatRole::User,
                 content,
+                images: Vec::new(),
             },
             native,
         }
@@ -375,7 +413,11 @@ fn request(
             };
             let wire: Vec<Value> = messages
                 .iter()
-                .map(|m| json!({"role": m.role, "content": m.content}))
+                .map(|m| {
+                    let image =
+                        |i: &ChatImage| json!({"type": "image_url", "image_url": {"url": data_url(i)}});
+                    json!({"role": m.role, "content": content(m, image, "text")})
+                })
                 .collect();
             let mut body = json!({"model": model, "messages": wire, "stream": true,
                                   "stream_options": {"include_usage": true}});
@@ -399,7 +441,11 @@ fn request(
             let input: Vec<Value> = messages
                 .iter()
                 .filter(|m| m.role != ChatRole::System)
-                .map(|m| json!({"role": m.role, "content": m.content}))
+                .map(|m| {
+                    let image =
+                        |i: &ChatImage| json!({"type": "input_image", "image_url": data_url(i)});
+                    json!({"role": m.role, "content": content(m, image, "input_text")})
+                })
                 .collect();
             let mut body = json!({"model": model, "input": input, "store": false, "stream": true});
             if !instructions.is_empty() {
@@ -416,7 +462,13 @@ fn request(
             let turns: Vec<Value> = messages
                 .iter()
                 .filter(|m| m.role != ChatRole::System)
-                .map(|m| json!({"role": m.role, "content": m.content}))
+                .map(|m| {
+                    let image = |i: &ChatImage| {
+                        json!({"type": "image",
+                               "source": {"type": "base64", "media_type": i.mime, "data": i.data}})
+                    };
+                    json!({"role": m.role, "content": content(m, image, "text")})
+                })
                 .collect();
             let mut body = json!({"model": model, "max_tokens": ANTHROPIC_MAX_TOKENS,
                                   "messages": turns, "stream": true});
@@ -448,7 +500,7 @@ fn request(
                         "model"
                     };
                     if tools.is_empty() || t.native.is_empty() {
-                        json!({"role": role, "parts": [{"text": t.message.content}]})
+                        json!({"role": role, "parts": gemini_parts(&t.message)})
                     } else {
                         json!({"role": role, "parts": t.native})
                     }
@@ -550,27 +602,35 @@ fn parse_event(
                     .collect()
             })
             .unwrap_or_default();
-        let usage = json["usageMetadata"].as_object().map(|u| TokenUsage {
-            input_tokens: u
-                .get("promptTokenCount")
+        let usage = json["usageMetadata"].as_object().and_then(|u| {
+            let input_tokens = u.get("promptTokenCount")?.as_u64()?;
+            let output_tokens = u
+                .get("totalTokenCount")
                 .and_then(Value::as_u64)
-                .unwrap_or(0),
-            output_tokens: u
-                .get("candidatesTokenCount")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+                .and_then(|total| total.checked_sub(input_tokens))
+                .or_else(|| {
+                    let candidates = u.get("candidatesTokenCount")?.as_u64()?;
+                    let thoughts = u
+                        .get("thoughtsTokenCount")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    candidates.checked_add(thoughts)
+                })?;
+            Some(TokenUsage {
+                input_tokens,
+                output_tokens,
+            })
         });
         Ok(((!text.is_empty()).then_some(text), usage))
     } else {
         let text = json["choices"][0]["delta"]["content"]
             .as_str()
             .filter(|t| !t.is_empty());
-        let usage = json["usage"].as_object().map(|u| TokenUsage {
-            input_tokens: u.get("prompt_tokens").and_then(Value::as_u64).unwrap_or(0),
-            output_tokens: u
-                .get("completion_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
+        let usage = json["usage"].as_object().and_then(|u| {
+            Some(TokenUsage {
+                input_tokens: u.get("prompt_tokens")?.as_u64()?,
+                output_tokens: u.get("completion_tokens")?.as_u64()?,
+            })
         });
         Ok((text.map(str::to_owned), usage))
     }
@@ -1109,18 +1169,22 @@ mod tests {
             ChatMessage {
                 role: ChatRole::System,
                 content: "Sé breve.".into(),
+                images: Vec::new(),
             },
             ChatMessage {
                 role: ChatRole::User,
                 content: "Hola".into(),
+                images: Vec::new(),
             },
             ChatMessage {
                 role: ChatRole::Assistant,
                 content: "¿Qué necesitás?".into(),
+                images: Vec::new(),
             },
             ChatMessage {
                 role: ChatRole::User,
                 content: "Un saludo".into(),
+                images: Vec::new(),
             },
         ]
     }
@@ -1153,6 +1217,67 @@ mod tests {
     }
 
     const DELTA: &str = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hola\"}\n\n";
+
+    #[test]
+    fn each_family_receives_images_in_its_own_format() {
+        let base = url::Url::parse("https://example.com/v1").unwrap();
+        let turns = turns(&[ChatMessage {
+            role: ChatRole::User,
+            content: "¿Qué es?".into(),
+            images: vec![ChatImage {
+                mime: "image/png".into(),
+                data: "QUJD".into(),
+            }],
+        }]);
+        let body = |kind| request(kind, &base, "modelo", &turns, &[], None).unwrap().1;
+        let url = "data:image/png;base64,QUJD";
+        for kind in [
+            ProviderKind::OpenAi,
+            ProviderKind::Ollama,
+            ProviderKind::Compatible,
+        ] {
+            assert_eq!(
+                body(kind)["messages"][0]["content"],
+                json!([{"type": "image_url", "image_url": {"url": url}},
+                       {"type": "text", "text": "¿Qué es?"}])
+            );
+        }
+        assert_eq!(
+            body(ProviderKind::ChatGpt)["input"][0]["content"],
+            json!([{"type": "input_image", "image_url": url},
+                   {"type": "input_text", "text": "¿Qué es?"}])
+        );
+        assert_eq!(
+            body(ProviderKind::Anthropic)["messages"][0]["content"][0],
+            json!({"type": "image",
+                   "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}})
+        );
+        assert_eq!(
+            body(ProviderKind::Gemini)["contents"][0]["parts"],
+            json!([{"inlineData": {"mimeType": "image/png", "data": "QUJD"}},
+                   {"text": "¿Qué es?"}])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_model_without_vision_is_known_before_sending() {
+        let kind = ProviderKind::Ollama;
+        for (body, expected) in [
+            (r#"{"capabilities":["completion","vision"]}"#, Some(true)),
+            (r#"{"capabilities":["completion"]}"#, Some(false)),
+            ("{}", None),
+        ] {
+            let (base, _) = serve(200, body.into()).await;
+            assert_eq!(
+                crate::vision_support(kind, Some(&base), "m").await,
+                expected
+            );
+        }
+        let openai = |model| crate::vision_support(ProviderKind::OpenAi, None, model);
+        assert_eq!(openai("gpt-3.5-turbo").await, Some(false));
+        assert_eq!(openai("gpt-6.2").await, Some(true));
+        assert_eq!(openai("modelo-nuevo").await, None);
+    }
 
     #[tokio::test]
     async fn the_chatgpt_plan_uses_the_responses_api_without_unsupported_fields() {
@@ -1782,6 +1907,7 @@ mod tests {
         let ask = [ChatMessage {
             role: ChatRole::User,
             content: "hola".into(),
+            images: Vec::new(),
         }];
         for (kind, field) in families {
             for effort in [Some(Effort::Low), Some(Effort::High), None] {

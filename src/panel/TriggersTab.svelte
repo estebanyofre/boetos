@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import Btn from '../shared/Btn.svelte';
   import Icon from '../shared/Icon.svelte';
+  import ScheduleMiss from '../shared/ScheduleMiss.svelte';
   import { lookup, t } from '../shared/i18n.svelte';
   import type { ApprovalLevel, TriggerInput, TriggerView } from '../shared/ipc.generated';
   import ApprovalSelect from './ApprovalSelect.svelte';
@@ -69,6 +70,9 @@
           </div>
           <p class="meta">{when(trigger)} · {trigger.agent_name}
             {#if trigger.next_run_at && trigger.enabled && trigger.approved} · {t('triggers.next', { at: clock(trigger.next_run_at) })}{/if}</p>
+          {#if trigger.last_skip_at != null}
+            <p class="meta"><ScheduleMiss at={trigger.last_skip_at} reason={trigger.last_skip_reason} /></p>
+          {/if}
           {#if !trigger.approved}<p class="pending" data-testid="trigger-pending">{t('triggers.pending')}</p>{/if}
           <p class="prompt">{trigger.prompt}</p>
           <ApprovalSelect value={trigger.approval} hint testid="trigger-approval"

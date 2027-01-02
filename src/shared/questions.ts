@@ -9,9 +9,10 @@
  * host: `crates/boetos-tasks/src/orchestration.rs` (`QuestionBlock`).
  */
 
+import { parseWidget, widgetText, type Widget } from './widgets';
 import {
-  asChange, asProposal, asResolution,
-  type ChangeBlock, type ProposalBlock, type ProposalStatus, type Resolution,
+  asChange, asFiles, asProposal, asResolution,
+  type ChangeBlock, type FilesBlock, type ProposalBlock, type ProposalStatus, type Resolution,
 } from './proposals';
 
 /** Opción de una pregunta. La última es siempre la de texto libre (`free`), con `label` vacío. */
@@ -29,16 +30,39 @@ export type AnswerBlock = { block: string; answers: Answer[] };
 /** Elección en curso de una pregunta: ids de opciones marcadas y texto libre escrito. */
 export type Pick = { ids: string[]; other: string };
 
+/** Exact source excerpt attached by the host to an answer. */
+export type ChatMemorySource = {
+  conversation_id: string;
+  message_id: string;
+  title: string;
+  created_at: string | null;
+  external: boolean;
+  excerpt: string;
+};
+
 /** Tramo de un mensaje que no es texto común. */
 export type BlockSegment =
   | { kind: 'questions'; block: QuestionBlock }
   | { kind: 'answers'; answers: AnswerBlock }
   | { kind: 'proposal'; block: ProposalBlock }
   | { kind: 'change'; block: ChangeBlock }
-  | { kind: 'resolution'; resolution: Resolution };
+  | { kind: 'files'; block: FilesBlock }
+  | { kind: 'resolution'; resolution: Resolution }
+  | { kind: 'capture'; reason: string }
+  | { kind: 'briefing'; cards: BriefingCard[]; tokens: number }
+  | { kind: 'lesson'; lesson: Lesson }
+  | { kind: 'widget'; widget: Widget | null; source: string }
+  | { kind: 'chat-memory'; sources: ChatMemorySource[] }
+  | { kind: 'sources'; urls: string[] };
 
-const FENCE = /```boetos-(questions|answers|proposal|change|resolution)\n([\s\S]*?)\n?```/g;
+const FENCE = /```boetos-(questions|answers|proposal|change|files|resolution|capture|sources|chat-memory|briefing|lesson|widget)\n([\s\S]*?)\n?```/g;
 export const FREE_OPTION_ID = 'other';
+
+/** Lo que se aprendió de un chat, como lo escribe el host (`lessons.rs`). */
+export type Lesson = { skill: string; name: string; instructions: string; previous: number | null; pending: boolean };
+
+/** Una tarjeta del resumen de la mañana, como la escribe el host (`briefing.rs`). */
+export type BriefingCard = { title: string; body: string; topic: string; origin: string; chat?: string };
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 
@@ -56,6 +80,8 @@ function isAnswerBlock(value: unknown): value is AnswerBlock {
 }
 
 function parse(kind: string, json: string): BlockSegment | undefined {
+  // Lo escribe el agente: si no se entiende, se muestra con un aviso y su texto.
+  if (kind === 'widget') return { kind: 'widget', widget: parseWidget(json), source: json };
   try {
     const value: unknown = JSON.parse(json);
     if (kind === 'questions' && isQuestionBlock(value)) {
@@ -69,6 +95,35 @@ function parse(kind: string, json: string): BlockSegment | undefined {
         },
       };
     }
+    if (kind === 'lesson') {
+      const lesson = value as Lesson | null;
+      if (lesson && isText(lesson.skill) && isText(lesson.name) && isText(lesson.instructions)
+          && (lesson.previous === null || typeof lesson.previous === 'number') && typeof lesson.pending === 'boolean') {
+        return { kind: 'lesson', lesson };
+      }
+    }
+    if (kind === 'briefing') {
+      const { cards, tokens } = (value ?? {}) as { cards?: BriefingCard[]; tokens?: unknown };
+      if (Array.isArray(cards) && cards.length > 0 && cards.length <= 5 && typeof tokens === 'number'
+          && cards.every((card) => isText(card?.title) && isText(card.body) && isText(card.topic) && isText(card.origin)
+            && (card.chat === undefined || isText(card.chat)))) {
+        return { kind: 'briefing', cards, tokens };
+      }
+    }
+    if (kind === 'capture') {
+      const reason = (value as { reason?: unknown } | null)?.reason;
+      if (isText(reason)) return { kind: 'capture', reason };
+    }
+    if (kind === 'sources' && Array.isArray(value) && value.length > 0 && value.length <= 4
+        && value.every((url) => isText(url) && /^https?:\/\/\S+$/.test(url))) {
+      return { kind: 'sources', urls: value };
+    }
+    if (kind === 'chat-memory' && Array.isArray(value) && value.length > 0 && value.length <= 4
+        && value.every((item) => isText(item?.conversation_id) && isText(item.message_id)
+          && isText(item.title) && isText(item.excerpt) && typeof item.external === 'boolean'
+          && (item.created_at === null || isText(item.created_at)))) {
+      return { kind: 'chat-memory', sources: value };
+    }
     if (kind === 'answers' && isAnswerBlock(value)) return { kind: 'answers', answers: value };
     if (kind === 'proposal') {
       const block = asProposal(value);
@@ -77,6 +132,10 @@ function parse(kind: string, json: string): BlockSegment | undefined {
     if (kind === 'change') {
       const block = asChange(value);
       if (block) return { kind: 'change', block };
+    }
+    if (kind === 'files') {
+      const block = asFiles(value);
+      if (block) return { kind: 'files', block };
     }
     if (kind === 'resolution') {
       const resolution = asResolution(value);
@@ -113,6 +172,28 @@ export function splitBlocks(content: string): (string | BlockSegment)[] {
   return out;
 }
 
+/** Imagen adjunta a un mensaje de la persona. */
+export type ImageRef = { id: string; mime: string };
+
+/**
+ * El texto de un mensaje sin su bloque de imágenes, y las que nombra. Como en el host
+ * (`chat_images.rs`), solo cuenta un bloque que cierra el mensaje.
+ */
+export function splitImages(content: string): { text: string; images: ImageRef[] } {
+  const match = /```boetos-images\n(.*)\n```\s*$/.exec(content);
+  if (match) {
+    try {
+      const images = (JSON.parse(match[1]) as { images?: ImageRef[] }).images;
+      if (Array.isArray(images) && images.every((image) => isText(image?.id) && isText(image.mime))) {
+        return { text: content.slice(0, match.index).trimEnd(), images };
+      }
+    } catch {
+      /* un bloque ilegible se deja como texto */
+    }
+  }
+  return { text: content, images: [] };
+}
+
 /** Primer bloque de preguntas de un mensaje, si lo tiene. */
 export function questionsOf(content: string): QuestionBlock | undefined {
   for (const segment of splitBlocks(content)) if (typeof segment !== 'string' && segment.kind === 'questions') return segment.block;
@@ -138,15 +219,28 @@ export function answersOf(content: string): AnswerBlock | undefined {
 
 /**
  * Texto para leer en voz alta o resumir: cambia cada bloque por sus preguntas en prosa
- * (las preguntas) o por una lista corta (las respuestas), sin JSON.
+ * (las preguntas) o por una lista corta (las respuestas), sin JSON. `includeSources`
+ * conserva las direcciones para copiar o exportar, no para la voz.
  */
-export function blocksAsText(content: string): string {
+export function blocksAsText(content: string, includeSources = false): string {
+  const { text, images } = splitImages(content);
+  if (images.length) return [blocksAsText(text, includeSources), `[img × ${images.length}]`].filter(Boolean).join('\n');
   return splitBlocks(content).map((segment) => {
     if (typeof segment === 'string') return segment;
     if (segment.kind === 'questions') return segment.block.questions.map((q) => q.question).join('\n');
     if (segment.kind === 'proposal') return segment.block.title;
     if (segment.kind === 'change') return [segment.block.title, segment.block.to].join(': ');
     if (segment.kind === 'resolution') return segment.resolution.text;
+    if (segment.kind === 'capture') return segment.reason;
+    if (segment.kind === 'widget') return segment.widget ? widgetText(segment.widget) : segment.source;
+    if (segment.kind === 'lesson') return `${segment.lesson.name}. ${segment.lesson.instructions}`;
+    if (segment.kind === 'briefing') return segment.cards.map((card) => `${card.title}. ${card.body} (${card.origin})`).join('\n');
+    if (segment.kind === 'files') return segment.block.files.map((file) => file.path).join('\n');
+    if (segment.kind === 'sources') return includeSources ? segment.urls.map((url) => `- ${url}`).join('\n') : '';
+    if (segment.kind === 'chat-memory') return includeSources ? segment.sources.map((source) => {
+      const title = source.title.replace(/\s+/g, ' ').replace(/[\\`*_{}\[\]()#+.!|<>~]/g, '\\$&');
+      return `- ${title}${source.created_at ? ` (${source.created_at.slice(0, 10)})` : ''}`;
+    }).join('\n') : '';
     return segment.answers.answers.map((a) => [...a.selected, a.other].filter(Boolean).join(', ')).join('\n');
   }).join('\n');
 }

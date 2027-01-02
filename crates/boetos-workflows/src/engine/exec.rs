@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 use super::{
     Inner,
     human::{self, RunClock},
+    llm,
     nodes::{self, Done, Env},
     now_secs,
     store::{RunState, StepRecord, StepState},
@@ -64,7 +65,6 @@ pub(crate) struct RunShared {
     /// Cupo simultáneo del planificador que el run cede mientras espera a la persona; `None`
     /// si no ocupa ninguno.
     pub parked: Option<Parked>,
-    pub tokens: AtomicU64,
     pub workflow_id: String,
     pub token_budget: u64,
     pub seq: AtomicU32,
@@ -195,7 +195,6 @@ pub(crate) async fn probe(
         state_lock: tokio::sync::Mutex::new(()),
         waiting_since: HashMap::new(),
         parked: None,
-        tokens: AtomicU64::new(0),
         workflow_id: def.id.clone(),
         token_budget: 0,
         seq: AtomicU32::new(0),
@@ -1188,11 +1187,23 @@ impl<'a> Walker<'a> {
                 })
                 .await?;
             }
+            let execute = async {
+                if spec.type_id == "llm.call" {
+                    // Su plazo empieza al tener cupo y saldo; la espera cuenta para el del run.
+                    llm::call(&env, &params, &key, node_timeout).await
+                } else {
+                    timeout(
+                        node_timeout,
+                        nodes::run(&env, &spec.type_id, &params, ctx, &key),
+                    )
+                    .await
+                }
+            };
             let result = tokio::select! {
                 biased;
                 () = self.shared.cancel.cancelled() => return Err(Abort::Cancelled),
                 () = self.shared.clock.wait() => return Err(Abort::TimedOut),
-                r = timeout(node_timeout, nodes::run(&env, &spec.type_id, &params, ctx, &key)) => r,
+                r = execute => r,
             };
             let outcome: Result<Done, String> = match result {
                 Ok(done) => done,

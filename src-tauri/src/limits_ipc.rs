@@ -4,11 +4,11 @@
 //! conserva todo, que es como viene. La purga corre al rato de abrir la app y una vez por día,
 //! por lotes, para no frenar lo que se esté haciendo.
 
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use crate::clock::unix_now;
 
+use std::{sync::Arc, time::Duration};
+
+use boetos_tasks::ConversationRepository as _;
 use boetos_tasks::{
     HistoryCount, PreferencesPatch, PreferencesRepository, RepositoryError, RunLimits,
     SqliteRepository, TaskService, utc_from_secs,
@@ -54,19 +54,22 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) {
         tokio::time::sleep(FIRST_PURGE).await;
         let mut last = 0;
         loop {
-            if now() >= last + DAY {
-                last = now();
+            if unix_now() >= last + DAY {
+                last = unix_now();
                 purge_expired(&app).await;
+                let copies = app
+                    .try_state::<crate::orchestrator::Orchestrator>()
+                    .and_then(|engine| engine.file_copies());
+                sweep_images(&app).await;
+                if let Some(copies) = copies {
+                    shell::report(
+                        tokio::task::spawn_blocking(move || copies.sweep(unix_now())).await,
+                    );
+                }
             }
             tokio::time::sleep(CHECK_EVERY).await;
         }
     });
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 /// Días que se conservan; `None` (todo) si falta o no se entiende: ante la duda, no se borra.
@@ -117,20 +120,40 @@ async fn purge_expired(app: &AppHandle) {
     };
     let Some(days) = days else { return };
     let tasks = app.state::<DesktopTasks>().service().clone();
-    match purge(&service.db, &tasks, cutoff(days, now())).await {
+    match purge(&service.db, &tasks, cutoff(days, unix_now())).await {
         Ok(gone) if gone.is_empty() => {}
         Ok(gone) => {
             log_info!(
-                "retención de {days} días: se borraron {} tareas, {} ejecuciones, {} llamadas MCP y {} ejecuciones de workflows",
+                "retención de {days} días: se borraron {} tareas, {} ejecuciones, {} llamadas MCP, {} ejecuciones de workflows y {} recordatorios",
                 gone.tasks,
                 gone.runs,
                 gone.tool_calls,
-                gone.workflow_runs
+                gone.workflow_runs,
+                gone.reminders
             );
             shell::report(app.emit_to(PANEL_LABEL, ORCHESTRA_EVENT, ()));
         }
         Err(error) => log_warn!("retención: la limpieza quedó a medias: {error}"),
     }
+}
+
+/// Borra las imágenes de chats eliminados y, con retención, las vencidas.
+async fn sweep_images(app: &AppHandle) {
+    let Some(images) = app
+        .try_state::<crate::orchestrator::Orchestrator>()
+        .and_then(|engine| engine.chat_images())
+    else {
+        return;
+    };
+    let db = Arc::clone(&app.state::<LimitsService>().db);
+    let (Ok(conversations), Ok(preferences)) = (db.list_conversations().await, db.load().await)
+    else {
+        return;
+    };
+    let alive = conversations.into_iter().map(|chat| chat.id).collect();
+    let age = keep_days(&preferences.retention)
+        .map(|days| std::time::Duration::from_secs(u64::from(days) * DAY));
+    shell::report(tokio::task::spawn_blocking(move || images.sweep(&alive, age)).await);
 }
 
 /// Segunda barrera además de la capability: la etiqueta proviene de Tauri.
@@ -213,7 +236,10 @@ pub async fn set_limits(
     panel(window.label())?;
     let saved = save(&service.db, &limits).await?;
     if saved.keep_days.is_some() {
-        tauri::async_runtime::spawn(async move { purge_expired(&app).await });
+        tauri::async_runtime::spawn(async move {
+            purge_expired(&app).await;
+            sweep_images(&app).await;
+        });
     }
     Ok(saved)
 }
@@ -234,7 +260,7 @@ pub async fn preview_retention(
     }
     let count = service
         .db
-        .history_before(cutoff(days, now()))
+        .history_before(cutoff(days, unix_now()))
         .await
         .map_err(|_| "storage")?;
     Ok(HistoryCountView {
@@ -242,6 +268,7 @@ pub async fn preview_retention(
         runs: count.runs,
         tool_calls: count.tool_calls,
         workflow_runs: count.workflow_runs,
+        reminders: count.reminders,
     })
 }
 
@@ -290,7 +317,7 @@ mod tests {
             .unwrap();
         let mut ids = Vec::new();
         for age in [40, 5] {
-            let at = now() - age * DAY;
+            let at = unix_now() - age * DAY;
             let run = db
                 .create_run(
                     agent.id.clone(),
@@ -337,7 +364,7 @@ mod tests {
 
         let (executor, _runs) = ControlledExecutor::new();
         let tasks = TaskService::new(db.clone(), Arc::new(executor), TimeLimits::default());
-        let gone = purge(&db, &tasks, cutoff(30, now())).await.unwrap();
+        let gone = purge(&db, &tasks, cutoff(30, unix_now())).await.unwrap();
         assert_eq!(gone.runs, 1);
         assert!(db.run(ids[0].clone()).await.is_err());
         assert!(db.run(ids[1].clone()).await.is_ok());

@@ -12,11 +12,11 @@ use boetos::review_executor::{
     ReviewValidationWarning,
 };
 use boetos_tasks::{
-    ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ErrorCode, EventType, Stage,
-    StartTaskInput, StartedTask, StreamChunk, Task, TaskResult,
+    ActivityEvent, ActivitySnapshot, Attempt, AttemptState, ConversationMatch, ErrorCode,
+    EventType, Stage, StartTaskInput, StartedTask, StreamChunk, Task, TaskHistoryCursor,
+    TaskResult,
 };
 use contract::AvatarScaleEvent;
-use contract::ConversationIpcError;
 use contract::ExportCaseIpcError;
 use contract::ExportFileInfo;
 use contract::FeedbackIpcError;
@@ -26,6 +26,10 @@ use contract::{
     GestureEvent, GestureVelocity, HitRegion, LanguageSetting, ManifestFileView,
     OmissionReasonView, OmissionView, OutputModeSetting, ReviewGroupView, ReviewIpcError,
     ReviewPlanView, ShellSnapshot, TaskIpcError, WindowVisibility,
+};
+use contract::{
+    BriefingPreference, BriefingRequest, BriefingSettings, BriefingView, ChatMemoryView,
+    ConversationIpcError, GoalView, LessonRequest, LessonSettings, LessonView, SkillVersionView,
 };
 use contract::{CatalogEntryView, CatalogMetricsView};
 use contract::{
@@ -80,6 +84,20 @@ fn main() -> io::Result<()> {
         contract::RunView::decl(&config),
         contract::LimitsView::decl(&config),
         contract::HistoryCountView::decl(&config),
+        contract::ReminderView::decl(&config),
+        contract::ComputerWindowView::decl(&config),
+        contract::ComputerLogView::decl(&config),
+        contract::ComputerView::decl(&config),
+        contract::BrowserAction::decl(&config),
+        contract::BrowserLoginView::decl(&config),
+        contract::BrowserView::decl(&config),
+        contract::ContactAction::decl(&config),
+        contract::ContactView::decl(&config),
+        contract::ContactMessageView::decl(&config),
+        contract::ContactsView::decl(&config),
+        contract::ObservedView::decl(&config),
+        contract::ObserveProposalView::decl(&config),
+        contract::ObserveView::decl(&config),
         contract::RunStepView::decl(&config),
         contract::TriggerView::decl(&config),
         contract::CronPreview::decl(&config),
@@ -93,6 +111,7 @@ fn main() -> io::Result<()> {
         contract::WorkflowAction::decl(&config),
         contract::WorkflowSummaryView::decl(&config),
         contract::WorkflowProposalView::decl(&config),
+        contract::WorkflowLatestRun::decl(&config),
         contract::WorkflowView::decl(&config),
         contract::WorkflowRunInput::decl(&config),
         contract::WorkflowStarted::decl(&config),
@@ -133,6 +152,7 @@ fn main() -> io::Result<()> {
         boetos_tasks::AttemptMetadata::decl(&config),
         Attempt::decl(&config),
         Task::decl(&config),
+        TaskHistoryCursor::decl(&config),
         ActivitySnapshot::decl(&config),
         ActivityEvent::decl(&config),
         StreamChunk::decl(&config),
@@ -141,6 +161,15 @@ fn main() -> io::Result<()> {
         CredentialIpcError::decl(&config),
         OutputModeSetting::decl(&config),
         LanguageSetting::decl(&config),
+        contract::FileChangeKind::decl(&config),
+        contract::FileChangeView::decl(&config),
+        contract::FileSetState::decl(&config),
+        contract::FileSetView::decl(&config),
+        contract::FileConflictMode::decl(&config),
+        contract::FileRestoreView::decl(&config),
+        contract::ShortcutAction::decl(&config),
+        contract::ShortcutSource::decl(&config),
+        contract::ShortcutView::decl(&config),
         AppSettings::decl(&config),
         AppSettingsView::decl(&config),
         DestinationKind::decl(&config),
@@ -154,8 +183,20 @@ fn main() -> io::Result<()> {
         ReviewIpcError::decl(&config),
         boetos_tasks::Conversation::decl(&config),
         boetos_tasks::MessageRole::decl(&config),
+        boetos_tasks::MessageStatus::decl(&config),
         boetos_tasks::Message::decl(&config),
         ConversationIpcError::decl(&config),
+        ChatMemoryView::decl(&config),
+        GoalView::decl(&config),
+        BriefingSettings::decl(&config),
+        BriefingPreference::decl(&config),
+        BriefingRequest::decl(&config),
+        BriefingView::decl(&config),
+        SkillVersionView::decl(&config),
+        LessonSettings::decl(&config),
+        LessonRequest::decl(&config),
+        LessonView::decl(&config),
+        ConversationMatch::decl(&config),
         FeedbackIpcError::decl(&config),
         CatalogMetricsView::decl(&config),
         CatalogEntryView::decl(&config),

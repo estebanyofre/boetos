@@ -185,6 +185,8 @@ pub struct Run {
     /// Chat del que salió o donde dejó sus tarjetas.
     pub conversation_id: Option<String>,
     pub source: RunSource,
+    /// Origen inicial, heredado del padre. Una delegación que nace en el chat tiene raíz `Chat`.
+    pub root_source: RunSource,
     pub goal: String,
     pub state: RunState,
     pub result: Option<String>,
@@ -302,6 +304,14 @@ pub struct Trigger {
     pub origin: Origin,
     pub next_run_at: Option<u64>,
     pub last_run_at: Option<u64>,
+    /// Vencimiento pendiente de admisión y último motivo por el que no entró.
+    pub pending_at: Option<u64>,
+    /// Último instante excluido de admisión, en segundos Unix.
+    pub pending_until: Option<u64>,
+    pub pending_reason: Option<String>,
+    /// Hora Unix del último vencimiento abandonado y motivo.
+    pub last_skip_at: Option<u64>,
+    pub last_skip_reason: Option<String>,
     /// Nivel con el que corre cada disparo.
     pub approval: crate::ApprovalLevel,
 }
@@ -377,6 +387,12 @@ pub enum Action {
         #[serde(default)]
         path: String,
     },
+    /// Lee el texto de una página web pública en un chat.
+    ReadPage { url: String },
+    /// Busca candidatos en el servicio que configuró la persona.
+    WebSearch { query: String },
+    /// Busca datos en mensajes de chats anteriores, con su origen.
+    SearchChats { query: String },
     /// Lee un archivo del proyecto del chat.
     ReadFile {
         path: String,
@@ -504,6 +520,39 @@ pub enum Action {
     /// Le hace a la persona un bloque de preguntas con opciones y termina la vuelta;
     /// las respuestas llegan juntas en el próximo mensaje. Solo dentro de un chat.
     AskUser { questions: Vec<AskedQuestion> },
+    /// Pide ver la pantalla y termina la vuelta: el anfitrión no captura nada, deja una tarjeta
+    /// y la persona decide con su botón, también en Automático. Solo dentro de un chat.
+    RequestScreen { reason: String },
+    /// Lee los elementos de la ventana de un programa autorizado (ADR-0038).
+    LookAtProgram { program: String },
+    /// Clic en el elemento de una mirada.
+    ClickElement { look: String, element: u32 },
+    /// Escribe en el elemento de una mirada.
+    TypeText {
+        look: String,
+        element: u32,
+        text: String,
+    },
+    /// Abre una dirección en el navegador controlado (ADR-0041).
+    OpenPage { url: String },
+    /// Vuelve a mirar la página abierta.
+    LookAtPage,
+    /// Clic en un elemento de la última mirada de la página.
+    ClickPage { element: u32 },
+    /// Escribe en un campo de la página; nunca en uno de contraseña.
+    TypeInPage { element: u32, text: String },
+    /// Completa la clave guardada del sitio abierto. Siempre con tarjeta.
+    LoginPage,
+    /// Deja una tarjeta para que la persona escriba y guarde la clave del sitio abierto.
+    SaveLogin,
+    /// Manda un mensaje a un contacto (ADR-0040). Siempre con tarjeta, también en Automático.
+    MessageContact {
+        contact: String,
+        text: String,
+        /// Horarios propuestos, separados por `;`.
+        #[serde(default)]
+        options: String,
+    },
     /// Lee ajustes de la app (todos si `ids` está vacío) con sus valores permitidos.
     GetSettings {
         #[serde(default)]
@@ -682,6 +731,10 @@ pub const MAX_QUESTION_OPTIONS: usize = 6;
 pub const QUESTIONS_FENCE: &str = "```boetos-questions";
 /// Apertura del bloque con las respuestas que el panel guarda en el mensaje de la persona.
 pub const ANSWERS_FENCE: &str = "```boetos-answers";
+/// Apertura del bloque con un pedido de captura de pantalla.
+pub const LESSON_FENCE: &str = "```boetos-lesson";
+pub const BRIEFING_FENCE: &str = "```boetos-briefing";
+pub const CAPTURE_FENCE: &str = "```boetos-capture";
 /// Id de la opción de texto libre, siempre la última de cada pregunta.
 pub const FREE_OPTION_ID: &str = "other";
 /// Apertura del bloque de una propuesta que espera la decisión de la persona.
@@ -690,6 +743,10 @@ pub const PROPOSAL_FENCE: &str = "```boetos-proposal";
 pub const CHANGE_FENCE: &str = "```boetos-change";
 /// Apertura del bloque con la decisión que el panel guarda en el mensaje de la persona.
 pub const RESOLUTION_FENCE: &str = "```boetos-resolution";
+/// Bloque de fuentes web verificadas por el anfitrión.
+pub const SOURCES_FENCE: &str = "```boetos-sources";
+/// Fuentes de la recuperación de chats construidas exclusivamente por el host.
+pub const CHAT_MEMORY_FENCE: &str = "```boetos-chat-memory";
 
 /// Una línea «etiqueta: valor» de una propuesta.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -705,7 +762,9 @@ pub struct ProposalRow {
 pub struct ProposalBlock {
     /// Identificador de la propuesta; la decisión lo cita.
     pub id: String,
-    /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call` o `mcp_skill`.
+    /// `setting`, `mcp_add`, `mcp_remove`, `mcp_tool`, `mcp_call`, `mcp_skill`, `action` o
+    /// `computer` (clic o escritura en un programa), `contact` (mensaje a otra persona), `browser` (en el navegador
+    /// controlado) o `login` (guardar una clave).
     pub kind: String,
     pub title: String,
     pub rows: Vec<ProposalRow>,
@@ -736,6 +795,11 @@ fn fenced<T: Serialize>(fence: &str, value: &T) -> String {
         .unwrap_or_else(|_| "{}".into())
         .replace('`', "\\u0060");
     format!("{fence}\n{json}\n```")
+}
+
+/// Escribe las direcciones finales leídas por el anfitrión en un bloque visible.
+pub fn sources_fence(addresses: &[String]) -> String {
+    fenced(SOURCES_FENCE, &addresses)
 }
 
 /// Bloque cercado de una propuesta, listo para guardar en el mensaje del asistente.
@@ -905,15 +969,41 @@ pub fn questions_fence(block: &QuestionBlock) -> String {
     format!("{QUESTIONS_FENCE}\n{json}\n```")
 }
 
+/// El bloque «Aprendí…»; solo lo escribe el anfitrión.
+pub fn lesson_fence(lesson: &serde_json::Value) -> String {
+    fenced(LESSON_FENCE, lesson)
+}
+
+/// El bloque de tarjetas del resumen de la mañana; solo lo escribe el anfitrión.
+pub fn briefing_fence(cards: &serde_json::Value) -> String {
+    fenced(BRIEFING_FENCE, cards)
+}
+
+/// El bloque de un pedido de captura, como se guarda en el mensaje del asistente.
+pub fn capture_fence(reason: &str) -> String {
+    let reason: String = reason.chars().take(300).collect();
+    let json = serde_json::json!({ "reason": reason })
+        .to_string()
+        .replace('`', "\\u0060");
+    format!("{CAPTURE_FENCE}\n{json}\n```")
+}
+
 /// Desarma los bloques reservados (preguntas y respuestas) que el modelo haya
 /// escrito por su cuenta, para que solo el anfitrión pueda crearlos: el panel
 /// los mostraría como formularios. Quedan como código común (```` ```text ````).
 pub fn neutralize_reserved_fences(text: &str) -> String {
     text.replace(QUESTIONS_FENCE, "```text")
         .replace(ANSWERS_FENCE, "```text")
+        .replace(CAPTURE_FENCE, "```text")
+        .replace(BRIEFING_FENCE, "```text")
+        .replace(LESSON_FENCE, "```text")
         .replace(PROPOSAL_FENCE, "```text")
         .replace(CHANGE_FENCE, "```text")
+        .replace(crate::FILES_FENCE, "```text")
+        .replace(crate::IMAGES_FENCE, "```text")
         .replace(RESOLUTION_FENCE, "```text")
+        .replace(SOURCES_FENCE, "```text")
+        .replace(CHAT_MEMORY_FENCE, "```text")
 }
 
 /// Relación pedida junto con [`Action::Remember`].
@@ -1022,9 +1112,12 @@ impl FenceFilter {
                 FENCE,
                 QUESTIONS_FENCE,
                 ANSWERS_FENCE,
+                CAPTURE_FENCE,
                 PROPOSAL_FENCE,
                 CHANGE_FENCE,
                 RESOLUTION_FENCE,
+                SOURCES_FENCE,
+                CHAT_MEMORY_FENCE,
             ]
             .iter()
             .filter_map(|fence| {

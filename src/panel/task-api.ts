@@ -7,6 +7,7 @@ import type { StartedTask } from '../shared/task-ipc/StartedTask';
 import type { StartTaskInput } from '../shared/task-ipc/StartTaskInput';
 import type { StreamChunk } from '../shared/task-ipc/StreamChunk';
 import type { Task } from '../shared/task-ipc/Task';
+import type { TaskHistoryCursor } from '../shared/task-ipc/TaskHistoryCursor';
 
 import { TASK_SCHEMA_VERSION, type TaskIpcError } from '../shared/ipc.generated';
 
@@ -18,7 +19,8 @@ export interface TaskApi {
   retryTask(taskId: string, input: StartTaskInput): Promise<StartedTask>;
   cancelTask(taskId: string): Promise<AttemptState>;
   getTask(taskId: string): Promise<Task | null>;
-  getActivity(): Promise<ActivitySnapshot>;
+  /** Initial live projection, or an older page strictly before the given key. */
+  getActivity(before?: TaskHistoryCursor): Promise<ActivitySnapshot>;
   /** Resuelve cuando los oyentes ya están registrados. */
   watchActivity(onEvent: (event: ActivityEvent) => void, onResync: () => void): Promise<() => void>;
   watchStream(onChunk: (chunk: StreamChunk) => void): Promise<() => void>;
@@ -35,7 +37,7 @@ export const nativeTaskApi: TaskApi = {
   retryTask: (taskId, input) => invoke('retry_task', { taskId, input }),
   cancelTask: (taskId) => invoke('cancel_task', { taskId }),
   getTask: (taskId) => invoke('get_task', { taskId }),
-  getActivity: () => invoke('get_activity'),
+  getActivity: (before) => invoke('get_activity', before ? { before } : undefined),
   async watchActivity(onEvent, onResync) {
     const stops: UnlistenFn[] = [];
     stops.push(await listen<ActivityEvent>('task_activity', ({ payload }) => onEvent(payload), target));

@@ -102,6 +102,7 @@ window.__TAURI_INTERNALS__ = {
       case 'plugin:event|listen': listeners[args.event] = args.handler; return args.handler;
       case 'plugin:event|unlisten': return null;
       case 'plugin:window|is_maximized': return false;
+      case 'plugin:window|is_visible': return true;
       case 'get_active_theme': return theme;
       case 'get_language': return b.language ?? 'es';
       case 'client_log': return null;
@@ -122,7 +123,11 @@ window.__TAURI_INTERNALS__ = {
       case 'workflow_list_models': if (b.noModels) throw 'not_configured'; return [{id: 'modelo-a', display_name: 'Modelo A'}, {id: 'modelo-b', display_name: null}];
       case 'workflow_manage': {
         const r = args.request;
-        if (r.action === 'list') return {kind: 'list', workflows: clone(b.list), triggers: Object.fromEntries(b.list.map((w) => [w.id, b.defs[w.id]?.triggers ?? []]))};
+        if (r.action === 'list') return {kind: 'list', workflows: clone(b.list),
+          triggers: Object.fromEntries(b.list.map((w) => [w.id, b.defs[w.id]?.triggers ?? []])),
+          last_runs: Object.fromEntries(Object.entries(b.runs)
+            .filter(([, runs]) => runs.length)
+            .map(([id, [run]]) => [id, {state: run.state, started_at: run.started_at}]))};
         if (r.action === 'catalog') return {kind: 'catalog', components: b.catalog};
         if (r.action === 'validate') return {kind: 'issues', issues: issuesFor(r.definition)};
         if (r.action === 'describe') {
@@ -170,15 +175,23 @@ def step(seq, node, state, ports=None, output=None, error=None, tokens=0):
 RUN = {"id": "r1", "workflow_id": "correo_nuevo", "version": 1, "hash": "h", "trigger_kind": "poll", "state": "completed",
        "dry_run": False, "inputs": {}, "trigger": {}, "output": None, "error": None, "started_at": 1766000000,
        "ended_at": 1766000001, "duration_ms": 900, "tokens": 0, "resumed_from": None}
+WATCH_NOTICE = {**RUN, "id": "aviso_carpeta", "trigger_kind": "file_watch", "state": "ignored",
+                "trigger": {"kind": "file_watch", "trigger_id": "carpeta", "discarded": 20},
+                "error": "carpeta · Eventos descartados porque se llenó la cola: 20",
+                "started_at": 1765900000, "ended_at": 1765900000, "duration_ms": 0}
 
 BACKEND = {
     "catalog": CATALOG,
     "config": {"paused": False, "runs_per_hour": 60, "simultaneous": 4},
     "triggers": [{"workflow_id": "correo_nuevo", "trigger_id": "sondeo", "kind": "trigger.poll", "next_fire_at": 1766090000,
-                  "last_measurement_at": 1766000000, "measurements": 3, "pending_since": None, "last_error": "sin red"}],
+                  "last_measurement_at": 1766000000, "measurements": 3, "pending_since": None, "last_error": "sin red",
+                  "last_skip_at": None, "last_skip_reason": None},
+                 {"workflow_id": "correo_nuevo", "trigger_id": "cron", "kind": "schedule", "next_fire_at": 1766090000,
+                  "last_measurement_at": None, "measurements": 0, "pending_since": None, "last_error": None,
+                  "last_skip_at": 1766000000, "last_skip_reason": "hour_limit"}],
     "list": [summary(CORREO, "active"), summary(LIMPIEZA, "draft", "agent")],
     "defs": {"correo_nuevo": CORREO, "limpieza": LIMPIEZA},
-    "runs": {"correo_nuevo": [RUN]},
+    "runs": {"correo_nuevo": [RUN, WATCH_NOTICE]},
     "steps": {"r1": [step(1, "contar", "completed", ["out"], {"unread": 3}), step(2, "hay", "completed", ["true"], True),
                       step(3, "avisar", "failed", [], None, "el aviso no se pudo mostrar")]},
 }
@@ -207,8 +220,13 @@ with sync_playwright() as playwright:
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Aviso de correo nuevo")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Activo")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Terminó")
+    assert not calls(page, "workflow_runs"), "la lista contiene el último run sin pedir historiales"
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("Próxima")
     expect(rows.get_by_test_id("wf:row:correo_nuevo")).to_contain_text("cada 10m si cambia")
+    missed = rows.get_by_test_id("wf:row:correo_nuevo").get_by_test_id("schedule-miss")
+    expect(missed).to_contain_text("Última omisión")
+    expect(missed).to_contain_text("se alcanzó el tope horario")
+    rows.get_by_test_id("wf:row:correo_nuevo").screenshot(path=shots / "workflow-schedule-miss.png")
     expect(rows.get_by_test_id("wf:row:limpieza")).to_contain_text("Del agente")
     # El tema del personaje llega a la ventana como variables CSS.
     page.wait_for_function("getComputedStyle(document.documentElement).getPropertyValue('--base').trim() === '#0b1a24'")
@@ -221,6 +239,21 @@ with sync_playwright() as playwright:
     # Abrir un workflow: lienzo con los nodos, disparador y permisos siempre visibles.
     page.get_by_test_id("wf:row:correo_nuevo").click()
     expect(page.get_by_test_id("wf:canvas")).to_be_visible()
+    expect(page.get_by_test_id("wf:node:contar")).to_be_visible()
+    page.wait_for_function("invocations.some(i => i.command === 'workflow_runs')")
+    history_reads = len(calls(page, "workflow_runs"))
+    page.evaluate("""() => {
+      mockEvent('workflow_changed', null);
+      mockEvent('workflows_visibility', false);
+      mockEvent('workflow_changed', null);
+    }""")
+    page.wait_for_timeout(350)
+    assert len(calls(page, "workflow_runs")) == history_reads, "la ventana oculta no pide el historial"
+    page.evaluate("mockEvent('workflows_visibility', true)")
+    page.wait_for_function(
+        "(n) => invocations.filter(i => i.command === 'workflow_runs').length === n + 1",
+        arg=history_reads,
+    )
     for node in ("t:sondeo", "contar", "hay", "avisar", "sub"):
         expect(page.get_by_test_id(f"wf:node:{node.split(':')[-1]}")).to_be_visible()
     expect(page.get_by_test_id("wf:perms")).to_contain_text("avisos de escritorio")
@@ -246,6 +279,11 @@ with sync_playwright() as playwright:
     page.get_by_test_id("wf:view:canvas").click()
 
     # Trazas: el camino recorrido, el estado de cada nodo y el detalle del paso.
+    page.get_by_test_id("wf:run:aviso_carpeta").click()
+    watch_trace = page.get_by_test_id("wf:trace")
+    expect(watch_trace.get_by_role("alert")).to_have_text(WATCH_NOTICE["error"])
+    expect(page.get_by_test_id("wf:retry")).to_have_count(0)
+    watch_trace.screenshot(path=shots / "file-watch-overflow.png")
     page.get_by_test_id("wf:run:r1").click()
     expect(page.get_by_test_id("wf:trace")).to_contain_text("Terminó")
     expect(page.get_by_test_id("wf:node:contar")).to_contain_text("Completo")
@@ -385,6 +423,67 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("wf:diff")).to_contain_text("toast")
     assert not errors, errors
     page.close()
+    # Una sola selección, mover varios, JSON pendiente y abrir otro con cambios (TK #198).
+    page, errors = open_window(browser, "#correo_nuevo")
+    definition = "backend.defs.correo_nuevo"
+    page.get_by_test_id("wf:edit").click()
+    page.get_by_test_id("wf:node:avisar").click()
+    page.get_by_test_id("wf:add").click()
+    page.get_by_test_id("wf:palette-query").fill("Aviso")
+    page.get_by_test_id("wf:hit:notify.toast").click()
+    expect(page.get_by_test_id("wf:node:toast")).to_be_visible()
+    page.keyboard.press("Delete")
+    expect(page.get_by_test_id("wf:node:toast")).to_have_count(0)
+    expect(page.get_by_test_id("wf:node:avisar")).to_be_visible()
+
+    page.get_by_test_id("wf:node:avisar").click()
+    page.get_by_test_id("wf:node:contar").click(modifiers=["Control"])
+    flow = page.locator(".svelte-flow__node", has=page.get_by_test_id("wf:node:avisar"))
+    other = page.locator(".svelte-flow__node", has=page.get_by_test_id("wf:node:contar"))
+    before = [flow.get_attribute("style"), other.get_attribute("style")]
+    page.locator(".svelte-flow__selection, .svelte-flow__node.selected").first.focus()
+    page.keyboard.press("ArrowDown")
+    page.wait_for_timeout(300)
+    assert flow.get_attribute("style") != before[0] and other.get_attribute("style") != before[1], "no se movieron"
+    page.get_by_test_id("wf:save").click()
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["definition"]
+    moved = saved["ui"]["positions"]
+    page.get_by_test_id("wf:undo").click()
+    page.get_by_test_id("wf:save").click()
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["definition"]
+    assert all(moved[n]["y"] > saved["ui"]["positions"][n]["y"] for n in ("avisar", "contar")), (moved, saved["ui"])
+
+    page.get_by_test_id("wf:view:json").click()
+    text = page.get_by_test_id("wf:json-edit")
+    text.fill(text.input_value().replace('"name": "', '"name": "Editado ', 1))
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Sin guardar")
+    page.evaluate("mockEvent('workflows_open', {id: 'limpieza'})")
+    expect(page.get_by_test_id("wf:guard")).to_be_visible()
+    page.get_by_test_id("wf:guard").get_by_role("button").first.click()
+    page.get_by_test_id("wf:save").click()
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    saved = [c for c in calls(page, "workflow_manage") if c["request"]["action"] == "save"][-1]["request"]["definition"]
+    assert saved["name"].startswith("Editado "), saved["name"]
+    text.fill("{ roto")
+    page.get_by_test_id("wf:view:canvas").click()
+    expect(page.get_by_test_id("wf:json-error")).to_be_visible()
+    page.get_by_test_id("wf:discard").click()
+    expect(page.get_by_test_id("wf:guard")).to_be_visible()
+    page.get_by_test_id("wf:guard-discard").click()
+
+    # Duplicar y ensayar muestra la traza del nuevo.
+    page.get_by_test_id("wf:duplicate").click()
+    page.get_by_test_id("wf:rehearse").click()
+    page.get_by_test_id("wf:side:runs").click()
+    copy = calls(page, "workflow_run")[-1]["request"]["workflow_id"]
+    assert copy.startswith("correo_nuevo_copia"), copy
+    expect(page.get_by_test_id("wf:editing")).to_have_text("Guardado")
+    assert any(c.get("workflowId") == copy for c in calls(page, "workflow_runs")), "no se leyó la traza del nuevo"
+    assert not errors, errors
+    page.close()
+
     # Cron del inspector, casos de `switch`, salto desde un error y aprobar desde el diff.
     page, errors = open_window(browser, "#correo_nuevo")
     page.evaluate("""backend.defs.correo_nuevo.triggers.push({id: 'hora', type: 'trigger.schedule', params: {cron: '0 9 * * *'}});
@@ -484,7 +583,8 @@ with sync_playwright() as playwright:
         page.get_by_test_id("wf:palette-query").fill("llm")
         page.get_by_test_id("wf:hit:llm.call").click()
         page.get_by_test_id("wf:view:steps").click()
-        page.locator('[data-testid^="wf:step:"]').last.click()
+        # El nodo recién insertado ya queda elegido.
+        expect(page.locator('[data-testid^="wf:step:"]').last).to_have_attribute("aria-pressed", "true")
 
     def saved_llm(page):
         page.get_by_test_id("wf:save").click()

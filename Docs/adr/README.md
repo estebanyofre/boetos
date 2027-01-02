@@ -26,5 +26,24 @@ Cada ADR documenta una decisión costosa de revertir: contexto, opciones, decisi
 | [0020](0020-el-telefono-decide-y-usa-los-niveles.md) | El teléfono decide tarjetas y usa los tres niveles | Aceptada | TK #166 |
 | [0021](0021-el-telefono-usa-el-tema-de-la-pc.md) | El teléfono usa el tema elegido en la PC | Aceptada | TK #179 |
 | [0022](0022-recordatorios-con-alarma-en-el-telefono.md) | Recordatorios con alarma local en el teléfono | Aceptada | TK #182 |
+| [0023](0023-envios-del-telefono-sin-duplicados.md) | Reintentos de envío del teléfono sin mensajes duplicados | Propuesta | TK #192 |
+| [0024](0024-actividad-y-paginas-para-el-telefono.md) | El teléfono ve quién está respondiendo y lee por páginas | Propuesta |
+| [0025](0025-ver-y-cancelar-recordatorios.md) | Ver y cancelar recordatorios desde el panel y el teléfono | Propuesta |
+| [0026](0026-reservas-durables-de-tokens-de-workflows.md) | Reservas durables de tokens para llamadas de workflows | Propuesta | TK #203 |
+| [0027](0027-deshacer-cambios-del-agente-en-archivos.md) | Deshacer los cambios del agente en archivos con copias propias | Propuesta | TK #209 |
+| [0028](0028-imagenes-en-el-chat.md) | Imágenes en el chat como archivos por conversación | Propuesta | TK #208 |
+| [0029](0029-buscar-y-leer-la-web.md) | Buscar con SearXNG y leer páginas públicas | Propuesta | TK #220 |
+| [0030](0030-memoria-local-de-chats.md) | Memoria local de chats | Propuesta | TK #218 |
+| [0031](0031-revisor-de-riesgos.md) | Revisor de riesgos para el nivel Automático | Propuesta | TK #217 |
+| [0032](0032-objetivos-que-siguen-solos.md) | Objetivos que siguen hasta cumplirse | Propuesta | TK #210 |
+| [0033](0033-resumen-de-la-manana.md) | Resumen de la mañana | Propuesta | TK #211 |
+| [0034](0034-lecciones-de-los-chats.md) | Lecciones aprendidas de los chats | Propuesta | TK #212 |
+| [0035](0035-componentes-declarativos-en-el-chat.md) | Componentes declarativos en el chat | Propuesta | TK #213 |
+| [0036](0036-interrumpir-hablando.md) | Interrumpir hablando | Propuesta | TK #219 |
+| [0037](0037-lugares-y-camara-en-el-telefono.md) | Lugares y cámara en el teléfono | Propuesta | TK #215 |
+| [0038](0038-usar-la-pc.md) | Usar la PC con clic y teclado | Propuesta | TK #207 |
+| [0039](0039-descubrir-que-automatizar.md) | Descubrir qué automatizar | Propuesta | TK #206 |
+| [0040](0040-contactos-entre-personas.md) | Contactos entre personas | Propuesta | TK #214 |
+| [0041](0041-navegador-controlado-y-claves.md) | Navegador controlado e inicio de sesión | Propuesta | TK #216 |
 
 Plantilla: copiar un ADR existente, numerar de forma consecutiva y añadirlo a esta tabla.

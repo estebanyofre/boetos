@@ -1,0 +1,13 @@
+DROP TRIGGER conversation_fts_insert;
+DROP TRIGGER conversation_fts_delete;
+DROP TRIGGER conversation_fts_update;
+DROP TRIGGER message_fts_insert;
+DROP TRIGGER message_fts_delete;
+DROP TABLE conversation_fts;
+DROP TABLE message_fts;
+DROP VIEW searchable_conversation;
+DROP VIEW searchable_message;
+DROP TABLE conversation_search_key;
+DROP TABLE message_search_key;
+ALTER TABLE message DROP COLUMN created_at;
+PRAGMA user_version=31;

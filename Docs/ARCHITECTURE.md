@@ -43,13 +43,16 @@ src/
     avatar/                         # Robot por capas en SVG, catálogo de animaciones y proyección de estados
     theme/                          # Temas de personaje: paleta, carácter del sonido y dibujo SVG de un tema
     task-ipc/, workflow-ipc/, ipc.generated.ts  # Tipos generados desde Rust (no editar a mano)
-    locales/                        # Textos en español (es) e inglés (en)
+    locales/                        # Textos en español (es) e inglés (en), incluidas las poses del avatar y la Galería
                                     # Iconos de línea, botones, markdown, tokens de movimiento, i18n y registro
 src-tauri/                          # Shell: composición, IPC por área, ventanas, bandeja, gesto y funciones del SO
   src/native/                       # Adaptadores por SO (windows.rs, macos.rs)
   src/bin/export_ipc.rs             # Genera el contrato TypeScript del shell
-  src/orchestrator.rs               # Motor de los agentes: vueltas, acciones, topes y disparadores
-  src/agent_host.rs, desktop_host.rs, settings_registry.rs, ui_settings.rs  # Ajustes y MCP por pedido del agente: puerto, propuestas y registro de ajustes (ADR-0007)
+  src/orchestrator.rs               # Motor de los agentes: vueltas, ejecuciones y topes
+  src/orchestrator/                 # Aprobaciones, disparadores, ejecución de acciones y pruebas del motor
+  src/agent_host.rs, desktop_host.rs # Puerto del agente y tarjetas de propuestas del escritorio
+  src/desktop_host/                 # Ajustes, MCP y workflows pedidos por el agente
+  src/settings_registry.rs, ui_settings.rs # Registro y persistencia de ajustes (ADR-0007)
   src/remote_ipc.rs                 # Acceso desde el celular: encenderlo, vincular y atender los pedidos sobre chats
   src/themes.rs, theme_ipc.rs       # Temas de personaje: lectura, validación del SVG y administración desde el panel
   themes/                           # Temas integrados (empaquetados en el binario)
@@ -173,7 +176,11 @@ El chat no usa los códigos de revisión de arriba: un fallo del proveedor en la
 | `chat_unreadable` | Evento que no es JSON, evento > 256 KiB o respuesta > 1 MiB | Detalle en el registro |
 | `chat_unavailable` / `chat_context` | Proveedor caído, saturado o con un error dentro del stream que no sea un límite de uso / contexto excedido | Reintentar / conversación nueva |
 
-El motivo exacto (p. ej. `finish=SAFETY`) queda en el registro y, según dónde falló, como «Detalle técnico» bajo el error del chat (último fragmento de `chat_reply`, no se guarda) o como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+El motivo exacto (p. ej. `finish=SAFETY`) queda en el registro y, según dónde falló, como «Detalle técnico» bajo el error del chat (último fragmento de `chat_reply` o `chat_repeat`, no se guarda) o como paso `note` de la ejecución (línea `orquestación: el modelo falló (…)`). Solo contiene códigos del protocolo saneados a `[A-Za-z0-9_-]`, nunca texto de la conversación, claves ni cuerpos remotos.
+
+El chat guarda el texto visible al detenerse o fallar, incluso un mensaje vacío si todavía no llegó texto. Conserva las tarjetas de propuesta y Deshacer ya emitidas; un Detener tardío no sustituye un resultado confirmado. El historial enviado toma la versión completa más reciente de cada respuesta anterior o, si ninguna se completó, la última parcial con una marca de incompleto y sus bloques neutralizados. Un parcial no se lee por voz ni es resultado de una automatización.
+
+`chat_repeat` usa la misma reserva que `chat_reply`. Exige el id de la última versión de la última pregunta (o el de la pregunta si ningún intento guardó mensaje). Reusar la pregunta no dispara el evento de mensaje nuevo, y cambiar de versión en el panel solo cambia lo que se muestra. Sin efectos previos, el modelo recibe el contexto y las acciones habituales. Si cualquier intento de esa pregunta pudo actuar, el panel pide confirmación y el modelo recibe el mismo contexto del agente, el registro de efectos y ninguna acción. El anfitrión deja constancia antes de despachar un efecto; si aún no hay confirmación, se trata como posible. Una propuesta por sí sola no cuenta, salvo que crearla ya haya cambiado algo. Una herramienta MCP cuya lectura está sin verificar se trata como efecto posible.
 
 ## IPC, ventanas y rendimiento
 
@@ -181,6 +188,7 @@ Presupuestos y protocolo de medición en [Rendimiento](PERFORMANCE.md).
 
 - **Contrato tipado:** los comandos, eventos y DTO se definen en Rust, en `src-tauri/src/contract.rs`, y sus tipos TypeScript se generan con `ts-rs` a `src/shared/ipc.generated.ts` (cómo regenerarlo y verificar el drift: [AGENTS.md](../AGENTS.md)). Los cambios aditivos hasta hoy no incrementaron `schema_version`, que sigue en 1 tanto en el shell como en tareas; un cambio incompatible para un cliente viejo debe incrementarla en ambos.
 - **Streaming:** usar `tauri::ipc::Channel` por suscripción para el texto parcial, con fragmentos agrupados cada 16–50 ms. Los eventos de estado y etapa siguen el canal de actividad persistida.
+- **Historial de chats:** el panel dibuja 25 conversaciones por página y pide los resultados de búsqueda por página al [índice local](DER.md). Al abrir un resultado de mensaje, limita el dibujo a una ventana alrededor de la coincidencia. Solo el panel tiene IPC para renombrar, buscar y escribir una exportación mediante el selector nativo ([Seguridad](SECURITY_MODEL.md#búsqueda-y-exportación-de-chats)).
 - **Ventanas:** cada ventana tiene su propio bundle (Vite multi-page). El avatar no carga chat, markdown ni ajustes; las secciones secundarias del panel se cargan de forma diferida, y Mermaid (`src/shared/mermaid.ts`) solo se importa al aparecer el primer diagrama. El panel se crea al arrancar, salvo con `BOETOS_LAZY_PANEL=1`. La ventana de **workflows** (`workflows_window.rs`) es una cuarta ventana creada bajo demanda, una sola instancia: se abre desde el panel (`open_workflows`), la bandeja y la tarjeta de propuesta; cerrarla la oculta y guarda su geometría en `<datos>\workflows-window.json`. Su capability solo da los comandos de workflows, el tema y el registro; los comandos de workflows aceptan `panel` y `workflows`. El host avisa `workflow_changed` a ambas.
 - **Foco y clics:** el avatar no se activa al mostrarse ni al pulsarlo (ventana no activable en Windows; `NSPanel` no activante en macOS, con una subclase propia en `src-tauri/src/native/macos.rs`). Las zonas transparentes dejan pasar los clics alternando `set_ignore_cursor_events` según una máscara de impacto: en Windows lo decide un sondeo del puntero a 30 Hz y en macOS se delega al compositor. La transparencia en macOS requiere `macOSPrivateApi`, lo que excluye la Mac App Store (ver [ADR-0001](adr/0001-shell-de-escritorio.md)).
 - **Controlador de gesto del avatar:** el avatar envía `begin_gesture(punto_de_agarre)` al pulsar sobre la silueta. Desde ese momento el host, en un adaptador nativo por SO:
@@ -207,3 +215,7 @@ Boetos no lee tokens de otras aplicaciones ni los copia a SQLite, y no lanza age
 ### Incorporación de módulos
 
 Añadir otros proveedores cuando exista un segundo uso real y después de pasar la evaluación de calidad. Voz y modelos pesados se activan bajo demanda. El producto tiene un único Coordinador (agente), distinto del servicio de tareas (código), que puede reutilizar perfiles de subagentes o crear perfiles permanentes o temporales, con un catálogo compartido de herramientas y skills; ver [contratos de agentes](AGENT_PROTOCOL.md). MCP se reserva para herramientas. Evaluar Goose frente al flujo propio cuando existan necesidades de planificación y delegación comprobables; enriquecer el dominio antes de dividir el workspace en más crates.
+
+## Voz en el panel
+
+El panel lee las respuestas por frases mientras llegan (`voice.svelte.ts`) y, con auriculares, deja que la voz de la persona las corte ([ADR-0036](adr/0036-interrumpir-hablando.md)).

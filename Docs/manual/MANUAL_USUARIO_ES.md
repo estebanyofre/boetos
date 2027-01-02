@@ -90,8 +90,11 @@ Arriba tenés: *Nueva conversación*, *Historial de conversaciones*, *Actividad 
 
 Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boetos responde en streaming (se ve cómo escribe).
 
-- **Historial**: ícono del reloj. Cada conversación guarda sus mensajes. Podés **fijar** las importantes (quedan arriba) y borrarlas.
+- **Historial**: ícono del reloj. Podés **fijar** las conversaciones importantes, **renombrarlas** con el lápiz o borrarlas. Si hay más de 25, usá las flechas para cambiar de página.
+- **Buscar un chat**: escribí palabras en el buscador del historial y presioná Enter. «reunion» encuentra «reunión», tanto en títulos como en mensajes; alcanza con el comienzo de la palabra. Si el resultado es un mensaje, al abrirlo vas directo a ese punto del chat.
+- **Copiar y exportar**: el botón debajo de cada mensaje lo copia en Markdown; el de cada bloque de código copia solo el código. Para guardar un chat completo, elegí **Exportar a Markdown** en su fila del historial y confirmá dónde guardarlo. El archivo incluye autores y las fechas que se conocen; no incluye claves guardadas ni los datos internos de las tarjetas. Revisá el contenido antes de compartirlo si escribiste datos sensibles en el chat.
 - **Varios chats a la vez**: mientras uno responde podés abrir otro y escribir ahí. En el Historial, el que está trabajando dice «Pensando…» y el que ya terminó, «Respuesta nueva»; un punto en el ícono te avisa.
+- **Detener, reintentar y regenerar**: si detenés una respuesta o falla, lo que llegó queda guardado y marcado como incompleto. También podés verlo en el teléfono; ningún dispositivo lo lee en voz alta. En el panel, **Reintentar** vuelve a responder la última pregunta sin escribirla otra vez. **Regenerar** hace otra versión de una respuesta completa; usá **Versión anterior** o **Versión siguiente** para recorrerlas. Si ningún intento anterior pudo hacer cambios, Boetos vuelve a responder con sus herramientas habituales. Si ya pudo haber hecho algo, te avisa antes y el nuevo intento solo escribe texto.
 - **Leer hacia arriba**: si subís mientras Boetos escribe, la vista se queda donde estás. La flecha ↓ te lleva a lo último.
 - **Escuchar una respuesta**: debajo de cada respuesta hay un botón de reproducir ▶; vuelve a leerla en voz alta (con el motor de voz elegido).
 - **Texto con formato**: las respuestas muestran títulos, listas, tablas y código. Los enlaces y las imágenes se ven como texto con su dirección: nada se abre solo.
@@ -99,6 +102,32 @@ Escribí en el campo inferior y enviá con Enter o con el botón de enviar. Boet
 - **Notas de herramientas**: cuando Boetos usa una herramienta (delegar, buscar en la memoria, programar algo…) lo ves como una pastilla aparte, por ejemplo «Listar agentes». Es información sobre lo que hizo, no parte de lo que dice; **no se lee en voz alta**.
 - **Errores**: aparecen dentro del panel, nunca como ventanas emergentes.
 - **Tareas largas**: si el pedido es una tarea, la ves avanzar en la actividad y Boetos te avisa cuando termina. Podés cancelarla desde la bandeja o desde la actividad: se detiene también lo que haya encargado a otros agentes. Salir de Boetos detiene todo; un workflow que esperaba tu respuesta la sigue esperando al volver a abrir.
+
+**Imágenes.** Pegá, arrastrá o elegí hasta 4 imágenes: las ves antes de enviarlas y podés quitarlas. Se envían sin metadatos (tampoco la ubicación). Si el modelo elegido no admite imágenes, se avisa. El modelo recibe solo las del último mensaje: para que vuelva a mirar una anterior, tocá **Adjuntar de nuevo**. Se borran con el chat.
+
+**La web.** Pegá una dirección HTTP o HTTPS pública y pedile que lea la página: no hace
+falta instalar nada. Las direcciones locales o privadas están bloqueadas. Para buscar
+por palabras, habilitá JSON en tu instancia **SearXNG** e ingresá su dirección en
+**Ajustes › Web**. Ahí ves qué instancia recibe las consultas y podés cambiarla o apagar
+la búsqueda. La consulta se comparte con esa instancia y los motores que configuraste
+en ella. En **Manual** ves la consulta exacta y la instancia antes de aprobar; con los
+otros niveles se trata como lectura. **Páginas leídas**, en el panel y el teléfono,
+muestra las direcciones que Boetos abrió y pudo leer. Si no hay resultados, falla la
+red o no se puede leer la página, Boetos te avisa.
+
+**Mirá mi pantalla.** El botón de la pantalla abre el selector del sistema: elegís un monitor o una ventana, recortás si querés y ves exactamente lo que se va a adjuntar. Nada se envía hasta que mandás el mensaje, y las ventanas de Boetos no salen en la captura. Si Boetos necesita ver algo, te lo pide con un botón en el chat: no puede capturar por su cuenta, tampoco en Automático. Desde el teléfono también podés adjuntar fotos al mensaje.
+
+**Revisor de riesgos.** En Automático, lo que parece peligroso (borrar mucho, cambiar permisos, enviar datos afuera) igual te pide permiso y dice por qué. Si pasa tres veces seguidas, el chat vuelve a Semiautomático. En Ajustes ves qué revisó y podés apagar la consulta al modelo. Puede equivocarse.
+
+**Objetivos.** Arriba del chat, en «Objetivo», escribí qué querés lograr y cuándo se da por cumplido. En un chat de proyecto podés poner un comando que tenga que pasar. Boetos sigue solo hasta cumplirlo, llegar a un tope o trabarse, y se pausa si necesita tu permiso. Lo pausás o cancelás desde la PC o el teléfono.\n\n**Resumen de la mañana.** Se enciende en Ajustes, en Automatizaciones: hora, días y de dónde sacar. Deja hasta cinco tarjetas en un chat fijado; marcá «Me sirve» o «No me sirve» y borrá esas preferencias cuando quieras. Solo lee. Lo que junta viaja a tu proveedor del chat.\n\n**Lecciones.** «Aprender de este chat» propone como mucho una forma de trabajar para la próxima vez; aprobala o deshacela en el mismo chat. En Habilidades podés editarlas, volver a una versión anterior y encender el repaso automático. No aprende de chats con contenido de afuera.\n\n**Gráficos y formularios.** Pedí «compará estos planes en un gráfico» o «armame un formulario para calcular la cuota». Se dibujan en el chat, marcados como contenido del agente. Sus botones solo escriben el mensaje; lo enviás vos.\n\n**Interrumpirlo.** Con la escucha activa y auriculares, hablá encima y se calla: lo que digas es tu mensaje siguiente. En Ajustes > Voz podés forzarlo o apagarlo. Las respuestas en voz alta empiezan con la primera frase.
+
+**En el teléfono: fotos y lugares.** Sacá una foto desde el botón de cámara del chat. En la lista de chats, «Guardar dónde estoy» crea un lugar; después elegí «Recordame al llegar» o «al salir». No se envían a la computadora y funcionan sin conexión.
+
+**Usar la PC.** En Ajustes > Sistema encendé «Usar la PC» y autorizá los programas. Pedile por ejemplo «escribí esto en el Bloc de notas»: el avatar señala el elemento y, según el nivel del chat, te pregunta. Para cortar: Escape, mové el mouse o «Detener». No toca contraseñas, bancos, terminales ni avisos de Windows, y no se usa desde el teléfono.
+
+**Descubrir qué automatizar.** En Ajustes > Sistema encendé «Observar mi trabajo». Anota programa y título de ventana, cifrado y por 7 días, y te muestra lo que se repite. «Ver el pedido en el chat» lo deja escrito: lo enviás vos si querés. Se pausa desde la bandeja y «Borrar todo» la deja como nueva.\n\n**Contactos.** En Ajustes > Sistema poné tu nombre y creá una invitación; la otra persona la pega y los dos comparan el código. De fábrica no puede hacer nada: habilitá sus mensajes o sus horarios. Todo lo que sale lo ves antes. Si su PC está apagada se reintenta. Podés cortar el vínculo cuando quieras.
+
+**Navegador de Boetos.** En Ajustes > Sistema permitilo. El agente abre páginas en un navegador aparte que ves. Si hace falta iniciar sesión, escribís usuario y clave en una tarjeta: quedan en Windows y el modelo no los ve. Segundo factor, CAPTCHA y pagos los hacés vos en la ventana.
 
 ### Cuando Boetos te pregunta
 
@@ -245,7 +274,13 @@ El agente también puede **armar workflows por vos** en el chat: busca component
 
 Preguntale por un proyecto y te cuenta su **estado de git** y qué **archivos cambiaron** en los últimos 15 minutos. Solo mira: no cambia nada en la carpeta ni ejecuta herramientas en ella.
 
+**Deshacer lo que cambió.** La respuesta que tocó archivos muestra cuáles; tocá uno para ver la diferencia y **Deshacer** para volver todo como estaba (después, **Rehacer**). Si cambiaste alguno después del agente, pregunta antes: podés dejar tus cambios o sobrescribirlos. No se deshace lo que un comando hizo fuera de la carpeta (red, bases de datos) ni en carpetas generadas como `node_modules` o `target`, y un archivo de más de 10 MB no se copia. Las copias se guardan hasta 30 días y 1 GB, y se borran con el chat. En el teléfono solo se ve la lista.
+
 ## 10. Memoria
+
+**Memoria de chats.** Si querés recuperar algo que dijiste antes, podés preguntar «¿Recordás lo que te dije sobre el viaje?». La búsqueda por palabras funciona en la computadora sin descargar nada. **Ajustes › Memoria › Descargar y activar búsqueda por significado** agrega un modelo de unos 30 MB, que luego funciona sin conexión. Puede encontrar paráfrasis, pero no siempre encuentra el dato. En **Recuerdos consultados** podés ver de qué chat salió la coincidencia y su fecha; en la PC podés abrir el mensaje de origen. Desde el teléfono se abre el chat si está en la lista cargada.
+
+En **Memoria de este chat** podés ver el resumen del comienzo cuando la charla supera la ventana reciente, o excluir el chat de la memoria entre chats. Borrarlo elimina sus entradas de búsqueda y su resumen; las respuestas ya escritas se conservan. Si usás un proveedor de chat externo, los extractos y resúmenes solo se le envían si marcás el permiso en **Ajustes › Memoria**.
 
 **Ajustes › Memoria.** Lo que Boetos recuerda entre conversaciones. Cada recuerdo tiene:
 
@@ -313,7 +348,7 @@ Los permisos «siempre» y las skills de servidores que aprobaste se ven y se re
 En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. Viene apagado. La app para Android es el archivo `.apk` de la [página de versiones](https://github.com/estebanyofre/boetos/releases): descargalo en el teléfono (Android 11 o más nuevo), abrilo y permití instalar apps de ese origen. Usá la misma versión que en la PC. En ella podés dictar, escuchar las respuestas o conversar manos libres, contestar las preguntas del agente, cambiar el nivel y el proyecto del chat y aprobar lo que pide el agente.
 
 - Para vincular: activá el acceso, tocá «Vincular un celular», leé el QR con la app y aceptá solo si el teléfono muestra el mismo número de 6 dígitos.
-- Para un recordatorio, pedíselo al agente («avisame mañana a las 9 para ir al trámite»): suena en la computadora y en el teléfono. Si lo creás en la computadora, abrí la app antes de esa hora para que el teléfono lo tome.
+- Para un recordatorio, pedíselo al agente («avisame mañana a las 9 para ir al trámite»): suena en la computadora y en el teléfono. Si lo creás en la computadora, abrí la app antes de esa hora para que el teléfono lo tome. Los ves en **Actividad** (y en la app, debajo de los chats): ahí cancelás uno pendiente o descartás uno **perdido**, que es el que no se pudo avisar, por ejemplo porque la computadora estuvo apagada más de un día. Si suena atrasado, el aviso muestra la hora original.
 - La app usa el tema que elijas en la computadora (colores y personaje); tocá «actualizar» si lo cambiaste con la app abierta.
 - El teléfono ve los chats agrupados por proyecto y abre chats nuevos de uno. Debajo del título elegís el nivel de aprobación y el proyecto del chat.
 - Puede aprobar o rechazar desde el teléfono las acciones del agente y las llamadas a herramientas. Lo que pide claves o cambia ajustes, servidores o permisos «siempre» se decide en la computadora.
@@ -331,7 +366,9 @@ En Ajustes > Celulares podés permitir que un teléfono tuyo chatee con Boetos. 
 | Mover el avatar al centro | `Ctrl+Mayús+Alt+Espacio` | `⌘+Mayús+Alt+Espacio` |
 | Push-to-talk (mantener) | `Ctrl+Mayús+M` | `⌘+Mayús+M` |
 
-Se pueden cambiar con `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_TALK_SHORTCUT`. Otras variables: `BOETOS_LOG=error|warn|info|debug` (nivel del registro), `BOETOS_TRAY_ONLY=1` (arrancar con el avatar oculto), `BOETOS_LAZY_PANEL=1` (crear el panel al primer uso) y `BOETOS_DATA_DIR=<ruta>` (guardar los datos en otra carpeta).
+Se cambian en **Ajustes > General > Atajos de teclado**: tocá el atajo y apretá la combinación nueva, con Ctrl, Alt o ⌘/Windows, o una tecla de función (Escape cancela). El cambio rige al instante y se conserva; **Quitar** lo deja sin asignar y **De fábrica** vuelve al original. Si la combinación está ocupada o ya la usa otra acción, se avisa y sigue la anterior. Si al arrancar alguno no se pudo activar, el panel lo avisa.
+
+Las variables `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_TALK_SHORTCUT` mandan sobre lo elegido en Ajustes, que lo indica. Otras variables: `BOETOS_LOG=error|warn|info|debug` (nivel del registro), `BOETOS_TRAY_ONLY=1` (arrancar con el avatar oculto), `BOETOS_LAZY_PANEL=1` (crear el panel al primer uso) y `BOETOS_DATA_DIR=<ruta>` (guardar los datos en otra carpeta).
 
 ## 18. Solución de problemas
 
@@ -344,6 +381,6 @@ Se pueden cambiar con `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` y `BOETOS_
 | El micrófono no funciona | Concedé el permiso de micrófono al sistema; probá otro motor de reconocimiento |
 | La escucha activa no reacciona | Hablá cerca del micrófono, revisá la frase de activación y preferí un motor local |
 | Un schedule «no hizo nada» | Revisá el cron y los próximos disparos; el resultado llega como chat nuevo y notificación (el registro usa hora **UTC**) |
-| Un atajo no responde | Otra aplicación puede estar usando esa combinación: cambiala con la variable de entorno |
+| Un atajo no responde | Otra aplicación puede estar usando esa combinación: elegí otra en Ajustes > General |
 | No arranca la segunda copia | Es normal: Boetos es de instancia única |
 | Algo falla y querés reportarlo | Adjuntá el registro: `%LOCALAPPDATA%\app.boetos.desktop\logs\boetos.log` |

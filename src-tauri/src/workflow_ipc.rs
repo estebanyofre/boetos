@@ -1,20 +1,19 @@
 //! Composición del motor con SQLite, el proveedor configurado y el IPC.
 
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use crate::clock::unix_now;
+
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use boetos_provider::{CancellationToken, ChatMessage, ChatRole};
+use boetos_provider::{CancellationToken, ChatMessage, ChatRole, ProviderKind};
 use boetos_tasks::sends_to_others;
 use boetos_tasks::{AGENT_PROFILE_ID, CatalogItem, GatewayError, SqliteRepository};
 use boetos_workflows::{
     Catalog, Engine, EngineLimits, SaveWorkflow, StartOutcome, StartRequest, WorkflowOrigin,
     WorkflowStatus, WorkflowStore,
     engine::{
-        HttpReply, HttpRequest, LlmReply, LlmRequest, McpReply, NodeHost, RunState, RunStore,
-        StepState,
+        HttpReply, HttpRequest, LlmFailure, LlmReply, LlmRequest, McpReply, NodeHost, RunState,
+        RunStore, StepState,
         host::check_domain,
         scheduler::{Scheduler, SchedulerStore, TICK_SECS},
     },
@@ -76,17 +75,6 @@ pub(crate) fn forward_hook(event: &str, detail: &str) {
             log_warn!("workflows: no se pudieron atender los hooks de «{event}»: {error}");
         }
     });
-}
-
-/// Lo que muestra la traza de un paso cuyo servidor pide iniciar sesión.
-const SIGN_IN_AGAIN: &str =
-    "venció la sesión del servidor MCP: pedile a Boetos en el chat que vuelva a iniciar sesión";
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 struct DesktopWorkflowHost(AppHandle, Arc<SqliteRepository>);
@@ -153,24 +141,42 @@ impl NodeHost for DesktopWorkflowHost {
             .ok_or_else(|| "no se pudo guardar el chat".into())
     }
 
-    async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, String> {
-        let provider = self.0.state::<ChatService>().provider().await?;
+    /// La sesión de ChatGPT no admite tope de salida.
+    async fn llm_caps_output(&self) -> bool {
+        self.0
+            .state::<ChatService>()
+            .provider()
+            .await
+            .map_or(true, |provider| provider.kind != ProviderKind::ChatGpt)
+    }
+
+    /// A missing provider or cap fails before sending; transport errors have unknown usage.
+    async fn llm(&self, _key: &str, request: LlmRequest) -> Result<LlmReply, LlmFailure> {
+        let provider = self
+            .0
+            .state::<ChatService>()
+            .provider()
+            .await
+            .map_err(|error| LlmFailure::NotSent(error.into()))?;
         let mut messages = Vec::new();
         if let Some(content) = request.system {
             messages.push(ChatMessage {
                 role: ChatRole::System,
                 content,
+                images: Vec::new(),
             });
         }
         if let Some(schema) = request.output_schema {
             messages.push(ChatMessage {
                 role: ChatRole::System,
                 content: format!("Respondé solo con JSON que cumpla este esquema: {schema}"),
+                images: Vec::new(),
             });
         }
         messages.push(ChatMessage {
             role: ChatRole::User,
             content: request.prompt,
+            images: Vec::new(),
         });
         let reply = boetos_provider::chat_bounded(
             provider.kind,
@@ -179,38 +185,29 @@ impl NodeHost for DesktopWorkflowHost {
             request.model.as_deref().unwrap_or(&provider.model),
             &messages,
             &CancellationToken::new(),
-            request.max_tokens.ok_or("falta el presupuesto de salida")?,
+            request
+                .max_tokens
+                .ok_or_else(|| LlmFailure::NotSent("falta el presupuesto de salida".into()))?,
         )
         .await;
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
                 provider.rejected(error).await;
-                return Err(crate::chat_ipc::account_code(provider.kind, error.code()).into());
+                return Err(LlmFailure::UnknownUsage(
+                    crate::chat_ipc::account_code(provider.kind, error.code()).into(),
+                ));
             }
         };
-        // Los compatibles pueden omitir el consumo. En ese caso usamos un
-        // estimado conservador por bytes y no registramos el contenido en logs.
-        let (input_tokens, output_tokens) = reply.usage.map_or_else(
-            || {
-                (
-                    messages
-                        .iter()
-                        .map(|message| message.content.len() as u64)
-                        .sum(),
-                    reply.text.len() as u64,
-                )
-            },
-            |usage| (usage.input_tokens, usage.output_tokens),
-        );
         let text = match provider.secret.as_ref() {
             Some(secret) => reply.text.replace(secret.as_str(), "[credencial omitida]"),
             None => reply.text,
         };
         Ok(LlmReply {
             text,
-            input_tokens,
-            output_tokens,
+            usage: reply
+                .usage
+                .map(|usage| (usage.input_tokens, usage.output_tokens)),
         })
     }
 
@@ -273,15 +270,10 @@ impl NodeHost for DesktopWorkflowHost {
             )
             .await;
         self.track_sign_in(&found.server, &outcome);
-        let outcome = outcome.map_err(|error| match error {
-            GatewayError::Denied => {
-                "la herramienta ya no está habilitada o se revocó el permiso".to_owned()
-            }
-            GatewayError::Declined => "la llamada no fue aprobada".to_owned(),
-            GatewayError::Cancelled => "la llamada se canceló".to_owned(),
-            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
-            GatewayError::Transport => "falló la comunicación con el servidor MCP".to_owned(),
-            GatewayError::Store(_) => "error de almacenamiento".to_owned(),
+        let outcome = outcome.map_err(|error| {
+            crate::mcp_error::gateway_error_text(&error)
+                .workflow_call
+                .to_owned()
         })?;
         Ok(McpReply {
             text: outcome.text(),
@@ -324,12 +316,10 @@ impl NodeHost for DesktopWorkflowHost {
             )
             .await;
         self.track_sign_in(&found.0, &outcome);
-        let outcome = outcome.map_err(|error| match error {
-            GatewayError::Denied => "se revocó el acceso a ese servidor".to_owned(),
-            GatewayError::Cancelled => "la lectura se canceló".to_owned(),
-            GatewayError::Store(_) => "la URI no es válida o falló el almacenamiento".to_owned(),
-            GatewayError::SignIn => SIGN_IN_AGAIN.to_owned(),
-            _ => "el servidor MCP no pudo leer ese recurso".to_owned(),
+        let outcome = outcome.map_err(|error| {
+            crate::mcp_error::gateway_error_text(&error)
+                .workflow_resource
+                .to_owned()
         })?;
         Ok(McpReply {
             text: outcome.text(),
@@ -388,12 +378,26 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     );
     tauri::async_runtime::block_on(engine.recover())?;
     let config = tauri::async_runtime::block_on(db.config())?;
-    let scheduler = Scheduler::new(engine.clone(), db.clone(), config);
+    let scheduler = Scheduler::new(engine.clone(), db.clone(), config).on_schedule_missed({
+        let app = app.clone();
+        move |name, at, reason| {
+            let detail = crate::host_text::schedule_miss(name, at, reason);
+            if let Err(error) = app
+                .notification()
+                .builder()
+                .title(Text::ScheduleMissed.get())
+                .body(detail)
+                .show()
+            {
+                log_warn!("workflows: no se pudo mostrar el aviso del sistema: {error}");
+            }
+            changed(&app);
+        }
+    });
     let _ = SCHEDULER.set(Arc::new(scheduler.clone()));
-    // Webhook local y carpetas vigiladas (TK #62), con el token en el almacén
-    // del SO. Sin credenciales (plataforma no soportada) el planificador sigue.
+    // El webhook usa el almacén del SO; el vigilante de carpetas no lo necesita.
     if let Some(credentials) = app.try_state::<crate::credential_ipc::DesktopCredentials>() {
-        crate::local_triggers::spawn(scheduler.clone(), credentials.store());
+        crate::local_triggers::spawn_webhook(scheduler.clone(), credentials.store());
     } else {
         log_warn!("workflows: sin almacén de credenciales, el webhook local no arranca");
     }
@@ -442,9 +446,10 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
         db,
         engine,
         catalog,
-        scheduler,
+        scheduler: scheduler.clone(),
         edits: Default::default(),
     });
+    crate::local_triggers::spawn_watcher(scheduler, app.clone());
     Ok(())
 }
 
@@ -452,6 +457,13 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
 pub(crate) fn changed(app: &AppHandle) {
     for label in [PANEL_LABEL, WORKFLOWS_LABEL] {
         shell::report(app.emit_to(label, WORKFLOW_CHANGED_EVENT, ()));
+    }
+}
+
+/// Despierta el vigilante si se modificó o borró la definición `id`, sin depender de eventos de runs.
+pub(crate) fn definition_changed(app: &AppHandle, id: &str) {
+    if let Some(service) = app.try_state::<WorkflowService>() {
+        service.scheduler.invalidate_watchers(id);
     }
 }
 
@@ -494,10 +506,7 @@ pub async fn workflow_manage(
     authorize(&window)?;
     let _edit = service.edits.lock().await;
     let db = service.db.as_ref();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = unix_now();
     match request {
         WorkflowAction::List => {}
         WorkflowAction::Get { id } => {
@@ -588,13 +597,15 @@ pub async fn workflow_manage(
             {
                 return Err("widens_permissions".into());
             }
-            db.save(SaveWorkflow {
-                definition: *definition,
-                author: WorkflowOrigin::User,
-                now,
-            })
-            .await
-            .map_err(|error| error.to_string())?;
+            let saved = db
+                .save(SaveWorkflow {
+                    definition: *definition,
+                    author: WorkflowOrigin::User,
+                    now,
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+            definition_changed(window.app_handle(), &saved.summary.id);
             changed(window.app_handle());
         }
         WorkflowAction::Delete { id } => {
@@ -602,6 +613,7 @@ pub async fn workflow_manage(
                 return Err("el workflow tiene ejecuciones en marcha".into());
             }
             db.delete(&id).await.map_err(|error| error.to_string())?;
+            definition_changed(window.app_handle(), &id);
             changed(window.app_handle());
         }
         action => {
@@ -652,19 +664,13 @@ pub async fn workflow_manage(
                 WorkflowAction::Pause { id } => (id, WorkflowStatus::Paused),
                 _ => unreachable!(),
             };
-            // Activar o pausar pasa por el planificador: activar reinicia los
-            // cursores, para que un sondeo cebe su primera medición.
-            if status == WorkflowStatus::Approved {
-                db.set_status(&id, status, now)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            } else {
-                service
-                    .scheduler
-                    .set_status(&id, status, now)
-                    .await
-                    .map_err(|error| error.to_string())?;
-            }
+            // Activar reinicia los cursores e invalida las carpetas; los demás cambios
+            // de estado también actualizan la lista que guarda el vigilante.
+            service
+                .scheduler
+                .set_status(&id, status, now)
+                .await
+                .map_err(|error| error.to_string())?;
             changed(window.app_handle());
         }
     }
@@ -675,9 +681,19 @@ pub async fn workflow_manage(
             triggers.insert(item.id.clone(), record.definition.triggers);
         }
     }
+    let last_runs = db
+        .latest_run_states()
+        .await
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|(id, (state, started_at))| {
+            (id, crate::contract::WorkflowLatestRun { state, started_at })
+        })
+        .collect();
     Ok(WorkflowView::List {
         workflows,
         triggers,
+        last_runs,
     })
 }
 

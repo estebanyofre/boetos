@@ -19,6 +19,11 @@ pub struct SkillContext {
     pub origin: crate::Origin,
     /// Sin aprobar no se inyecta en ningún contexto.
     pub approved: bool,
+    /// Archivada: no se usa, pero se conserva.
+    pub archived: bool,
+    /// Proyecto o agente al que se limita; ambos vacíos, en todos.
+    pub project_id: Option<String>,
+    pub agent_id: Option<String>,
 }
 
 /// Qué hizo [`SqliteRepository::save_agent_skill`].
@@ -133,9 +138,10 @@ impl SqliteRepository {
         }
         let id = found.id.clone();
         self.write(move |db| {
+            lessons::keep_version(db, &id, now)?;
             let changed = db
                 .execute(
-                    "UPDATE skill SET instructions=?,updated_at=?,approved=0
+                    "UPDATE skill SET instructions=?,updated_at=?,approved=0,archived=0
                      WHERE item_id=? AND origin='agent'",
                     params![instructions, now, id],
                 )
@@ -182,12 +188,12 @@ impl SqliteRepository {
     pub async fn skills(&self) -> Result<Vec<SkillContext>, RepositoryError> {
         self.read(|db| {
             db.prepare(
-                "SELECT i.id,i.name,s.instructions,s.origin,s.approved FROM skill s JOIN catalog_item i ON i.id=s.item_id
+                "SELECT i.id,i.name,s.instructions,s.origin,s.approved,s.archived,s.project_id,s.agent_id FROM skill s JOIN catalog_item i ON i.id=s.item_id
                  ORDER BY i.name,i.id",
             )
             .map_err(storage)?
             .query_map([], |r| {
-                Ok(SkillContext { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, origin: skill_origin(r.get::<_, String>(3)?), approved: r.get::<_, i64>(4)? != 0 })
+                Ok(SkillContext { id: r.get(0)?, name: r.get(1)?, instructions: r.get(2)?, origin: skill_origin(r.get::<_, String>(3)?), approved: r.get::<_, i64>(4)? != 0, archived: r.get(5)?, project_id: r.get(6)?, agent_id: r.get(7)? })
             })
             .map_err(storage)?
             .collect::<rusqlite::Result<_>>()
@@ -210,9 +216,9 @@ impl SqliteRepository {
         self.read(move |db| {
             ensure_profile_holder(db, &profile_id, now)?;
             db.prepare(
-                "SELECT i.id,i.name,s.instructions,s.origin,s.approved FROM catalog_assignment a
+                "SELECT i.id,i.name,s.instructions,s.origin,s.approved,s.archived,s.project_id,s.agent_id FROM catalog_assignment a
                  JOIN skill s ON s.item_id=a.item_id JOIN catalog_item i ON i.id=a.item_id
-                 WHERE a.profile_id=? AND s.approved=1 ORDER BY i.name,i.id",
+                 WHERE a.profile_id=? AND s.approved=1 AND s.archived=0 ORDER BY i.name,i.id",
             )
             .map_err(storage)?
             .query_map([&profile_id], |r| {
@@ -221,7 +227,7 @@ impl SqliteRepository {
                     name: r.get(1)?,
                     instructions: r.get(2)?,
                     origin: skill_origin(r.get::<_, String>(3)?),
-                    approved: r.get::<_, i64>(4)? != 0,
+                    approved: r.get::<_, i64>(4)? != 0, archived: r.get(5)?, project_id: r.get(6)?, agent_id: r.get(7)?,
                 })
             })
             .map_err(storage)?

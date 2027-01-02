@@ -329,7 +329,7 @@ export function createDemoBackend(): { tasks: TaskApi; review: ReviewApi; conver
     if (!bucket) return fail('not_found');
     const message: Message = {
       id: crypto.randomUUID(), conversation_id: conversationId, ordinal: bucket.messages.length + 1,
-      role, content,
+      role, content, created_at: new Date().toISOString(), status: 'complete', reply_to: null, error_code: null,
     };
     bucket.messages.push(message);
     return clone(message);
@@ -359,6 +359,38 @@ export function createDemoBackend(): { tasks: TaskApi; review: ReviewApi; conver
   const conversationApi: ConversationApi = {
     async list() {
       return conversations.map((item) => clone(item.conversation));
+    },
+    async rename(conversationId, title) {
+      const bucket = conversations.find((item) => item.conversation.id === conversationId) ?? fail('not_found');
+      title = title.trim();
+      if (!title || [...title].length > 200) return fail('invalid_input');
+      bucket.conversation.title = title;
+      return clone(bucket.conversation);
+    },
+    async search(query, offset, limit) {
+      const words = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+      const terms = words(query);
+      if (!terms.length) return [];
+      const matches = (text: string) => {
+        const tokens = new Set(words(text));
+        return terms.every((term) => tokens.has(term));
+      };
+      return conversations.flatMap(({ conversation, messages }) => {
+        const origin = { conversation_id: conversation.id, title: conversation.title };
+        const hits = messages
+          .filter((message) => message.role !== 'system' && matches(message.content)).reverse()
+          .map((message) => ({ ...origin, message_id: message.id, ordinal: message.ordinal }));
+        return [...hits, ...(matches(conversation.title) ? [{ ...origin, message_id: null, ordinal: null }] : [])];
+      }).slice(offset, offset + limit);
+    },
+    async saveMarkdown(markdown) {
+      const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Boetos.md';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return true;
     },
     async messages(conversationId) {
       const bucket = conversations.find((item) => item.conversation.id === conversationId) ?? fail('not_found');

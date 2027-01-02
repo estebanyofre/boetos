@@ -8,6 +8,7 @@
  */
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ComponentSpec } from '../shared/workflow-ipc/ComponentSpec';
 import type { Issue } from '../shared/workflow-ipc/Issue';
 import type { RunRecord } from '../shared/workflow-ipc/RunRecord';
@@ -17,7 +18,7 @@ import type { WorkflowRecord } from '../shared/workflow-ipc/WorkflowRecord';
 import type { WorkflowSummary } from '../shared/workflow-ipc/WorkflowSummary';
 import type { WorkflowTriggerView } from '../shared/workflow-ipc/WorkflowTriggerView';
 import type { WorkflowVersionInfo } from '../shared/workflow-ipc/WorkflowVersionInfo';
-import type { WorkflowSummaryView } from '../shared/ipc.generated';
+import type { WorkflowLatestRun, WorkflowSummaryView } from '../shared/ipc.generated';
 import type { Workflow } from '../shared/workflow-ipc/Workflow';
 import * as api from './api';
 import { baseType } from './graph';
@@ -40,7 +41,7 @@ export const wf = $state({
   triggers: [] as WorkflowTriggerView[],
   config: null as SchedulerConfig | null,
   /** Último run de cada workflow, para la lista. */
-  lastRun: {} as Record<string, RunRecord | undefined>,
+  lastRun: {} as Record<string, WorkflowLatestRun | undefined>,
   /** Pila de ids abiertos: el último es el que se ve; los anteriores, de donde se entró. */
   stack: [] as string[],
   detail: null as Detail | null,
@@ -78,6 +79,8 @@ function fail(error: unknown) {
 /** Número de cada lectura: una respuesta que llega tarde no pisa lo que se pidió después. */
 let listTurn = 0;
 let detailTurn = 0;
+let visible = true;
+let deferredProposal: string | undefined;
 
 /** Lista, planificador y último run de cada workflow. */
 async function loadList() {
@@ -87,16 +90,10 @@ async function loadList() {
   if (view.kind === 'list') {
     wf.list = view.workflows;
     wf.defTriggers = view.triggers ?? {};
+    wf.lastRun = view.last_runs ?? {};
   }
   wf.triggers = sched.triggers;
   wf.config = sched.config;
-  const latest = await Promise.all(
-    wf.list.slice(0, 60).map(async (item) => {
-      const view = await api.runs(item.id).catch(() => null);
-      return [item.id, view?.kind === 'list' ? view.runs[0] : undefined] as const;
-    }),
-  );
-  if (turn === listTurn) wf.lastRun = Object.fromEntries(latest);
 }
 
 async function loadCatalog() {
@@ -108,6 +105,7 @@ async function loadCatalog() {
 
 /** Definición, historial y, si hay uno elegido, la traza del workflow abierto. */
 async function loadDetail() {
+  if (!visible) return;
   const turn = ++detailTurn;
   const id = currentId();
   if (wf.detail?.record.id !== id) {
@@ -157,8 +155,13 @@ async function showDetail() {
 
 /** Relee todo lo visible. Seguro de llamar en ráfaga. */
 export async function refresh() {
+  if (!visible) return;
   try {
     await Promise.all([loadList(), loadDetail()]);
+    if (visible && deferredProposal && wf.detail?.record.id === deferredProposal) {
+      deferredProposal = undefined;
+      seeProposal();
+    }
     wf.loadError = null;
   } catch (error) {
     wf.loadError = textOf(error);
@@ -168,25 +171,53 @@ export async function refresh() {
 let pending: ReturnType<typeof setTimeout> | undefined;
 function scheduleRefresh() {
   clearTimeout(pending);
-  pending = setTimeout(() => void refresh(), 150);
+  if (visible) pending = setTimeout(() => void refresh(), 150);
 }
 
-/** Arranca: se suscribe a los avisos antes de leer, y abre el workflow del fragmento de la URL. */
-export async function init(): Promise<() => void> {
-  const stops: Array<Promise<() => void>> = [];
-  if (isTauri()) {
-    stops.push(listen('workflow_changed', scheduleRefresh));
-    stops.push(listen<{ id: string }>('workflows_open', (event) => void open(event.payload.id, true)));
+/** Cancels deferred refreshes when the host hides the WebView; rereads on show. */
+function visibilityChanged(shown: boolean) {
+  visible = shown;
+  if (!shown) {
+    clearTimeout(pending);
+    listTurn++;
+    detailTurn++;
+  } else {
+    scheduleRefresh();
   }
+}
+
+/**
+ * Arranca: se suscribe a los avisos antes de leer, y abre el workflow del fragmento de la URL.
+ * `onOpen` atiende el pedido de abrir uno desde el chat, para que la ventana decida qué hacer
+ * con lo que tenga sin guardar.
+ */
+export async function init(onOpen: (id: string) => void = (id) => void open(id, true)): Promise<() => void> {
+  const stops: Array<Promise<() => void>> = [];
   try {
-    await Promise.all([loadCatalog(), loadList()]);
+    if (isTauri()) {
+      visible = false;
+      let receivedVisibility = false;
+      stops.push(listen('workflow_changed', scheduleRefresh));
+      stops.push(listen<{ id: string }>('workflows_open', (event) => onOpen(event.payload.id)));
+      stops.push(listen<boolean>('workflows_visibility', ({ payload }) => {
+        receivedVisibility = true;
+        visibilityChanged(payload);
+      }));
+      await Promise.all(stops);
+      const shown = await getCurrentWindow().isVisible();
+      if (!receivedVisibility) visible = shown;
+    }
+    await Promise.all([loadCatalog(), refresh()]);
   } catch (error) {
     wf.loadError = textOf(error);
   }
   wf.ready = true;
   const target = decodeURIComponent(location.hash.replace(/^#/, ''));
   if (target) await open(target, true);
-  return () => void Promise.all(stops).then((offs) => offs.forEach((off) => off()));
+  return () => {
+    visibilityChanged(false);
+    for (const stop of stops) void stop.then((off) => off()).catch(() => {});
+  };
 }
 
 /** Abre un workflow (reinicia la pila); con `proposal`, en el cambio que propuso el agente si hay uno. */
@@ -195,6 +226,8 @@ export async function open(id: string, proposal = false) {
   wf.runId = null;
   wf.selection = [];
   clearCompare();
+  deferredProposal = !visible && proposal ? id : undefined;
+  if (!visible) return;
   await showDetail();
   if (proposal && currentId() === id) seeProposal();
 }

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { decodeEntities, growingParser, isClosedFence, type MarkedToken, type Token, type Tokens } from './markdown';
   import MermaidDiagram from './MermaidDiagram.svelte';
+  import CopyButton from './CopyButton.svelte';
+  import { t } from './i18n.svelte';
 
-  let { source }: { source: string } = $props();
+  let { source, copyCode = false }: { source: string; copyCode?: boolean } = $props();
   const parse = growingParser();
   let blocks = $derived(parse(source));
 
@@ -43,11 +45,16 @@
     {:else if token.type === 'heading'}
       <svelte:element this={`h${Math.min(5, token.depth + 2)}`}>{@render inline(token.tokens)}</svelte:element>
     {:else if token.type === 'code'}
-      {#if token.lang?.trim().toLowerCase() === 'mermaid' && isClosedFence(token.raw)}
-        <MermaidDiagram code={token.text} />
-      {:else}
-        <pre><code>{token.text}</code></pre>
-      {/if}
+      <div class="code-block">
+        {#if copyCode && !token.lang?.trim().toLowerCase().startsWith('boetos-')}
+          <CopyButton label={t('copy.code')} text={() => token.text} />
+        {/if}
+        {#if token.lang?.trim().toLowerCase() === 'mermaid' && isClosedFence(token.raw)}
+          <MermaidDiagram code={token.text} />
+        {:else}
+          <pre><code>{token.text}</code></pre>
+        {/if}
+      </div>
     {:else if token.type === 'list'}
       <svelte:element this={token.ordered ? 'ol' : 'ul'} start={token.ordered ? token.start || 1 : undefined}>
         {#each token.items as item, i (i)}
@@ -82,12 +89,12 @@
 <style>
   /* El chat usa `pre-wrap`; aquí los saltos de línea los decide el Markdown. */
   .markdown { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-  .markdown :global(:is(p, ul, ol, pre, blockquote, .table, .diagram)) { margin: 0 0 .6em; }
+  .markdown :global(:is(p, ul, ol, .code-block, blockquote, .table)) { margin: 0 0 .6em; }
   .markdown > :global(:last-child) { margin-bottom: 0; }
   .markdown :global(:is(h3, h4, h5)) { margin: .8em 0 .3em; font-size: .95rem; }
   .markdown :global(li > :is(p, ul, ol)) { margin: .2em 0; }
   .markdown :global(li.task) { list-style: none; }
-  .markdown :global(pre) { overflow-x: auto; padding: 8px 10px; background: var(--base); border-radius: 6px; white-space: pre; }
+  .markdown :global(pre) { margin: 0; overflow-x: auto; padding: 8px 10px; background: var(--base); border-radius: 6px; white-space: pre; }
   .markdown :global(code) { font-family: ui-monospace, Consolas, monospace; font-size: .85em; }
   .markdown :global(blockquote) { padding-left: 10px; border-left: 3px solid var(--outline); color: var(--muted); }
   .markdown :global(hr) { border: 0; border-top: 1px solid var(--line); margin: .8em 0; }

@@ -61,8 +61,7 @@
   <ul id="wf-palette-list" role="listbox" aria-label={t('wf.palette')}>
     {#each hits as spec, index (spec.type)}
       <li role="option" aria-selected={index === active}>
-        <button class="wf-hit" class:on={index === active} data-testid="wf:hit:{spec.type}" onclick={() => oninsert(spec)}
-          draggable="true" ondragstart={(event) => event.dataTransfer?.setData('application/x-boetos-component', spec.type)}>
+        <button class="wf-hit" class:on={index === active} data-testid="wf:hit:{spec.type}" onclick={() => oninsert(spec)}>
           <strong>{spec.title}</strong>
           <small>{spec.type} · {t(`wf.risk.${spec.risk}` as never)}</small>
           <small class="muted">{spec.description}</small>

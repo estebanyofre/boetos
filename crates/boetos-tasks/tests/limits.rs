@@ -194,6 +194,7 @@ async fn the_purge_deletes_exactly_what_the_preview_announced() {
         runs: 1,
         tool_calls: 2,
         workflow_runs: 1,
+        reminders: 0,
     };
     assert_eq!(preview, expected);
 
@@ -278,8 +279,18 @@ async fn runs_from_before_the_usage_columns_keep_working() {
     let id = run(&db, None, None, 10, Some(20)).await;
     drop(db);
     raw(&dir)
+        .execute_batch(include_str!("fixtures/remove_chat_memory.sql"))
+        .unwrap();
+    raw(&dir)
+        .execute_batch(include_str!("fixtures/remove_chat_answers.sql"))
+        .unwrap();
+    raw(&dir)
+        .execute_batch(include_str!("fixtures/remove_conversation_search.sql"))
+        .unwrap();
+    raw(&dir)
         .execute_batch(
-            "DROP TABLE message_usage; DROP TABLE run_limit;
+            "DROP TABLE workflow_llm_charge; DROP INDEX task_by_creation;
+             DROP TABLE message_usage; DROP TABLE run_limit;
              DROP INDEX agent_run_recent; DROP INDEX agent_run_parent;
              DROP INDEX tool_call_started; DROP INDEX workflow_run_started;
              ALTER TABLE agent_run DROP COLUMN provider; ALTER TABLE agent_run DROP COLUMN model;
@@ -290,6 +301,19 @@ async fn runs_from_before_the_usage_columns_keep_working() {
              ALTER TABLE agent_run DROP COLUMN reasoning;
              ALTER TABLE conversation DROP COLUMN project_id;
          DROP TABLE reminder;
+             DROP TRIGGER conversation_activity_on_create; DROP TRIGGER conversation_activity_on_message;
+             DROP INDEX conversation_activity_idx; ALTER TABLE conversation DROP COLUMN last_activity;
+             ALTER TABLE agent_run DROP COLUMN root_source;
+             ALTER TABLE agent_trigger DROP COLUMN pending_at;
+             ALTER TABLE agent_trigger DROP COLUMN pending_until;
+             ALTER TABLE agent_trigger DROP COLUMN pending_reason;
+             ALTER TABLE agent_trigger DROP COLUMN last_skip_at;
+             ALTER TABLE agent_trigger DROP COLUMN last_skip_reason;
+             ALTER TABLE workflow_trigger_state DROP COLUMN pending_at;
+             ALTER TABLE workflow_trigger_state DROP COLUMN pending_until;
+             ALTER TABLE workflow_trigger_state DROP COLUMN pending_reason;
+             ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_at;
+             ALTER TABLE workflow_trigger_state DROP COLUMN last_skip_reason;
              PRAGMA user_version=20;",
         )
         .unwrap();

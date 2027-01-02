@@ -35,7 +35,7 @@
 
 <section class="pcard" class:done={!!resolved} data-testid="proposal:card" data-kind={block.kind}>
   <header>
-    <Icon name={block.kind.startsWith('mcp') ? 'terminal' : block.kind === 'workflow' ? 'workflow' : block.kind === 'action' ? 'shield' : 'settings'} size={14} />
+    <Icon name={block.kind.startsWith('mcp') ? 'terminal' : block.kind === 'workflow' ? 'workflow' : block.kind === 'action' || ['computer', 'contact', 'browser', 'login'].includes(block.kind) ? 'shield' : 'settings'} size={14} />
     <strong>{block.title}</strong>
   </header>
   <dl>
@@ -47,8 +47,8 @@
   {#if !resolved}
     {#each block.secrets as name (name)}
       <label class="secret">
-        <span>{t('proposal.secret', { name })}</span>
-        <input type="password" autocomplete="off" spellcheck="false" maxlength="4096" bind:value={values[name]} data-testid="proposal:secret" />
+        <span>{block.kind === 'login' ? name : t('proposal.secret', { name })}</span>
+        <input type={name === 'usuario' || name === 'user' ? 'text' : 'password'} autocomplete="off" spellcheck="false" maxlength="4096" bind:value={values[name]} data-testid="proposal:secret" />
       </label>
     {/each}
     {#if block.assign !== null}

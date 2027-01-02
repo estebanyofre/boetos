@@ -29,7 +29,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ts_rs::TS;
 
-use super::{Engine, RunState, default_inputs, exec, now_secs, util};
+use super::{
+    Engine, EngineError, RunRecord, RunState, RunStore, default_inputs, exec, now_secs, util,
+};
 use crate::{
     StoreError, WorkflowRecord, WorkflowStatus, WorkflowSummary, cron::CronSchedule,
     engine::scheduler::detect::Detection, model::TriggerDef, split_kind, validate::validate,
@@ -42,6 +44,13 @@ pub use detect::{Pending, PollState};
 pub const MIN_TRIGGER_SECS: u64 = 60;
 /// Cada cuántos segundos el host llama a [`Scheduler::tick`].
 pub const TICK_SECS: u64 = 30;
+
+/// Fin de la ventana de reintento en segundos Unix: una hora desde `at` como máximo,
+/// y antes si `next` marca el siguiente vencimiento.
+pub fn schedule_deadline(at: u64, next: Option<u64>) -> u64 {
+    let hour = at.saturating_add(3600);
+    next.map_or(hour, |next| next.min(hour))
+}
 
 /// Topes e interruptor del planificador. Separados de los de `agent_trigger`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -101,6 +110,11 @@ pub struct TriggerState {
     /// Último fallo de la sonda, si el último intento no pudo medir.
     pub last_error: Option<String>,
     pub poll: PollState,
+    pub pending_at: Option<u64>,
+    pub pending_until: Option<u64>,
+    pub pending_reason: Option<String>,
+    pub last_skip_at: Option<u64>,
+    pub last_skip_reason: Option<String>,
 }
 
 impl TriggerState {
@@ -112,7 +126,19 @@ impl TriggerState {
             measurements: 0,
             last_error: None,
             poll: PollState::default(),
+            pending_at: None,
+            pending_until: None,
+            pending_reason: None,
+            last_skip_at: None,
+            last_skip_reason: None,
         }
+    }
+
+    /// Limpia el pendiente sin borrar el último vencimiento omitido.
+    fn clear_pending(&mut self) {
+        self.pending_at = None;
+        self.pending_until = None;
+        self.pending_reason = None;
     }
 }
 
@@ -132,7 +158,28 @@ pub trait SchedulerStore: Send + Sync {
         trigger: &str,
         state: &TriggerState,
     ) -> Result<(), StoreError>;
-    /// Borra los cursores de un workflow (al activarse, la primera medición ceba).
+    /// Registra `run` y consume el pendiente `at` del `trigger` en una transacción.
+    /// `runs` es el almacén de historial (lo usa el adaptador de memoria);
+    /// `false` si el pendiente ya se atendió o dejó de corresponder.
+    async fn admit_trigger(
+        &self,
+        runs: &dyn RunStore,
+        run: &RunRecord,
+        trigger: &str,
+        at: u64,
+    ) -> Result<bool, StoreError>;
+    /// Registra `reason` para el pendiente `at` (Unix) de esta `version`; si `expired`,
+    /// lo convierte en omisión definitiva. `false` si cambió el pendiente.
+    async fn block_trigger(
+        &self,
+        workflow: &str,
+        trigger: &str,
+        version: u32,
+        at: u64,
+        reason: &str,
+        expired: bool,
+    ) -> Result<bool, StoreError>;
+    /// Reinicia los cursores al activar un workflow, conservando la última omisión visible.
     async fn reset_triggers(&self, workflow: &str) -> Result<(), StoreError>;
     /// Todos los cursores guardados, para mostrarlos.
     async fn triggers(&self) -> Result<Vec<(String, String, TriggerState)>, StoreError>;
@@ -141,7 +188,7 @@ pub trait SchedulerStore: Send + Sync {
     async fn save_config(&self, config: &SchedulerConfig) -> Result<(), StoreError>;
 }
 
-/// Cursor de un disparador tal como lo muestra la interfaz.
+/// Cursor de un disparador tal como lo muestra la interfaz, con la hora Unix y motivo de su última omisión.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 pub struct WorkflowTriggerView {
     pub workflow_id: String,
@@ -158,6 +205,9 @@ pub struct WorkflowTriggerView {
     #[ts(type = "number | null")]
     pub pending_since: Option<u64>,
     pub last_error: Option<String>,
+    #[ts(type = "number | null")]
+    pub last_skip_at: Option<u64>,
+    pub last_skip_reason: Option<String>,
 }
 
 /// Qué disparadores con tiempo hay.
@@ -195,18 +245,26 @@ pub enum FireOutcome {
     Fired,
     /// No existe el workflow o el disparador, o no es de ese tipo.
     NotFound,
-    /// No está activo, hay pausa general o no hay cupo en los topes.
+    /// El disparo ya no corresponde o la app se está cerrando.
     Skipped,
+    /// Un tope o la concurrencia del workflow impide admitir el disparo por ahora.
+    AtCapacity,
+    /// El planificador está en pausa general; el vigilante puede retener el evento.
+    Paused,
     /// El cuerpo no cumple las entradas declaradas del workflow.
     Invalid(String),
 }
 
 /// Un disparador `trigger.file_watch` activo, tal como lo lee el watcher del
 /// host para sondear la carpeta.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WatchSpec {
     pub workflow_id: String,
+    pub workflow_name: String,
     pub trigger_id: String,
+    pub version: u32,
+    /// Cambia al editar o volver a activar, incluso si la versión sigue siendo la misma.
+    pub epoch: u64,
     pub path: String,
     /// Filtro sobre la ruta relativa; `None` = todo.
     pub glob: Option<String>,
@@ -223,12 +281,17 @@ pub struct Scheduler {
     control: Arc<Control>,
     /// Reloj, en segundos Unix. El de producción es el del sistema.
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    missed: Option<Arc<MissedFn>>,
+    watch_changes: tokio::sync::watch::Sender<()>,
 }
+
+type MissedFn = dyn Fn(&str, u64, &str) + Send + Sync;
 
 #[derive(Default)]
 struct Control {
     config: Mutex<SchedulerConfig>,
     last_tick: AtomicU64,
+    recovery_at: AtomicU64,
     /// Segundos Unix de los disparos automáticos de la última hora.
     recent: Mutex<VecDeque<u64>>,
     /// Disparador (workflow, trigger) que se está atendiendo.
@@ -239,6 +302,7 @@ struct Control {
     agenda: Mutex<HashMap<String, u64>>,
     /// Validación por workflow y versión, para no repetirla en cada tick.
     validated: Mutex<HashMap<String, (u32, bool)>>,
+    watch_epochs: Mutex<HashMap<String, u64>>,
 }
 
 /// Saca el lugar reservado de un disparador al terminar, aunque la tarea se
@@ -315,7 +379,18 @@ impl Scheduler {
                 ..Control::default()
             }),
             clock,
+            missed: None,
+            watch_changes: tokio::sync::watch::channel(()).0,
         }
+    }
+
+    /// Conecta el aviso del host: nombre del workflow y disparador, vencimiento Unix y motivo.
+    pub fn on_schedule_missed(
+        mut self,
+        notify: impl Fn(&str, u64, &str) + Send + Sync + 'static,
+    ) -> Self {
+        self.missed = Some(Arc::new(notify));
+        self
     }
 
     fn now(&self) -> u64 {
@@ -361,10 +436,34 @@ impl Scheduler {
     ) -> Result<WorkflowSummary, StoreError> {
         let summary = self.engine.inner.workflows.set_status(id, to, now).await?;
         self.forget(id);
+        self.invalidate_watchers(id);
         if to == WorkflowStatus::Active {
             self.store.reset_triggers(id).await?;
         }
         Ok(summary)
+    }
+
+    /// Invalida la configuración de carpeta de `id` tras guardar, borrar o cambiar su estado.
+    /// Despierta al vigilante aunque antes no hubiera carpetas activas.
+    pub fn invalidate_watchers(&self, id: &str) {
+        unlocked(self.control.validated.lock()).remove(id);
+        let mut epochs = unlocked(self.control.watch_epochs.lock());
+        let epoch = epochs.entry(id.to_owned()).or_default();
+        *epoch = epoch.saturating_add(1);
+        self.watch_changes.send_replace(());
+    }
+
+    /// Devuelve una suscripción para volver a leer la lista solo cuando se invalida.
+    pub fn watch_changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.watch_changes.subscribe()
+    }
+
+    /// Incarnación en memoria del vigilante del workflow `id`.
+    fn watch_epoch(&self, id: &str) -> u64 {
+        unlocked(self.control.watch_epochs.lock())
+            .get(id)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Atiende lo que vence a `now` (segundos Unix). `recovering` marca una
@@ -382,6 +481,9 @@ impl Scheduler {
             return Ok(());
         }
         let recovering = recovering || last == 0 || now.saturating_sub(last) > TICK_SECS * 2;
+        if recovering {
+            self.control.recovery_at.store(now, Ordering::Relaxed);
+        }
         let summaries = self.engine.inner.workflows.list().await?;
         let known: HashSet<String> = summaries.iter().map(|summary| summary.id.clone()).collect();
         unlocked(self.control.agenda.lock()).retain(|id, _| known.contains(id));
@@ -534,11 +636,12 @@ impl Scheduler {
         Ok(self.fire_run(&record, data, inputs))
     }
 
-    /// Dispara un `trigger.file_watch` cuando el watcher del host detectó un
-    /// cambio (`created`, `modified` o `deleted`) en `path`.
+    /// Admite un cambio (`created`, `modified` o `deleted`) detectado en `path`
+    /// para el disparador `trigger_id` de la versión activa de `workflow_id`.
+    /// `Fired` significa que el motor ya registró el run.
     ///
     /// # Errores
-    /// Los del almacén al leer el workflow.
+    /// Los del almacén al leer el workflow o registrar el run: se puede reintentar.
     pub async fn file_watch(
         &self,
         workflow_id: &str,
@@ -546,13 +649,48 @@ impl Scheduler {
         event: &str,
         path: &str,
     ) -> Result<FireOutcome, StoreError> {
-        if self.paused() {
+        self.fire_file_watch(workflow_id, trigger_id, event, path, None)
+            .await
+    }
+
+    /// Como [`Self::file_watch`], pero también exige que siga vigente la `spec`
+    /// bajo la que se observó el cambio (versión y activación).
+    pub async fn file_watch_for(
+        &self,
+        spec: &WatchSpec,
+        event: &str,
+        path: &str,
+    ) -> Result<FireOutcome, StoreError> {
+        self.fire_file_watch(&spec.workflow_id, &spec.trigger_id, event, path, Some(spec))
+            .await
+    }
+
+    /// Implementa la admisión con los topes del planificador y del motor. `observed` es
+    /// la configuración que vio el vigilante, si el evento salió de una cola local.
+    async fn fire_file_watch(
+        &self,
+        workflow_id: &str,
+        trigger_id: &str,
+        event: &str,
+        path: &str,
+        observed: Option<&WatchSpec>,
+    ) -> Result<FireOutcome, StoreError> {
+        if self.engine.closing()
+            || observed.is_some_and(|spec| self.watch_epoch(workflow_id) != spec.epoch)
+        {
             return Ok(FireOutcome::Skipped);
+        }
+        if self.paused() {
+            return Ok(FireOutcome::Paused);
         }
         let Some(record) = self.engine.inner.workflows.get(workflow_id).await? else {
             return Ok(FireOutcome::NotFound);
         };
-        if record.summary.status != WorkflowStatus::Active || !self.valid(&record) {
+        let version = record.summary.current_version;
+        if record.summary.status != WorkflowStatus::Active
+            || observed.is_some_and(|spec| spec.version != version)
+            || !self.valid(&record)
+        {
             return Ok(FireOutcome::Skipped);
         }
         let listens = record.definition.triggers.iter().any(|trigger| {
@@ -562,11 +700,66 @@ impl Scheduler {
         if !listens {
             return Ok(FireOutcome::NotFound);
         }
+        let Some(permit) = self.admit() else {
+            return Ok(FireOutcome::AtCapacity);
+        };
+        let now = self.now();
+        if !self.take_hour_slot(now) {
+            return Ok(FireOutcome::AtCapacity);
+        }
         let data = json!({
             "kind": "file_watch", "trigger_id": trigger_id,
             "event": event, "path": path,
         });
-        Ok(self.fire_run(&record, data, json!({})))
+        match self
+            .engine
+            .start_file_watch(workflow_id, version, data)
+            .await
+        {
+            Ok(done) => {
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let _ = done.await;
+                });
+                Ok(FireOutcome::Fired)
+            }
+            Err(error) => {
+                self.refund_hour_slot(now);
+                match error {
+                    EngineError::Deferred => Ok(FireOutcome::AtCapacity),
+                    EngineError::NotFound => Ok(FireOutcome::NotFound),
+                    EngineError::NotApproved | EngineError::Closing => Ok(FireOutcome::Skipped),
+                    EngineError::Store(error) => Err(error),
+                    _ => Ok(FireOutcome::Invalid(error.to_string())),
+                }
+            }
+        }
+    }
+
+    /// Deja `message` en el historial de la `spec` vigente, con el total `discarded` sin rutas.
+    /// Devuelve `false` si el workflow cambió o dejó de estar activo; un error permite reintentar.
+    pub async fn note_file_watch(
+        &self,
+        spec: &WatchSpec,
+        message: &str,
+        discarded: u64,
+    ) -> Result<bool, StoreError> {
+        if self.engine.closing() || self.watch_epoch(&spec.workflow_id) != spec.epoch {
+            return Ok(false);
+        }
+        let data =
+            json!({"kind": "file_watch", "trigger_id": spec.trigger_id, "discarded": discarded});
+        let detail = format!("{} · {message}", spec.trigger_id);
+        match self
+            .engine
+            .note_file_watch(&spec.workflow_id, spec.version, data, &detail)
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(EngineError::NotApproved | EngineError::NotFound) => Ok(false),
+            Err(EngineError::Store(error)) => Err(error),
+            Err(error) => Err(StoreError::Storage(error.to_string())),
+        }
     }
 
     /// Los `trigger.file_watch` de los workflows activos, para que el watcher
@@ -580,9 +773,13 @@ impl Scheduler {
             if summary.status != WorkflowStatus::Active {
                 continue;
             }
+            let epoch = self.watch_epoch(&summary.id);
             let Some(record) = self.engine.inner.workflows.get(&summary.id).await? else {
                 continue;
             };
+            if record.summary.status != WorkflowStatus::Active || !self.valid(&record) {
+                continue;
+            }
             for trigger in &record.definition.triggers {
                 if split_kind(&trigger.kind).map(|(name, _)| name) != Some("trigger.file_watch") {
                     continue;
@@ -611,7 +808,10 @@ impl Scheduler {
                 }
                 specs.push(WatchSpec {
                     workflow_id: summary.id.clone(),
+                    workflow_name: record.summary.name.clone(),
                     trigger_id: trigger.id.clone(),
+                    version: record.summary.current_version,
+                    epoch,
                     path: path.to_owned(),
                     glob,
                     events,
@@ -625,13 +825,13 @@ impl Scheduler {
         Ok(specs)
     }
 
-    /// Lanza el run de un disparo externo respetando los topes comunes.
+    /// Lanza el run de un webhook respetando los topes comunes.
     fn fire_run(&self, record: &WorkflowRecord, data: Value, inputs: Value) -> FireOutcome {
         let Some(permit) = self.admit() else {
-            return FireOutcome::Skipped;
+            return FireOutcome::AtCapacity;
         };
         if !self.take_hour_slot(self.now()) {
-            return FireOutcome::Skipped;
+            return FireOutcome::AtCapacity;
         }
         let engine = self.engine.clone();
         let id = record.summary.id.clone();
@@ -652,13 +852,11 @@ impl Scheduler {
             && self.control.active.load(Ordering::Relaxed) <= self.engine.parked()
     }
 
-    /// Topes y cursores de los disparadores con tiempo de los workflows activos.
+    /// Topes, próximas fechas activas y últimas omisiones de los disparadores con tiempo.
     pub async fn view(&self) -> Result<(SchedulerConfig, Vec<WorkflowTriggerView>), StoreError> {
         let mut triggers = Vec::new();
         for summary in self.engine.inner.workflows.list().await? {
-            if summary.status != WorkflowStatus::Active {
-                continue;
-            }
+            let active = summary.status == WorkflowStatus::Active;
             let Some(record) = self.engine.inner.workflows.get(&summary.id).await? else {
                 continue;
             };
@@ -672,15 +870,20 @@ impl Scheduler {
                     .await?
                     .filter(|state| state.version == record.summary.current_version)
                     .unwrap_or_else(|| TriggerState::fresh(record.summary.current_version));
+                if !active && state.last_skip_at.is_none() {
+                    continue;
+                }
                 triggers.push(WorkflowTriggerView {
                     workflow_id: summary.id.clone(),
                     trigger_id: trigger.id.clone(),
                     kind: kind.name().to_owned(),
-                    next_fire_at: state.next_fire_at,
+                    next_fire_at: if active { state.next_fire_at } else { None },
                     last_measurement_at: state.last_measurement_at,
                     measurements: state.measurements,
                     pending_since: state.poll.pending.as_ref().map(|pending| pending.since),
                     last_error: state.last_error,
+                    last_skip_at: state.last_skip_at,
+                    last_skip_reason: state.last_skip_reason,
                 });
             }
         }
@@ -714,38 +917,86 @@ impl Scheduler {
                 earliest = earliest.min(now);
                 continue;
             };
-            let state = self
+            let mut state = self
                 .store
                 .load_trigger(workflow_id, &trigger.id)
                 .await?
                 .filter(|state| state.version == version)
                 .unwrap_or_else(|| TriggerState::fresh(version));
-            let due = match kind {
-                Timed::Schedule => {
-                    let Some(cron) = cron_of(trigger) else {
-                        drop(busy);
-                        continue;
-                    };
-                    let catchup: Catchup = serde_json::from_value(
-                        trigger
-                            .params
-                            .get("catchup")
-                            .cloned()
-                            .unwrap_or(json!("once")),
-                    )
-                    .unwrap_or_default();
-                    cron_due(state.next_fire_at, now, recovering, catchup, |after| {
-                        cron.next_after(after)
-                    })
+            let recovering = recovering
+                || state
+                    .next_fire_at
+                    .is_some_and(|at| at < self.control.recovery_at.load(Ordering::Relaxed));
+            let due = if state.pending_at.is_some() {
+                timing::Due {
+                    fire: Vec::new(),
+                    next: state.next_fire_at,
                 }
-                Timed::Interval | Timed::Poll => {
-                    let Some(every) = every_of(trigger) else {
-                        drop(busy);
-                        continue;
-                    };
-                    interval_due(state.next_fire_at, now, every, kind == Timed::Poll)
+            } else {
+                match kind {
+                    Timed::Schedule => {
+                        let Some(cron) = cron_of(trigger) else {
+                            drop(busy);
+                            continue;
+                        };
+                        let catchup: Catchup = serde_json::from_value(
+                            trigger
+                                .params
+                                .get("catchup")
+                                .cloned()
+                                .unwrap_or(json!("once")),
+                        )
+                        .unwrap_or_default();
+                        cron_due(state.next_fire_at, now, recovering, catchup, |after| {
+                            cron.next_after(after)
+                        })
+                    }
+                    Timed::Interval | Timed::Poll => {
+                        let Some(every) = every_of(trigger) else {
+                            drop(busy);
+                            continue;
+                        };
+                        interval_due(state.next_fire_at, now, every, kind == Timed::Poll)
+                    }
                 }
             };
+            if kind != Timed::Poll && (state.pending_at.is_some() || !due.fire.is_empty()) {
+                earliest = earliest.min(now);
+                let mut dates = due.fire.into_iter().map(|at| {
+                    let base = if recovering { now } else { at };
+                    let next = match kind {
+                        Timed::Schedule if !recovering => {
+                            cron_of(trigger).and_then(|cron| cron.next_after(at))
+                        }
+                        Timed::Interval if !recovering => {
+                            every_of(trigger).and_then(|every| at.checked_add(every))
+                        }
+                        _ => due.next,
+                    };
+                    (at, schedule_deadline(base, next))
+                });
+                if state.pending_at.is_none()
+                    && let Some((at, until)) = dates.next()
+                {
+                    state.pending_at = Some(at);
+                    state.pending_until = Some(until);
+                    state.next_fire_at = due.next;
+                    self.store
+                        .save_trigger(workflow_id, &trigger.id, &state)
+                        .await?;
+                }
+                let remaining: Vec<_> = dates.collect();
+                let scheduler = self.clone();
+                let trigger = trigger.clone();
+                let definition = Arc::clone(&definition);
+                tokio::spawn(async move {
+                    let _busy = busy;
+                    scheduler
+                        .dispatch(&definition, &trigger, kind, state, remaining, now)
+                        .await;
+                });
+                continue;
+            }
             earliest = earliest.min(due.next.unwrap_or(now));
             if due.fire.is_empty() {
                 if state.next_fire_at != due.next {
@@ -779,19 +1030,13 @@ impl Scheduler {
             tokio::spawn(async move {
                 let _busy = busy;
                 let _permit = permit;
-                // Se anota el vencimiento antes de correr: tras un corte no se
-                // repite lo mismo dos veces.
-                let _ = scheduler
+                if scheduler
                     .store
                     .save_trigger(&workflow_id, &trigger.id, &state)
-                    .await;
-                match kind {
-                    Timed::Poll => scheduler.measure(&definition, &trigger, state, now).await,
-                    Timed::Schedule | Timed::Interval => {
-                        scheduler
-                            .dispatch(&workflow_id, version, &trigger, kind, state, due.fire)
-                            .await
-                    }
+                    .await
+                    .is_ok()
+                {
+                    scheduler.measure(&definition, &trigger, state, now).await;
                 }
             });
         }
@@ -799,35 +1044,125 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Corre las fechas vencidas de un cron o intervalo, una tras otra.
+    /// Atiende el pendiente persistido y, para `catchup: all`, las demás fechas de este tick
+    /// mientras se puedan admitir. Conserva un solo pendiente si se agota el cupo.
     async fn dispatch(
         &self,
-        workflow_id: &str,
-        version: u32,
+        definition: &crate::Workflow,
         trigger: &TriggerDef,
         kind: Timed,
         mut state: TriggerState,
-        fire: Vec<u64>,
+        remaining: Vec<(u64, u64)>,
+        observed_at: u64,
     ) {
-        for scheduled_at in fire {
-            if !self.take_hour_slot(self.now()) {
-                break;
+        let Some(first) = state.pending_at else {
+            return;
+        };
+        let workflow_id = &definition.id;
+        let name = format!("{} · {}", definition.name, trigger.id);
+        let first_until = state
+            .pending_until
+            .unwrap_or_else(|| schedule_deadline(first, None));
+        for (at, until) in std::iter::once((first, first_until)).chain(remaining) {
+            if self.paused() || self.engine.closing() {
+                return;
             }
-            let data = json!({
-                "kind": kind.name(), "trigger_id": trigger.id, "scheduled_at": scheduled_at,
-            });
-            let _ = self
-                .engine
-                .run_automatic(workflow_id, version, data, None)
+            if state.pending_at != Some(at) {
+                state.pending_at = Some(at);
+                state.pending_until = Some(until);
+                if self
+                    .store
+                    .save_trigger(workflow_id, &trigger.id, &state)
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let now = self.now().max(observed_at);
+            if now >= until {
+                let reason = state
+                    .pending_reason
+                    .take()
+                    .unwrap_or_else(|| "deadline".into());
+                if matches!(
+                    self.store
+                        .block_trigger(workflow_id, &trigger.id, state.version, at, &reason, true)
+                        .await,
+                    Ok(true)
+                ) && let Some(notify) = &self.missed
+                {
+                    notify(&name, at, &reason);
+                }
+                return;
+            }
+            let reason = self
+                .admit_timed(workflow_id, trigger, kind, state.version, at, now)
                 .await;
+            if let Err(reason) = reason {
+                if let Some(reason) = reason
+                    && state.pending_reason.as_deref() != Some(reason)
+                {
+                    let _ = self
+                        .store
+                        .block_trigger(workflow_id, &trigger.id, state.version, at, reason, false)
+                        .await;
+                }
+                return;
+            }
+            state.clear_pending();
+            if kind == Timed::Interval {
+                // Se cuenta desde la finalización. Ante un corte queda el cursor que ya se guardó.
+                state.next_fire_at = every_of(trigger)
+                    .and_then(|every| self.now().max(observed_at).checked_add(every));
+                let _ = self
+                    .store
+                    .save_trigger(workflow_id, &trigger.id, &state)
+                    .await;
+            }
         }
-        if kind == Timed::Interval {
-            // «Cada N, relativo al último run»: se cuenta desde que terminó.
-            state.next_fire_at = every_of(trigger).and_then(|every| self.now().checked_add(every));
-            let _ = self
-                .store
-                .save_trigger(workflow_id, &trigger.id, &state)
-                .await;
+    }
+
+    /// Reserva cupo a `now` y admite `at` (segundos Unix), esperando al run ya admitido.
+    /// `Err(Some(motivo))` conserva el pendiente; `Err(None)` si quedó obsoleto o está cerrando.
+    async fn admit_timed(
+        &self,
+        workflow_id: &str,
+        trigger: &TriggerDef,
+        kind: Timed,
+        version: u32,
+        at: u64,
+        now: u64,
+    ) -> Result<(), Option<&'static str>> {
+        let _permit = self.admit().ok_or(Some("busy"))?;
+        if !self.take_hour_slot(now) {
+            return Err(Some("hour_limit"));
+        }
+        let data = json!({"kind":kind.name(), "trigger_id":trigger.id, "scheduled_at":at});
+        match self
+            .engine
+            .start_scheduled(
+                workflow_id,
+                version,
+                data,
+                self.store.as_ref(),
+                &trigger.id,
+                at,
+            )
+            .await
+        {
+            Ok(done) => {
+                let _ = done.await;
+                Ok(())
+            }
+            Err(error) => {
+                self.refund_hour_slot(now);
+                Err(match error {
+                    EngineError::Deferred => Some("workflow_limit"),
+                    EngineError::NotApproved | EngineError::NotFound | EngineError::Closing => None,
+                    _ => Some("storage"),
+                })
+            }
         }
     }
 
@@ -975,6 +1310,14 @@ impl Scheduler {
         true
     }
 
+    /// Devuelve el cupo tomado a `at` (segundos Unix) cuando el motor no admitió el run.
+    fn refund_hour_slot(&self, at: u64) {
+        let mut recent = unlocked(self.control.recent.lock());
+        if let Some(index) = recent.iter().rposition(|&slot| slot == at) {
+            recent.remove(index);
+        }
+    }
+
     /// Un workflow se valida una vez por versión: uno inválido nunca se
     /// despacha (puede quedar `active` de una versión anterior del catálogo).
     fn valid(&self, record: &WorkflowRecord) -> bool {
@@ -1010,6 +1353,7 @@ fn every_of(trigger: &TriggerDef) -> Option<u64> {
 #[derive(Default)]
 pub struct MemorySchedulerStore {
     inner: Mutex<MemoryInner>,
+    writes: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -1048,14 +1392,81 @@ impl SchedulerStore for MemorySchedulerStore {
         trigger: &str,
         state: &TriggerState,
     ) -> Result<(), StoreError> {
+        let _write = self.writes.lock().await;
         self.lock()
             .triggers
             .insert((workflow.to_owned(), trigger.to_owned()), state.clone());
         Ok(())
     }
 
+    async fn admit_trigger(
+        &self,
+        runs: &dyn RunStore,
+        run: &RunRecord,
+        trigger: &str,
+        at: u64,
+    ) -> Result<bool, StoreError> {
+        let _write = self.writes.lock().await;
+        let key = (run.workflow_id.clone(), trigger.to_owned());
+        if !self
+            .lock()
+            .triggers
+            .get(&key)
+            .is_some_and(|state| state.version == run.version && state.pending_at == Some(at))
+        {
+            return Ok(false);
+        }
+        runs.create_run(run).await?;
+        if let Some(state) = self.lock().triggers.get_mut(&key) {
+            state.clear_pending();
+        }
+        Ok(true)
+    }
+
+    async fn block_trigger(
+        &self,
+        workflow: &str,
+        trigger: &str,
+        version: u32,
+        at: u64,
+        reason: &str,
+        expired: bool,
+    ) -> Result<bool, StoreError> {
+        let _write = self.writes.lock().await;
+        let mut inner = self.lock();
+        let Some(state) = inner
+            .triggers
+            .get_mut(&(workflow.into(), trigger.into()))
+            .filter(|state| state.version == version && state.pending_at == Some(at))
+        else {
+            return Ok(false);
+        };
+        if expired {
+            state.last_skip_at = Some(at);
+            state.last_skip_reason = Some(reason.into());
+            state.clear_pending();
+        } else {
+            state.pending_reason = Some(reason.into());
+        }
+        Ok(true)
+    }
+
     async fn reset_triggers(&self, workflow: &str) -> Result<(), StoreError> {
-        self.lock().triggers.retain(|(id, _), _| id != workflow);
+        let _write = self.writes.lock().await;
+        self.lock().triggers.retain(|(id, _), state| {
+            if id != workflow {
+                return true;
+            }
+            if state.last_skip_at.is_none() {
+                return false;
+            }
+            *state = TriggerState {
+                last_skip_at: state.last_skip_at,
+                last_skip_reason: state.last_skip_reason.take(),
+                ..TriggerState::fresh(state.version)
+            };
+            true
+        });
         Ok(())
     }
 

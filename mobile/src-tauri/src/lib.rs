@@ -1,14 +1,15 @@
 //! App del teléfono: el [`Client`] de `boetos-remote` detrás de comandos, con la llave privada
 //! guardada en el almacén de Android (ADR-0018). La parte web nunca ve la llave.
 
+mod places;
 mod vault;
 mod voice;
 
 use std::{future::Future, sync::Arc, time::Duration};
 
 use boetos_remote::{
-    ChatSummary, Client, ClientError, Network, Offer, Overview, Progress, Reminder, RemoteMessage,
-    Route, ThemeSummary, pairing_code,
+    ChatCursor, ChatSummary, Client, ClientError, MessagePage, Network, Offer, Overview, Progress,
+    Reminder, RemoteMessage, Route, ThemeSummary, pairing_code,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, ipc::Channel};
@@ -149,11 +150,18 @@ async fn forget(app: AppHandle, session: State<'_, Session>) -> Reply<()> {
 }
 
 #[tauri::command]
-async fn chats(session: State<'_, Session>) -> Reply<Overview> {
-    within(REQUEST_TIMEOUT, session.client().await?.chats()).await
+/// Lee los chats desde el inicio o tras el cursor exclusivo. El cliente vigila la inactividad.
+async fn chats(session: State<'_, Session>, after: Option<ChatCursor>) -> Reply<Overview> {
+    session.client().await?.chats(after).await.map_err(code)
 }
 
-/// Los recordatorios pendientes de la PC.
+/// Cancela un recordatorio pendiente o descarta uno perdido en la PC.
+#[tauri::command]
+async fn remove_reminder(session: State<'_, Session>, id: u32) -> Reply<()> {
+    within(REQUEST_TIMEOUT, session.client().await?.remove_reminder(id)).await
+}
+
+/// Los recordatorios pendientes y perdidos de la PC.
 #[tauri::command]
 async fn reminders(session: State<'_, Session>) -> Reply<Vec<Reminder>> {
     within(REQUEST_TIMEOUT, session.client().await?.reminders()).await
@@ -166,8 +174,20 @@ async fn theme(session: State<'_, Session>) -> Reply<ThemeSummary> {
 }
 
 #[tauri::command]
-async fn messages(session: State<'_, Session>, chat: String) -> Reply<(Vec<RemoteMessage>, bool)> {
-    within(REQUEST_TIMEOUT, session.client().await?.messages(&chat)).await
+/// Lee los últimos mensajes, o una página antes/después de un ordinal exclusivo.
+/// No hay plazo total: una lectura que avanza completa la página.
+async fn messages(
+    session: State<'_, Session>,
+    chat: String,
+    before: Option<u32>,
+    after: Option<u32>,
+) -> Reply<MessagePage> {
+    session
+        .client()
+        .await?
+        .messages(&chat, before, after)
+        .await
+        .map_err(code)
 }
 
 /// Crea un chat en la PC con su nivel y su proyecto (vacío: ninguno).
@@ -224,17 +244,21 @@ fn forwarded(event: Progress) -> Event {
     }
 }
 
-/// Sin plazo total: una respuesta puede tardar minutos y la conexión detecta sola su corte.
+/// Envía texto con el UUID del intento (el mismo al reintentar) y transmite su progreso.
+/// Devuelve la respuesta o el mensaje ya guardado si fue un reintento. Sin plazo total;
+/// si falla la conexión o la PC rechaza el envío, devuelve el código para la pantalla.
 #[tauri::command]
 async fn send(
     session: State<'_, Session>,
     chat: String,
     text: String,
+    request_id: String,
+    images: Vec<String>,
     progress: Channel<Event>,
 ) -> Reply<RemoteMessage> {
     let client = session.client().await?;
     client
-        .send(&chat, &text, |event| {
+        .send(&chat, &text, &request_id, images, |event| {
             let _ = progress.send(forwarded(event));
         })
         .await
@@ -264,11 +288,25 @@ async fn cancel(session: State<'_, Session>, chat: String) -> Reply<()> {
     within(REQUEST_TIMEOUT, session.client().await?.cancel(&chat)).await
 }
 
+#[tauri::command]
+async fn goal(
+    session: State<'_, Session>,
+    chat: String,
+    action: Option<String>,
+) -> Reply<Option<boetos_remote::GoalSummary>> {
+    within(
+        REQUEST_TIMEOUT,
+        session.client().await?.goal(&chat, action.as_deref()),
+    )
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
         .manage(Session::default())
         .plugin(vault::init())
+        .plugin(places::init())
         .plugin(voice::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
@@ -280,13 +318,19 @@ pub fn run() {
             chats,
             theme,
             reminders,
+            remove_reminder,
             messages,
             create_chat,
             configure_chat,
             send,
             resolve,
             cancel,
+            goal,
             route,
+            places::places_read,
+            places::places_locate,
+            places::places_sync,
+            places::places_clear,
             voice::listen,
             voice::stop_listening,
             voice::speak,

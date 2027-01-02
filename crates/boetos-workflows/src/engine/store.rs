@@ -187,6 +187,47 @@ pub struct Usage {
     pub tokens: u64,
 }
 
+/// Admission for one model call; all counts are tokens, `at` is Unix seconds.
+#[derive(Clone, Debug)]
+pub struct TokenRequest {
+    pub key: String,
+    pub run_id: String,
+    pub at: u64,
+    pub input: u64,
+    pub max_output: u32,
+    /// Con menos salida disponible que esto no se admite (uno como mínimo).
+    pub min_output: u32,
+    pub run_limit: u64,
+    pub daily_limit: u64,
+}
+
+impl TokenRequest {
+    /// Start of the rolling daily window containing this call.
+    pub fn since(&self) -> u64 {
+        self.at.saturating_sub(24 * 3600)
+    }
+
+    /// Returns the output cap after reserving input, or the limiting budget's error.
+    pub fn output_for(&self, run_tokens: u64, daily_tokens: u64) -> Result<u32, String> {
+        let run_left = self.run_limit.saturating_sub(run_tokens);
+        if run_left <= self.input {
+            return Err(format!(
+                "no alcanza el presupuesto de {} tokens del run",
+                self.run_limit
+            ));
+        }
+        let daily_left = self.daily_limit.saturating_sub(daily_tokens);
+        if daily_left <= self.input {
+            return Err("no alcanza el tope diario de tokens".into());
+        }
+        let output = (run_left.min(daily_left) - self.input).min(u64::from(self.max_output));
+        u32::try_from(output)
+            .ok()
+            .filter(|&cap| cap >= self.min_output.max(1))
+            .ok_or_else(|| "el tope de salida debe ser mayor que cero".into())
+    }
+}
+
 /// Almacén de runs, pasos y estado persistente de los workflows.
 #[async_trait]
 pub trait RunStore: Send + Sync {
@@ -197,8 +238,16 @@ pub trait RunStore: Send + Sync {
     async fn list_runs(&self, workflow_id: &str, limit: u32) -> Result<Vec<RunRecord>, StoreError>;
     /// Registra un intento o actualiza su resultado, conservando el orden inicial.
     async fn append_step(&self, step: &StepRecord) -> Result<(), StoreError>;
-    /// Persiste el consumo acumulado del run antes de admitir otra llamada al proveedor.
-    async fn set_tokens(&self, run_id: &str, tokens: u64) -> Result<(), StoreError>;
+    /// Under one writer lock, tests both budgets and persists the full charge before
+    /// returning the allowed output tokens. The inner error is an admission denial.
+    async fn reserve_tokens(
+        &self,
+        request: TokenRequest,
+    ) -> Result<Result<u32, String>, StoreError>;
+    /// Replaces a reservation with confirmed tokens (zero if never sent; more than reserved
+    /// only when the provider could not be capped). Unknown
+    /// consumption needs no settlement: the full reservation already counts.
+    async fn settle_tokens(&self, key: &str, confirmed: u64) -> Result<(), StoreError>;
     /// En orden de registro.
     async fn steps(&self, run_id: &str) -> Result<Vec<StepRecord>, StoreError>;
     async fn state_all(&self, workflow_id: &str) -> Result<BTreeMap<String, Value>, StoreError>;
@@ -214,7 +263,7 @@ pub trait RunStore: Send + Sync {
     /// Pasa a `Interrupted` todo run en cola o en marcha (la app se reinició);
     /// los que esperan a la persona se quedan. Devuelve cuántos.
     async fn interrupt_live(&self, now: u64) -> Result<u64, StoreError>;
-    /// Runs reales (no en seco, no ignorados) iniciados desde `since`.
+    /// Real runs started since `since`, and call charges admitted since `since`.
     async fn usage_since(&self, workflow_id: &str, since: u64) -> Result<Usage, StoreError>;
 }
 
@@ -229,6 +278,41 @@ struct MemoryInner {
     runs: Vec<RunRecord>,
     steps: Vec<StepRecord>,
     state: HashMap<String, BTreeMap<String, Value>>,
+    charges: HashMap<String, TokenCharge>,
+}
+
+struct TokenCharge {
+    run_id: String,
+    at: u64,
+    tokens: u64,
+    settled: bool,
+}
+
+impl MemoryInner {
+    /// Computes the same sliding-window usage as SQLite, including legacy seeded totals.
+    fn usage(&self, workflow_id: &str, since: u64) -> Usage {
+        let mut usage = Usage::default();
+        for run in self.runs.iter().filter(|run| {
+            run.workflow_id == workflow_id && !run.dry_run && run.state != RunState::Ignored
+        }) {
+            let mut metered = 0;
+            for charge in self
+                .charges
+                .values()
+                .filter(|charge| charge.run_id == run.id)
+            {
+                metered += charge.tokens;
+                if charge.at >= since {
+                    usage.tokens += charge.tokens;
+                }
+            }
+            if run.started_at >= since {
+                usage.runs += 1;
+                usage.tokens += run.tokens.saturating_sub(metered);
+            }
+        }
+        usage
+    }
 }
 
 impl MemoryRunStore {
@@ -252,12 +336,17 @@ impl RunStore for MemoryRunStore {
 
     async fn update_run(&self, run: &RunRecord) -> Result<(), StoreError> {
         let mut inner = self.lock()?;
+        let has_charges = inner.charges.values().any(|charge| charge.run_id == run.id);
         let slot = inner
             .runs
             .iter_mut()
             .find(|existing| existing.id == run.id)
             .ok_or(StoreError::NotFound)?;
-        *slot = run.clone();
+        let tokens = if has_charges { slot.tokens } else { run.tokens };
+        *slot = RunRecord {
+            tokens,
+            ..run.clone()
+        };
         Ok(())
     }
 
@@ -293,14 +382,58 @@ impl RunStore for MemoryRunStore {
         Ok(())
     }
 
-    async fn set_tokens(&self, run_id: &str, tokens: u64) -> Result<(), StoreError> {
+    async fn reserve_tokens(
+        &self,
+        request: TokenRequest,
+    ) -> Result<Result<u32, String>, StoreError> {
         let mut inner = self.lock()?;
+        if inner.charges.contains_key(&request.key) {
+            return Err(StoreError::Storage("la reserva de tokens ya existe".into()));
+        }
+        let index = inner
+            .runs
+            .iter()
+            .position(|run| run.id == request.run_id)
+            .ok_or(StoreError::NotFound)?;
+        let run = &inner.runs[index];
+        if !run.state.is_live() || run.dry_run {
+            return Err(StoreError::NotFound);
+        }
+        let daily = inner.usage(&run.workflow_id, request.since()).tokens;
+        let cap = match request.output_for(run.tokens, daily) {
+            Ok(cap) => cap,
+            Err(denial) => return Ok(Err(denial)),
+        };
+        let tokens = request.input + u64::from(cap);
+        inner.runs[index].tokens += tokens;
+        inner.charges.insert(
+            request.key,
+            TokenCharge {
+                run_id: request.run_id,
+                at: request.at,
+                tokens,
+                settled: false,
+            },
+        );
+        Ok(Ok(cap))
+    }
+
+    async fn settle_tokens(&self, key: &str, confirmed: u64) -> Result<(), StoreError> {
+        let mut inner = self.lock()?;
+        let charge = inner.charges.get_mut(key).ok_or(StoreError::NotFound)?;
+        if charge.settled {
+            return Ok(());
+        }
+        let reserved = charge.tokens;
+        let run_id = charge.run_id.clone();
+        charge.tokens = confirmed;
+        charge.settled = true;
         let run = inner
             .runs
             .iter_mut()
             .find(|run| run.id == run_id)
             .ok_or(StoreError::NotFound)?;
-        run.tokens = tokens;
+        run.tokens = run.tokens.saturating_sub(reserved) + confirmed;
         Ok(())
     }
 
@@ -363,17 +496,6 @@ impl RunStore for MemoryRunStore {
     }
 
     async fn usage_since(&self, workflow_id: &str, since: u64) -> Result<Usage, StoreError> {
-        let inner = self.lock()?;
-        let mut usage = Usage::default();
-        for run in inner.runs.iter().filter(|run| {
-            run.workflow_id == workflow_id
-                && !run.dry_run
-                && run.state != RunState::Ignored
-                && run.started_at >= since
-        }) {
-            usage.runs += 1;
-            usage.tokens += run.tokens;
-        }
-        Ok(usage)
+        Ok(self.lock()?.usage(workflow_id, since))
     }
 }

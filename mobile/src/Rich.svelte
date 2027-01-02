@@ -5,26 +5,35 @@
    */
   import Btn from '../../src/shared/Btn.svelte';
   import Markdown from '../../src/shared/Markdown.svelte';
+  import BriefingCards from '../../src/shared/BriefingCards.svelte';
+  import Widget from '../../src/shared/Widget.svelte';
+  import WebSources from '../../src/shared/WebSources.svelte';
+  import ChatMemorySources from '../../src/shared/ChatMemorySources.svelte';
   import type { ProposalStatus } from '../../src/shared/proposals';
   import {
-    answersMessage, buildAnswers, isAnswered, splitBlocks,
+    answersMessage, buildAnswers, isAnswered, splitBlocks, splitImages,
     type BlockStatus, type Pick, type QuestionBlock,
   } from '../../src/shared/questions';
   import { splitToolNotes } from '../../src/shared/tool-notes';
   import { phoneDecidable } from './state.ts';
   import { t } from './texts.ts';
 
-  let { content, proposals, questions, onanswer, ondecide }: {
+  let { content, proposals, questions, showSources = false, onanswer, ondecide, onmemory, onpropose }: {
     content: string;
     proposals: Map<string, ProposalStatus>;
     questions: Map<string, BlockStatus>;
+    /** Solo los mensajes y borradores del anfitrión muestran fuentes verificadas. */
+    showSources?: boolean;
     /** Ausente si no se puede contestar desde acá. */
     onanswer?: (message: string) => void;
     /** Ausente si no se puede decidir desde acá. */
     ondecide?: (card: string, decision: 'once' | 'reject') => void;
+    onmemory?: (conversation: string, message: string) => void;
+    onpropose?: (message: string) => void;
   } = $props();
 
   let picks = $state<Record<string, Pick>>({});
+  const sent = $derived(splitImages(content));
 
   function toggle(question: string, option: string, multiple: boolean) {
     const pick = (picks[question] ??= { ids: [], other: '' });
@@ -37,7 +46,8 @@
   }
 </script>
 
-{#each splitBlocks(content) as segment, index (index)}
+{#if sent.images.length}<p class="muted">{t('imagesAttached')} ({sent.images.length})</p>{/if}
+{#each splitBlocks(sent.text) as segment, index (index)}
   {#if typeof segment === 'string'}
     {#each splitToolNotes(segment) as part, i (i)}
       {#if part.kind === 'tool'}<p class="tool">⚙ {part.label}</p>{:else}<Markdown source={part.text} />{/if}
@@ -76,7 +86,7 @@
     {const decidable = $derived(status?.status !== 'resolved' && !!ondecide && phoneDecidable(segment.block))}
     <div class="card">
       <strong>{segment.block.title}</strong>
-      {#each segment.block.rows as row, r (r)}<p class="row-line"><span class="muted">{row.label}:</span> {row.value}</p>{/each}
+      {#each segment.block.rows as row, r (r)}<p class="row-line"><span class="muted">{row.label}:</span> <span class="proposal-value">{row.value}</span></p>{/each}
       {#if segment.block.warning}<p class="error">{segment.block.warning}</p>{/if}
       {#if decidable}
         <div class="decide">
@@ -94,6 +104,31 @@
       <strong>{segment.block.title}</strong>
       <p class="row-line">{segment.block.from} → {segment.block.to}</p>
     </div>
+  {:else if segment.kind === 'widget' && segment.widget}
+    <Widget widget={segment.widget} labels={{ agent: t('widget.agent'), use: t('widget.use') }} {onpropose} />
+  {:else if segment.kind === 'widget'}
+    <p class="muted">{t('widget.failed')}</p>
+    <pre class="proposal-value">{segment.source}</pre>
+  {:else if segment.kind === 'lesson'}
+    <div class="card"><strong>{segment.lesson.name}</strong><p class="row-line">{segment.lesson.instructions}</p></div>
+  {:else if segment.kind === 'briefing'}
+    <BriefingCards cards={segment.cards} tokens={segment.tokens} onopen={onmemory ? (chat) => onmemory(chat, '') : undefined}
+      labels={{ useful: t('briefing.useful'), useless: t('briefing.useless'), follow: t('briefing.follow'), open: t('briefing.open'), tokens: t('briefing.used') }} />
+  {:else if segment.kind === 'capture'}
+    <div class="card"><strong>{segment.reason}</strong><p class="muted">{t('captureOnComputer')}</p></div>
+  {:else if segment.kind === 'sources'}
+    {#if showSources}<WebSources urls={segment.urls} title={t('web.sources')} />{/if}
+  {:else if segment.kind === 'chat-memory'}
+    {#if showSources}
+      <ChatMemorySources sources={segment.sources} label={t('chatMemory.sources')} external={t('chatMemory.external')}
+        unknownDate={t('chatMemory.unknownDate')} onopen={onmemory} />
+    {/if}
+  {:else if segment.kind === 'files'}
+    <div class="card">
+      {#each segment.block.files as file (file.path)}<p class="row-line">{file.path}{file.folder ? '/' : ''}</p>{/each}
+      {#if segment.block.more}<p class="muted">+{segment.block.more}</p>{/if}
+      <p class="muted">{t('filesOnComputer')}</p>
+    </div>
   {:else if segment.kind === 'resolution'}
     <p class="muted">{segment.resolution.text}</p>
   {:else}
@@ -102,3 +137,7 @@
     {/each}
   {/if}
 {/each}
+
+<style>
+  .proposal-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>

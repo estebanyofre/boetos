@@ -90,7 +90,10 @@ At the top you have: *New conversation*, *Conversation history*, *Agent activity
 
 Type in the bottom field and send with Enter or the send button. Boetos streams its reply (you can watch it write).
 
-- **History**: the clock icon. Each conversation keeps its messages. You can **pin** important ones (they stay on top) and delete them.
+- **History**: the clock icon. You can **pin** important conversations, **rename** them with the pencil button, or delete them. When there are more than 25, use the arrows to change pages.
+- **Find a chat**: type words into the history search and press Enter. “reunion” finds “reunión” in titles and messages; the start of a word is enough. Opening a message result takes you straight to that message.
+- **Copy and export**: the button below a message copies it as Markdown; the button on a code block copies only its code. To save a full chat, choose **Export to Markdown** on its history row and confirm where to save it. The file includes authors and known dates. It leaves out saved keys and internal card data. If you typed sensitive information into the chat, review the file before sharing it.
+- **Stop, try again, and regenerate**: if you stop a reply or it fails, Boetos saves the text it received and marks it incomplete. You can see it on your phone too; neither device reads it aloud. In the panel, **Try again** answers your latest question without posting it twice. **Regenerate** makes another version of a complete reply; use **Previous version** or **Next version** to browse them. If earlier attempts could not have made changes, Boetos answers again with its usual tools. If it may already have acted, it warns you first and the new attempt only generates text.
 - **Several chats at once**: while one is replying you can open another and write there. In History, the one still working says “Thinking…” and the one that finished, “New reply”; a dot on the icon lets you know.
 - **Reading further up**: if you scroll up while Boetos writes, the view stays where you are. The ↓ arrow takes you to the latest.
 - **Listen to a reply**: under each reply there is a play ▶ button; it reads it aloud again (with the selected voice engine).
@@ -99,6 +102,32 @@ Type in the bottom field and send with Enter or the send button. Boetos streams 
 - **Tool notes**: when Boetos uses a tool (delegate, search memory, schedule something…) you see it as a separate pill, for example "List agents". It is information about what it did, not part of what it says; **it is not read aloud**.
 - **Errors**: they appear inside the panel, never as pop-up windows.
 - **Long tasks**: if the request is a task, you see it progress in the activity view and Boetos tells you when it ends. You can cancel it from the tray or the activity view: anything it handed to other agents stops too. Quitting Boetos stops everything; a workflow waiting for your answer is still waiting when you reopen it.
+
+**Images.** Paste, drop or pick up to 4 images: you see them before sending and can remove them. They are sent without metadata (location included). You are warned if the chosen model does not accept images. The model only receives the ones in your last message: to have it look at an earlier one, select **Attach again**. They are deleted with the chat.
+
+**The web.** Paste a public HTTP or HTTPS address and ask Boetos to read it. Reading
+pages works without installation; local and private addresses are blocked. For keyword
+search, enable JSON on your own **SearXNG** instance and enter its address in
+**Settings › Web**. You can see which instance receives your queries, change it or turn
+search off there. The query goes to that instance and its configured search engines.
+In **Manual**, you see the exact query and instance before approving it. Other levels
+treat it as a read. **Pages read** shows the addresses Boetos opened and read
+successfully on desktop and phone. Boetos tells you if there are no results, the
+network fails or a page cannot be read.
+
+**Look at my screen.** The screen button opens the system picker: choose a monitor or a window, crop if you like and see exactly what will be attached. Nothing is sent until you send the message, and Boetos windows are left out of the capture. When Boetos needs to see something, it asks with a button in the chat: it cannot capture on its own, not even in Automatic. You can also attach photos to a message from the phone.
+
+**Risk reviewer.** In Automatic, what looks dangerous (deleting a lot, changing permissions, sending data away) still asks for permission and says why. After three in a row the chat goes back to Semi-automatic. Settings shows what it reviewed and lets you turn off the model check. It can be wrong.
+
+**Goals.** Above the chat, under “Goal”, write what you want and when it counts as done. In a project chat you can set a command that must pass. Boetos keeps going until it is met, hits a limit or gets stuck, and pauses if it needs your permission. Pause or cancel it from the PC or the phone.\n\n**Morning briefing.** Turn it on in Settings, under Automations: time, days and sources. It leaves up to five cards in a pinned chat; mark them useful or not and delete those preferences whenever you like. It only reads. What it gathers is sent to your chat provider.\n\n**Lessons.** “Learn from this chat” proposes at most one way of working for next time; approve or undo it in the same chat. Under Skills you can edit them, restore an earlier version and turn on automatic review. It does not learn from chats with outside content.\n\n**Charts and forms.** Ask to “compare these plans in a chart” or “make a form to work out the instalment”. They are drawn in the chat, marked as agent content. Their buttons only write the message; you send it.\n\n**Interrupting.** With hands-free listening and headphones, talk over it and it stops: what you say is your next message. Settings > Voice can force or disable it. Spoken replies start with the first sentence.
+
+**On the phone: photos and places.** Take a photo with the camera button in the chat. In the chat list, “Save where I am” creates a place; then choose “Remind me on arrival” or “on leaving”. They are not sent to the computer and work offline.
+
+**Using the PC.** In Settings > System turn on “Use the PC” and authorize programs. Ask for example “type this in Notepad”: the avatar points at the element and, depending on the chat level, asks. To stop: Escape, move the mouse or “Stop”. It never touches passwords, banks, terminals or Windows prompts, and it is not available from the phone.
+
+**Discover what to automate.** In Settings > System turn on “Observe my work”. It notes program and window title, encrypted, for 7 days, and shows what repeats. “See the request in the chat” only writes it: you send it if you want. Pause it from the tray; “Delete everything” leaves it as new.\n\n**Contacts.** In Settings > System enter your name and create an invitation; the other person pastes it and you both compare the code. By default they can do nothing: allow their messages or their times. You see everything before it leaves. If their computer is off it retries. You can cut the link at any time.
+
+**Boetos browser.** Allow it in Settings > System. The agent opens pages in a separate browser you can see. To log in you type user and password in a card: they stay in Windows and the model never sees them. You do second factors, CAPTCHAs and payments in the window.
 
 ### When Boetos asks you questions
 
@@ -245,7 +274,13 @@ The agent can also **build workflows for you** in the chat: it searches componen
 
 Ask about a project and Boetos tells you its **git status** and which **files changed** in the last 15 minutes. It only looks: it changes nothing in the folder and runs no tools in it.
 
+**Undoing changes.** A reply that touched files lists them; select one to see the difference, and **Undo** to put everything back (then **Redo**). If you changed one after the agent, it asks first: keep your changes or overwrite them. What a command did outside the folder (network, databases) or in generated folders such as `node_modules` or `target` is not undone, and a file over 10 MB is not copied. Copies are kept up to 30 days and 1 GB, and go away with the chat. The phone only shows the list.
+
 ## 10. Memory
+
+**Chat memory.** To recover something you said earlier, try “Do you remember what I told you about the trip?” Keyword search runs on your computer with no download. **Settings › Memory › Download and enable semantic search** adds an approximately 30 MB model that then works offline. It can find paraphrases, though it may miss a match. **Recalled sources** shows the original chat and its date. On the desktop you can open the source message; on the phone you can open the chat if it is in the loaded list.
+
+Open **Memory for this chat** to inspect a summary of the beginning once the chat exceeds the recent window, or to exclude it from cross-chat memory. Deleting a chat removes its search entries and summary; answers already written remain. An external chat provider only receives excerpts and summaries if you explicitly allow it in **Settings › Memory**.
 
 **Settings › Memory.** What Boetos remembers between conversations. Each memory has:
 
@@ -313,7 +348,7 @@ If something you approved fails, the card says "Could not apply" and why, and th
 In Settings > Phones you can let your own phone chat with Boetos. It is off by default. The Android app is the `.apk` file on the [releases page](https://github.com/estebanyofre/boetos/releases): download it on the phone (Android 11 or newer), open it and allow installing apps from that source. Use the same version as on the PC. In it you can dictate, listen to replies or talk hands-free, answer the agent's questions, change the chat's level and project, and approve what the agent asks for.
 
 - To pair: turn access on, press “Pair a phone”, scan the QR with the app and accept only if the phone shows the same 6-digit number.
-- For a reminder, ask the agent (“remind me tomorrow at 9 to run that errand”): it rings on the computer and on the phone. If you create it on the computer, open the app before that time so the phone picks it up.
+- For a reminder, ask the agent (“remind me tomorrow at 9 to run that errand”): it rings on the computer and on the phone. If you create it on the computer, open the app before that time so the phone picks it up. You can see them in **Activity** (and in the app, below the chats): there you cancel a pending one or dismiss a **missed** one, which is one that could not be shown, for instance because the computer was off for more than a day. A late notification shows the original time.
 - The app uses the theme you pick on the computer (colors and character); press “refresh” if you changed it with the app open.
 - The phone shows the chats grouped by project and opens new chats of one. Below the title you choose the chat's approval level and project.
 - It can approve or reject the agent's actions and tool calls. What asks for keys or changes settings, servers or "always" permissions is decided on the computer.
@@ -331,7 +366,9 @@ In Settings > Phones you can let your own phone chat with Boetos. It is off by d
 | Move the avatar to the center | `Ctrl+Shift+Alt+Space` | `⌘+Shift+Alt+Space` |
 | Push-to-talk (hold) | `Ctrl+Shift+M` | `⌘+Shift+M` |
 
-They can be changed with `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BOETOS_TALK_SHORTCUT`. Other variables: `BOETOS_LOG=error|warn|info|debug` (log level), `BOETOS_TRAY_ONLY=1` (start with the avatar hidden), `BOETOS_LAZY_PANEL=1` (create the panel on first use) and `BOETOS_DATA_DIR=<path>` (store data in another folder).
+Change them in **Settings > General > Keyboard shortcuts**: select a shortcut and press the new combination, with Ctrl, Alt or ⌘/Windows, or a function key (Escape cancels). The change applies at once and is kept; **Remove** leaves it unset and **Default** restores the original. If the combination is taken or another action already uses it, you are told and the previous one stays. If one could not be turned on at startup, the panel says so.
+
+The `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BOETOS_TALK_SHORTCUT` variables override what you chose in Settings, which says so. Other variables: `BOETOS_LOG=error|warn|info|debug` (log level), `BOETOS_TRAY_ONLY=1` (start with the avatar hidden), `BOETOS_LAZY_PANEL=1` (create the panel on first use) and `BOETOS_DATA_DIR=<path>` (store data in another folder).
 
 ## 18. Troubleshooting
 
@@ -344,6 +381,6 @@ They can be changed with `BOETOS_PANEL_SHORTCUT`, `BOETOS_MOVE_SHORTCUT` and `BO
 | Microphone does not work | Grant the system microphone permission; try another recognition engine |
 | Active listening does not react | Speak close to the microphone, check the wake phrase and prefer a local engine |
 | A schedule "did nothing" | Check the cron and next firings; the result arrives as a new chat and a notification (the log uses **UTC** time) |
-| A shortcut does not respond | Another application may be using that combination: change it with the environment variable |
+| A shortcut does not respond | Another application may be using that combination: pick another one in Settings > General |
 | A second copy will not start | Expected: Boetos is single-instance |
 | Something fails and you want to report it | Attach the log: `%LOCALAPPDATA%\app.boetos.desktop\logs\boetos.log` |

@@ -5,8 +5,12 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    ActivityEvent, ActivitySnapshot, AttemptMetadata, StartTaskInput, StartedTask, Task, Transition,
+    ActivityEvent, ActivitySnapshot, AttemptMetadata, StartTaskInput, StartedTask, Task,
+    TaskHistoryCursor, Transition,
 };
+
+/// Number of recent tasks in a snapshot or a single older history page.
+pub const TASK_HISTORY_PAGE_SIZE: usize = 50;
 
 #[derive(Debug, Error)]
 pub enum RepositoryError {
@@ -90,7 +94,14 @@ pub trait TaskRepository: Send + Sync {
 #[async_trait]
 pub trait ActivityReader: Send + Sync {
     async fn get_task(&self, task_id: &str) -> Result<Option<Task>, RepositoryError>;
+    /// Reads the newest page and any older active tasks with the current event cursor.
     async fn snapshot(&self) -> Result<ActivitySnapshot, RepositoryError>;
+    /// Reads the next page strictly before the `(created_at, id)` boundary, newest first.
+    /// The event cursor is from the same view as the tasks.
+    async fn task_history_before(
+        &self,
+        before: TaskHistoryCursor,
+    ) -> Result<ActivitySnapshot, RepositoryError>;
 }
 
 /// Both ports must observe the same store.

@@ -1,6 +1,6 @@
 # Seguridad y privacidad
 
-En el MVP, el host Rust media toda operación sensible. En la revisión, el modelo recibe únicamente el diff revisado por el usuario y devuelve texto estructurado; no dispone de herramientas, ejecución de comandos, acceso al repositorio ni escritura en disco, y su salida se valida en Rust antes de confirmarse ([Calidad](QUALITY_AND_EVALS.md)). En la conversación, el agente principal recibe además el historial, las skills aprobadas y los resultados de sus acciones; sus efectos sobre archivos, red o procesos pasan por servidores MCP y workflows ([estado de cada integración](#estado-de-las-integraciones)).
+En el MVP, el host Rust media toda operación sensible. En la revisión, el modelo recibe únicamente el diff revisado por el usuario y devuelve texto estructurado; no dispone de herramientas, ejecución de comandos, acceso al repositorio ni escritura en disco, y su salida se valida en Rust antes de confirmarse ([Calidad](QUALITY_AND_EVALS.md)). En la conversación, el agente principal recibe además el historial, las skills aprobadas y los resultados de sus acciones; sus efectos sobre archivos, red o procesos pasan por acciones de chat, servidores MCP y workflows ([estado de cada integración](#estado-de-las-integraciones)).
 
 | Riesgo | Control de diseño |
 |---|---|
@@ -15,7 +15,7 @@ En el MVP, el host Rust media toda operación sensible. En la revisión, el mode
 | IPC de escritorio demasiado amplio | Capacidades Tauri mínimas por ventana (el avatar solo accede a gesto, menú, tema, aviso de workflow en espera y registro de errores del frontend, no a comandos de tareas ni ajustes); el seguimiento global del cursor y del teclado existe solo durante un gesto iniciado sobre el avatar y únicamente detecta la suelta del botón y Escape, sin registrar ni transmitir otras entradas; validar comandos y parámetros en Rust; no cargar contenido remoto en ventanas con IPC. |
 | API privada de macOS para transparencia | `macOSPrivateApi` se limita a lo necesario para la ventana transparente; se documenta la exclusión de la Mac App Store ([ADR-0001](adr/0001-shell-de-escritorio.md)). |
 | Estado engañoso al cancelar | Distinguir solicitud, confirmación y pérdida de contacto. Explicar que cancelar no retira contenido ya enviado. |
-| Historial sensible | Borrado y retención configurables; evitar copiar entradas completas en auditoría. Documentar cómo se protegen o eliminan exportaciones y copias. Las ejecuciones de agentes guardan objetivo, resultado y el texto de cada paso (acciones con sus argumentos incluidas): se eliminan con el agente o al vencer la retención que la persona elija en Ajustes › General (de fábrica se conserva todo; el agente no puede cambiarla). La purga corre al abrir la app y una vez por día, y borra tareas, ejecuciones, llamadas MCP y ejecuciones de workflows terminadas; no toca mensajes, memorias ni la actividad de chats fijados. SQLite reutiliza el espacio liberado, pero no sobrescribe los datos borrados. Un hook sobre `conversation_message` guarda un recorte del mensaje de la persona como objetivo de otra ejecución. |
+| Historial sensible | Borrado y retención configurables; evitar copiar entradas completas en auditoría. Las [exportaciones del chat](#búsqueda-y-exportación-de-chats) se guardan fuera de Boetos. Las ejecuciones de agentes guardan objetivo, resultado y el texto de cada paso (acciones con sus argumentos incluidas): se eliminan con el agente o al vencer la retención que la persona elija en Ajustes › General (de fábrica se conserva todo; el agente no puede cambiarla). La purga corre al abrir la app y una vez por día, y borra tareas, ejecuciones, llamadas MCP y ejecuciones de workflows terminadas; no toca mensajes, memorias ni la actividad de chats fijados. SQLite reutiliza el espacio liberado, pero no sobrescribe los datos borrados. Un hook sobre `conversation_message` guarda un recorte del mensaje de la persona como objetivo de otra ejecución. |
 | Casos de evaluación con datos reales | El golden set del repositorio solo contiene código propio o de licencia compatible. Exportar un caso del usuario es una acción explícita que muestra qué se copiará, se guarda localmente y no se envía a ningún servicio sin otra confirmación. |
 
 ## Qué puede tocar un agente
@@ -39,7 +39,7 @@ Esta es la única tabla de aprobaciones; los demás documentos enlazan acá. La 
 | Qué hace la acción | Manual | Semiautomático (de fábrica) | Automático |
 |---|---|---|---|
 | Nada sobre datos ni servicios (buscar un componente, cargar acciones, preguntarle a la persona) | Libre | Libre | Libre |
-| Leer (memoria, proyectos, ajustes, herramienta MCP declarada de solo lectura) | Pregunta cada vez | Libre | Libre |
+| Leer (memoria, proyectos, ajustes, búsqueda/lectura web, herramienta MCP declarada de solo lectura) | Pregunta cada vez | Libre | Libre |
 | Cambiar, avisar o gastar | Pregunta cada vez | Pregunta: esta vez, siempre o rechazar | Libre |
 | Enviar o invitar a terceros con una herramienta MCP ([ADR-0017](adr/0017-conectores-por-mcp-y-envio-con-aprobacion.md); se reconoce por el nombre) | Pregunta cada vez | Pregunta cada vez, sin «siempre» | **Pregunta cada vez, sin «siempre»**; un workflow no puede |
 | Agregar, quitar o cambiar servidores y herramientas MCP; cambiar la dirección del proveedor | Pregunta cada vez | Pregunta cada vez, sin «siempre» | Libre |
@@ -53,8 +53,33 @@ Esta es la única tabla de aprobaciones; los demás documentos enlazan acá. La 
 - **Sin la persona delante, Automático no alcanza** para cambiar un ajuste, tocar servidores o herramientas MCP, usar una skill de un servidor o proponer un workflow: queda una tarjeta igual ([ADR-0015](adr/0015-cambios-sin-la-persona-delante.md)).
 - **Una tarjeta solo se arma en el anfitrión y solo se decide desde su chat** (TK #185). Los bloques reservados (`boetos-proposal`, `-questions`, `-answers`, `-change`, `-resolution`) que llegan en texto ajeno (respuesta en vivo o guardada, notas de acciones, `new_chat`, `panel.show`, resultados de tareas) se desarman y se ven como texto. Cada propuesta pendiente recuerda el chat donde se mostró y el host rechaza decidirla desde otro, venga del panel o del celular.
 - Las tarjetas vencen a las 24 horas o al cerrar la app. «Siempre» se revoca en Ajustes y deja de valer si cambia la herramienta, el workflow o el manifiesto.
-- **Riesgo aceptado en Automático:** un texto ajeno (una web, un correo) puede provocar efectos sin revisión, incluido cambiar la dirección del proveedor del chat, adonde irían las conversaciones (la clave guardada no). No es el nivel de fábrica y el selector lo advierte.
+- **Navegador controlado** ([ADR-0041](adr/0041-navegador-controlado-y-claves.md)): perfil propio y sin puertos; clave atada al origen exacto, escrita por la persona, nunca hacia el modelo; usarla pide permiso siempre.
+- **Contactos** ([ADR-0040](adr/0040-contactos-entre-personas.md)): protocolo, llave y permisos aparte del teléfono; sin permisos de fábrica; envíos siempre a la vista; lo recibido no llega al modelo; tope por hora.
+- **Observación** ([ADR-0039](adr/0039-descubrir-que-automatizar.md)): apagada de fábrica, cifrada, 7 días, con exclusiones; sin modelo ni acceso del agente; nada sale sin que la persona lo envíe.
+- **Usar la PC** ([ADR-0038](adr/0038-usar-la-pc.md)): apagado de fábrica, por programa, con exclusiones que la persona no puede quitar, sin contraseñas, solo delante de la PC, y el texto leído endurece las demás escrituras.
+- **Componentes en el chat** ([ADR-0035](adr/0035-componentes-declarativos-en-el-chat.md)): datos validados con topes que dibuja Boetos; sin HTML ni red. Van rotulados como contenido del agente y sus botones solo dejan un mensaje escrito.
+- **Lecciones de chats** ([ADR-0034](adr/0034-lecciones-de-los-chats.md)): texto del modelo que queda en conversaciones futuras. Sale solo de lo que escribió la persona, sin herramientas, nunca de chats con contenido externo, con filtro de datos sensibles, limitado a un proyecto o agente, pendiente de aprobación y reversible.
+- **Resumen de la mañana** ([ADR-0033](adr/0033-resumen-de-la-manana.md)): apagado de fábrica; consulta al modelo sin herramientas, así que el texto de un chat o un recordatorio no puede provocar acciones. Manda extractos y nombres de archivos al proveedor del chat y deja fuera los chats excluidos de la memoria.
+- **Revisor de riesgos en Automático** ([ADR-0031](adr/0031-revisor-de-riesgos.md)): antes de una acción con efectos corren reglas fijas (borrados masivos, permisos, envíos fuera, comandos ocultos, archivos que luego se ejecutan y direcciones traídas de contenido externo) y, para lo dudoso, un modelo sin herramientas que no ve lo leído de afuera. Lo frenado pide permiso como en Manual; si el modelo falla o tarda, se pregunta; al tercer freno seguido el chat vuelve a Semiautomático. Solo endurece.
+- **Riesgo que queda en Automático:** el revisor puede equivocarse y un texto ajeno puede provocar un efecto que ninguna regla reconozca. No revisa los pasos internos de un workflow ya aceptado. No es el nivel de fábrica y el selector lo advierte.
 - «Solo lectura» lo declara el servidor MCP; Boetos no puede comprobarlo.
+
+### Deshacer en la carpeta de un proyecto
+
+Antes de escribir, editar o ejecutar en un chat de proyecto se copia en `<datos>\undo\` lo que se
+puede tocar; si no se puede, no se actúa ([ADR-0027](adr/0027-deshacer-cambios-del-agente-en-archivos.md)).
+Deshacer y rehacer son solo del panel: ni el agente ni el teléfono. No sale de la carpeta, no sigue
+enlaces ni junctions, no toca `.git` y no pisa sin confirmar lo que la persona cambió después. Las
+copias son contenido de los proyectos sin cifrar, con tope de 1 GB y 30 días, y se borran con el chat.
+**No deshace** lo que un comando haga fuera de la carpeta (red, bases de datos, otros directorios) ni
+en carpetas generadas.
+
+## Imágenes adjuntas
+
+Lo que la persona adjunta se envía al proveedor del chat. Se guarda sin metadatos (ni ubicación) en
+`<datos>\images\`, sin cifrar, se borra con el chat o al vencer la retención y no entra al registro.
+Solo se reenvían las del último mensaje, marcadas como contenido externo
+([ADR-0028](adr/0028-imagenes-en-el-chat.md)). Una imagen puede mostrar datos privados: mirala antes de enviarla.
 
 ## Workflows
 
@@ -68,12 +93,45 @@ Un intento con efectos se registra antes de delegar al host. Un reintento puede 
 
 **Archivos, red y MCP en workflows (TK #59).** Las rutas de `file.*` se canonicalizan antes de compararlas con `permissions.fs` (sin `..`, sin enlaces que escapen; leer vale en carpetas de lectura o escritura, escribir solo en las de escritura; tope de 1 MiB; `file.delete` es destructivo y no borra carpetas con contenido). `http.request` y `rss.read` exigen el dominio de cada URL en `permissions.net` (exacto o `*.dominio`), sin credenciales en la URL; las redirecciones se siguen a mano y cada destino se vuelve a comprobar, y ninguna cabecera propia viaja a otro origen (esquema, host y puerto); una redirección de `https` a `http` se rechaza. Plazo de 60 s como máximo, 1 MiB de respuesta, sin proxy del sistema. `mcp.call` y `mcp.query` fijan servidor y herramienta en la definición (una expresión se rechaza al validar), exigen el par `servidor:herramienta` en `permissions.mcp` y pasan por la misma `ToolGateway` del agente: la herramienta debe estar habilitada y permitida para ese workflow al activarlo, o con «siempre» del agente (si el descriptor cambió, deja de valer). `mcp.query` además solo acepta herramientas que el servidor declara de solo lectura (una pista, no una garantía: por eso es lo único permitido como sonda). Todo lo que vuelve de la red, de MCP o de `file.read` se marca como no confiable. El webhook local (TK #62) escucha solo en `127.0.0.1:47821` y exige el token del workflow (en el almacén del SO; se genera y se reemplaza desde la ventana, que lo muestra una sola vez; sin token generado responde 401 y el cuerpo se valida contra los `inputs`). La carpeta vigilada solo mira rutas declaradas en `permissions.fs`. El permiso de un workflow con MCP (TK #67 y #94) se da al activarlo y vale solo para él: no le da «siempre» al agente. Las pausas `human.*` (TK #66) solo se responden desde la ventana de workflows o la tarjeta del panel (`workflow_answer`; el avatar solo sabe si hay alguna): el agente no puede contestarlas, y vencidas siguen por `expired`, nunca por el puerto de aprobación.
 
+## Búsqueda y lectura de la web
+
+Solo la persona puede cambiar o apagar la búsqueda. SearXNG está apagado hasta que
+indique su instancia: puede elegir una dirección de su red local. La instancia y los
+motores que use reciben la consulta, nunca el historial. La dirección elegida nunca
+viene del modelo. No se sigue una redirección de búsqueda a un destino distinto.
+
+Para leer páginas, el anfitrión no usa proxy, cookies ni credenciales. Chequea cada IP
+literal y resuelve cada nombre antes de conectar; la conexión usa las mismas direcciones
+comprobadas, también tras una redirección. Si hay una dirección no pública, se rechaza
+todo el salto. Se incluyen IPv6, IPv4 mapeada y rangos reservados o de transición. No
+se sigue una redirección de HTTPS a HTTP. La excepción de la instancia de búsqueda no
+se aplica a las páginas que devuelve.
+
+La página no ejecuta código ni carga recursos. Su texto y los candidatos de búsqueda
+llegan marcados como datos externos. En esa respuesta el anfitrión impide otras acciones
+y restringe las lecturas siguientes a candidatos del buscador o a direcciones de la
+pregunta. El texto extraído no se guarda como resultado de una tarjeta; las citas guardan
+solo la dirección final de las lecturas exitosas. El contenido ajeno todavía puede
+inducir a una respuesta incorrecta. Ver [protocolo](AGENT_PROTOCOL.md#buscar-y-leer-la-web).
+
+## Búsqueda y exportación de chats
+
+La memoria entre chats reutiliza el índice local. Excluir un chat impide recuperar sus mensajes y consultar otros desde él; no lo oculta del historial manual. Borrar el chat retira sus entradas léxicas, vectores y resumen. Las respuestas ya escritas pueden conservar lo que mostraron, incluidos sus recibos de origen; no vuelven al índice semántico ni se reenvían como historial al proveedor.
+
+Los extractos y el resumen se codifican como datos separados, no como órdenes. Se conserva el rol, la fecha disponible, enlaces de procedencia web y una marca conservadora de posible contenido externo (respuestas del asistente y adjuntos). Tras obtener una búsqueda entre chats el anfitrión no despacha otras acciones de ese turno. Por defecto no entrega esos datos a un proveedor fuera de loopback: el permiso de Ajustes › Memoria es explícito y de la persona. Revocarlo no retira lo ya enviado.
+
+La activación del modelo descarga únicamente los artefactos públicos de revisión, tamaño y SHA-256 fijos; no envía consultas ni textos. Se verifican antes de usar y se vuelven a verificar al arrancar. Sin archivos válidos se sigue con la búsqueda léxica. [ADR-0030](adr/0030-memoria-local-de-chats.md).
+
+La búsqueda del historial corre en SQLite en la PC. El índice léxico contiene términos de los títulos y de los mensajes de usuario y del asistente; no se envía al proveedor ni lo consultan el agente o el teléfono. Borrar un chat elimina sus coincidencias en la misma transacción. Eso no equivale a borrar físicamente páginas libres de SQLite, copias de seguridad ni archivos ya exportados.
+
+Solo el panel puede pedir el guardado y Rust escribe en la ruta que la persona confirma en el diálogo nativo. El Markdown lleva título, autores, fechas y contenido visible, con los bloques reservados convertidos a texto sin sus identificadores ni campos de claves. No consulta el almacén de credenciales ni incluye mensajes de sistema; si se pegó una clave como texto en el chat, ese texto no se censura automáticamente. La copia al portapapeles y el archivo guardado quedan bajo el control de la persona. El archivo es texto plano: guardalo en una carpeta protegida y borralo aparte si ya no lo necesitás.
+
 ## Acceso desde el celular
 
 Apagado de fábrica; decisión y riesgos en [ADR-0018](adr/0018-acceso-desde-el-celular.md) y [ADR-0020](adr/0020-el-telefono-decide-y-usa-los-niveles.md).
 
 - Solo entran las llaves vinculadas con el QR y el código de 6 dígitos confirmado en la PC. La llave privada de la PC queda en el almacén de credenciales del SO; `<datos>\remote.json` guarda las llaves públicas de los teléfonos.
-- Un teléfono puede listar chats, leerlos, crearlos, cambiar su nivel y su proyecto, enviar texto y cancelar. **No puede** ver ni cambiar claves, ajustes o servidores MCP; del aspecto solo lee el tema vigente ([ADR-0021](adr/0021-el-telefono-usa-el-tema-de-la-pc.md)). Lee además los recordatorios pendientes y los guarda para sus alarmas ([ADR-0022](adr/0022-recordatorios-con-alarma-en-el-telefono.md)).
+- Un teléfono puede listar chats, leerlos, crearlos, cambiar su nivel y su proyecto, enviar texto y cancelar. **No puede** ver ni cambiar claves, ajustes o servidores MCP; del aspecto solo lee el tema vigente ([ADR-0021](adr/0021-el-telefono-usa-el-tema-de-la-pc.md)). Lee además los recordatorios pendientes y perdidos y guarda los pendientes para sus alarmas ([ADR-0022](adr/0022-recordatorios-con-alarma-en-el-telefono.md)); puede cancelarlos o descartarlos por número ([ADR-0025](adr/0025-ver-y-cancelar-recordatorios.md)).
 - Decide las tarjetas de acciones y de llamadas a herramientas («una vez» o «rechazar»). Las que piden claves, cambian ajustes o servidores MCP, o quedan «siempre», se deciden en la PC.
 - Los chats nuevos nacen en el nivel de fábrica de la PC; la persona puede pasarlos a «Automático» también desde el teléfono.
 - Un teléfono vinculado y desbloqueado en manos ajenas puede leer las conversaciones, pedir lecturas, aprobar acciones y, en un chat de proyecto en «Automático», hacer que el agente escriba archivos y ejecute comandos. Se corta con «Olvidar este celular» en Ajustes > Celulares.

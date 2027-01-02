@@ -3,6 +3,7 @@
 Uso, desde la raíz del repo:  python -I tests/e2e/frontend_smoke.py
 Sirve `dist/` en un puerto efímero; no usa red ni el host nativo (IPC simulado).
 """
+import base64
 import json
 import os
 import re
@@ -59,6 +60,8 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'get_active_theme':
         return window.mockTheme ?? null;
+      case 'get_language':
+        return window.mockLanguage ?? 'es';
       case 'get_shell_snapshot':
         return {schema_version: 1, visible: true, activity: {state: 'idle', stage: null}};
       case 'workflow_waiting':
@@ -313,6 +316,42 @@ window.__TAURI_INTERNALS__ = {
         return null;
       case 'list_conversations':
         return clone(window.backend.conversations);
+      case 'get_chat_memory':
+        return clone(window.backend.chatMemory?.[args.conversationId] ?? { excluded: false, summary: null });
+      case 'set_chat_memory_excluded': {
+        const all = window.backend.chatMemory ??= {};
+        const status = all[args.conversationId] ??= { excluded: false, summary: null };
+        status.excluded = args.excluded;
+        return null;
+      }
+      case 'chat_embedding_enabled':
+        return !!window.backend.embedding;
+      case 'set_chat_embedding':
+        window.backend.embedding = args.enabled;
+        return null;
+      case 'rename_conversation': {
+        const found = window.backend.conversations.find((chat) => chat.id === args.conversationId);
+        if (!found) throw 'not_found';
+        const title = args.title.trim();
+        if (!title || [...title].length > 200) throw 'invalid_input';
+        found.title = title;
+        return clone(found);
+      }
+      case 'search_conversations': {
+        const normalize = (text) => text.normalize('NFD').replace(/\\p{M}/gu, '').toLowerCase();
+        const query = normalize(args.query);
+        const found = window.backend.conversations.flatMap((chat) => {
+          const origin = {conversation_id: chat.id, title: chat.title};
+          const messages = window.backend.messages[chat.id] ?? [];
+          const matches = messages.filter((message) => normalize(message.content).includes(query))
+            .map((message) => ({...origin, message_id: message.id, ordinal: message.ordinal}));
+          if (normalize(chat.title).includes(query)) matches.push({...origin, message_id: null, ordinal: null});
+          return matches;
+        });
+        return found.slice(args.offset, args.offset + args.limit);
+      }
+      case 'save_conversation_markdown':
+        return true;
       case 'get_feedback':
         return [];
       case 'set_language':
@@ -334,6 +373,11 @@ window.__TAURI_INTERNALS__ = {
         const list = window.backend.messages[args.conversationId] ?? (window.backend.messages[args.conversationId] = []);
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
           ordinal: list.length + 1, role: 'user', content: args.content};
+        if (args.images) {
+          const images = args.images.map((data, i) => ({id: 'img' + i, mime: 'image/png'}));
+          window.backend.sentImages = args.images;
+          message.content = [args.content, '```boetos-images\\n' + JSON.stringify({images}) + '\\n```'].filter(Boolean).join('\\n\\n');
+        }
         list.push(message);
         return clone(message);
       }
@@ -368,9 +412,22 @@ window.__TAURI_INTERNALS__ = {
           const at = skills.findIndex((s) => s.id === args.request.id);
           if (at < 0) throw 'not_found';
           skills.splice(at, 1);
+        } else if (args.request.action === 'edit') {
+          const skill = skills.find((s) => s.id === args.request.id);
+          skill.versions = [{version: 1, instructions: skill.instructions}];
+          skill.instructions = args.request.instructions;
         }
-        return clone(skills);
+        return clone(skills.map((s) => ({archived: false, versions: [], ...s})));
       }
+      case 'reminder_list':
+        window.backend.reminders ??= [
+          {id: 1, text: 'Llamar al banco', at: 1766000000, lost: true},
+          {id: 2, text: 'Trámite', at: 1896000000, lost: false},
+        ];
+        return window.backend.reminders.map(item => ({...item}));
+      case 'reminder_remove':
+        window.backend.reminders = window.backend.reminders.filter(item => item.id !== args.id);
+        return null;
       case 'orchestra_run_steps': {
         return [
           {ordinal: 1, kind: 'model', text: 'Voy a buscar la información.', created_at: 1766000000},
@@ -388,7 +445,8 @@ window.__TAURI_INTERNALS__ = {
             {id: 't-1', kind: 'hook', name: 'Analizar fallas', agent_id: 'a-main', agent_name: 'Boetos', prompt: 'Mirá por qué falló y proponé una skill.',
              cron: null, event: 'run_failed', approval: 'semi_automatic', enabled: true, approved: false, origin: 'agent', next_run_at: null, last_run_at: null},
             {id: 't-2', kind: 'schedule', name: 'Resumen diario', agent_id: 'a-inv', agent_name: 'Investigador', prompt: 'Resumí las novedades.',
-             cron: '0 9 * * *', event: null, approval: 'automatic', enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null},
+             cron: '0 9 * * *', event: null, approval: 'automatic', enabled: true, approved: true, origin: 'user', next_run_at: 1766090000, last_run_at: null,
+             last_skip_at: 1766000000, last_skip_reason: 'busy'},
           ],
           runs: [
             {id: 'r-1', agent_id: 'a-inv', agent_name: 'Investigador', parent_run_id: null, source: 'delegate', goal: 'Buscar tres ideas para el avatar',
@@ -530,7 +588,41 @@ window.__TAURI_INTERNALS__ = {
         if (window.backend.limitsFail) throw 'storage';
         return {...(window.backend.limits = args.limits)};
       case 'preview_retention':
-        return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0};
+        return args.days < 90 ? {tasks: 2, runs: 12, tool_calls: 5, workflow_runs: 3, reminders: 1} : {tasks: 0, runs: 0, tool_calls: 0, workflow_runs: 0, reminders: 0};
+      case 'set_capture_exclusion':
+        return null;
+      case 'chat_vision':
+        return window.backend.vision ?? 'yes';
+      case 'get_chat_image':
+        return 'data:image/png;base64,' + window.backend.sentImages[Number(args.id.slice(3))];
+      case 'get_file_changes':
+        if (args.setId !== 'fc-1') throw 'not_found';
+        return clone(window.backend.fileSet ??= {id: 'fc-1', state: 'applied', command: true, files: [
+          {path: 'src/a.txt', change: 'modified', folder: false, unsaved: false},
+          {path: 'nuevo.txt', change: 'created', folder: false, unsaved: false}]});
+      case 'get_file_change_diff':
+        return ' uno\\n-dos\\n+2\\n';
+      case 'restore_file_changes': {
+        const set = window.backend.fileSet;
+        if (args.mode === 'ask' && window.backend.fileConflict) return {set: clone(set), conflicts: ['src/a.txt'], failed: []};
+        set.state = args.redo ? 'applied' : 'undone';
+        return {set: clone(set), conflicts: [], failed: []};
+      }
+      case 'get_shortcuts':
+        return clone(window.backend.shortcuts ??= [
+          {action: 'panel', accelerator: 'CommandOrControl+Shift+Space', source: 'default', registered: true},
+          {action: 'move', accelerator: 'CommandOrControl+Shift+Alt+Space', source: 'env', registered: true},
+          {action: 'talk', accelerator: 'CommandOrControl+Shift+M', source: 'default', registered: true}]);
+      case 'set_shortcut': {
+        if (window.backend.shortcutFail) throw window.backend.shortcutFail;
+        const item = window.backend.shortcuts.find((s) => s.action === args.action);
+        item.accelerator = args.accelerator ?? 'CommandOrControl+Shift+Space';
+        item.source = args.accelerator === undefined ? 'default' : 'custom';
+        item.registered = item.accelerator !== '';
+        return clone(window.backend.shortcuts);
+      }
+      case 'capture_shortcut':
+        return null;
       case 'get_autostart':
         return !!window.backend.autostart;
       case 'set_autostart':
@@ -583,7 +675,22 @@ window.__TAURI_INTERNALS__ = {
         if (!window.backend.chat.saved && args.config.kind !== 'ollama') throw 'auth_required';
         return clone(window.backend.chat.models);
       case 'chat_cancel':
+        if (window.backend.chat.release) {
+          window.backend.chat.stopped = true;
+          if (!window.backend.chat.deferStop) window.backend.chat.release();
+        }
         return null;
+      case 'chat_repeat': {
+        const list = window.backend.messages[args.conversationId];
+        const previous = list.at(-1);
+        if (previous.id !== args.previousId || !previous.reply_to) throw 'invalid_input';
+        if (window.backend.chat.priorEffect && !args.confirmEffects) throw 'repeat_confirmation_required';
+        const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
+          ordinal: list.length + 1, role: 'assistant', status: 'complete', reply_to: previous.reply_to,
+          content: previous.status === 'complete' ? 'Versión regenerada.' : 'Respuesta reintentada.'};
+        list.push(message);
+        return clone(message);
+      }
       case 'chat_reply': {
         if (!window.backend.chat.config) throw 'not_configured';
         if (window.backend.chat.proposal) {
@@ -619,14 +726,22 @@ window.__TAURI_INTERNALS__ = {
         callbacks[args.fragments.id]({index: 0, message: {text: 'Hola, '}});
         callbacks[args.fragments.id]({index: 1, message: {text: 'soy Boetos.'}});
         callbacks[args.fragments.id]({index: 2, message: {text: '\\n\\n> \\u2699 Listar agentes\\n\\n'}});
-        if (window.backend.chat.hold) await new Promise((resolve) => { window.backend.chat.release = resolve; });
+        if (window.backend.chat.hold) {
+          await new Promise((resolve) => { window.backend.chat.release = resolve; });
+          window.backend.chat.release = null;
+        }
         if (window.backend.chat.broken) {
           callbacks[args.fragments.id]({index: 3, message: {text: '', detail: window.backend.chat.broken}});
-          throw 'chat_blocked';
         }
         const list = window.backend.messages[args.conversationId];
+        const stopped = window.backend.chat.stopped;
+        const failed = !stopped && window.backend.chat.broken;
+        window.backend.chat.stopped = false;
         const message = {id: 'm' + ++window.backend.msgSeq, conversation_id: args.conversationId,
-          ordinal: list.length + 1, role: 'assistant', content: 'Hola, soy Boetos.\\n\\n> \\u2699 Listar agentes\\n\\nListo.'};
+          ordinal: list.length + 1, role: 'assistant', reply_to: list.at(-1).id,
+          status: stopped ? 'stopped' : failed ? 'failed' : 'complete',
+          error_code: failed ? 'chat_blocked' : null,
+          content: stopped || failed ? 'Hola, soy Boetos.' : 'Hola, soy Boetos.\\n\\n> \\u2699 Listar agentes\\n\\nListo.'};
         list.push(message);
         return clone(message);
       }
@@ -757,10 +872,80 @@ window.__TAURI_INTERNALS__ = {
         if (args.request.action === 'revoke') window.backend.grants = window.backend.grants
           .filter((g) => !(g.tool === args.request.tool && g.skill === args.request.skill));
         return clone(window.backend.grants);
+      case 'briefing': {
+        const view = window.backend.briefing ??= {settings: {enabled: false, time: '08:00', days: [true,true,true,true,true,true,true], reminders: true, chats: true, projects: true, automations: true, max_tokens: 20000}, preferences: [], tokens: 0};
+        const request = args.request;
+        if (request.op === 'save') view.settings = request.settings;
+        if (request.op === 'react') view.preferences.push({topic: request.topic, liked: request.liked});
+        if (request.op === 'forget') view.preferences = view.preferences.filter((p) => p.topic !== request.topic);
+        return clone(view);
+      }
+      case 'lessons': {
+        const lessons = window.backend.lessons ??= {settings: {review: false, auto_approve: false, daily_tokens: 20000}, calls: []};
+        lessons.calls.push(args.request.op);
+        if (args.request.op === 'save') lessons.settings = args.request.settings;
+        return {settings: clone(lessons.settings), result: args.request.op === 'learn' ? 'nothing' : null};
+      }
+      case 'goal_get':
+        return clone(window.backend.goal ?? null);
+      case 'goal_save':
+      case 'goal_control': {
+        const goal = window.backend.goal ??= {command: '', checker: '', max_turns: 10, max_minutes: 30, max_tokens: 200000, state: 'paused', turns: 0, seconds: 0, tokens: 0, note: ''};
+        if (command === 'goal_save') Object.assign(goal, {text: args.text, conditions: args.conditions});
+        else goal.state = {start: 'active', pause: 'paused', cancel: 'cancelled'}[args.action];
+        return clone(goal);
+      }
+      case 'computer_get':
+      case 'computer_set': {
+        const pc = window.backend.computer ??= {supported: true, enabled: false, programs: [], open: [{program: 'notepad', title: 'Sin título: Bloc de notas'}], log: []};
+        if (command === 'computer_set') Object.assign(pc, {enabled: args.enabled, programs: args.programs});
+        return clone(pc);
+      }
+      case 'observe_get':
+      case 'observe_set':
+      case 'observe_dismiss':
+      case 'observe_clear': {
+        const ob = window.backend.observe ??= {supported: true, enabled: false, paused: false, screen_text: false, excluded: [], recorded: [], total: 0,
+          proposals: [{key: 'a', kind: 'sequence', steps: ['excel · Gastos', 'erp · Carga'], times: 3, when: [1798700000]}]};
+        if (command === 'observe_set') Object.assign(ob, {enabled: args.enabled, paused: args.paused, screen_text: args.screenText, excluded: args.excluded});
+        if (command === 'observe_dismiss') ob.proposals = ob.proposals.filter((p) => p.key !== args.key);
+        if (command === 'observe_clear') ob.enabled = false;
+        return clone({...ob, proposals: ob.enabled ? ob.proposals : []});
+      }
+      case 'contacts_manage': {
+        const book = window.backend.contacts ??= {name: '', state: 'idle', invite: '', peer: '', code: '',
+          contacts: [{id: 'b', name: 'Beto', linked: true, can_message: false, can_schedule: false}], messages: []};
+        const q = args.request;
+        if (q.action === 'permit') Object.assign(book.contacts[0], {can_message: q.messages, can_schedule: q.schedule});
+        if (q.action === 'send') book.messages.push({contact: q.id, id: 'm1', outgoing: true, at: 1798700000, text: q.text, options: q.options, reply_to: null, choice: null, delivery: 'pending', reason: ''});
+        return clone(book);
+      }
+      case 'browser_manage': {
+        const web = window.backend.web ??= {supported: true, enabled: false, logins: [{origin: 'https://sitio.example', user: 'ana'}]};
+        if (args.request.action === 'set_enabled') web.enabled = args.request.enabled;
+        if (args.request.action === 'forget') web.logins = web.logins.filter((l) => l.origin !== args.request.origin);
+        return clone(web);
+      }
+      case 'risk_reviews':
+        return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
       case 'ui_settings_get':
-        return {};
-      case 'ui_settings_set':
-        return {};
+        return clone(window.backend.uiSettings ?? {});
+      case 'ui_settings_set': {
+        const patch = args.patch;
+        const url = patch['web.search_url'];
+        const settings = window.backend.uiSettings ??= {};
+        if (typeof patch['chat_memory.allow_cloud'] === 'boolean')
+          settings['chat_memory.allow_cloud'] = patch['chat_memory.allow_cloud'];
+        if (typeof url !== 'string') return clone(settings);
+        if (window.backend.webSaveFailure) throw 'storage';
+        if (url) {
+          const parsed = new URL(url);
+          if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username
+              || parsed.password || parsed.search || parsed.hash) throw 'invalid';
+        }
+        settings['web.search_url'] = url;
+        return clone(settings);
+      }
       case 'list_catalog':
         return clone(window.backend.profiles.items);
       case 'effective_catalog_items': {
@@ -866,6 +1051,391 @@ def settings_tab(page, tab):
         gear.click()
         expect(gear).to_have_attribute("aria-pressed", "true")
     page.get_by_test_id(f"settings-tab-{tab}").click()
+
+
+def shortcut_settings(page, shots):
+    """Captura un atajo, explica un conflicto, lo quita, lo restaura y avisa de uno sin registrar."""
+    row = page.get_by_test_id("shortcut-panel")
+    keys = row.get_by_role("button").first
+    expect(keys).to_contain_text("Espacio")
+    expect(page.get_by_test_id("shortcut-move").get_by_role("button").first).to_be_disabled()
+    expect(page.get_by_test_id("shortcut-move")).to_contain_text("variable de entorno")
+
+    # Escape sale sin cambiar nada y sin cerrar el panel; Tab también sale de la captura.
+    sent = len([i for i in page.evaluate("invocations") if i["command"] == "set_shortcut"])
+    keys.click()
+    expect(keys).to_contain_text("Apretá la combinación")
+    keys.press("Escape")
+    expect(keys).to_contain_text("Espacio")
+    keys.click()
+    keys.press("Tab")
+    expect(keys).not_to_be_focused()
+    expect(keys).to_contain_text("Espacio")
+    assert len([i for i in page.evaluate("invocations") if i["command"] == "set_shortcut"]) == sent
+    captured = [i["args"]["active"] for i in page.evaluate("invocations") if i["command"] == "capture_shortcut"]
+    assert captured == [True, False, True, False], captured
+
+    page.evaluate("window.backend.shortcutFail = 'busy'")
+    keys.click()
+    keys.press("Control+Alt+KeyB")
+    expect(row.get_by_test_id("shortcut-error")).to_contain_text("ya usa esa combinación")
+    expect(keys).to_contain_text("Espacio")
+    page.screenshot(path=shots / "shortcuts-busy.png")
+
+    page.evaluate("window.backend.shortcutFail = null")
+    keys.click()
+    keys.press("Control+Alt+KeyB")
+    expect(keys).to_have_text("Ctrl+Alt+B")
+    expect(row.get_by_test_id("shortcut-error")).to_have_count(0)
+    assert args_of(page, "set_shortcut", sent + 1) == {"action": "panel", "accelerator": "Control+Alt+KeyB"}
+    row.get_by_role("button", name="Quitar el atajo «Abrir el panel»").click()
+    expect(keys).to_have_text("Sin asignar")
+    row.get_by_role("button", name="Volver al atajo de fábrica de «Abrir el panel»").click()
+    expect(keys).to_contain_text("Espacio")
+
+    # Uno que el sistema no dio se ve en Ajustes y, fuera de ellos, en el panel.
+    page.evaluate("window.backend.shortcuts[2].registered = false")
+    settings_tab(page, "devices")
+    settings_tab(page, "system")
+    expect(page.get_by_test_id("shortcut-unregistered-talk")).to_be_visible()
+    chat_view(page)
+    expect(page.get_by_test_id("panel:shortcut-warning")).to_be_visible()
+    page.get_by_test_id("panel:shortcut-warning").get_by_role("button").click()
+    expect(page.get_by_test_id("shortcut-unregistered-talk")).to_be_visible()
+    page.evaluate("window.backend.shortcuts[2].registered = true")
+    settings_tab(page, "devices")
+    settings_tab(page, "system")
+    expect(page.get_by_test_id("shortcut-unregistered-talk")).to_have_count(0)
+
+
+def web_settings_and_sources(browser):
+    """Persiste o apaga la instancia y muestra la consulta y las fuentes del anfitrión."""
+    address = "http://127.0.0.1:8888/searxng"
+    source = "https://fake.invalid/noticia"
+    proposal = {"id": "pa-web", "kind": "action", "title": "Buscar en SearXNG",
+                "rows": [{"label": "Búsqueda", "value": "mar & viento"},
+                         {"label": "Instancia SearXNG", "value": address}],
+                "buttons": ["once", "reject"], "warning": "", "secrets": []}
+    content = ("```boetos-proposal\n" + json.dumps(proposal) + "\n```\n\n"
+               "```boetos-sources\n" + json.dumps([source]) + "\n```")
+    conversations = [{"id": "c1", "title": "Web", "approval": "manual",
+                      "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}]
+    messages = {"c1": [{"id": "m1", "conversation_id": "c1", "role": "assistant", "ordinal": 1,
+                        "content": content, "created_at": "2026-12-30T10:00:00Z"}]}
+    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages=messages, view=None)
+    card = page.get_by_test_id("proposal:card")
+    expect(card).to_contain_text("mar & viento")
+    expect(card).to_contain_text(address)
+    expect(page.get_by_test_id("proposal:always")).to_have_count(0)
+    sources = page.get_by_test_id("web-sources")
+    expect(sources).to_contain_text("Páginas leídas")
+    expect(sources.get_by_role("listitem")).to_have_text(source)
+    expect(sources.get_by_role("link")).to_have_count(0)
+
+    settings_tab(page, "web")
+    current = page.get_by_test_id("web-service-current")
+    expect(current).to_have_text("Búsqueda apagada.")
+    field = page.get_by_label("Dirección de tu instancia SearXNG (HTTP o HTTPS)")
+    field.fill(address)
+    page.get_by_role("button", name="Guardar y activar").click()
+    expect(current).to_contain_text(address)
+    settings_tab(page, "system")
+    settings_tab(page, "web")
+    expect(field).to_have_value(address)
+    field.fill("http://127.0.0.1:8889")
+    field.press("Enter")
+    expect(current).to_contain_text("8889")
+    page.evaluate("window.backend.webSaveFailure = true")
+    page.get_by_role("button", name="Apagar búsqueda").click()
+    expect(page.locator("#web-service-status")).to_contain_text("Sigue vigente el ajuste anterior.")
+    expect(current).to_contain_text("8889")
+    page.evaluate("window.backend.webSaveFailure = false")
+    page.get_by_role("button", name="Apagar búsqueda").click()
+    expect(current).to_have_text("Búsqueda apagada.")
+    expect(field).to_have_value("")
+    page.context.close()
+
+
+def cross_chat_memory(browser):
+    """Shows the real source, its date, the digest, and the two opt-in choices."""
+    now = "2026-12-31T10:00:00Z"
+    old = "2026-05-14T14:00:00Z"
+    chats = [{"id": "now", "title": "Actual", "created_at": now, "updated_at": now},
+             {"id": "old", "title": "Viaje de mayo", "created_at": old, "updated_at": old}]
+    source = {"conversation_id": "old", "title": "Viaje de mayo", "message_id": "original",
+              "created_at": old, "external": True, "excerpt": "<b>Viaje en barco</b>"}
+    messages = {
+        "now": [{"id": "answer", "conversation_id": "now", "role": "assistant", "ordinal": 1,
+                 "content": "Viaje en barco.\n\n```boetos-chat-memory\n" + json.dumps([source]) + "\n```",
+                 "created_at": now}],
+        "old": [{"id": "original", "conversation_id": "old", "role": "user", "ordinal": 1,
+                 "content": "Viaje en barco", "created_at": old}],
+    }
+    page = native_panel(browser, snapshot_of(0), conversations=chats, messages=messages, view=None)
+    sources = page.get_by_test_id("chat-memory:sources")
+    sources.locator("summary").click()
+    expect(sources).to_contain_text("2026-05-14")
+    expect(sources).to_contain_text("Puede incluir datos externos")
+    expect(sources.locator("blockquote")).to_have_text("<b>Viaje en barco</b>")
+    sources.get_by_role("button", name="Viaje de mayo").click()
+    expect(page.locator("#chat-message-original")).to_be_focused()
+    page.evaluate("window.backend.chatMemory = { old: { excluded: false, summary: 'Decisión al comienzo' } }")
+    page.get_by_text("Memoria de este chat", exact=True).click()
+    expect(page.get_by_text("Decisión al comienzo")).to_be_visible()
+    exclude = page.get_by_role("checkbox", name="Excluir este chat de la memoria entre chats")
+    expect(exclude).not_to_be_checked()
+    exclude.click()
+    expect(exclude).to_be_checked()
+    assert args_of(page, "set_chat_memory_excluded") == {"conversationId": "old", "excluded": True}
+
+    settings_tab(page, "memory")
+    cloud = page.get_by_role("checkbox", name="Permitir que el proveedor de chat externo", exact=False)
+    expect(cloud).not_to_be_checked()
+    page.get_by_role("button", name="Descargar y activar búsqueda por significado").click()
+    expect(page.get_by_role("button", name="Desactivar búsqueda por significado")).to_be_enabled()
+    assert args_of(page, "set_chat_embedding") == {"enabled": True}
+    cloud.click()
+    expect(cloud).to_be_checked()
+    page.context.close()
+
+
+def file_changes(browser, shots):
+    """La respuesta lista los archivos, muestra la diferencia, deshace, rehace y pregunta antes de pisar."""
+    block = {"id": "fc-1", "command": True, "more": 0,
+             "files": [{"path": "src/a.txt", "change": "modified", "folder": False, "unsaved": False}]}
+    gone = {**block, "id": "fc-9"}
+    fence = lambda value: "```boetos-files\n" + json.dumps(value) + "\n```"
+    conversations = [{"id": "c1", "title": "Proyecto", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}]
+    messages = {"c1": [
+        {"id": "m1", "conversation_id": "c1", "role": "user", "content": "cambialo", "created_at": "2026-12-30T10:00:00Z"},
+        {"id": "m2", "conversation_id": "c1", "role": "assistant", "content": f"Listo.\n\n{fence(block)}\n\n{fence(gone)}",
+         "created_at": "2026-12-30T10:00:01Z"}]}
+    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages=messages, view=None)
+    card = page.get_by_test_id("files").first
+    expect(card).to_contain_text("src/a.txt")
+    expect(card).to_contain_text("fuera de la carpeta")
+    expect(page.get_by_test_id("files").nth(1).get_by_test_id("files:gone")).to_be_visible()
+    card.get_by_role("button", name="src/a.txt").click()
+    expect(card.get_by_test_id("files:diff")).to_contain_text("+2")
+
+    card.get_by_test_id("files:restore").click()
+    expect(card.get_by_test_id("files:undone")).to_be_visible()
+    expect(card.get_by_test_id("files:restore")).to_have_text("Rehacer")
+    card.get_by_test_id("files:restore").click()
+    expect(card.get_by_test_id("files:undone")).to_have_count(0)
+
+    page.evaluate("window.backend.fileConflict = true")
+    card.get_by_test_id("files:restore").click()
+    expect(card.get_by_test_id("files:conflicts")).to_contain_text("src/a.txt")
+    expect(card.get_by_test_id("files:undone")).to_have_count(0)
+    page.screenshot(path=shots / "file-changes.png")
+    card.get_by_test_id("files:keep").click()
+    expect(card.get_by_test_id("files:undone")).to_be_visible()
+    assert args_of(page, "restore_file_changes", 3) == {"setId": "fc-1", "redo": False, "mode": "keep"}
+    page.context.close()
+
+
+def image_attachments(browser, shots):
+    """Elige y pega una imagen, la ve, la quita, avisa si el modelo no las admite y la envía."""
+    conversations = [{"id": "c1", "title": "Fotos", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}]
+    page = native_panel(browser, snapshot_of(0), conversations=conversations, messages={"c1": [{"id": "pide", "conversation_id": "c1", "ordinal": 1,
+        "role": "assistant", "content": '```boetos-capture\n{"reason":"Leer el error"}\n```'}]}, view=None)
+    strip = page.get_by_test_id("panel:attachments")
+    paste = """async () => {
+        const canvas = Object.assign(document.createElement('canvas'), {width: 3000, height: 20});
+        canvas.getContext('2d').fillRect(0, 0, 10, 10);
+        const blob = await new Promise((done) => canvas.toBlob(done));
+        const data = new DataTransfer();
+        data.items.add(new File([blob], 'captura.png', {type: 'image/png'}));
+        document.querySelector('#chat-input').dispatchEvent(new ClipboardEvent('paste', {clipboardData: data, bubbles: true, cancelable: true}));
+    }"""
+    page.evaluate(paste)
+    expect(strip.locator("img")).to_have_count(1)
+    assert strip.locator("img").evaluate("(img) => img.naturalWidth") == 2048
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+    expect(strip).to_have_count(0)
+
+    page.evaluate("window.backend.vision = 'no'")
+    page.evaluate(paste)
+    expect(page.get_by_test_id("panel:vision")).to_contain_text("no admite imágenes")
+    expect(page.get_by_test_id("panel:chat-send")).to_be_disabled()
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    page.evaluate("window.backend.vision = 'yes'")
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+    page.get_by_test_id("panel:attach-input").set_input_files({"name": "foto.png", "mimeType": "image/png", "buffer": png})
+    expect(strip.locator("img")).to_have_count(1)
+    page.screenshot(path=shots / "attachments.png")
+    page.get_by_test_id("panel:chat-send").click()
+    expect(strip).to_have_count(0)
+    expect(page.get_by_test_id("panel:message-image")).to_have_count(1)
+    assert len(args_of(page, "append_message", 0)["images"]) == 1
+    page.get_by_role("button", name="Adjuntar de nuevo").click()
+    expect(strip.locator("img")).to_have_count(1)
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    # La captura usa el selector del sistema: acá la fuente es un lienzo.
+    page.evaluate("""() => {
+        const canvas = Object.assign(document.createElement('canvas'), {width: 400, height: 200});
+        const paint = () => { canvas.getContext('2d').fillRect(0, 0, 400, 200); requestAnimationFrame(paint); };
+        paint();
+        window.screenStream = () => canvas.captureStream();
+        navigator.mediaDevices.getDisplayMedia = async () => window.screenStream();
+    }""")
+    page.get_by_test_id("panel:capture-screen").click()
+    dialog = page.get_by_test_id("panel:capture")
+    shot = dialog.get_by_test_id("panel:capture-shot")
+    expect(dialog).to_be_visible()
+    box = shot.bounding_box()
+    page.mouse.move(box["x"], box["y"])
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.up()
+    expect(dialog.get_by_test_id("panel:capture-area")).to_be_visible()
+    page.screenshot(path=shots / "capture.png")
+    dialog.get_by_test_id("panel:capture-attach").click()
+    expect(dialog).to_have_count(0)
+    expect(strip.locator("img")).to_have_count(1)
+    assert strip.locator("img").evaluate("(img) => [img.naturalWidth, img.naturalHeight]") == [200, 100]
+    calls = [i["args"]["active"] for i in page.evaluate("invocations") if i["command"] == "set_capture_exclusion"]
+    assert calls == [True, False], calls
+    strip.get_by_role("button", name="Quitar la imagen 1").click()
+
+    # El pedido del agente no captura nada hasta que la persona toca el botón.
+    request = page.get_by_test_id("panel:capture-request")
+    expect(request).to_contain_text("Leer el error")
+    expect(page.get_by_test_id("panel:capture")).to_have_count(0)
+    request.get_by_role("button", name="Mirá mi pantalla").click()
+    expect(page.get_by_test_id("panel:capture")).to_be_visible()
+    page.context.close()
+
+
+def risk_review(browser):
+    """El revisor de riesgos se puede ver en Ajustes."""
+    page = native_panel(browser, snapshot_of(0), view=None)
+    settings_tab(page, "agents")
+    page.get_by_text("Qué revisó").click()
+    expect(page.get_by_test_id("risk-log")).to_contain_text("rm -rf .")
+    # Usar la PC: apagado de fábrica y se autoriza por programa.
+    switch = page.get_by_test_id("computer-enabled")
+    expect(switch).not_to_be_checked()
+    switch.check()
+    page.get_by_test_id("computer-add").select_option("notepad")
+    page.get_by_role("button", name="Autorizar").click()
+    expect(page.get_by_role("button", name="Quitar notepad")).to_be_visible()
+    # Contactos: sin permisos de fábrica y nada sale sin mostrar antes el texto exacto.
+    person = page.get_by_test_id("contacts-person")
+    expect(page.get_by_test_id("contacts-messages")).not_to_be_checked()
+    person.locator("summary").click()
+    page.get_by_test_id("contacts-text").fill("¿Nos vemos?")
+    page.get_by_test_id("contacts-options").fill("lunes 10\nmartes 15")
+    page.get_by_test_id("contacts-review").click()
+    expect(page.get_by_test_id("contacts-preview")).to_contain_text("martes 15")
+    expect(page.get_by_test_id("contacts-message")).to_have_count(0)
+    page.get_by_test_id("contacts-send").click()
+    expect(page.get_by_test_id("contacts-message")).to_contain_text("¿Nos vemos?")
+    # Navegador: apagado de fábrica; las claves guardadas solo se listan y se borran.
+    expect(page.get_by_test_id("browser-enabled")).not_to_be_checked()
+    expect(page.get_by_test_id("browser-login")).to_contain_text("https://sitio.example · ana")
+    page.get_by_test_id("browser-login").get_by_role("button", name="Borrar clave").click()
+    expect(page.get_by_test_id("browser-login")).to_have_count(0)
+    # Observación: apagada de fábrica; la propuesta queda escrita en el chat, no se envía sola.
+    page.get_by_test_id("observe-enabled").check()
+    proposal = page.get_by_test_id("observe-proposal")
+    expect(proposal).to_contain_text("3 veces")
+    proposal.get_by_role("button", name="Ver el pedido en el chat").click()
+    expect(page.locator("#chat-input")).to_have_value("Repetí 3 veces estos pasos: excel · Gastos → erp · Carga. Proponeme un workflow que lo automatice.")
+    page.context.close()
+
+
+def chat_goal(browser):
+    """Un objetivo se escribe, se pone en marcha, se pausa y se cancela desde el chat."""
+    chat = {"id": "c1", "title": "Pruebas", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": []}, view=None)
+    goal = page.get_by_test_id("goal")
+    goal.locator("summary").click()
+    goal.get_by_label("Qué querés lograr").fill("que pasen las pruebas")
+    goal.get_by_role("button", name="Empezar").click()
+    expect(goal.locator("summary")).to_contain_text("En curso")
+    goal.get_by_role("button", name="Pausar").click()
+    expect(goal.locator("summary")).to_contain_text("Pausado")
+    goal.get_by_role("button", name="Cancelar objetivo").click()
+    expect(goal.locator("summary")).to_contain_text("Cancelado")
+    page.context.close()
+
+
+def morning_briefing(browser):
+    """Las tarjetas del resumen en los dos idiomas, las reacciones y sus preferencias."""
+    chat = {"id": "c1", "title": "Resumen", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    block = '```boetos-briefing\n' + json.dumps({"tokens": 321, "cards": [
+        {"title": "La luz", "body": "Vence hoy", "topic": "pagos", "origin": "Recordatorio"}]}) + '\n```'
+    message = {"id": "b1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": block}
+    for language, useless, follow, draft in (("es", "No me sirve", "Seguir", "Sobre «La luz»: "), ("en", "Not useful", "Follow up", "About “La luz”: ")):
+        page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
+        if language == "en":
+            settings_tab(page, "system")
+            page.get_by_role("combobox", name="Idioma").select_option("en")
+            page.get_by_test_id("panel:tab-settings").click()
+        cards = page.get_by_test_id("briefing-cards")
+        expect(cards).to_contain_text("Recordatorio")
+        cards.get_by_role("button", name=useless).click()
+        cards.get_by_role("button", name=follow).click()
+        expect(page.locator("#chat-input")).to_have_value(draft)
+        settings_tab(page, "triggers")
+        expect(page.get_by_test_id("briefing-preferences")).to_contain_text("pagos")
+        page.get_by_test_id("briefing-preferences").get_by_role("button").click()
+        expect(page.get_by_test_id("briefing-preferences")).to_have_count(0)
+        page.context.close()
+
+
+def chat_lesson(browser):
+    """«Aprender de este chat» y la tarjeta «Aprendí…», que se puede aprobar y deshacer."""
+    chat = {"id": "c1", "title": "Fechas", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    block = '```boetos-lesson\n' + json.dumps({"skill": "s1", "name": "Fechas", "instructions": "Escribí día/mes/año.",
+        "previous": None, "pending": True}) + '\n```'
+    message = {"id": "l1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": block}
+    page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
+    page.get_by_role("button", name="Aprender de este chat").click()
+    expect(page.get_by_text("No hay nada nuevo para aprender.")).to_be_visible()
+    card = page.get_by_test_id("lesson-card")
+    expect(card).to_contain_text("Escribí día/mes/año.")
+    card.get_by_role("button", name="Aprobar").click()
+    expect(card).to_contain_text("Aprobada")
+    card.get_by_role("button", name="Deshacer").click()
+    expect(card).to_contain_text("Deshecha")
+    assert page.evaluate("window.backend.lessons.calls") == ["learn", "approve", "undo"]
+    page.context.close()
+
+
+def chat_widgets(browser):
+    """Gráfico, tabla y formulario del agente: teclado, tema y un intento de imitar una aprobación."""
+    chat = {"id": "c1", "title": "Planes", "created_at": "2026-12-30T10:00:00Z", "updated_at": "2026-12-30T10:00:00Z"}
+    def block(value):
+        return '```boetos-widget\n' + json.dumps(value) + '\n```'
+    content = "\n".join([
+        block({"type": "table", "title": "Aprobar esta acción", "columns": ["Plan", "Precio"], "rows": [["B", 20], ["A", 10]]}),
+        block({"type": "form", "title": "Cuota", "fields": [{"label": "Meses", "kind": "number", "value": 12}], "message": "Calculá {1} cuotas"}),
+        block({"type": "bar", "title": "<img src=x onerror=window.pwned=1>", "labels": ["A"], "series": [{"name": "x", "values": [3]}]}),
+        block({"type": "html", "title": "no"}),
+    ])
+    message = {"id": "w1", "conversation_id": "c1", "ordinal": 1, "role": "assistant", "content": content}
+    page = native_panel(browser, snapshot_of(0), conversations=[chat], messages={"c1": [message]}, view=None)
+    widgets = page.get_by_test_id("widget")
+    expect(widgets).to_have_count(3)
+    for index in range(3):
+        expect(widgets.nth(index)).to_contain_text("Contenido del agente")
+    expect(page.get_by_text("No se pudo mostrar este componente.")).to_be_visible()
+    assert page.evaluate("window.pwned") is None
+    assert widgets.nth(2).locator("img").count() == 0
+    header = widgets.nth(0).get_by_role("button", name="Precio")
+    header.focus()
+    page.keyboard.press("Enter")
+    expect(widgets.nth(0).locator("tbody tr").first).to_contain_text("A")
+    widgets.nth(1).get_by_label("Meses").fill("6")
+    page.keyboard.press("Enter")
+    expect(page.locator("#chat-input")).to_have_value("Calculá 6 cuotas")
+    assert not any(call["command"] == "proposal_resolve" for call in page.evaluate("window.invocations"))
+    page.context.close()
 
 
 def chat_view(page):
@@ -1029,6 +1599,68 @@ with sync_playwright() as playwright:
     if os.environ.get("SHOTS_ONLY"):
         print("capturas en", shots)
         sys.exit(0)
+
+    # --- Historial: 1.000 chats, renombrado, búsqueda, copia exacta y exportación (TK #200) ------
+    archive = [{"id": f"archive-{n}", "title": f"Chat {n}", "created_at": "2026-12-17T10:00:00Z"}
+               for n in range(1000)]
+    original = "**Reunión**\n\n```js\n  const answer = 42;\n```\n\n```mermaid\nflowchart TD\nA --> B\n```"
+    archived_messages = {"archive-26": [
+        {"id": f"archive-message-{n}", "conversation_id": "archive-26", "ordinal": n,
+         "role": "assistant", "content": original if n == 1 else f"Mensaje {n}",
+         "created_at": "2026-12-17T10:05:00Z"}
+        for n in range(1, 151)
+    ]}
+    archive_page = native_panel(browser, snapshot_of(0), conversations=archive, messages=archived_messages, view=None)
+    archive_page.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
+        writeText: async (text) => { window.testClipboard = text; }
+    }})""")
+    archive_page.get_by_test_id("panel:history-toggle").press("Enter")
+    history = archive_page.get_by_test_id("panel:conversation-list")
+    expect(history.locator("li")).to_have_count(25)
+    archive_page.get_by_role("button", name="Página siguiente").press("Enter")
+    expect(history.locator("li").first).to_contain_text("Chat 25")
+    archive_page.get_by_role("button", name="Renombrar Chat 26", exact=True).press("Enter")
+    name = archive_page.get_by_role("textbox", name="Nombre de la conversación")
+    expect(name).to_be_focused()
+    name.fill("  ")
+    name.press("Enter")
+    expect(archive_page.get_by_role("alert")).to_contain_text("Escribí un nombre")
+    assert count(archive_page, "rename_conversation") == 0
+    name.fill("Notas de enero")
+    name.press("Enter")
+    expect(history).to_contain_text("Notas de enero")
+    archive_page.get_by_role("button", name="Exportar Notas de enero a Markdown").press("Enter")
+    expect(archive_page.get_by_text("Conversación exportada.")).to_be_visible()
+    export = args_of(archive_page, "save_conversation_markdown")["markdown"]
+    assert original in export and "Mensaje 150" in export
+    search = archive_page.get_by_role("searchbox", name="Buscar en título y mensajes")
+    search.fill("reunion")
+    search.press("Enter")
+    results = archive_page.get_by_test_id("panel:search-results")
+    results.get_by_role("button", name="Notas de enero Coincidencia en el mensaje 1").press("Enter")
+    match = archive_page.locator("#chat-message-archive-message-1")
+    expect(match).to_be_focused()
+    expect(archive_page.get_by_test_id("panel:message-list").locator(":scope > li")).to_have_count(30)
+    match.get_by_role("button", name="Copiar bloque de código").first.press("Enter")
+    expect(match.get_by_text("Copiado", exact=True)).to_be_visible()
+    assert archive_page.evaluate("window.testClipboard") == "  const answer = 42;"
+    match.get_by_role("button", name="Copiar mensaje 1", exact=True).press("Enter")
+    archive_page.wait_for_function("(text) => window.testClipboard === text", arg=original)
+    archive_page.get_by_test_id("panel:history-toggle").press("Enter")
+    archive_page.get_by_role("button", name="Página siguiente").press("Enter")
+    history.locator("li", has_text="Notas de enero").get_by_test_id("panel:conversation-delete").press("Enter")
+    archive_page.get_by_test_id("confirm-yes").press("Enter")
+    expect(history).not_to_contain_text("Notas de enero")
+    search.fill("reunion")
+    search.press("Enter")
+    expect(archive_page.get_by_text("No se encontraron coincidencias.")).to_be_visible()
+    archive_page.evaluate("window.backend.language = 'en'; window.mockEvent('language_changed', null)")
+    expect(archive_page.get_by_role("searchbox", name="Search titles and messages")).to_be_focused()
+    expect(archive_page.get_by_text("No matches found.")).to_be_visible()
+    archive_page.get_by_role("searchbox").fill("")
+    archive_page.get_by_role("searchbox").press("Enter")
+    expect(archive_page.get_by_role("button", name="Rename Chat 0")).to_be_visible()
+    archive_page.close()
 
     # --- Pausas de workflows: tarjeta en el panel y pose del avatar ---------------------------------
     page = native_panel(browser, snapshot_of(1), conversations=convs, messages=thread, view=None)
@@ -1240,6 +1872,8 @@ with sync_playwright() as playwright:
     for choice in panel.get_by_label("Animación").locator("option").all():
         panel.get_by_label("Animación").select_option(choice.get_attribute("value"))
         expect(panel.locator(".exhibit-robot svg")).to_have_attribute("data-pose", choice.get_attribute("value"))
+    panel.get_by_label("Animación").select_option("listening")
+    expect(panel.get_by_text("Micrófono abierto (dictado o escucha activa)", exact=True)).to_be_visible()
     panel.get_by_label("Animación").select_option("analyzing")
     panel.get_by_label("Fondo").select_option("light")
     panel.get_by_label("Escala").select_option("2")
@@ -1262,6 +1896,9 @@ with sync_playwright() as playwright:
     avatar_native = context.new_page()
     avatar_native.on("pageerror", lambda error: page_errors.append(str(error)))
     avatar_native.goto(f"{origin}/avatar.html", wait_until="networkidle")
+    expect(avatar_native).to_have_title("Avatar de Boetos")
+    avatar_native.evaluate("window.mockLanguage = 'en'; mockEvent('language_changed', null)")
+    expect(avatar_native).to_have_title("Boetos avatar")
     avatar_native.wait_for_function("hitMasks.length > 0")
     masks = {}
     for size in (64, 128, 192, 256):
@@ -2133,11 +2770,12 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "chat-parallel.png")
     page.get_by_role("button", name="Abrir la conversación Primero").click()
     expect(draft).to_contain_text("soy Boetos.")
+    page.evaluate("window.backend.chat.deferStop = true")
     page.get_by_test_id("panel:chat-stop").click()
     assert args_of(page, "chat_cancel") == {"conversationId": "c1"}
     page.get_by_test_id("panel:history-toggle").click()
     page.get_by_role("button", name="Abrir la conversación Segundo").click()
-    page.evaluate("window.firstReply()")
+    page.evaluate("window.backend.chat.deferStop = false; window.firstReply()")
     expect(page.get_by_test_id("panel:unread")).to_be_visible()
     expect(listed).to_have_count(2)
     # Si un chat no carga, no se ven los mensajes del otro y se reintenta ahí mismo.
@@ -2192,12 +2830,45 @@ with sync_playwright() as playwright:
     expect(detail.locator("code")).to_be_hidden()
     detail.locator("summary").click()
     expect(detail).to_contain_text("finish=SAFETY")
+    expect(listed.last).to_contain_text("Respuesta fallida")
+    expect(listed.last).to_contain_text("Hola, soy Boetos.")
+    expect(listed.last.get_by_test_id("panel:message-play")).to_have_count(0)
     page.screenshot(path=shots / "chat-error-detail.png")
     page.evaluate("window.backend.chat.broken = null")
-    field.fill("Otra vez")
-    page.get_by_role("button", name="Enviar").click()
-    expect(listed.last).to_contain_text("Listo.")
+    sent = count(page, "append_message")
+    repeat = page.get_by_test_id("panel:reply-repeat")
+    expect(repeat).to_have_text("Reintentar")
+    repeat.click()
+    expect(listed.last).to_contain_text("Respuesta reintentada.")
+    expect(page.get_by_test_id("confirm")).to_be_hidden()
+    assert count(page, "append_message") == sent
     expect(detail).to_have_count(0)
+    expect(repeat).to_have_text("Regenerar")
+    page.evaluate("window.backend.chat.priorEffect = true")
+    repeat.click()
+    expect(page.get_by_test_id("confirm-message")).to_contain_text("sin volver a ejecutar acciones")
+    page.get_by_test_id("confirm-no").click()
+    expect(listed.last).to_contain_text("Respuesta reintentada.")
+    repeat.click()
+    page.get_by_test_id("confirm-yes").click()
+    expect(listed.last).to_contain_text("Versión regenerada.")
+    assert args_of(page, "chat_repeat", count(page, "chat_repeat") - 1)["confirmEffects"] is True
+    assert count(page, "append_message") == sent
+    listed.last.get_by_role("button", name="Versión anterior").click()
+    expect(listed.last).to_contain_text("Respuesta reintentada.")
+    listed.last.get_by_role("button", name="Versión anterior").click()
+    expect(listed.last).to_contain_text("Respuesta fallida")
+    # Detener conserva el mismo texto y la marca al volver a abrir el chat.
+    page.evaluate("window.backend.chat.hold = true")
+    field.fill("Una respuesta detenida")
+    page.get_by_role("button", name="Enviar").click()
+    expect(draft).to_contain_text("Hola, soy Boetos.")
+    page.get_by_test_id("panel:chat-stop").click()
+    expect(listed.last).to_contain_text("Respuesta detenida")
+    go("Segundo")
+    go("Primero")
+    expect(listed.last).to_contain_text("Respuesta detenida")
+    expect(listed.last).to_contain_text("Hola, soy Boetos.")
     # Quien subió a leer no pierde el lugar cuando llega texto; un botón lo lleva a lo último.
     page.locator("#chat-input").fill("renglón\n" * 120)
     page.evaluate("window.backend.chat.hold = true")
@@ -2532,6 +3203,12 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("skill-list")).to_contain_text("voseo")
     assert args_of(page, "skill_manage", 1)["request"]["action"] == "install"
     page.screenshot(path=shots / "skills-list.png")
+    # Se edita y el texto anterior queda como versión.
+    page.get_by_test_id("skill-edit").click()
+    page.get_by_test_id("skill-list").get_by_role("textbox").fill("Texto nuevo")
+    page.get_by_test_id("skill-edit-save").click()
+    expect(page.get_by_test_id("skill-list")).to_contain_text("Texto nuevo")
+    expect(page.get_by_test_id("skill-versions")).to_have_count(1)
     page.get_by_test_id("skill-remove").click()
     expect(page.get_by_test_id("confirm-yes")).to_be_visible()
     page.get_by_test_id("confirm-yes").click()
@@ -2598,6 +3275,19 @@ with sync_playwright() as playwright:
     expect(page.get_by_test_id("panel:live-count")).to_have_text("2")
     page.get_by_test_id("activity-live").get_by_test_id("activity-cancel").first.click()
     expect(page.get_by_test_id("panel:live-count")).to_have_text("1")
+    # Recordatorios: el perdido se descarta directo y cancelar uno pendiente pide confirmación.
+    reminders = page.get_by_test_id("reminders").locator("li")
+    expect(reminders).to_have_count(2)
+    expect(reminders.first).to_contain_text("Perdido")
+    page.get_by_role("button", name="Descartar recordatorio perdido: Llamar al banco").press("Enter")
+    expect(reminders).to_have_count(1)
+    cancel = page.get_by_role("button", name="Cancelar recordatorio: Trámite")
+    cancel.press("Enter")
+    page.get_by_test_id("confirm-no").click()
+    expect(reminders).to_have_count(1)
+    cancel.press("Enter")
+    page.get_by_test_id("confirm-yes").click()
+    expect(reminders).to_have_count(0)
     page.screenshot(path=shots / "activity.png")
     page.get_by_test_id("panel:activity").click()
     expect(page.locator("#chat-input")).to_be_visible()
@@ -2674,6 +3364,7 @@ with sync_playwright() as playwright:
     page.screenshot(path=shots / "system-tab.png")
     box.uncheck()
     expect(box).not_to_be_checked()
+    shortcut_settings(page, shots)
     limits_and_retention(page, shots)
     # Tamaño del panel: tamaños predefinidos y asas en los bordes.
     page.get_by_test_id("panel-size-large").click()
@@ -2696,7 +3387,9 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("tab", name="Avatar")).to_be_visible()
     settings_tab(page, "avatar")
     expect(page.get_by_role("button", name="Play")).to_be_visible()
-    expect(page.get_by_label("Animation", exact=True)).to_be_visible()
+    page.get_by_label("Animation", exact=True).select_option("listening")
+    expect(page.get_by_text("Microphone on (dictation or active listening)", exact=True)).to_be_visible()
+    expect(page.locator(".exhibit-robot [role=img]")).to_have_accessible_name("Listening")
     # Guardar la revisión conserva el idioma vigente.
     settings_tab(page, "review")
     page.get_by_role("button", name="Save settings").click()
@@ -2731,6 +3424,11 @@ with sync_playwright() as playwright:
     page.get_by_test_id("confirm-yes").click()
     expect(page.get_by_test_id("project-list")).not_to_contain_text("mi-app")
     settings_tab(page, "triggers")
+    missed = page.get_by_test_id("schedule-miss")
+    expect(missed).to_be_visible()
+    expect(missed).to_contain_text("Última omisión")
+    expect(missed).to_contain_text("no había cupo de ejecuciones")
+    missed.locator("..").locator("..").screenshot(path=shots / "schedule-miss.png")
     expect(page.get_by_test_id("trigger-pending")).to_contain_text("no se ejecuta hasta que lo apruebes")
     page.get_by_test_id("trigger-approve").click()
     expect(page.get_by_test_id("trigger-pending")).to_have_count(0)
@@ -3084,6 +3782,15 @@ with sync_playwright() as playwright:
 
     assert not rejected, sorted(set(rejected))
     assert not page_errors, page_errors
+    file_changes(browser, shots)
+    image_attachments(browser, shots)
+    risk_review(browser)
+    chat_goal(browser)
+    morning_briefing(browser)
+    chat_lesson(browser)
+    chat_widgets(browser)
+    web_settings_and_sources(browser)
+    cross_chat_memory(browser)
     browser.close()
 
 print("ok; capturas en", shots)

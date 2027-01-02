@@ -11,7 +11,7 @@
   } from './store.svelte';
   import {
     ed, blank, startEdit, stopEdit, undo, redo, insert, link, unlink, move, removeSelection, copySelection, pasteClipboard,
-    addStickyNote, replaceFromJson, save, saveAll, saveAndClose, extractSelection, rehearse, validateNow,
+    addStickyNote, flushJson, pending, save, saveAll, saveAndClose, extractSelection, rehearse, validateNow,
   } from './editor.svelte';
   import WorkflowList from './WorkflowList.svelte';
   import WorkflowCanvas from './WorkflowCanvas.svelte';
@@ -46,8 +46,6 @@
   let confirming = $state<string | null>(null);
   let sideTab = $state<'inspector' | 'meta' | 'problems' | 'runs'>('inspector');
   let pendingGuard = $state<(() => void) | null>(null);
-  let jsonText = $state('');
-  let jsonError = $state<string | null>(null);
   let newName = $state('');
   let newTemplate = $state('');
   let templates = $state<Workflow[]>([]);
@@ -121,7 +119,8 @@
     if (!isTauri()) setLanguage(navigator.language.toLowerCase().startsWith('en') ? 'en' : 'es');
     const stopLanguage = watchLanguage();
     let stop = () => {};
-    void init().then((off) => (stop = off));
+    // Abrir desde una tarjeta del chat pasa por el mismo aviso que abrir desde la lista.
+    void init((id) => guard(() => void openWorkflow(id, true))).then((off) => (stop = off));
     let unlisten: (() => void) | undefined;
     if (isTauri()) {
       const win = getCurrentWindow();
@@ -211,7 +210,7 @@
 
   /** Pide confirmar si hay cambios sin guardar antes de hacer `action`. */
   function guard(action: () => void) {
-    if (editing && ed.dirty) {
+    if (editing && pending()) {
       pendingGuard = action;
       dialog = 'guard';
     } else {
@@ -220,10 +219,16 @@
     }
   }
 
+  /** Cambia de vista; al salir del JSON se aplica lo escrito, y si no se puede leer no se sale. */
+  function show(view: ViewMode) {
+    if (editing && view !== 'json' && !flushJson()) return;
+    wf.view = view;
+  }
+
   function onViewKey(event: KeyboardEvent) {
     const at = views.indexOf(wf.view);
-    if (event.key === 'ArrowRight') wf.view = views[(at + 1) % views.length];
-    else if (event.key === 'ArrowLeft') wf.view = views[(at + views.length - 1) % views.length];
+    if (event.key === 'ArrowRight') show(views[(at + 1) % views.length]);
+    else if (event.key === 'ArrowLeft') show(views[(at + views.length - 1) % views.length]);
     else return;
     event.preventDefault();
   }
@@ -232,7 +237,6 @@
     if (!record) return;
     clearCompare();
     await startEdit(record.definition, record.id);
-    jsonText = JSON.stringify(ed.def, null, 2);
     sideTab = 'inspector';
   }
 
@@ -264,7 +268,6 @@
     dialog = null;
     wf.stack = [];
     await startEdit(definition, null);
-    jsonText = JSON.stringify(ed.def, null, 2);
   }
 
   async function duplicate() {
@@ -272,7 +275,6 @@
     const name = `${record.name} ${t('wf.copySuffix')}`;
     const definition = { ...JSON.parse(JSON.stringify(record.definition)), id: freshId(`${record.id}_copia`), name } as Workflow;
     await startEdit(definition, null);
-    jsonText = JSON.stringify(ed.def, null, 2);
   }
 
   async function rename() {
@@ -298,41 +300,23 @@
     sideTab = 'inspector';
   }
 
-  function dropComponent(type: string, at: { x: number; y: number }) {
-    const spec = wf.catalog.get(type);
-    if (spec) {
-      insert(spec, at);
-      sideTab = 'inspector';
-    }
-  }
-
   function jumpTo(path: string) {
     if (!shown) return;
     const target = issueTarget(shown, path);
     if (target) {
       wf.selection = [target];
-      ed.selection = [target];
       sideTab = 'inspector';
     }
   }
 
   function selectIds(ids: string[]) {
     wf.selection = ids;
-    ed.selection = ids;
   }
 
   async function doExtract() {
     const name = groupName.trim() || t('wf.extract.defaultName');
     dialog = null;
-    if (await extractSelection(name)) {
-      jsonText = JSON.stringify(ed.def, null, 2);
-      await validateNow();
-    }
-  }
-
-  function applyJson() {
-    const error = replaceFromJson(jsonText);
-    jsonError = error;
+    if (await extractSelection(name)) await validateNow();
   }
 
   /** Atajos del editor; no actúan mientras se escribe en un campo. */
@@ -363,7 +347,7 @@
       event.preventDefault();
       palette({ x: 80, y: 80 });
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
-      if (ed.selection.length) {
+      if (wf.selection.length) {
         event.preventDefault();
         removeSelection();
       }
@@ -404,7 +388,7 @@
   {#if ed.message}<p class="wf-banner err" role="alert" data-testid="wf:edit-error">{ed.message.startsWith('wf.') ? t(ed.message as MessageKey) : ed.message}</p>{/if}
 
   <div class="wf-body" style="--wf-left:{leftW}px;--wf-right:{rightW}px">
-    <aside>
+    <aside id="wf-list-pane">
       <WorkflowList onpick={(id) => guard(() => void openWorkflow(id))} />
       {#if wf.config}
         <fieldset class="wf-limits" data-testid="wf:limits">
@@ -416,7 +400,9 @@
         </fieldset>
       {/if}
     </aside>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (separador interactivo: arrastre y flechas ajustan el ancho) -->
     <div class="wf-splitter left" role="separator" aria-orientation="vertical" tabindex="0"
+      aria-controls="wf-list-pane" aria-valuemin={180} aria-valuemax={480}
       aria-label={t('wf.split.left')} aria-valuenow={Math.round(leftW)} data-testid="wf:split-left"
       onpointerdown={(event) => dragSplitter('left', event)} onkeydown={(event) => splitKey('left', event)}></div>
 
@@ -429,7 +415,7 @@
             {/if}
             <h2>{shown.name} <small>{shown.id}{record && !editing ? ` · v${record.current_version}` : ''}</small></h2>
             {#if editing}
-              <span class="wf-chip" data-testid="wf:editing">{ed.dirty ? t('wf.unsaved') : t('wf.saved')}</span>
+              <span class="wf-chip" data-testid="wf:editing">{pending() ? t('wf.unsaved') : t('wf.saved')}</span>
             {:else if record}
               <span class="wf-chip" data-status={record.status}>{t(`wf.status.${record.status}` as MessageKey)}</span>
             {/if}
@@ -440,13 +426,13 @@
               <button class="wf-btn" disabled={!ed.past.length} onclick={undo} data-testid="wf:undo" title="Ctrl+Z"><Icon name="back" size={14} /> {t('wf.undo')}</button>
               <button class="wf-btn" disabled={!ed.future.length} onclick={redo} data-testid="wf:redo" title="Ctrl+Y"><Icon name="forward" size={14} /> {t('wf.redo')}</button>
               <button class="wf-btn" onclick={() => palette({ x: 80, y: 80 })} data-testid="wf:add" title="Ctrl+K"><Icon name="plus" size={14} /> {t('wf.add')}</button>
-              <button class="wf-btn" disabled={!ed.selection.length} onclick={copySelection} data-testid="wf:copy" title="Ctrl+C">{t('wf.copy')}</button>
+              <button class="wf-btn" disabled={!wf.selection.length} onclick={copySelection} data-testid="wf:copy" title="Ctrl+C">{t('wf.copy')}</button>
               <button class="wf-btn" disabled={!ed.clip} onclick={pasteClipboard} data-testid="wf:paste" title="Ctrl+V">{t('wf.paste')}</button>
               <button class="wf-btn" onclick={() => addStickyNote(120, 120)} data-testid="wf:add-note">{t('wf.addNote')}</button>
-              <button class="wf-btn" disabled={ed.selection.length < 2} onclick={() => { groupName = ''; dialog = 'extract'; }} data-testid="wf:extract">{t('wf.extract')}</button>
+              <button class="wf-btn" disabled={wf.selection.length < 2} onclick={() => { groupName = ''; dialog = 'extract'; }} data-testid="wf:extract">{t('wf.extract')}</button>
               <button class="wf-btn" disabled={ed.busy} onclick={() => void rehearse()} data-testid="wf:rehearse"><Icon name="play" size={14} /> {t('wf.rehearse')}</button>
               <button class="wf-btn" onclick={() => (dialog = 'shortcuts')} data-testid="wf:shortcuts">{t('wf.shortcuts')}</button>
-              <button class="wf-btn primary" disabled={ed.busy || !ed.dirty} onclick={() => void save()} data-testid="wf:save" title="Ctrl+S"><Icon name="save" size={14} /> {t('wf.save')}</button>
+              <button class="wf-btn primary" disabled={ed.busy || !pending()} onclick={() => void save()} data-testid="wf:save" title="Ctrl+S"><Icon name="save" size={14} /> {t('wf.save')}</button>
               <button class="wf-btn" disabled={ed.busy} onclick={() => void saveAndClose()} data-testid="wf:save-close">{t('wf.saveClose')}</button>
               <button class="wf-btn" onclick={() => guard(() => {})} data-testid="wf:discard">{t('wf.close')}</button>
             </div>
@@ -543,7 +529,7 @@
         <div class="wf-tabs" role="tablist" aria-label={t('wf.view.aria')}>
           {#each views as view (view)}
             <button role="tab" id="wf-tab-{view}" aria-selected={wf.view === view} aria-controls="wf-view" tabindex={wf.view === view ? 0 : -1}
-              data-testid="wf:view:{view}" onclick={() => { wf.view = view; if (view === 'json' && editing) jsonText = JSON.stringify(ed.def, null, 2); }} onkeydown={onViewKey}>{t(`wf.view.${view}` as MessageKey)}</button>
+              data-testid="wf:view:{view}" onclick={() => show(view)} onkeydown={onViewKey}>{t(`wf.view.${view}` as MessageKey)}</button>
           {/each}
         </div>
         <div id="wf-view" class="wf-view" role="tabpanel" aria-labelledby="wf-tab-{wf.view}">
@@ -551,19 +537,22 @@
             <WorkflowCanvas definition={canvasDefinition} catalog={wf.catalog} {steps} selected={wf.selection} onselect={selectIds}
               editable={editing && !wf.cmp} marks={merged?.marks} {problems} pinned={pinnedSet}
               onconnect={(from, port, to) => link(from, port, to)} onmove={move}
-              onpalette={(at, from, port) => palette(at, from, port)} ondropcomponent={dropComponent}
+              onpalette={(at, from, port) => palette(at, from, port)}
               ondeleteedge={(from, port, to) => unlink(from, port, to)} />
           {:else if wf.view === 'steps' && canvasDefinition}
             <StepList definition={canvasDefinition} catalog={wf.catalog} {steps} selected={wf.selection} onselect={selectIds}
               onadd={editing ? () => palette({ x: 80, y: 80 + (ed.def?.nodes.length ?? 0) * 100 }) : undefined} marks={merged?.marks} />
           {:else if editing}
-            <textarea class="wf-json edit" spellcheck="false" bind:value={jsonText} aria-label={t('wf.view.json')} data-testid="wf:json-edit"></textarea>
+            <textarea class="wf-json edit" spellcheck="false" value={ed.json ?? JSON.stringify(ed.def, null, 2)}
+              oninput={(event) => { ed.json = event.currentTarget.value; ed.jsonError = null; }} aria-label={t('wf.view.json')} data-testid="wf:json-edit"></textarea>
             <div class="wf-actions">
-              <button class="wf-btn primary" data-testid="wf:json-apply" onclick={applyJson}>{t('wf.json.apply')}</button>
-              {#if jsonError}<span class="wf-error" role="alert" data-testid="wf:json-error">{jsonError.startsWith('wf.') ? t(jsonError as MessageKey) : jsonError}</span>{/if}
+              <button class="wf-btn primary" data-testid="wf:json-apply" disabled={ed.json === null} onclick={flushJson}>{t('wf.json.apply')}</button>
+              {#if ed.json !== null}<button class="wf-btn" data-testid="wf:json-discard" onclick={() => (ed.json = ed.jsonError = null)}>{t('wf.guard.discard')}</button>{/if}
+              {#if ed.jsonError}<span class="wf-error" role="alert" data-testid="wf:json-error">{ed.jsonError.startsWith('wf.') ? t(ed.jsonError as MessageKey) : ed.jsonError}</span>{/if}
             </div>
           {:else}
-            <pre class="wf-json" tabindex="0" aria-label={t('wf.view.json')} data-testid="wf:json">{JSON.stringify(shown, null, 2)}</pre>
+             <!-- svelte-ignore a11y_no_noninteractive_tabindex (el foco permite desplazar el JSON con el teclado) -->
+             <pre class="wf-json" tabindex="0" aria-label={t('wf.view.json')} data-testid="wf:json">{JSON.stringify(shown, null, 2)}</pre>
           {/if}
         </div>
         {#if subNodes.length && !editing}
@@ -584,10 +573,12 @@
     </main>
 
     {#if shown && (record || editing)}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (separador interactivo: arrastre y flechas ajustan el ancho) -->
       <div class="wf-splitter right" role="separator" aria-orientation="vertical" tabindex="0"
+        aria-controls="wf-side-pane" aria-valuemin={220} aria-valuemax={560}
         aria-label={t('wf.split.right')} aria-valuenow={Math.round(rightW)} data-testid="wf:split-right"
         onpointerdown={(event) => dragSplitter('right', event)} onkeydown={(event) => splitKey('right', event)}></div>
-      <aside class="wf-side">
+      <aside class="wf-side" id="wf-side-pane">
         {#if editing}
           <div class="wf-tabs" role="tablist" aria-label={t('wf.side')}>
             {#each ['inspector', 'meta', 'problems', 'runs'] as tab (tab)}

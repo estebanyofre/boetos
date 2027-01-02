@@ -12,6 +12,7 @@
   import ThemePicker from './ThemePicker.svelte';
   import McpTab from './McpTab.svelte';
   import MemoryTab from './MemoryTab.svelte';
+  import ChatMemorySettings from './ChatMemorySettings.svelte';
   import ProjectsTab from './ProjectsTab.svelte';
   import Profiles from './Profiles.svelte';
   import type { ReviewApi } from './review-api';
@@ -20,8 +21,15 @@
   import SystemTab from './SystemTab.svelte';
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
+  import RiskSettings from './RiskSettings.svelte';
+  import BrowserSettings from './BrowserSettings.svelte';
+  import ComputerSettings from './ComputerSettings.svelte';
+  import ContactsSettings from './ContactsSettings.svelte';
+  import ObservationSettings from './ObservationSettings.svelte';
+  import BriefingSettings from './BriefingSettings.svelte';
+  import WebSettings from './WebSettings.svelte';
 
-  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles' | 'devices';
+  export type Tab = 'system' | 'voice' | 'provider' | 'agents' | 'memory' | 'projects' | 'triggers' | 'skills' | 'mcp' | 'avatar' | 'review' | 'profiles' | 'devices' | 'web';
 
   let { review, view, onchange, visible, reduced, initialTab = undefined, reviewTool, openConversation = undefined, openProjectChat = undefined }: {
     review: ReviewApi;
@@ -44,6 +52,7 @@
     { id: 'system', icon: 'power', native: true },
     { id: 'voice', icon: 'mic', native: true },
     { id: 'provider', icon: 'cloud', native: true },
+    { id: 'web', icon: 'search', native: true },
     { id: 'agents', icon: 'bot', native: true },
     { id: 'memory', icon: 'memory', native: true },
     { id: 'projects', icon: 'folder', native: true },
@@ -107,6 +116,8 @@
       <VoiceTab />
     {:else if tab === 'provider'}
       <ChatProvider />
+    {:else if tab === 'web'}
+      <WebSettings />
     {:else if tab === 'review'}
       {@render reviewTool()}
       <ReviewSettings {review} {view} {onchange} />
@@ -136,12 +147,19 @@
       <Gallery {visible} {reduced} />
     {:else if tab === 'agents'}
       <AgentsTab />
+      <RiskSettings />
+      <ComputerSettings />
+      <ObservationSettings />
+      <ContactsSettings />
+      <BrowserSettings />
     {:else if tab === 'memory'}
+      <ChatMemorySettings />
       <MemoryTab {openConversation} />
     {:else if tab === 'projects'}
       <ProjectsTab onchat={openProjectChat} />
     {:else if tab === 'triggers'}
       <TriggersTab />
+      <BriefingSettings />
     {:else if tab === 'profiles'}
       <Profiles />
     {:else if tab === 'devices'}

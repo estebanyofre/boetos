@@ -9,6 +9,8 @@
   import { invoke } from '@tauri-apps/api/core';
   import { playEffectSound, playPoseSound } from '../shared/avatar/sfx';
   import { spring } from '../shared/motion';
+  import { t } from '../shared/i18n.svelte';
+  import { watchLanguage } from '../shared/language';
   import {
     beginGesture, native, setHitMask, showAvatarMenu, watchAvatarScale, watchDemoFragments, watchChatPhase, watchListening, watchReducedMotion, watchWake, watchShell, requestStopListening, type Point,
   } from '../shared/visual-host';
@@ -30,6 +32,8 @@
   let surface: HTMLDivElement;
   let visual = $state(ready);
   let visible = $state(false);
+  /** Se está observando para proponer automatizaciones. */
+  let observing = $state(false);
   let mic = $state(false);
   let micBadge: HTMLButtonElement | undefined = $state();
   /** Margen clicable alrededor de la insignia (px lógicos): con el avatar chico es muy pequeña. */
@@ -159,6 +163,7 @@
     });
     const stopScale = watchAvatarScale(() => syncMask());
     const stopTheme = watchTheme();
+    const stopLanguage = watchLanguage();
     const stopSilhouette = $effect.root(() => {
       // Con otro personaje cambia la zona clicable: la máscara nativa se recalcula.
       $effect(() => { void silhouette; void micBadge; syncMask(); });
@@ -180,7 +185,10 @@
     const stopDelegation = native
       ? listen<DelegationStage | null>('delegation_stage', ({ payload }) => projection.delegation(payload))
       : undefined;
+    const stopObserving = native ? listen<boolean>('observing', ({ payload }) => { observing = payload; }) : undefined;
     const stopVanish = native ? listen('avatar_vanish', () => runFx('vanish', 900)) : undefined;
+    // El resumen de la mañana: una mirada, sin abrir nada.
+    const stopBriefing = native ? listen('briefing_ready', () => projection.wake()) : undefined;
     let lastPose: string | undefined;
     stopSounds = $effect.root(() => {
       $effect(() => {
@@ -201,11 +209,14 @@
       resize.disconnect();
       void stopScale.then((stop) => stop());
       stopTheme();
+      stopLanguage();
       stopSilhouette();
       stopMotion();
       stopListening();
       stopWake();
       void stopVanish?.then((stop) => stop());
+      void stopBriefing?.then((stop) => stop());
+      void stopObserving?.then((stop) => stop());
       void stopWaiting?.then((stop) => stop());
       void stopDelegation?.then((stop) => stop());
       stopSounds?.();
@@ -216,6 +227,8 @@
     };
   });
 </script>
+
+<svelte:head><title>{t('avatar.title')}</title></svelte:head>
 
 <div class="surface" bind:this={surface}>
   <div class="body" data-fx={fx || undefined} data-kind={presence.kind} data-testid="avatar-body"
@@ -235,21 +248,25 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (native pointer surface; keyboard uses tray and shortcut) -->
   <div class="pointer-surface" onpointerdown={pointerDown} onpointermove={pointerMove}
     onpointerleave={() => projection.hover(false)} onpointerup={click} oncontextmenu={contextMenu}></div>
+  {#if observing}
+    <span class="observing" role="status" data-testid="avatar-observing" aria-label={t('avatar.observing')} title={t('avatar.observing')}>👁</span>
+  {/if}
   {#if mic}
     <!-- Va encima de la superficie del puntero: su clic no abre el panel ni agarra al avatar. -->
-    <button type="button" class="mic-badge" data-testid="avatar-mic" aria-label="Micrófono activo: apagar"
-      title="Apagar el micrófono" style:--mic-margin="{MIC_MARGIN}px" bind:this={micBadge} onclick={requestStopListening}>
+    <button type="button" class="mic-badge" data-testid="avatar-mic" aria-label={t('avatar.mic.active')}
+      title={t('avatar.mic.stop')} style:--mic-margin="{MIC_MARGIN}px" bind:this={micBadge} onclick={requestStopListening}>
       <svg viewBox="0 0 24 24" width="62%" height="62%" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="9" y="3" width="6" height="11" rx="3" fill="#fff"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
       </svg>
     </button>
   {/if}
   {#if !native}
-    <a class="browser-keyboard" href="./panel.html" target="boetos-panel">Abrir conversación con Boetos</a>
+    <a class="browser-keyboard" href="./panel.html" target="boetos-panel">{t('avatar.openChat')}</a>
   {/if}
 </div>
 
 <style>
+  .observing { position: absolute; left: 6%; top: 6%; font-size: .8rem; pointer-events: none; }
   :global(html), :global(body), :global(#app) { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
   .surface { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; }
   .mic-badge { position: absolute; bottom: 12%; right: 24%; display: grid; place-items: center; box-sizing: border-box; width: max(14%, 16px); aspect-ratio: 1; padding: 0; border-radius: 50%; background: #e5233a; border: 2px solid #fff; box-shadow: 0 0 0 0 rgba(229, 35, 58, .7); animation: mic-pulse 1.4s ease-out infinite; cursor: pointer; }

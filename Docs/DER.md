@@ -30,13 +30,24 @@ La migración 0020 (TK #94) agrega el nivel de aprobación (`manual`, `semi_auto
 
 La migración 0021 (TK #98) registra el consumo y los topes. `agent_run` suma proveedor, modelo, tokens de entrada y salida, y `tokens_estimated` si el proveedor no informó alguna llamada y se calculó por el texto (cuatro caracteres por token). `message_usage` guarda lo mismo por respuesta del chat y se borra con su mensaje. `run_limit` tiene una sola fila con los topes por ejecución (30 minutos y un millón de tokens de fábrica). La retención sigue en la preferencia `retention` (`{"keep_days": n}`, sin esa clave se conserva todo).
 
-La migración 0022 (TK #147) guarda en `agent` el perfil con el que corre (`profile_id`, vacío sin perfil; no es clave foránea: un perfil borrado deja al agente sin poder correr hasta que la persona elija otro) y en `agent_run` el perfil y el nivel de razonamiento usados. La 0023 marca los agentes temporales (`agent.temporary`): admiten una ejecución, no admiten disparadores y, al terminar, dejan de listarse sin borrarse. La 0024 (TK #148) suma a `agent_run` la tarea que exige resultado con esquema (`result_task`), su versión (`result_schema`) y el informe de validación en JSON (`result_report`). La 0025 (TK #165) agrega `conversation.project_id`, el proyecto en cuya carpeta trabaja el agente en ese chat ([ADR-0019](adr/0019-chats-de-proyecto.md)).
+La migración 0022 (TK #147) guarda en `agent` el perfil con el que corre (`profile_id`, vacío sin perfil; no es clave foránea: un perfil borrado deja al agente sin poder correr hasta que la persona elija otro) y en `agent_run` el perfil y el nivel de razonamiento usados. La 0023 marca los agentes temporales (`agent.temporary`): admiten una ejecución, no admiten disparadores y, al terminar, dejan de listarse sin borrarse. La 0024 (TK #148) suma a `agent_run` la tarea que exige resultado con esquema (`result_task`), su versión (`result_schema`) y el informe de validación en JSON (`result_report`). La 0025 (TK #165) agrega `conversation.project_id`, el proyecto en cuya carpeta trabaja el agente en ese chat ([ADR-0019](adr/0019-chats-de-proyecto.md)). La 0027 (TK #194) suma `conversation.last_activity`, que se actualiza al insertar mensajes y ordena la lista del teléfono.
+
+La migración 0028 (TK #197) agrega `agent_run.root_source`, el origen inicial que cada delegación hereda. Se conserva aunque se borre un antepasado de la cadena. Al migrar se recupera el origen de las cadenas aún presentes.
+
+La migración 0029 (TK #196) guarda un vencimiento pendiente y la última omisión en `agent_trigger` y `workflow_trigger_state`. Los cursores anteriores se conservan: al migrar no se inventa un pendiente. Admitir un vencimiento consume el pendiente y registra la ejecución en una transacción.
 
 ```mermaid
 erDiagram
     CONVERSATION o|--o{ TASK : context
     CONVERSATION ||--o{ MESSAGE : contains
+    CONVERSATION ||--|| CONVERSATION_SEARCH_KEY : indexes_title
+    MESSAGE ||--o| MESSAGE_SEARCH_KEY : indexes_content
     MESSAGE ||--o| MESSAGE_USAGE : costs
+    MESSAGE o|--o{ MESSAGE : answers
+    MESSAGE ||--o{ CHAT_ANSWER_EFFECT : tracks
+    MESSAGE ||--o| CHAT_EMBEDDING : represents
+    CONVERSATION ||--o| CHAT_SUMMARY : summarizes
+    CONVERSATION ||--o| CHAT_GOAL : pursues
     TASK ||--|{ ATTEMPT : executes
     ATTEMPT ||--|{ TASK_EVENT : records
     ATTEMPT ||--o| TASK_RESULT : produces
@@ -48,7 +59,9 @@ erDiagram
       INTEGER pinned
       TEXT approval
       TEXT project_id FK
+      INTEGER last_activity
       TEXT created_at
+      INTEGER memory_excluded
     }
     MESSAGE {
       TEXT id PK
@@ -56,6 +69,38 @@ erDiagram
       INTEGER ordinal
       TEXT role
       TEXT content
+      TEXT created_at
+      TEXT status
+      TEXT reply_to FK
+      TEXT error_code
+    }
+    CHAT_ANSWER_EFFECT {
+      TEXT id PK
+      TEXT question_id FK
+      TEXT attempt_id
+      TEXT action
+      TEXT state
+    }
+    CHAT_EMBEDDING {
+      TEXT message_id PK, FK
+      BLOB vector
+    }
+    CHAT_GOAL {
+      TEXT conversation_id PK, FK
+      TEXT data
+    }
+    CHAT_SUMMARY {
+      TEXT conversation_id PK, FK
+      INTEGER through_ordinal
+      TEXT content
+    }
+    CONVERSATION_SEARCH_KEY {
+      INTEGER rowid PK
+      TEXT conversation_id UK
+    }
+    MESSAGE_SEARCH_KEY {
+      INTEGER rowid PK
+      TEXT message_id UK
     }
     TASK {
       TEXT id PK
@@ -123,7 +168,12 @@ erDiagram
 - `UNIQUE(conversation_id, ordinal)` y `UNIQUE(task_id, attempt_no)`. Índice único parcial por `task_id` para intentos no terminales (`queued`, `running`, `cancelling`). Estado de tarea derivado del intento de mayor número. Limitar el MVP a una ejecución global desde el servicio de tareas.
 - `ATTEMPT.stage` es la proyección de la última etapa; solo tiene valor mientras el intento está `running`. `error_code` usa la clasificación de [Arquitectura](ARCHITECTURE.md#errores-clasificados). `prompt_version`, `params_json`, tokens y `first_token_ms` permiten reproducir y comparar respuestas (QUAL-05); `params_json` nunca contiene secretos. `first_token_ms` y `duration_ms` se miden desde el inicio de la ejecución (no incluyen la espera en cola); los metadatos se guardan también cuando el intento falla.
 - `TASK.retry_key` es opcional: un discriminante estable que permite reintentar con otro payload efímero si coinciden el objetivo y la clave; sin clave, el reintento exige la misma entrada. La columna no tiene restricción única en SQLite.
-- `MESSAGE.role` es `user`, `assistant` o `system`. `PREFERENCE` guarda un JSON por clave (`language`, `provider`, `shell`, `retention`, `chat`); un valor ausente o con forma inválida se lee como el predeterminado.
+- `MESSAGE.role` es `user`, `assistant` o `system`. `created_at` registra UTC en mensajes nuevos; `NULL` significa que se guardó antes de la migración 0032 y no se conoce su fecha. `PREFERENCE` guarda un JSON por clave (`language`, `provider`, `shell`, `retention`, `chat`); un valor ausente o con forma inválida se lee como el predeterminado.
+- La migración 0032 crea dos índices virtuales FTS5 de contenido externo: `conversation_fts(title)` y `message_fts(content)`. Las vistas `searchable_conversation` y `searchable_message` apuntan a los datos originales, con claves enteras explícitas que sobreviven a `VACUUM`. Los disparadores mantienen las claves y el índice al crear o renombrar chats, al agregar mensajes visibles (no `system`) y al borrarlos en cascada. La migración incorpora el historial previo; el comando `rebuild` de FTS5 puede regenerar el índice a partir de esas vistas. La búsqueda local usa `unicode61 remove_diacritics 2`, sin sintaxis de consulta para la persona, busca cada término como comienzo de palabra y devuelve el origen exacto de cada coincidencia. El índice se puede reutilizar sin depender del panel (base del TK #218).
+- La migración 0033 agrega `status` (`complete`, `stopped`, `failed`), `reply_to` (id de la pregunta del mismo chat) y `error_code` (solo la clave localizable del fallo). Cada intento nuevo agrega una fila con el mismo `reply_to`; el ordinal ordena las versiones. Los mensajes anteriores quedan completos: se vinculan las respuestas históricas identificables por su registro de consumo, sin confundirlas con avisos de tareas. Dos índices parciales permiten ubicar la última pregunta y sus versiones. La referencia dentro de `message` se elimina junto con el resto del chat al borrarlo.
+- `CHAT_ANSWER_EFFECT` se escribe antes de despachar una acción con efectos (`possible`). Si el despacho confirma éxito se marca `complete`; si falla o se interrumpe, se conserva como posible. Las tarjetas sin aplicar quedan `pending` y no cuentan como efecto. `attempt_id` existe aunque el intento no llegue a guardar un mensaje; `question_id` permite consultar todas sus versiones y borrar los efectos en cascada al eliminar el chat. Las preguntas anteriores a la migración quedan con un efecto incierto, porque no se llevaba ese registro.
+- La migración 0034 agrega `conversation.memory_excluded`, `chat_summary` (extracto hasta un ordinal) y `chat_embedding` (256 componentes `f32` normalizados en little endian, de un modelo fijado). El índice FTS5 de 0032 se reutiliza, filtrando por la exclusión al recuperar datos para el agente. Excluir borra los vectores en la misma transacción; borrar el chat borra tanto su resumen como sus vectores por cascada y las entradas FTS por los disparadores existentes. [ADR-0030](adr/0030-memoria-local-de-chats.md).
+- La migración 0035 agrega `chat_goal`: como mucho un objetivo por chat, con su estado, topes y consumo en un documento JSON (`data`); se borra con el chat. [ADR-0032](adr/0032-objetivos-que-siguen-solos.md).
 - `seq` es un cursor global creciente sin reutilización (`INTEGER PRIMARY KEY AUTOINCREMENT`); no usarlo como contador de intentos. Índices para listar tareas por conversación y eventos por intento. Los snapshots leen proyección y cursor en una misma transacción. La retención no borra eventos sueltos: elimina tareas sin intentos activos cuyo último intento terminó antes del corte, con todo su historial, y publica una lápida `task_deleted` por tarea. También borra, por lotes, ejecuciones de agentes, llamadas de `tool_call` y ejecuciones de workflows terminadas. Nunca alcanza a mensajes, memorias, trabajo en curso ni a lo vinculado con un chat fijado.
 - `TASK_EVENT.event_type` distingue `state_changed`, `stage_changed` y `task_deleted` (lápida que se publica al borrar o purgar una tarea; la fila la retira la cascada). Los mensajes se guardan como clave localizable con argumentos, no como texto en un idioma fijo.
 - El resultado se escribe con la transición a `completed` en la misma transacción. Solo una transición terminal es válida por intento. `result_json` guarda la salida validada completa; `references_json` contiene IDs (`F1:H2`) ya resueltos a ruta y rango de líneas; `validation_json` registra comprobaciones, reparación usada y referencias descartadas; `omissions_json` lista archivos o hunks excluidos y el motivo.
@@ -137,6 +187,7 @@ erDiagram
 erDiagram
     CATALOG_ITEM ||--o| MCP_SERVER : item_id
     CATALOG_ITEM ||--o| SKILL : item_id
+    SKILL ||--o{ SKILL_VERSION : versions
     CATALOG_ITEM ||--o{ CATALOG_ASSIGNMENT : item_id
     PROFILE o|--o{ CATALOG_ASSIGNMENT : profile_id
     MCP_SERVER ||--o{ MCP_TOOL : item_id
@@ -154,6 +205,7 @@ erDiagram
     WORKFLOW ||--o{ WORKFLOW_VERSION : workflow_id
     WORKFLOW ||--o{ WORKFLOW_RUN : workflow_id
     WORKFLOW_RUN ||--o{ WORKFLOW_STEP : run_id
+    WORKFLOW_RUN ||--o{ WORKFLOW_LLM_CHARGE : run_id
     WORKFLOW ||--o{ WORKFLOW_STATE : workflow_id
     WORKFLOW ||--o{ WORKFLOW_TRIGGER_STATE : workflow_id
 
@@ -243,6 +295,17 @@ erDiagram
       TEXT origin
       INTEGER approved
       INTEGER updated_at
+      INTEGER archived
+      INTEGER last_used
+      TEXT project_id
+      TEXT agent_id
+    }
+    SKILL_VERSION {
+      TEXT item_id PK, FK
+      INTEGER version PK
+      TEXT instructions
+      INTEGER approved
+      INTEGER created_at
     }
     TOOL_CALL {
       TEXT id PK
@@ -275,6 +338,7 @@ erDiagram
       TEXT conversation_id FK
       TEXT approval
       TEXT source
+      TEXT root_source
       TEXT goal
       TEXT state
       TEXT result
@@ -328,6 +392,11 @@ erDiagram
       TEXT approval
       INTEGER next_run_at
       INTEGER last_run_at
+      INTEGER pending_at
+      INTEGER pending_until
+      TEXT pending_reason
+      INTEGER last_skip_at
+      TEXT last_skip_reason
       INTEGER created_at
     }
     WORKFLOW {
@@ -384,6 +453,14 @@ erDiagram
       TEXT idempotency_key
       INTEGER started_at
     }
+    WORKFLOW_LLM_CHARGE {
+      TEXT id PK
+      TEXT run_id FK
+      TEXT workflow_id
+      INTEGER admitted_at
+      INTEGER tokens
+      INTEGER settled
+    }
     WORKFLOW_STATE {
       TEXT workflow_id PK, FK
       TEXT key PK
@@ -399,6 +476,11 @@ erDiagram
       INTEGER measurements
       TEXT last_error
       TEXT poll
+      INTEGER pending_at
+      INTEGER pending_until
+      TEXT pending_reason
+      INTEGER last_skip_at
+      TEXT last_skip_reason
     }
     WORKFLOW_SCHEDULER {
       INTEGER id PK
@@ -412,6 +494,8 @@ erDiagram
         INTEGER at
         INTEGER created_at
         INTEGER fired_at
+        INTEGER claimed_at
+        INTEGER lost_at
     }
     PROJECT {
       TEXT id PK
@@ -423,7 +507,7 @@ erDiagram
 
 - `profile` guarda solo permanentes y temporales (estos con prompt propio y vencimiento); los predefinidos (`predefined-rapido`, `predefined-profundo`) se derivan al arrancar y nunca se guardan. Un perfil combina proveedor, modelo y nivel de razonamiento. Los ids se liberan al borrar, sin transferir asignaciones al próximo titular (disparadores `profile_cleanup` y `profile_initial_permissions`).
 - `catalog_item` es un servidor MCP o una skill, con versión y marca de solo lectura. `catalog_assignment` es el par (perfil, ítem): selecciona una capacidad, no autoriza una ejecución, y no tiene clave foránea al perfil porque también alcanza a los predefinidos. Revocar borra el par al instante.
-- Las herramientas (`mcp_tool`) cuelgan de su servidor y no son ítems del catálogo. No se versionan: al redescubrir, un descriptor cambiado reemplaza al anterior y deja la herramienta deshabilitada; la trazabilidad queda en `tool_call.version`. Las skills tampoco se versionan: son texto, con origen y aprobación.
+- Las herramientas (`mcp_tool`) cuelgan de su servidor y no son ítems del catálogo. No se versionan: al redescubrir, un descriptor cambiado reemplaza al anterior y deja la herramienta deshabilitada; la trazabilidad queda en `tool_call.version`. Las skills guardan sus textos anteriores en `skill_version` (migración 0036), pueden archivarse y limitarse a un proyecto o a un agente ([ADR-0034](adr/0034-lecciones-de-los-chats.md)).
 - `tool_call` no tiene claves foráneas: la auditoría sobrevive a la baja del servidor o del perfil. Los disparadores `revoke_mcp_assignment`, `revoke_mcp_profile`, `disable_mcp_tool` y `remove_mcp_tool` marcan como `revoked` las llamadas pendientes o en curso.
 - `agent_run` guarda proveedor, modelo y consumo, pero no la versión del prompt.
 
@@ -440,6 +524,7 @@ erDiagram
 | `mcp_server.item_id` → `catalog_item` | `CASCADE` |
 | `mcp_tool.item_id` → `mcp_server` | `CASCADE` |
 | `skill.item_id` → `catalog_item` | `CASCADE` |
+| `skill_version.item_id` → `skill` | `CASCADE` |
 | `mcp_server_info`, `mcp_grant`, `mcp_skill_grant`, `workflow_tool_grant` (`item_id`) → `mcp_server` | `CASCADE` |
 | `workflow_tool_grant.workflow_id` → `workflow` | `CASCADE` |
 | `memory_link.from_id`, `memory_link.to_id` → `memory_item` | `CASCADE` (`memory_item.source_conversation_id` no tiene clave foránea) |
@@ -452,5 +537,14 @@ erDiagram
 | `workflow_version.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_run.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_step.run_id` → `workflow_run` | `CASCADE` |
+| `workflow_llm_charge.run_id` → `workflow_run` | `CASCADE` |
 | `workflow_state.workflow_id` → `workflow` | `CASCADE` |
 | `workflow_trigger_state.workflow_id` → `workflow` | `CASCADE` |
+
+## Fuera de la base
+
+Las copias para deshacer cambios en archivos no son tablas: viven en `<datos>\undo\`
+(`objects/`, `sets/`, `pending/`; [ADR-0027](adr/0027-deshacer-cambios-del-agente-en-archivos.md)).
+
+Las imágenes adjuntas tampoco: son archivos en `<datos>\images\<conversación>\` que el mensaje
+nombra en su contenido ([ADR-0028](adr/0028-imagenes-en-el-chat.md)).

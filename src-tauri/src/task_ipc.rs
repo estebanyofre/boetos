@@ -6,7 +6,7 @@ use std::{
 use boetos_tasks::{
     ActivityEvent, ActivitySnapshot, Attempt, AttemptState, EventType, PreferencesPatch,
     PreferencesRepository, RepositoryError, SqliteRepository, Stage, StartTaskInput, StartedTask,
-    StreamChunk, Task, TaskService, TaskStore, TimeLimits,
+    StreamChunk, Task, TaskHistoryCursor, TaskService, TaskStore, TimeLimits,
 };
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, ipc::Channel};
@@ -333,10 +333,16 @@ pub async fn get_task(
 }
 
 #[tauri::command]
+/// Reads recent and active tasks, or a page strictly older than `before`.
+/// Storage errors use the same error codes as `get_task`.
 pub async fn get_activity(
     tasks: State<'_, DesktopTasks>,
+    before: Option<TaskHistoryCursor>,
 ) -> Result<ActivitySnapshot, TaskIpcError> {
-    Ok(tasks.service.get_activity().await?)
+    Ok(match before {
+        Some(before) => tasks.service.history_before(before).await?,
+        None => tasks.service.get_activity().await?,
+    })
 }
 
 #[tauri::command]

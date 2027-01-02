@@ -1,17 +1,22 @@
 //! Dos extremos reales sobre loopback: sin relay, sin directorio y sin red externa.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use async_trait::async_trait;
 use boetos_remote::{
-    ChatSummary, Client, ClientError, Device, DeviceStore, Network, Offer, Overview, PairingStatus,
-    Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
-    new_secret, pairing_code,
+    ChatCursor, ChatSummary, Client, ClientError, Device, DeviceStore, MessagePage, Network, Offer,
+    Overview, PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage,
+    RemoteMessageStatus, Route, Server, ThemeSummary, new_secret, pairing_code,
 };
 use tokio::sync::{Notify, mpsc};
+
+const REQUEST_ID: &str = "d1bff38b-7f0f-45b3-aced-48992f871e4c";
 
 fn message(chat: &str, role: &str, content: &str) -> RemoteMessage {
     RemoteMessage {
@@ -20,6 +25,8 @@ fn message(chat: &str, role: &str, content: &str) -> RemoteMessage {
         role: role.into(),
         content: content.into(),
         ordinal: 1,
+        status: RemoteMessageStatus::Complete,
+        error_code: None,
     }
 }
 
@@ -35,14 +42,17 @@ struct Host {
     forgotten: Mutex<Vec<String>>,
     /// Rutas avisadas: (aparato, ruta).
     routes: Mutex<Vec<(String, Route)>>,
+    replying: AtomicBool,
 }
 
 #[async_trait]
 impl RemoteHost for Host {
-    async fn chats(&self) -> Result<Overview, String> {
+    /// Dos páginas de un chat cada una, para comprobar que el cursor viaja.
+    async fn chats(&self, after: Option<ChatCursor>) -> Result<Overview, String> {
+        let first = after.is_none();
         Ok(Overview {
             chats: vec![ChatSummary {
-                id: "c1".into(),
+                id: if first { "c1" } else { "c2" }.into(),
                 title: "Uno".into(),
                 approval: "semi_automatic".into(),
                 project: String::new(),
@@ -52,6 +62,16 @@ impl RemoteHost for Host {
                 name: "Pro".into(),
             }],
             default_approval: "semi_automatic".into(),
+            next: first.then(|| ChatCursor {
+                activity: 1,
+                created_at: "2026-01-01".into(),
+                id: "c1".into(),
+            }),
+            responding: if self.replying.load(Ordering::Relaxed) {
+                vec!["c1".into()]
+            } else {
+                vec![]
+            },
         })
     }
 
@@ -64,11 +84,20 @@ impl RemoteHost for Host {
         })
     }
 
+    async fn remove_reminder(&self, id: u32) -> Result<(), String> {
+        if id == 1 {
+            Ok(())
+        } else {
+            Err("not_found".into())
+        }
+    }
+
     async fn reminders(&self) -> Result<Vec<Reminder>, String> {
         Ok(vec![Reminder {
             id: 1,
             text: "Trámite".into(),
             at: 2_000_000_000,
+            lost: false,
         }])
     }
 
@@ -105,20 +134,48 @@ impl RemoteHost for Host {
         })
     }
 
-    async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String> {
+    /// Modela una página reciente, otra anterior y el incremento tras responder en la PC.
+    async fn messages(
+        &self,
+        chat: &str,
+        before: Option<u32>,
+        after: Option<u32>,
+    ) -> Result<MessagePage, String> {
         if chat != "c1" && chat != "nuevo" {
             return Err("not_found".into());
         }
-        Ok((vec![message(chat, "user", "hola")], false))
+        let responding = self.replying.load(Ordering::Relaxed);
+        let mut current = message(chat, "user", "hola");
+        current.ordinal = 2;
+        let messages = if before == Some(2) {
+            vec![message(chat, "user", "anterior")]
+        } else if after == Some(2) && !responding {
+            let mut reply = message(chat, "assistant", "respuesta de la PC");
+            reply.ordinal = 3;
+            vec![reply]
+        } else if after.is_some() {
+            vec![]
+        } else {
+            vec![current]
+        };
+        Ok(MessagePage {
+            messages,
+            more: before.is_none() && after.is_none(),
+            responding,
+        })
     }
 
+    /// Confirma el UUID recibido y simula una respuesta larga sin un proveedor real.
     async fn send(
         &self,
         _device: String,
         chat: String,
         text: String,
+        request_id: String,
+        _images: Vec<String>,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
+        assert_eq!(request_id, REQUEST_ID);
         let _ = progress.send(Progress::Accepted(message(&chat, "user", &text)));
         if let Some(hold) = &self.hold {
             hold.notified().await;
@@ -151,8 +208,30 @@ impl RemoteHost for Host {
         Ok(message(&chat, "assistant", "siguió"))
     }
 
+    /// Simula detener la respuesta que había empezado en la PC.
     async fn cancel(&self, _chat: &str) -> Result<(), String> {
+        self.replying.store(false, Ordering::Relaxed);
         Ok(())
+    }
+
+    async fn goal(
+        &self,
+        _device: &str,
+        chat: &str,
+        action: Option<&str>,
+    ) -> Result<Option<boetos_remote::GoalSummary>, String> {
+        Ok((chat == "c1").then(|| boetos_remote::GoalSummary {
+            text: "terminar".into(),
+            state: if action == Some("pause") {
+                "paused"
+            } else {
+                "active"
+            }
+            .into(),
+            turns: 1,
+            max_turns: 10,
+            note: String::new(),
+        }))
     }
 
     fn changed(&self) {}
@@ -215,6 +294,162 @@ async fn paired(server: &Server) -> (Client, [u8; 32], String) {
     (phone, secret, payload)
 }
 
+#[tokio::test]
+/// Las páginas llevan sus cursores y el móvil puede observar y detener trabajo de la PC.
+async fn pages_carry_activity_and_cancel_a_reply_started_on_the_computer() {
+    let host = Arc::new(Host::default());
+    host.replying.store(true, Ordering::Relaxed);
+    let server = server(host, Arc::new(Store::default())).await;
+    let (phone, _, _) = paired(&server).await;
+    let first = phone.chats(None).await.unwrap();
+    assert_eq!(first.responding, ["c1"]);
+    let second = phone.chats(first.next).await.unwrap();
+    assert_eq!(second.chats[0].id, "c2");
+    assert!(second.next.is_none());
+
+    let latest = phone.messages("c1", None, None).await.unwrap();
+    assert!(latest.more && latest.responding);
+    let earlier = phone
+        .messages("c1", Some(latest.messages[0].ordinal), None)
+        .await
+        .unwrap();
+    assert_eq!(earlier.messages[0].content, "anterior");
+    assert!(!earlier.more);
+    let active = phone.messages("c1", None, Some(2)).await.unwrap();
+    assert!(active.responding && active.messages.is_empty());
+    phone.cancel("c1").await.unwrap();
+    let final_page = phone.messages("c1", None, Some(2)).await.unwrap();
+    assert!(!final_page.responding);
+    assert_eq!(final_page.messages[0].content, "respuesta de la PC");
+}
+
+/// Endpoint crudo de prueba: permite controlar pausas dentro de una misma trama.
+async fn wire_endpoint(secret: &[u8; 32], alpns: Vec<Vec<u8>>) -> iroh::Endpoint {
+    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .secret_key(iroh::SecretKey::from_bytes(secret))
+        .alpns(alpns)
+        .bind()
+        .await
+        .unwrap()
+}
+
+/// Fabrica la oferta local sin habilitar vinculación para el servidor crudo.
+async fn wire_phone(endpoint: &iroh::Endpoint) -> Client {
+    let payload =
+        serde_json::to_vec(&serde_json::json!({ "addr": endpoint.addr(), "token": "test" }))
+            .unwrap();
+    let qr = format!(
+        "boetos-pair:1:{}",
+        data_encoding::BASE64URL_NOPAD.encode(&payload)
+    );
+    client(&new_secret(), &qr).await
+}
+
+/// Acepta un flujo y drena el pedido de lectura para que el otro extremo pueda seguir escribiendo.
+async fn read_wire_request(connection: &iroh::endpoint::Connection) -> iroh::endpoint::SendStream {
+    let (send, mut receive) = connection.accept_bi().await.unwrap();
+    receive.read_to_end(4096).await.unwrap();
+    send
+}
+
+/// Responde con la misma página vacía, dejando `pause` entre trozos de su JSON.
+async fn wire_page(mut send: iroh::endpoint::SendStream, pause: Duration) {
+    let payload = br#"{"is":"chats","chats":[],"projects":[],"default_approval":"manual","next":null,"responding":[]}"#;
+    send.write_all(&(payload.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    for part in payload.chunks(payload.len().div_ceil(3)) {
+        tokio::time::sleep(pause).await;
+        send.write_all(part).await.unwrap();
+    }
+    send.finish().unwrap();
+    send.stopped().await.unwrap();
+}
+
+#[tokio::test]
+/// Una respuesta cuyo total supera seis segundos no se reenvía si cada parte sigue llegando.
+async fn a_slow_frame_keeps_making_progress() {
+    let endpoint = wire_endpoint(&new_secret(), vec![b"boetos/remote/5".to_vec()]).await;
+    let phone = wire_phone(&endpoint).await;
+    let ((), slow) = tokio::join!(
+        async {
+            let connection = endpoint.accept().await.unwrap().await.unwrap();
+            wire_page(read_wire_request(&connection).await, Duration::ZERO).await;
+            wire_page(
+                read_wire_request(&connection).await,
+                Duration::from_millis(2400),
+            )
+            .await;
+        },
+        async {
+            phone.chats(None).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(15), phone.chats(None))
+                .await
+                .unwrap()
+        }
+    );
+    assert!(slow.is_ok(), "{slow:?}");
+}
+
+#[tokio::test]
+/// Un cuerpo que deja de avanzar suelta la conexión anterior y reintenta por otro flujo.
+async fn a_stalled_frame_reconnects_without_waiting_for_the_peer_to_close() {
+    let endpoint = wire_endpoint(&new_secret(), vec![b"boetos/remote/5".to_vec()]).await;
+    let phone = wire_phone(&endpoint).await;
+    let ((), recovered) = tokio::join!(
+        async {
+            let connection = endpoint.accept().await.unwrap().await.unwrap();
+            wire_page(read_wire_request(&connection).await, Duration::ZERO).await;
+            let mut stalled = read_wire_request(&connection).await;
+            stalled.write_all(&100u32.to_be_bytes()).await.unwrap();
+            stalled.write_all(b"{").await.unwrap();
+            let next = tokio::time::timeout(Duration::from_secs(12), endpoint.accept())
+                .await
+                .unwrap()
+                .unwrap()
+                .await
+                .unwrap();
+            wire_page(read_wire_request(&next).await, Duration::ZERO).await;
+            drop(stalled);
+        },
+        async {
+            phone.chats(None).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(13), phone.chats(None))
+                .await
+                .unwrap()
+        }
+    );
+    assert!(recovered.is_ok(), "{recovered:?}");
+}
+
+#[tokio::test]
+/// El APK viejo puede leer el aviso de incompatibilidad, pero no obtiene ningún chat.
+async fn old_alpns_receive_a_version_error_in_the_old_format() {
+    let server = server(Arc::new(Host::default()), Arc::new(Store::default())).await;
+    let (_, secret, payload) = paired(&server).await;
+    let offer = serde_json::to_value(Offer::parse(&payload).unwrap()).unwrap();
+    let addr: iroh::EndpointAddr = serde_json::from_value(offer["addr"].clone()).unwrap();
+    let old_phone = wire_endpoint(&secret, vec![]).await;
+    for version in [b"boetos/remote/2", b"boetos/remote/3", b"boetos/remote/4"] {
+        let connection = old_phone.connect(addr.clone(), version).await.unwrap();
+        let (mut send, mut receive) = connection.open_bi().await.unwrap();
+        let request = br#"{"op":"chats"}"#;
+        send.write_all(&(request.len() as u32).to_be_bytes())
+            .await
+            .unwrap();
+        send.write_all(request).await.unwrap();
+        send.finish().unwrap();
+        let raw = receive.read_to_end(1024).await.unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&raw[4..]).unwrap();
+        assert_eq!(reply["is"], "error");
+        assert!(reply["code"].as_str().unwrap().contains("incompatible"));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paired_phone_reads_and_writes() {
     let (host, store) = (Arc::new(Host::default()), Arc::new(Store::default()));
@@ -231,7 +466,9 @@ async fn a_paired_phone_reads_and_writes() {
     );
     assert_eq!(theme.palette["base"], "#000000");
     assert_eq!(phone.reminders().await.unwrap()[0].text, "Trámite");
-    let overview = phone.chats().await.unwrap();
+    phone.remove_reminder(1).await.unwrap();
+    assert!(phone.remove_reminder(2).await.is_err());
+    let overview = phone.chats(None).await.unwrap();
     assert_eq!(overview.chats[0].title, "Uno");
     assert_eq!(
         (
@@ -240,14 +477,17 @@ async fn a_paired_phone_reads_and_writes() {
         ),
         ("Pro", "semi_automatic")
     );
-    assert_eq!(phone.messages("c1").await.unwrap().0[0].content, "hola");
     assert_eq!(
-        phone.messages("otro").await.unwrap_err(),
+        phone.messages("c1", None, None).await.unwrap().messages[0].content,
+        "hola"
+    );
+    assert_eq!(
+        phone.messages("otro", None, None).await.unwrap_err(),
         ClientError::Refused("not_found".into())
     );
     let mut seen = Vec::new();
     let reply = phone
-        .send("c1", "buen día", |progress| {
+        .send("c1", "buen día", REQUEST_ID, Vec::new(), |progress| {
             seen.push(match progress {
                 Progress::Accepted(message) => message.content,
                 Progress::Text(text) => text,
@@ -260,7 +500,28 @@ async fn a_paired_phone_reads_and_writes() {
     phone.cancel("c1").await.unwrap();
     for text in [" ", &"x".repeat(boetos_remote::MAX_TEXT_BYTES + 1)] {
         assert_eq!(
-            phone.send("c1", text, |_| {}).await.unwrap_err(),
+            phone
+                .send("c1", text, REQUEST_ID, Vec::new(), |_| {})
+                .await
+                .unwrap_err(),
+            ClientError::Refused("invalid_input".into())
+        );
+    }
+    // Solo imágenes se admite; más de cuatro, o demasiado grandes, no llegan a la PC.
+    let image = || "QUJD".to_owned();
+    phone
+        .send("c1", "", REQUEST_ID, vec![image()], |_| {})
+        .await
+        .unwrap();
+    for images in [
+        vec![image(); boetos_remote::MAX_SEND_IMAGES + 1],
+        vec!["A".repeat(boetos_remote::MAX_SEND_IMAGE_CHARS + 1)],
+    ] {
+        assert_eq!(
+            phone
+                .send("c1", "", REQUEST_ID, images, |_| {})
+                .await
+                .unwrap_err(),
             ClientError::Refused("invalid_input".into())
         );
     }
@@ -323,12 +584,12 @@ async fn an_unpaired_key_gets_nothing_and_a_qr_is_used_once() {
     // Otro aparato con el mismo QR, ya gastado.
     let intruder = client(&new_secret(), &payload).await;
     assert!(intruder.pair("Intruso").await.is_err());
-    assert!(intruder.chats().await.is_err());
+    assert!(intruder.chats(None).await.is_err());
 
     // Con un QR a la vista, un desconocido tampoco puede pedir otra cosa que vincularse.
     let fresh = server.offer().await.unwrap();
     let stranger = client(&new_secret(), &fresh).await;
-    assert!(stranger.chats().await.is_err());
+    assert!(stranger.chats(None).await.is_err());
     assert_eq!(store.0.lock().unwrap().len(), 1);
     first.close().await;
     server.shutdown().await;
@@ -349,7 +610,7 @@ async fn a_rejected_or_wrong_code_pairs_nothing() {
         ClientError::Refused("pairing_rejected".into())
     );
     assert!(store.0.lock().unwrap().is_empty());
-    assert!(phone.chats().await.is_err());
+    assert!(phone.chats(None).await.is_err());
     server.shutdown().await;
 }
 
@@ -358,15 +619,18 @@ async fn forgetting_a_phone_cuts_its_access() {
     let (host, store) = (Arc::new(Host::default()), Arc::new(Store::default()));
     let server = server(host, store.clone()).await;
     let (phone, _, _) = paired(&server).await;
-    phone.chats().await.unwrap();
+    phone.chats(None).await.unwrap();
     let id = server.devices()[0].id.clone();
     server.forget(&id).unwrap();
     assert!(store.0.lock().unwrap().is_empty());
     for _ in 0..2 {
-        assert_eq!(phone.chats().await.unwrap_err(), ClientError::Unlinked);
+        assert_eq!(phone.chats(None).await.unwrap_err(), ClientError::Unlinked);
     }
     assert_eq!(
-        phone.send("c1", "hola", |_| {}).await.unwrap_err(),
+        phone
+            .send("c1", "hola", REQUEST_ID, Vec::new(), |_| {})
+            .await
+            .unwrap_err(),
         ClientError::Unlinked
     );
     phone.close().await;
@@ -389,7 +653,7 @@ async fn only_forgetting_stops_what_a_phone_left_running() {
         let phone = Arc::clone(&phone);
         async move {
             let _ = phone
-                .send("c1", "tarea larga", move |_| {
+                .send("c1", "tarea larga", REQUEST_ID, Vec::new(), move |_| {
                     let _ = accepted.send(());
                 })
                 .await;
@@ -414,7 +678,7 @@ async fn both_sides_know_the_route_and_a_closed_computer_is_not_a_forgotten_phon
     let host = Arc::new(Host::default());
     let server = server(host.clone(), Arc::new(Store::default())).await;
     let (phone, _, _) = paired(&server).await;
-    phone.chats().await.unwrap();
+    phone.chats(None).await.unwrap();
     assert_eq!(phone.route().await, Some(Route::Direct));
     for _ in 0..500 {
         if !host.routes.lock().unwrap().is_empty() {
@@ -428,7 +692,7 @@ async fn both_sides_know_the_route_and_a_closed_computer_is_not_a_forgotten_phon
         [(id[..8].to_owned(), Route::Direct)]
     );
     server.shutdown().await;
-    let after = tokio::time::timeout(Duration::from_secs(60), phone.chats()).await;
+    let after = tokio::time::timeout(Duration::from_secs(60), phone.chats(None)).await;
     assert!(!matches!(after, Ok(Err(ClientError::Unlinked) | Ok(_))));
     phone.close().await;
 }
@@ -446,7 +710,13 @@ async fn the_reply_finishes_even_if_the_phone_leaves() {
     let accepted = Arc::new(Notify::new());
     let sending = tokio::spawn({
         let (phone, accepted) = (phone.clone(), accepted.clone());
-        async move { phone.send("c1", "sigue", |_| accepted.notify_one()).await }
+        async move {
+            phone
+                .send("c1", "sigue", REQUEST_ID, Vec::new(), |_| {
+                    accepted.notify_one()
+                })
+                .await
+        }
     });
     accepted.notified().await;
     sending.abort();
@@ -482,7 +752,7 @@ async fn it_connects_through_the_public_network() {
         assert!(server.confirm(&waiting_code(&server).await, true));
     });
     result.unwrap();
-    assert_eq!(phone.chats().await.unwrap().chats.len(), 1);
+    assert_eq!(phone.chats(None).await.unwrap().chats.len(), 1);
     println!("ruta: {:?}", phone.route().await);
     assert!(phone.route().await.is_some());
     phone.close().await;

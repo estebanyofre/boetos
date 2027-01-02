@@ -9,7 +9,7 @@
 //! Panel de tareas: `start_task({ requestId, input })` → StartedTask,
 //! `retry_task({ taskId, input })` → StartedTask,
 //! `cancel_task({ taskId })` → AttemptState, `get_task({ taskId })` → Task | null,
-//! `get_activity()` → ActivitySnapshot, `subscribe_stream({ stream })` → number,
+//! `get_activity({ before? })` → ActivitySnapshot, `subscribe_stream({ stream })` → number,
 //! `unsubscribe_stream({ subscriptionId })` → void.
 //! Suscribirse a `task_activity` (ActivityEvent) y `task_activity_resync` (void)
 //! antes del snapshot. Al detectar un salto de secuencia, pedir otro snapshot.
@@ -27,9 +27,27 @@
 //! `get_messages({ conversationId })` → Message[], `create_conversation({ title })` →
 //! Conversation, `append_message({ conversationId, content })` → Message (rol `user`),
 //! `delete_conversation({ conversationId, deleteTasks })` → void,
-//! `attach_task({ conversationId, taskId })` → void. Errores: ConversationIpcError.
+//! `attach_task({ conversationId, taskId })` → void,
+//! `rename_conversation({ conversationId, title })` → Conversation,
+//! `search_conversations({ query, offset, limit })` → ConversationMatch[],
+//! `get_chat_memory({ conversationId })` → ChatMemoryView;
+//! `set_chat_memory_excluded({ conversationId, excluded })` → ();
+//! `chat_embedding_enabled()` → boolean; `set_chat_embedding({ enabled })` → ().
+//! `save_conversation_markdown({ markdown, dialogTitle })` → bool (`false` si cancela).
+//! Errores: ConversationIpcError.
 //! Al terminar una tarea adherida, el host agrega un mensaje `assistant` (resultado o error
 //! clasificado) y emite `conversation_message` (Message) al panel.
+//! `chat_reply({ conversationId, fragments })` y `chat_repeat({ conversationId, previousId,
+//! confirmEffects, fragments })` → Message guardado, completo o parcial. `chat_repeat` reutiliza
+//! la pregunta. Si hubo posibles efectos exige confirmación y responde sin herramientas.
+//! Atajos (solo panel): `get_shortcuts()` → ShortcutView[],
+//! `set_shortcut({ action, accelerator? })` → ShortcutView[] (sin `accelerator` vuelve al de
+//! fábrica; vacío lo deja sin asignar; errores `env`, `invalid`, `duplicate`, `busy`,
+//! `storage`, `forbidden`) y `capture_shortcut({ active })` → void.
+//! Archivos cambiados por el agente (solo panel): `get_file_changes({ setId })` → FileSetView,
+//! `get_file_change_diff({ setId, path })` → string | null y
+//! `restore_file_changes({ setId, redo, mode })` → FileRestoreView (errores `not_found`,
+//! `storage`, `busy`, `unavailable`, `forbidden`).
 //! Valoraciones (solo panel): `save_feedback({ taskId, attemptId, rating, reason? })` →
 //! Feedback, `get_feedback({ taskId })` → Feedback[] (una por intento; guardar de nuevo
 //! reemplaza). Errores: FeedbackIpcError. Los tipos Feedback/FeedbackRating/NewFeedback
@@ -352,6 +370,88 @@ pub enum LanguageSetting {
     En,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FileChangeKind {
+    Created,
+    Modified,
+    Deleted,
+}
+
+/// Un archivo o carpeta que el agente cambió. `unsaved`: no hay copia para recuperarlo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct FileChangeView {
+    pub path: String,
+    pub change: FileChangeKind,
+    pub folder: bool,
+    pub unsaved: bool,
+}
+
+/// `undoing` y `redoing`: se cortó a mitad y se puede completar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FileSetState {
+    Applied,
+    Undoing,
+    Undone,
+    Redoing,
+}
+
+/// Los cambios de una respuesta. `command`: hubo comandos, con posibles efectos fuera de la
+/// carpeta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct FileSetView {
+    pub id: String,
+    pub state: FileSetState,
+    pub command: bool,
+    pub files: Vec<FileChangeView>,
+}
+
+/// Qué hacer con lo que la persona cambió después del agente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum FileConflictMode {
+    Ask,
+    Keep,
+    Overwrite,
+}
+
+/// Con `ask` y `conflicts` no vacío no se cambió nada. `failed`: lo que no se pudo restaurar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct FileRestoreView {
+    pub set: FileSetView,
+    pub conflicts: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// Acción con atajo global.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutAction {
+    Panel,
+    Move,
+    Talk,
+}
+
+/// De dónde sale el atajo que rige: fábrica, la persona o una variable de entorno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortcutSource {
+    Default,
+    Custom,
+    Env,
+}
+
+/// Un atajo como lo ve Ajustes. `accelerator` vacío es «sin asignar»; `registered` dice si el
+/// sistema lo dio (uno sin asignar no está registrado).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+pub struct ShortcutView {
+    pub action: ShortcutAction,
+    pub accelerator: String,
+    pub source: ShortcutSource,
+    pub registered: bool,
+}
+
 /// Ajustes no secretos del proveedor y del idioma de salida. La clave de API
 /// vive en el almacén del SO bajo `provider_id` y nunca forma parte de esto.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
@@ -508,6 +608,113 @@ pub enum ConversationIpcError {
     /// Borrar con tareas incluidas mientras alguna sigue activa; hay que detenerla antes.
     Busy,
     Storage,
+}
+
+/// Lo que la persona fija.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct BriefingSettings {
+    pub enabled: bool,
+    /// `HH:MM` en la hora local de la PC.
+    pub time: String,
+    /// De lunes a domingo.
+    pub days: [bool; 7],
+    pub reminders: bool,
+    pub chats: bool,
+    pub projects: bool,
+    pub automations: bool,
+    /// Tope de tokens de cada resumen.
+    pub max_tokens: u32,
+}
+
+impl Default for BriefingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            time: "08:00".into(),
+            days: [true; 7],
+            reminders: true,
+            chats: true,
+            projects: true,
+            automations: true,
+            max_tokens: 20_000,
+        }
+    }
+}
+
+/// Una reacción guardada: qué temas sirven y cuáles no.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct BriefingPreference {
+    pub topic: String,
+    pub liked: bool,
+}
+
+/// Pedido del panel sobre el resumen de la mañana.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BriefingRequest {
+    Get,
+    Save { settings: BriefingSettings },
+    React { topic: String, liked: bool },
+    Forget { topic: String },
+    Run,
+}
+
+/// Cómo está el resumen de la mañana.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct BriefingView {
+    pub settings: BriefingSettings,
+    pub preferences: Vec<BriefingPreference>,
+    /// Tokens del último resumen.
+    #[ts(type = "number")]
+    pub tokens: u64,
+}
+
+/// El objetivo de un chat como lo ve el panel.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct GoalView {
+    pub text: String,
+    pub conditions: String,
+    pub command: String,
+    pub checker: String,
+    pub max_turns: u32,
+    pub max_minutes: u32,
+    #[ts(type = "number")]
+    pub max_tokens: u64,
+    /// `active`, `paused`, `met`, `stopped` o `cancelled`.
+    pub state: String,
+    pub turns: u32,
+    #[ts(type = "number")]
+    pub seconds: u64,
+    #[ts(type = "number")]
+    pub tokens: u64,
+    pub note: String,
+}
+
+impl From<boetos_tasks::Goal> for GoalView {
+    fn from(goal: boetos_tasks::Goal) -> Self {
+        Self {
+            state: goal.state.as_str().into(),
+            text: goal.text,
+            conditions: goal.conditions,
+            command: goal.command,
+            checker: goal.checker,
+            max_turns: goal.max_turns,
+            max_minutes: goal.max_minutes,
+            max_tokens: goal.max_tokens,
+            turns: goal.turns,
+            seconds: goal.seconds,
+            tokens: goal.tokens,
+            note: goal.note,
+        }
+    }
+}
+
+/// Privacy choice and extractive digest for the selected chat (panel only).
+#[derive(Debug, Serialize, TS)]
+pub struct ChatMemoryView {
+    pub excluded: bool,
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -873,6 +1080,77 @@ pub enum SkillAction {
     Remove {
         id: String,
     },
+    /// La persona cambia el texto; el anterior se conserva.
+    Edit {
+        id: String,
+        instructions: String,
+    },
+    Revert {
+        id: String,
+        version: u32,
+    },
+    /// Vuelve a usar una archivada.
+    Restore {
+        id: String,
+    },
+}
+
+/// Un texto anterior de una skill.
+#[derive(Debug, Serialize, TS)]
+pub struct SkillVersionView {
+    pub version: u32,
+    pub instructions: String,
+}
+
+/// Cómo se aprende de los chats.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(default)]
+pub struct LessonSettings {
+    /// Repasar los chats quietos sin que se lo pidan.
+    pub review: bool,
+    /// Aprender sin pedir aprobación.
+    pub auto_approve: bool,
+    /// Tope diario del repaso.
+    pub daily_tokens: u32,
+}
+
+impl Default for LessonSettings {
+    fn default() -> Self {
+        Self {
+            review: false,
+            auto_approve: false,
+            daily_tokens: 20_000,
+        }
+    }
+}
+
+/// Pedido del panel sobre las lecciones.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum LessonRequest {
+    Get,
+    Save {
+        settings: LessonSettings,
+    },
+    /// «Aprender de este chat».
+    Learn {
+        conversation_id: String,
+    },
+    Approve {
+        skill: String,
+    },
+    /// `previous` es la versión a recuperar; sin ella, la lección era nueva y se archiva.
+    Undo {
+        skill: String,
+        previous: Option<u32>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct LessonView {
+    pub settings: LessonSettings,
+    /// Tras `learn`: `saved`, `nothing`, `external` o `failed`.
+    pub result: Option<String>,
 }
 
 /// Skill instalada con su texto.
@@ -885,6 +1163,9 @@ pub struct SkillView {
     pub origin: String,
     /// Sin aprobar no se inyecta en ningún contexto.
     pub approved: bool,
+    pub archived: bool,
+    /// Textos anteriores, del más nuevo al más viejo.
+    pub versions: Vec<SkillVersionView>,
 }
 /// El descriptor serializado se devuelve intacto al habilitar para detectar cambios.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -1078,6 +1359,14 @@ pub struct WorkflowProposalView {
     pub summary: WorkflowSummaryView,
 }
 
+/// Datos que necesita la fila del editor para mostrar el último run.
+#[derive(serde::Serialize, ts_rs::TS)]
+pub struct WorkflowLatestRun {
+    pub state: boetos_workflows::engine::RunState,
+    #[ts(type = "number")]
+    pub started_at: u64,
+}
+
 /// Resultado de una operación del editor; los cambios devuelven la lista vigente.
 #[derive(serde::Serialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1086,6 +1375,7 @@ pub enum WorkflowView {
         workflows: Vec<boetos_workflows::WorkflowSummary>,
         /// Disparadores de la versión vigente, por id de workflow, para la lista.
         triggers: std::collections::BTreeMap<String, Vec<boetos_workflows::TriggerDef>>,
+        last_runs: std::collections::BTreeMap<String, WorkflowLatestRun>,
     },
     Definition {
         record: Box<boetos_workflows::WorkflowRecord>,
@@ -1185,6 +1475,10 @@ pub const WORKFLOW_WAITING_EVENT: &str = "workflow_waiting";
 /// Al avatar: etapa de lo delegado desde un chat (`"planning"`, `"delegating"`,
 /// `"waiting_for_tool"`, `"consolidating"`) o `null` si no queda nada.
 pub const DELEGATION_STAGE_EVENT: &str = "delegation_stage";
+/// Al avatar: si en este momento se está observando.
+pub const OBSERVING_EVENT: &str = "observing";
+/// Al panel: cambió algo de los contactos.
+pub const CONTACTS_CHANGED_EVENT: &str = "contacts_changed";
 
 /// Agente configurable; `role` es `"main"` o `"sub"`.
 #[derive(Debug, Serialize, TS)]
@@ -1269,6 +1563,20 @@ pub struct HistoryCountView {
     pub tool_calls: u64,
     #[ts(type = "number")]
     pub workflow_runs: u64,
+    #[ts(type = "number")]
+    pub reminders: u64,
+}
+
+/// Un recordatorio pendiente o perdido.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ReminderView {
+    pub id: u32,
+    pub text: String,
+    /// Cuándo sonaba o va a sonar, en segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    /// Su hora pasó sin que se pudiera avisar.
+    pub lost: bool,
 }
 
 /// Paso del registro; `kind` ∈ model|action|result|note.
@@ -1302,6 +1610,10 @@ pub struct TriggerView {
     pub next_run_at: Option<u64>,
     #[ts(type = "number | null")]
     pub last_run_at: Option<u64>,
+    /// Hora Unix y motivo del último schedule omitido, si hubo uno.
+    #[ts(type = "number | null")]
+    pub last_skip_at: Option<u64>,
+    pub last_skip_reason: Option<String>,
 }
 
 /// Resultado de revisar una expresión cron: si sirve y cuándo dispararía.
@@ -1560,4 +1872,175 @@ pub enum ThemeAction {
     OpenDir,
     /// Vuelve a leer la carpeta tras agregar o editar temas.
     Reload,
+}
+
+/// Usar la PC (ADR-0038): lo elegido, las ventanas abiertas que se pueden autorizar y el registro.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ComputerView {
+    /// `false` fuera de Windows.
+    pub supported: bool,
+    pub enabled: bool,
+    pub programs: Vec<String>,
+    pub open: Vec<ComputerWindowView>,
+    pub log: Vec<ComputerLogView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ComputerWindowView {
+    pub program: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ComputerLogView {
+    /// Segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub program: String,
+    pub what: String,
+    pub result: String,
+}
+
+/// Descubrir qué automatizar (ADR-0039).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ObserveView {
+    /// `false` fuera de Windows.
+    pub supported: bool,
+    pub enabled: bool,
+    pub paused: bool,
+    pub screen_text: bool,
+    pub excluded: Vec<String>,
+    /// Lo último anotado, del más nuevo al más viejo.
+    pub recorded: Vec<ObservedView>,
+    /// Cuántas anotaciones hay en total.
+    pub total: u32,
+    pub proposals: Vec<ObserveProposalView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ObservedView {
+    /// Segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub program: String,
+    pub title: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ObserveProposalView {
+    pub key: String,
+    /// `sequence` o `request`.
+    pub kind: String,
+    pub steps: Vec<String>,
+    pub times: u32,
+    #[ts(type = "number[]")]
+    pub when: Vec<u64>,
+}
+
+/// Lo que la persona hace con sus contactos (ADR-0040).
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ContactAction {
+    Get,
+    Invite {
+        name: String,
+    },
+    Join {
+        name: String,
+        invite: String,
+    },
+    Confirm {
+        code: String,
+        accept: bool,
+    },
+    Cancel,
+    Permit {
+        id: String,
+        messages: bool,
+        schedule: bool,
+    },
+    Send {
+        id: String,
+        text: String,
+        options: Vec<String>,
+    },
+    Reply {
+        id: String,
+        request: String,
+        choice: Option<u32>,
+    },
+    Remove {
+        id: String,
+        forget: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ContactsView {
+    pub name: String,
+    /// `idle`, `invited`, `confirm`, `waiting` o `failed`.
+    pub state: String,
+    pub invite: String,
+    /// Nombre de quien quiere vincularse, si se sabe.
+    pub peer: String,
+    pub code: String,
+    pub contacts: Vec<ContactView>,
+    pub messages: Vec<ContactMessageView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ContactView {
+    pub id: String,
+    pub name: String,
+    pub linked: bool,
+    pub can_message: bool,
+    pub can_schedule: bool,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ContactMessageView {
+    pub contact: String,
+    pub id: String,
+    pub outgoing: bool,
+    /// Segundos Unix.
+    #[ts(type = "number")]
+    pub at: u64,
+    pub text: String,
+    pub options: Vec<String>,
+    pub reply_to: Option<String>,
+    pub choice: Option<u32>,
+    /// `pending`, `delivered`, `received` o `refused`.
+    pub delivery: String,
+    pub reason: String,
+}
+
+/// Lo que la persona hace con el navegador controlado (ADR-0041).
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum BrowserAction {
+    Get,
+    SetEnabled {
+        enabled: bool,
+    },
+    /// Abre la ventana para iniciar sesión a mano.
+    Show,
+    Forget {
+        origin: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct BrowserView {
+    /// `false` fuera de Windows.
+    pub supported: bool,
+    pub enabled: bool,
+    /// Sitios con clave guardada; la clave no se puede volver a ver.
+    pub logins: Vec<BrowserLoginView>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct BrowserLoginView {
+    pub origin: String,
+    pub user: String,
 }

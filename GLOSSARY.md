@@ -32,12 +32,14 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Paquete de terceros | Conjunto de recursos de personaje o conector con manifiesto versionado, licencia y firma que cubre los metadatos y archivos. |
 | Proveedor | Entorno local o remoto que ofrece acceso a uno o más modelos. |
 | Servidor MCP | Programa local que Boetos lanza, aislado o en modo de confianza, o servicio remoto por HTTP que ofrece herramientas. Su configuración se guarda sin credenciales y registrarlo no concede nada. |
+| Fuente web leída | Dirección final de una página pública que el agente leyó con éxito; aparece en «Páginas leídas» del panel y del teléfono. Un candidato de SearXNG todavía no es una fuente leída. |
 | Motor de voz | Implementación intercambiable de reconocimiento (STT) o síntesis (TTS) de voz, elegida por identificador en el registro (OpenAI, Gemini, sistema…). |
 | Tope de ejecución | Tiempo y tokens máximos de cada ejecución de un agente o respuesta del chat. Al pasarse, se detiene con un error claro. |
 | Retención | Días de actividad terminada que se conservan. De fábrica, todo. No alcanza a mensajes, memorias ni chats fijados. |
 | Nivel de aprobación | Cuándo pide permiso el agente en un chat o automatización: Manual (siempre), Semiautomático (para lo que cambia algo) o Automático (nunca). |
 | Permiso «siempre» | Decisión de la persona de no volver a preguntar por una acción o herramienta en Semiautomático. Se revoca en Ajustes. |
 | Memoria | Dato persistente del agente con categoría, vida mínima de 30 días (después temporal o permanente), conversación de origen y relaciones con otras memorias. |
+| Memoria de chats | Recuperación de mensajes anteriores por palabras o significado, con chat y fecha de origen. Usa el historial y su índice local; es distinta de los recuerdos persistentes del agente. |
 | Herramienta | Operación que anuncia un servidor MCP y que un perfil puede llamar con asignación, habilitación y confirmación de la persona. Lo que el servidor declara sobre ella es una pista, no una garantía. No confundir con acción. |
 | Habilitación | Marca explícita por herramienta: descubrirla no la habilita, y un descriptor cambiado la deshabilita hasta que se revise. |
 | Asignación | Par (perfil, ítem del catálogo). Selecciona una capacidad; no es una autorización de ejecución. |
@@ -52,6 +54,10 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Nodo | Un paso de un workflow: una instancia de un componente con sus parámetros. Lee datos de lo que corre antes que él (`nodes.<id>.output`). |
 | Pausa | Paso `human.*` que detiene un run en `waiting_for_human` hasta que la persona responde en la ventana de workflows o vence el plazo. Sobrevive a un reinicio. |
 | Componente | Ficha del catálogo que define un tipo de nodo o de disparador (`flow.if`, `notify.toast`): esquema de parámetros, forma de la salida, ejemplo, riesgo y permisos que exige. Se identifica por `tipo@versión`. |
+| Mirada | Lectura de los elementos de una ventana autorizada; un clic o una escritura valen solo sobre la última ([ADR-0038](Docs/adr/0038-usar-la-pc.md)). |
+| Observación | Registro local, cifrado y de 7 días de las ventanas usadas, para encontrar repeticiones ([ADR-0039](Docs/adr/0039-descubrir-que-automatizar.md)). |
+| Contacto | Otra persona con su propio Boetos, vinculada comparando un código; sin permisos de fábrica ([ADR-0040](Docs/adr/0040-contactos-entre-personas.md)). |
+| Navegador controlado | Edge con perfil propio que el agente maneja en un chat; las claves no pasan por el modelo ([ADR-0041](Docs/adr/0041-navegador-controlado-y-claves.md)). |
 | Catálogo de componentes | Registro de componentes que el agente consulta con una búsqueda, en vez de recibirlos todos en el prompt. No es el catálogo de servidores MCP y skills. |
 | Puerto | Salida con nombre de un nodo (`true`/`false` de un `flow.if`, `each`/`done` de un `flow.for_each`). Una arista sale de un puerto. |
 | Sondeo | Disparador de workflow que mide algo cada cierto tiempo y sigue solo si el resultado cambió (`trigger.poll`). |
@@ -71,6 +77,13 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Acción | Pedido del modelo, como función nativa o en un bloque `boetos-action`; el anfitrión lo interpreta, decide si lo permite y le devuelve el resultado. No confundir con herramienta. |
 | Proyecto | Carpeta de trabajo registrada por la persona, con nombre único y ruta absoluta. Fuera de sus chats, Boetos solo la mira. |
 | Chat de proyecto | Conversación vinculada a un proyecto: el agente recibe su `AGENTS.md` y puede leer, editar y ejecutar en esa carpeta según el nivel del chat ([ADR-0019](Docs/adr/0019-chats-de-proyecto.md)). |
+| Cambios de una respuesta | Los archivos que el agente creó, modificó o borró en una respuesta, con su copia anterior. Solo la persona los deshace o rehace ([ADR-0027](Docs/adr/0027-deshacer-cambios-del-agente-en-archivos.md)). |
+| Imagen adjunta | PNG o JPEG que la persona suma a un mensaje. Se guarda sin metadatos y solo las del último mensaje se envían al modelo ([ADR-0028](Docs/adr/0028-imagenes-en-el-chat.md)). |
+| Revisor de riesgos | Lo que mira cada acción con efectos en Automático: reglas fijas y, para lo dudoso, un modelo sin herramientas. Solo endurece ([ADR-0031](Docs/adr/0031-revisor-de-riesgos.md)). |
+| Objetivo | Lo que un chat persigue vuelta tras vuelta hasta que una comprobación lo da por cumplido, con topes propios ([ADR-0032](Docs/adr/0032-objetivos-que-siguen-solos.md)). |
+| Resumen de la mañana | Hasta cinco tarjetas diarias armadas con lo local, en un chat fijado; solo lee ([ADR-0033](Docs/adr/0033-resumen-de-la-manana.md)). |
+| Lección | Una skill que salió de un chat: pendiente de aprobación, con versiones y limitada a un proyecto o agente ([ADR-0034](Docs/adr/0034-lecciones-de-los-chats.md)). |
+| Componente | Gráfico, tabla, comparación o formulario que el agente describe con datos y Boetos dibuja en el chat ([ADR-0035](Docs/adr/0035-componentes-declarativos-en-el-chat.md)). |
 | Referencia | Vínculo verificable entre una afirmación del resultado y un fragmento de la entrada (por ejemplo, archivo y hunk de un diff). |
 | Validación | Comprobación determinista de la salida del modelo (esquema, referencias, idioma) antes de confirmarla como resultado. |
 | Resultado | Entregable validado y confirmado de una tarea; una salida parcial o sin validar no equivale a un resultado final. No confundir con el resultado de una ejecución de agente, que es texto del modelo sin validar. |

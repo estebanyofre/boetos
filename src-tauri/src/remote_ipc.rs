@@ -11,14 +11,18 @@ use std::{
 };
 
 use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use boetos_provider::CancellationToken;
 use boetos_remote::{
-    ChatSummary, Device, DeviceStore, Network, Overview, PairingStatus, Progress, ProjectSummary,
-    Reminder, RemoteHost, RemoteMessage, Route, Server, ThemeSummary,
+    ChatCursor, ChatSummary, Device, DeviceStore, GoalSummary, MAX_FRAME, MessagePage, Network,
+    Overview, PairingStatus, Progress, ProjectSummary, Reminder, RemoteHost, RemoteMessage,
+    RemoteMessageStatus, Route, Server, ThemeSummary,
 };
 use boetos_tasks::{
-    ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, SqliteRepository,
+    ApprovalLevel, Conversation, ConversationRepository, Message, MessageRole, MessageStatus,
+    RepositoryError, SqliteRepository,
 };
+use boetos_tasks::{ChatImages, ImageError, ImageRef, with_images};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -44,10 +48,12 @@ type Reply<T> = Result<T, &'static str>;
 const KEY_REFERENCE: &str = "remote-node-key";
 const FILE: &str = "remote.json";
 const TITLE_CHARS: usize = 60;
-const MAX_CHATS: usize = 200;
-const MAX_MESSAGES: usize = 200;
-/// Contenido que entra en una respuesta, holgado respecto de la trama del protocolo.
-const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+const MAX_CHATS: usize = 50;
+const MAX_MESSAGES: usize = 40;
+/// Presupuesto habitual de página, medido en JSON, antes de la cabecera.
+const MAX_HISTORY_BYTES: usize = 256 * 1024;
+/// Deja espacio para el sobre JSON de `Messages`.
+const PAGE_HEADER_BYTES: usize = 128;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Saved {
@@ -159,13 +165,13 @@ impl DeviceStore for FileStore {
 
 /// Referencia de la llave. Con datos redirigidos (`BOETOS_DATA_DIR`) es otra, para que una
 /// prueba no use ni reemplace la llave real.
-fn key_reference(redirected: Option<&Path>) -> String {
+pub(crate) fn key_reference(name: &str, redirected: Option<&Path>) -> String {
     match redirected {
-        None => KEY_REFERENCE.to_owned(),
+        None => name.to_owned(),
         Some(dir) => {
             let digest = Sha256::digest(dir.to_string_lossy().as_bytes());
             let suffix: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
-            format!("{KEY_REFERENCE}-{suffix}")
+            format!("{name}-{suffix}")
         }
     }
 }
@@ -187,7 +193,7 @@ fn unhex(text: &str) -> Option<[u8; 32]> {
 
 /// La llave de esta PC; la crea la primera vez. Una guardada que no se entiende es un error: con
 /// otra, los celulares vinculados dejarían de encontrarla sin aviso.
-fn node_key(store: &CredentialStore, reference: &str) -> Reply<[u8; 32]> {
+pub(crate) fn node_key(store: &CredentialStore, reference: &str) -> Reply<[u8; 32]> {
     match store.get(reference).map_err(|_| "credentials")? {
         Some(secret) => unhex(secret.expose()).ok_or("credentials"),
         None => {
@@ -211,6 +217,28 @@ fn summary(chat: Conversation) -> ChatSummary {
         approval: chat.approval.as_str().to_owned(),
         project: chat.project_id.unwrap_or_default(),
     }
+}
+
+/// Crea un chat remoto con su título, nivel y proyecto (vacío significa ninguno).
+/// Devuelve el chat y si el nivel difiere del predeterminado, o un código remoto de error.
+async fn create_chat(
+    db: &SqliteRepository,
+    title: &str,
+    approval: &str,
+    project: &str,
+) -> Result<(ChatSummary, bool), String> {
+    let title: String = title.trim().chars().take(TITLE_CHARS).collect();
+    let approval = ApprovalLevel::parse(approval).ok_or("invalid_input")?;
+    let project = (!project.is_empty()).then(|| project.to_owned());
+    let (chat, changed) = db
+        .create_configured_conversation(&title, approval, project)
+        .await
+        .map_err(|error| match error {
+            RepositoryError::NotFound => "not_found",
+            RepositoryError::InvalidInput => "invalid_input",
+            _ => "storage",
+        })?;
+    Ok((summary(chat), changed))
 }
 
 /// Cambia nivel y proyecto de un chat; lo que venga en `None` queda igual.
@@ -306,6 +334,7 @@ fn phone_card(messages: &[Message], card: &str, decision: &str) -> Result<bool, 
         }))
 }
 
+/// Proyecta el mensaje persistido al teléfono, sin el detalle técnico del proveedor.
 fn remote_message(message: Message) -> RemoteMessage {
     RemoteMessage {
         id: message.id,
@@ -318,26 +347,41 @@ fn remote_message(message: Message) -> RemoteMessage {
         .into(),
         content: message.content,
         ordinal: message.ordinal,
+        status: match message.status {
+            MessageStatus::Complete => RemoteMessageStatus::Complete,
+            MessageStatus::Stopped => RemoteMessageStatus::Stopped,
+            MessageStatus::Failed => RemoteMessageStatus::Failed,
+        },
+        error_code: message.error_code,
     }
 }
 
-/// Los últimos mensajes que entran en una respuesta, en orden, y si quedaron anteriores.
-fn page(messages: Vec<Message>) -> (Vec<RemoteMessage>, bool) {
+/// Recorta los mensajes en el orden de lectura y presenta el resultado en orden cronológico.
+/// Un mensaje mayor que el presupuesto normal viaja solo; si ni siquiera cabe en la trama,
+/// devuelve `message_too_large` en vez de saltarlo o dejar un cursor que no avance.
+fn page(messages: Vec<Message>, forwards: bool, responding: bool) -> Result<MessagePage, String> {
     let total = messages.len();
-    let mut bytes = 0;
-    let mut kept: Vec<RemoteMessage> = messages
-        .into_iter()
-        .rev()
-        .take(MAX_MESSAGES)
-        .take_while(|message| {
-            bytes += message.content.len();
-            bytes <= MAX_HISTORY_BYTES
-        })
-        .map(remote_message)
-        .collect();
-    kept.reverse();
-    let earlier = kept.len() < total;
-    (kept, earlier)
+    let mut bytes = PAGE_HEADER_BYTES;
+    let mut kept = Vec::new();
+    for message in messages.into_iter().take(MAX_MESSAGES).map(remote_message) {
+        let size = serde_json::to_vec(&message).map_err(storage)?.len() + 1;
+        if !kept.is_empty() && bytes + size > MAX_HISTORY_BYTES {
+            break;
+        }
+        if bytes + size > MAX_FRAME {
+            return Err("message_too_large".into());
+        }
+        bytes += size;
+        kept.push(message);
+    }
+    if !forwards {
+        kept.reverse();
+    }
+    Ok(MessagePage {
+        more: kept.len() < total,
+        messages: kept,
+        responding,
+    })
 }
 
 struct Host {
@@ -363,7 +407,7 @@ impl Host {
     ) -> Result<RemoteMessage, String> {
         let service = self.app.state::<ChatService>();
         let reply = service
-            .answer(&self.app, orchestrator, lease, &|fragment| {
+            .answer(&self.app, orchestrator, lease, None, &|fragment| {
                 if !fragment.text.is_empty() {
                     let _ = progress.send(Progress::Text(fragment.text));
                 }
@@ -372,7 +416,7 @@ impl Host {
         Ok(remote_message(reply))
     }
 
-    /// Guarda un mensaje de la persona, lo muestra en el panel y lo confirma al celular.
+    /// Guarda la decisión de una tarjeta y la confirma; `storage` si no se pudo guardar.
     async fn write(
         &self,
         chat: &str,
@@ -384,24 +428,53 @@ impl Host {
             .append_message(chat, MessageRole::User, text)
             .await
             .map_err(storage)?;
-        shell::report(
-            self.app
-                .emit_to(PANEL_LABEL, CONVERSATION_MESSAGE_EVENT, message.clone()),
-        );
+        Ok(self.accept(message, true, progress))
+    }
+
+    /// Confirma que la PC guardó `message`. Emite al panel solo las inserciones nuevas.
+    fn accept(
+        &self,
+        message: Message,
+        inserted: bool,
+        progress: &mpsc::UnboundedSender<Progress>,
+    ) -> RemoteMessage {
+        if inserted {
+            shell::report(self.app.emit_to(
+                PANEL_LABEL,
+                CONVERSATION_MESSAGE_EVENT,
+                message.clone(),
+            ));
+        }
         // Que el celular ya no esté escuchando no detiene la respuesta.
         let message = remote_message(message);
         let _ = progress.send(Progress::Accepted(message.clone()));
-        Ok(message)
+        message
     }
 }
 
 #[async_trait]
 impl RemoteHost for Host {
-    async fn chats(&self) -> Result<Overview, String> {
-        let chats = self.db.list_conversations().await.map_err(storage)?;
+    /// Devuelve los chats por actividad, su siguiente cursor y las reservas del panel o móvil.
+    async fn chats(&self, after: Option<ChatCursor>) -> Result<Overview, String> {
+        let after = after.map(|cursor| (cursor.activity, cursor.created_at, cursor.id));
+        let mut chats = self
+            .db
+            .conversations_by_activity(after, MAX_CHATS + 1)
+            .await
+            .map_err(storage)?;
+        let next = if chats.len() > MAX_CHATS {
+            chats.pop();
+            chats.last().map(|(chat, activity)| ChatCursor {
+                activity: *activity,
+                created_at: chat.created_at.clone(),
+                id: chat.id.clone(),
+            })
+        } else {
+            None
+        };
         let projects = self.db.projects().await.map_err(storage)?;
         Ok(Overview {
-            chats: chats.into_iter().take(MAX_CHATS).map(summary).collect(),
+            chats: chats.into_iter().map(|(chat, _)| summary(chat)).collect(),
             projects: projects
                 .into_iter()
                 .map(|p| ProjectSummary {
@@ -416,6 +489,8 @@ impl RemoteHost for Host {
                 .map_err(storage)?
                 .as_str()
                 .to_owned(),
+            next,
+            responding: self.app.state::<ChatService>().responding(),
         })
     }
 
@@ -425,17 +500,23 @@ impl RemoteHost for Host {
     }
 
     async fn reminders(&self) -> Result<Vec<Reminder>, String> {
-        let pending = self.db.pending_reminders().await.map_err(storage)?;
-        Ok(pending
+        let open = self.app.state::<Orchestrator>().reminders().await?;
+        Ok(open
             .into_iter()
             .map(|r| Reminder {
                 id: r.id,
                 text: r.text,
                 at: r.at,
+                lost: r.lost,
             })
             .collect())
     }
 
+    async fn remove_reminder(&self, id: u32) -> Result<(), String> {
+        Ok(self.app.state::<Orchestrator>().remove_reminder(id).await?)
+    }
+
+    /// Valida y crea el chat configurado; anota el nivel si difiere del predeterminado.
     async fn create(
         &self,
         device: &str,
@@ -443,12 +524,8 @@ impl RemoteHost for Host {
         approval: String,
         project: String,
     ) -> Result<ChatSummary, String> {
-        let title: String = title.trim().chars().take(TITLE_CHARS).collect();
-        let created = self.db.create_conversation(&title).await.map_err(storage)?;
-        let default = self.db.default_approval().await.map_err(storage)?;
-        let chat =
-            configure_chat(self.db.as_ref(), &created.id, Some(approval), Some(project)).await?;
-        if chat.approval != default.as_str() {
+        let (chat, changed) = create_chat(&self.db, &title, &approval, &project).await?;
+        if changed {
             note_level(&self.store, device, &chat.id, &chat.approval);
             self.changed();
         }
@@ -471,23 +548,80 @@ impl RemoteHost for Host {
         Ok(found)
     }
 
-    async fn messages(&self, chat: &str) -> Result<(Vec<RemoteMessage>, bool), String> {
-        let messages = self.db.messages(chat).await.map_err(|_| "not_found")?;
-        Ok(page(messages))
+    /// Lee una página por ordinal. Toma la reserva antes de leer SQLite: si ya terminó
+    /// la respuesta, la lectura incluye lo que se guardó antes de soltarla.
+    async fn messages(
+        &self,
+        chat: &str,
+        before: Option<u32>,
+        after: Option<u32>,
+    ) -> Result<MessagePage, String> {
+        let responding = self.app.state::<ChatService>().is_responding(chat);
+        let messages = self
+            .db
+            .message_page(chat, before, after, MAX_MESSAGES + 1)
+            .await
+            .map_err(|failure| {
+                if matches!(failure, RepositoryError::NotFound) {
+                    "not_found".to_owned()
+                } else {
+                    storage(failure)
+                }
+            })?;
+        page(messages, after.is_some(), responding)
     }
 
+    /// Reserva el chat y guarda el mensaje con el UUID del intento y su dispositivo.
+    /// Si ya estaba guardado lo confirma sin volver a llamar al proveedor; propaga los
+    /// códigos de validación, reserva, persistencia o respuesta al teléfono.
     async fn send(
         &self,
         device: String,
         chat: String,
         text: String,
+        request_id: String,
+        images: Vec<String>,
         progress: mpsc::UnboundedSender<Progress>,
     ) -> Result<RemoteMessage, String> {
+        let request_id = uuid::Uuid::parse_str(&request_id).map_err(|_| "invalid_input")?;
         let service = self.app.state::<ChatService>();
         let orchestrator = self.app.state::<Orchestrator>();
+        if !images.is_empty() && service.vision().await? == Some(false) {
+            return Err("no_vision".into());
+        }
         // Primero la reserva: en un chat ocupado no se guarda nada.
         let lease = service.claim_under(&self.phone(&device), &chat)?;
-        self.write(&chat, &text, &progress).await?;
+        let store = orchestrator.chat_images();
+        let saved = match (&store, images.is_empty()) {
+            (_, true) => Vec::new(),
+            (None, false) => return Err("storage".into()),
+            (Some(store), false) => save_images(Arc::clone(store), &chat, images).await?,
+        };
+        let text = if saved.is_empty() {
+            text
+        } else {
+            with_images(&text, saved.clone())
+        };
+        let key = Sha256::digest(format!("{device}:{request_id}").as_bytes());
+        let message = self
+            .db
+            .append_phone_message(&chat, format!("phone:{}", hex(&key)), &text)
+            .await;
+        // Lo guardado para un envío que no crea mensaje no queda en disco.
+        if let Some(store) = &store
+            && !matches!(message, Ok((_, true)))
+        {
+            store.discard(&chat, &saved);
+        }
+        let (message, inserted) = message.map_err(|error| match error {
+            RepositoryError::NotFound => "not_found",
+            RepositoryError::RequestConflict => "invalid_input",
+            _ => "storage",
+        })?;
+        let message = self.accept(message, inserted, &progress);
+        if !inserted {
+            return Ok(message);
+        }
         self.answer(&orchestrator, lease, &progress).await
     }
 
@@ -543,6 +677,25 @@ impl RemoteHost for Host {
         Ok(())
     }
 
+    async fn goal(
+        &self,
+        device: &str,
+        chat: &str,
+        action: Option<&str>,
+    ) -> Result<Option<GoalSummary>, String> {
+        if let Some(action) = action {
+            crate::goal::control(&self.app, chat, action, self.phone(device)).await?;
+        }
+        let goal = self.db.goal(chat).await.map_err(|_| "storage")?;
+        Ok(goal.map(|goal| GoalSummary {
+            state: goal.state.as_str().into(),
+            text: goal.text,
+            turns: goal.turns,
+            max_turns: goal.max_turns,
+            note: goal.note,
+        }))
+    }
+
     fn paired(&self, device: &str) {
         self.phones.pair(device);
     }
@@ -584,7 +737,7 @@ pub fn setup(app: &AppHandle, db: Arc<SqliteRepository>) -> Result<(), Box<dyn s
     let service = RemoteService {
         store: Arc::clone(&store),
         credentials: app.state::<DesktopCredentials>().store(),
-        reference: key_reference(redirected),
+        reference: key_reference(KEY_REFERENCE, redirected),
         host: Arc::new(Host {
             app: app.clone(),
             db,
@@ -787,6 +940,27 @@ pub async fn remote_manage(
     service.manage(request).await
 }
 
+/// Guarda las imágenes que manda el teléfono, con la misma limpieza que las del panel.
+async fn save_images(
+    store: Arc<ChatImages>,
+    chat: &str,
+    images: Vec<String>,
+) -> Result<Vec<ImageRef>, String> {
+    let decoded = images
+        .iter()
+        .map(|data| STANDARD.decode(data))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "invalid_input")?;
+    let chat = chat.to_owned();
+    tokio::task::spawn_blocking(move || store.save(&chat, &decoded))
+        .await
+        .map_err(|_| "storage")?
+        .map_err(|error| match error {
+            ImageError::Storage => "storage".to_owned(),
+            _ => "invalid_input".to_owned(),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -823,10 +997,68 @@ mod tests {
         assert_eq!(node_key(&store, KEY_REFERENCE).unwrap(), first);
         store.set(KEY_REFERENCE, "no-es-una-llave").unwrap();
         assert_eq!(node_key(&store, KEY_REFERENCE), Err("credentials"));
-        assert_eq!(key_reference(None), KEY_REFERENCE);
-        let other = key_reference(Some(Path::new("C:/prueba")));
+        assert_eq!(key_reference(KEY_REFERENCE, None), KEY_REFERENCE);
+        let other = key_reference(KEY_REFERENCE, Some(Path::new("C:/prueba")));
         assert_ne!(other, KEY_REFERENCE);
         assert!(node_key(&store, &other).is_ok());
+    }
+
+    #[tokio::test]
+    /// Un proyecto borrado, o un nivel inválido, no dejan un chat a medio configurar.
+    async fn a_phone_cannot_create_a_chat_with_invalid_configuration() {
+        let db = SqliteRepository::open(&temporary().join("t.db"))
+            .await
+            .unwrap();
+        assert_eq!(
+            create_chat(&db, "Uno", "automatic", "no-existe").await,
+            Err("not_found".into())
+        );
+        assert_eq!(
+            create_chat(&db, "Uno", "total", "").await,
+            Err("invalid_input".into())
+        );
+        assert!(db.list_conversations().await.unwrap().is_empty());
+
+        let project = db
+            .create_project("Uno".into(), temporary().to_string_lossy().into_owned(), 1)
+            .await
+            .unwrap();
+        let (chat, changed) = create_chat(&db, " Uno ", "automatic", &project.id)
+            .await
+            .unwrap();
+        assert!(changed);
+        assert_eq!(chat.title, "Uno");
+        assert_eq!(chat.approval, "automatic");
+        assert_eq!(chat.project, project.id);
+    }
+
+    #[tokio::test]
+    /// Si se perdió `Accepted`, repetir el id devuelve el mensaje original sin agregar otro.
+    async fn a_phone_retry_after_a_lost_confirmation_writes_only_one_message() {
+        let file = temporary().join("t.db");
+        let db = SqliteRepository::open(&file).await.unwrap();
+        let chat = db.create_conversation("Uno").await.unwrap();
+        let (first, second) = tokio::join!(
+            db.append_phone_message(&chat.id, "phone:original".into(), "hola"),
+            db.append_phone_message(&chat.id, "phone:original".into(), "hola"),
+        );
+        let (first, inserted_first) = first.unwrap();
+        let (second, inserted_second) = second.unwrap();
+        assert_ne!(inserted_first, inserted_second);
+        assert_eq!(first.id, second.id);
+        let db = SqliteRepository::open(&file).await.unwrap();
+        let (replayed, inserted) = db
+            .append_phone_message(&chat.id, first.id.clone(), "hola")
+            .await
+            .unwrap();
+        assert!(!inserted);
+        assert_eq!(first.id, replayed.id);
+        assert!(matches!(
+            db.append_phone_message(&chat.id, first.id, "otro mensaje")
+                .await,
+            Err(RepositoryError::RequestConflict)
+        ));
+        assert_eq!(db.messages(&chat.id).await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -929,6 +1161,10 @@ mod tests {
             role,
             content,
             ordinal: 1,
+            created_at: None,
+            status: MessageStatus::Complete,
+            reply_to: None,
+            error_code: None,
         };
         let cards = [
             card("a", "action", "[]"),
@@ -968,21 +1204,46 @@ mod tests {
     }
 
     #[test]
-    fn a_long_history_keeps_the_newest() {
+    fn pages_are_cut_by_count_and_size_without_skipping_messages() {
         let message = |n: usize, size: usize| Message {
             id: n.to_string(),
             conversation_id: "c".into(),
             role: MessageRole::User,
             content: "x".repeat(size),
             ordinal: n as u32,
+            created_at: None,
+            status: MessageStatus::Complete,
+            reply_to: None,
+            error_code: None,
         };
-        let (kept, earlier) = page((0..MAX_MESSAGES + 5).map(|n| message(n, 1)).collect());
-        assert_eq!((kept.len(), earlier), (MAX_MESSAGES, true));
-        assert_eq!(kept.last().unwrap().id, (MAX_MESSAGES + 4).to_string());
+        // Leídos hacia atrás: quedan los más nuevos, en orden cronológico.
+        let older = (0..MAX_MESSAGES + 5).rev().map(|n| message(n, 1)).collect();
+        let found = page(older, false, false).unwrap();
+        assert_eq!((found.messages.len(), found.more), (MAX_MESSAGES, true));
+        assert_eq!(found.messages[0].id, "5");
+        assert_eq!(
+            found.messages.last().unwrap().id,
+            (MAX_MESSAGES + 4).to_string()
+        );
         let big = MAX_HISTORY_BYTES / 2 + 1;
-        let (kept, earlier) = page(vec![message(0, big), message(1, big)]);
-        assert_eq!((kept.len(), earlier, kept[0].id.as_str()), (1, true, "1"));
-        let (kept, earlier) = page(vec![message(0, 1)]);
-        assert_eq!((kept.len(), earlier), (1, false));
+        let found = page(vec![message(1, big), message(0, big)], false, false).unwrap();
+        assert_eq!(
+            (
+                found.messages.len(),
+                found.more,
+                found.messages[0].id.as_str()
+            ),
+            (1, true, "1")
+        );
+        // Uno más grande que la página viaja solo; el que no entra en la trama se dice.
+        let found = page(vec![message(1, MAX_HISTORY_BYTES * 2)], true, true).unwrap();
+        assert_eq!(
+            (found.messages.len(), found.more, found.responding),
+            (1, false, true)
+        );
+        assert_eq!(
+            page(vec![message(1, MAX_FRAME)], true, false),
+            Err("message_too_large".into())
+        );
     }
 }

@@ -61,6 +61,8 @@ pub struct HistoryCount {
     pub tool_calls: u64,
     /// Ejecuciones de workflows, con sus pasos.
     pub workflow_runs: u64,
+    /// Recordatorios ya avisados o perdidos.
+    pub reminders: u64,
 }
 
 impl HistoryCount {
@@ -75,6 +77,7 @@ impl std::ops::AddAssign for HistoryCount {
         self.runs += other.runs;
         self.tool_calls += other.tool_calls;
         self.workflow_runs += other.workflow_runs;
+        self.reminders += other.reminders;
     }
 }
 
