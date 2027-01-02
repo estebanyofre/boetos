@@ -22,6 +22,7 @@
   import VoiceTab from './VoiceTab.svelte';
   import TriggersTab from './TriggersTab.svelte';
   import RiskSettings from './RiskSettings.svelte';
+  import BrowserSettings from './BrowserSettings.svelte';
   import ComputerSettings from './ComputerSettings.svelte';
   import ContactsSettings from './ContactsSettings.svelte';
   import ObservationSettings from './ObservationSettings.svelte';
@@ -150,6 +151,7 @@
       <ComputerSettings />
       <ObservationSettings />
       <ContactsSettings />
+      <BrowserSettings />
     {:else if tab === 'memory'}
       <ChatMemorySettings />
       <MemoryTab {openConversation} />

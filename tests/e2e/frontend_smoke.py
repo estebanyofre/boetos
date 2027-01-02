@@ -920,6 +920,12 @@ window.__TAURI_INTERNALS__ = {
         if (q.action === 'send') book.messages.push({contact: q.id, id: 'm1', outgoing: true, at: 1798700000, text: q.text, options: q.options, reply_to: null, choice: null, delivery: 'pending', reason: ''});
         return clone(book);
       }
+      case 'browser_manage': {
+        const web = window.backend.web ??= {supported: true, enabled: false, logins: [{origin: 'https://sitio.example', user: 'ana'}]};
+        if (args.request.action === 'set_enabled') web.enabled = args.request.enabled;
+        if (args.request.action === 'forget') web.logins = web.logins.filter((l) => l.origin !== args.request.origin);
+        return clone(web);
+      }
       case 'risk_reviews':
         return [{at: 1798700000, action: 'rm -rf .', braked: true, reason: 'Puede borrar mucho.'}];
       case 'ui_settings_get':
@@ -1328,6 +1334,11 @@ def risk_review(browser):
     expect(page.get_by_test_id("contacts-message")).to_have_count(0)
     page.get_by_test_id("contacts-send").click()
     expect(page.get_by_test_id("contacts-message")).to_contain_text("¿Nos vemos?")
+    # Navegador: apagado de fábrica; las claves guardadas solo se listan y se borran.
+    expect(page.get_by_test_id("browser-enabled")).not_to_be_checked()
+    expect(page.get_by_test_id("browser-login")).to_contain_text("https://sitio.example · ana")
+    page.get_by_test_id("browser-login").get_by_role("button", name="Borrar clave").click()
+    expect(page.get_by_test_id("browser-login")).to_have_count(0)
     # Observación: apagada de fábrica; la propuesta queda escrita en el chat, no se envía sola.
     page.get_by_test_id("observe-enabled").check()
     proposal = page.get_by_test_id("observe-proposal")

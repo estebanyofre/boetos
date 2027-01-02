@@ -3,6 +3,7 @@ mod log;
 mod agent_host;
 mod autostart_ipc;
 mod briefing;
+mod browser;
 mod cards;
 mod chat_ipc;
 mod chat_memory;

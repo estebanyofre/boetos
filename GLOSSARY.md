@@ -57,6 +57,7 @@ Lenguaje común del dominio. Cuando el código y un documento de diseño usan la
 | Mirada | Lectura de los elementos de una ventana autorizada; un clic o una escritura valen solo sobre la última ([ADR-0038](Docs/adr/0038-usar-la-pc.md)). |
 | Observación | Registro local, cifrado y de 7 días de las ventanas usadas, para encontrar repeticiones ([ADR-0039](Docs/adr/0039-descubrir-que-automatizar.md)). |
 | Contacto | Otra persona con su propio Boetos, vinculada comparando un código; sin permisos de fábrica ([ADR-0040](Docs/adr/0040-contactos-entre-personas.md)). |
+| Navegador controlado | Edge con perfil propio que el agente maneja en un chat; las claves no pasan por el modelo ([ADR-0041](Docs/adr/0041-navegador-controlado-y-claves.md)). |
 | Catálogo de componentes | Registro de componentes que el agente consulta con una búsqueda, en vez de recibirlos todos en el prompt. No es el catálogo de servidores MCP y skills. |
 | Puerto | Salida con nombre de un nodo (`true`/`false` de un `flow.if`, `each`/`done` de un `flow.for_each`). Una arista sale de un puerto. |
 | Sondeo | Disparador de workflow que mide algo cada cierto tiempo y sigue solo si el resultado cambió (`trigger.poll`). |

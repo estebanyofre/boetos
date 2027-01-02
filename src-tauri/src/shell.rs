@@ -240,6 +240,7 @@ pub fn run() -> tauri::Result<()> {
             orchestra_ipc::observe_dismiss,
             orchestra_ipc::observe_clear,
             crate::contacts_ipc::contacts_manage,
+            crate::browser::browser_manage,
             orchestra_ipc::cron_preview,
             crate::local_triggers::workflow_webhook_token,
             crate::local_triggers::workflow_webhook_status,

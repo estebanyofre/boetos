@@ -63,7 +63,8 @@ impl Orchestrator {
         }
         // El revisor solo endurece: lo frenado pide permiso como en Manual.
         // Lo que sale hacia otra persona se ve siempre antes, también en Automático.
-        if brake.is_some() || route == ActionRoute::Contact {
+        // Igual que usar una clave guardada.
+        if brake.is_some() || route == ActionRoute::Contact || action == Action::LoginPage {
             level = ApprovalLevel::Manual;
         }
         let title = action_label(english(), &action);
@@ -389,6 +390,7 @@ impl Orchestrator {
         let mut rows = cards::action_rows(en, &held.action);
         // Se nombra y se señala lo que se va a tocar.
         let on_computer = self.point_at(held.conversation.as_deref(), &held.action, &mut rows);
+        self.browser_rows(held.conversation.as_deref(), &held.action, &mut rows);
         if let Some(service) = held.web.as_ref().and_then(|web| web.service.as_ref()) {
             rows.push(cards::row(
                 if en {
@@ -425,6 +427,10 @@ impl Orchestrator {
             // Ni `computer` ni `contact` se aprueban desde el teléfono: se deciden en la PC.
             kind: match &held.action {
                 Action::MessageContact { .. } => "contact",
+                Action::ClickPage { .. }
+                | Action::TypeInPage { .. }
+                | Action::OpenPage { .. }
+                | Action::LoginPage => "browser",
                 _ if on_computer => "computer",
                 _ => "action",
             }
@@ -454,6 +460,61 @@ impl Orchestrator {
         }
         all.insert(block.id.clone(), held);
         Some(proposal_fence(&block))
+    }
+
+    /// La tarjeta donde la persona escribe usuario y clave; solo viajan al anfitrión.
+    pub(super) fn login_card(&self, chat: &str) -> Result<String, String> {
+        let browser = self.browser().ok_or("El navegador no está disponible.")?;
+        let (id, origin) = browser.save_card(chat)?;
+        let en = english();
+        let block = ProposalBlock {
+            id,
+            kind: "login".into(),
+            title: if en {
+                "Save the password of this site"
+            } else {
+                "Guardar la clave de este sitio"
+            }
+            .into(),
+            rows: vec![cards::row(if en { "Site" } else { "Sitio" }, &origin)],
+            warning: String::new(),
+            secrets: if en {
+                vec!["user".into(), "password".into()]
+            } else {
+                vec!["usuario".into(), "contraseña".into()]
+            },
+            assign: None,
+            buttons: vec!["apply".into(), "reject".into()],
+        };
+        Ok(proposal_fence(&block))
+    }
+
+    /// Lo que la tarjeta de una acción del navegador tiene que nombrar.
+    fn browser_rows(
+        &self,
+        conversation: Option<&str>,
+        action: &Action,
+        rows: &mut Vec<boetos_tasks::ProposalRow>,
+    ) {
+        let Some(browser) = self.browser() else {
+            return;
+        };
+        let chat = conversation.unwrap_or_default();
+        let en = english();
+        match action {
+            Action::ClickPage { element } | Action::TypeInPage { element, .. } => {
+                let found = browser.describe(chat, *element);
+                let label = if en { "Element" } else { "Elemento" };
+                rows.insert(0, cards::row(label, found.as_deref().unwrap_or("?")));
+            }
+            Action::LoginPage => {
+                if let Ok(login) = browser.pending_login(chat) {
+                    rows.push(cards::row(if en { "Site" } else { "Sitio" }, &login.origin));
+                    rows.push(cards::row(if en { "User" } else { "Usuario" }, &login.user));
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Para un clic o una escritura: agrega a la tarjeta qué elemento es y lo señala.

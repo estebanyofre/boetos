@@ -106,6 +106,7 @@
     "allow-observe-dismiss",
     "allow-observe-clear",
     "allow-contacts-manage",
+    "allow-browser-manage",
     "allow-workflow-answer",
     "allow-workflow-pauses",
     "allow-workflow-manage",

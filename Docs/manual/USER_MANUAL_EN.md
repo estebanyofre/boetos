@@ -127,6 +127,8 @@ network fails or a page cannot be read.
 
 **Discover what to automate.** In Settings > System turn on “Observe my work”. It notes program and window title, encrypted, for 7 days, and shows what repeats. “See the request in the chat” only writes it: you send it if you want. Pause it from the tray; “Delete everything” leaves it as new.\n\n**Contacts.** In Settings > System enter your name and create an invitation; the other person pastes it and you both compare the code. By default they can do nothing: allow their messages or their times. You see everything before it leaves. If their computer is off it retries. You can cut the link at any time.
 
+**Boetos browser.** Allow it in Settings > System. The agent opens pages in a separate browser you can see. To log in you type user and password in a card: they stay in Windows and the model never sees them. You do second factors, CAPTCHAs and payments in the window.
+
 ### When Boetos asks you questions
 
 If it needs something to go on, it shows you **one to six questions**, one per step. Pick an option (or several, when allowed) or write your own under **Other answer**. You can use the keyboard: `1`–`9` picks, `Enter` continues and `Alt+←/→` moves back and forth.
