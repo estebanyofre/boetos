@@ -13,7 +13,7 @@ path = "src/bin/export-types.rs"
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-util = "0.3"
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 minijinja = { version = "3", features = ["fuel", "serde"] }
 petgraph = { version = "0.8", default-features = false }
 regex = "1"
